@@ -819,8 +819,8 @@ local function ShopsPaint(vm)
 		else
 			-- market row (flat or crafter drill)
 			r:Show()
-			layoutRow(r, "browse",
-				e.offer and e.offer._indent or 0)
+			local ind = e.offer and e.offer._indent or 0
+			layoutRow(r, "browse", ind)
 			local o, ros = e.offer, e.roster
 			r.offerID = o.itemID
 			r.offerLink = o._link and o._link.link or nil
@@ -862,7 +862,7 @@ local function ShopsPaint(vm)
 					-- unfolded bark line: pre-wrapped text across
 					-- the offer+prof+price span — the name cell
 					-- would clip at 204 so widen it for this row
-					r.name:SetWidth(500)
+					r.name:SetWidth(500 - ind * 14)
 					r.name:SetText(GM.CC("textDim")
 						.. o.name .. "|r")
 					r.prof:SetText("")
@@ -887,7 +887,7 @@ local function ShopsPaint(vm)
 					r.chip = r.chip
 						or GM.Widgets.LinkChip(r, 286, 13)
 					r.chip:ClearAllPoints()
-					r.chip:SetPoint("LEFT", 40, 0)
+					r.chip:SetPoint("LEFT", 40 + ind * 14, 0)
 					r.chip._pre = function()
 						-- the yeller IS the owner — pre-stamp so
 						-- attribution never needs the chat ring
