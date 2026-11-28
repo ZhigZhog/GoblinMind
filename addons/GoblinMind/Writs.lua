@@ -527,7 +527,8 @@ end
 local SHADOW_KEYS = { "id", "board", "state", "_side", "fromUUID",
 	"fromChar", "toUUID", "toChar", "ref", "name", "itemID",
 	"qty", "offer", "mats", "deliver", "price", "quote", "meet",
-	"cod", "mailFrom", "matsFp", "expires", "created", "updated" }
+	"cod", "mailFrom", "matsFp", "matsGot", "expires", "created",
+	"updated" }
 
 -- attention chime when the other party moves a writ — the whisper
 -- sound if the client exposes it; pcall'd so a missing kit/file
@@ -545,7 +546,8 @@ end
 -- verbs that mean "the other party moved" — a new order landed, a
 -- quote came back, a confirm, a ship, a decline, a delivery
 local PING_VERBS = { wpost = true, wquote = true, waccept = true,
-	wship = true, wdecline = true, wrecv = true, wcancel = true }
+	wship = true, wdecline = true, wrecv = true, wcancel = true,
+	wmats = true }
 
 function W.LiveEvent(board, ev)
 	if not board or board == "" then return end
@@ -828,6 +830,19 @@ WVERBS.wcancel = {
 	ev = widEv, wire = widWire("wcancel"), parse = widParse(),
 	apply = stateApply("cancelled"),
 	confirm = stateConfirm("cancelled"), replay = widReplay(),
+}
+WVERBS.wmats = {
+	ev = function(f) return { wid = f.wid, matsGot = true } end,
+	wire = widWire("wmats"), parse = widParse(),
+	apply = function(ev, view, byId)
+		local w = widApply(ev, view, byId)
+		if w then w.matsGot = true end
+	end,
+	confirm = function(ev, byId)
+		local w = ev.wid and byId[ev.wid]
+		return w and w.matsGot and true or false
+	end,
+	replay = widReplay(),
 }
 WVERBS.wmeet = {
 	ev = function(f) return { wid = f.wid, meet = f.meet,
@@ -1271,7 +1286,7 @@ end
 -- wid;price;char layout on every one.
 function W.MailParseReply(body)
 	if type(body) ~= "string" then return nil end
-	local verb, rest = body:match("GMW1([RADS]);([^\n]+)")
+	local verb, rest = body:match("GMW1([RADSCM]);([^\n]+)")
 	if not verb then return nil end
 	local f = {}
 	for x in rest:gmatch("[^;]*") do f[#f + 1] = x end
@@ -1542,6 +1557,7 @@ local function sendItemCSV()
 	table.sort(parts)
 	return table.concat(parts, ",")
 end
+W.MailItemCSV = mailItemCSV
 
 local function matsFp(sender, subject, csv)
 	-- sender rides the fingerprint — normalize to the base name so a
@@ -1550,6 +1566,8 @@ local function matsFp(sender, subject, csv)
 	return (s or "?"):lower() .. "|" .. (subject or "")
 		.. "|" .. (csv or "")
 end
+W.MatsFp = matsFp
+W.SendItemCSV = sendItemCSV
 
 -- a parsed reply wire lands on whichever store owns the wid:
 -- seller-side writIn (buyer confirmed my quote / declined it) or
@@ -1576,6 +1594,20 @@ local function routeReply(rep, sender)
 			break
 		end
 	end
+	if rep.verb == "M" then
+		for _, rec in pairs(mailDB("writIn")) do
+			if rec.wid == rep.wid then
+				if not rec.matsTransit then
+					rec.matsTransit = time()
+					GM.Print(GM.CC("accent")
+						.. "writ mats on the way — " .. (rec.name
+							or rec.subject or "?") .. "|r")
+					dirty = true
+				end
+				break
+			end
+		end
+	end
 	local m = mailDB("writMail")[rep.wid]
 	if m then
 		if rep.verb == "R" and (m.state ~= "quoted"
@@ -1596,6 +1628,12 @@ local function routeReply(rep, sender)
 		elseif rep.verb == "S" and m.state ~= "shipped"
 				and m.state ~= "done" then
 			m.state = "shipped"
+			dirty = true
+		elseif rep.verb == "C" and not m.matsGot then
+			m.matsGot = time()
+			GM.Print(GM.CC("accent")
+				.. "crafter confirmed your mats — " .. (m.name
+					or "?") .. "|r")
 			dirty = true
 		end
 		m.updated = time()
@@ -1649,21 +1687,69 @@ function W.ScanInbox(force)
 			matsWants[w.matsFp] = w
 		end
 	end
+	-- board orders: my active commits carrying the poster's
+	-- staged fp expect a "[GM Order] mats <name>" letter
+	local ordMatsWants
+	if GM.Orders and GM.Orders.Boards and GM.Orders.MyCommits then
+		for _, b in ipairs(GM.Orders.Boards()) do
+			for _, mc in ipairs(GM.Orders.MyCommits(b)) do
+				local c = mc.commit
+				if c.matsFp and c.state == "active" then
+					ordMatsWants = ordMatsWants or {}
+					ordMatsWants[c.matsFp] =
+						{ ord = mc.order, com = c }
+				end
+			end
+		end
+	end
 	local box, bodyReads = mailDB("writIn"), 0
+	-- letter-channeled orders expecting prepaid mats join the
+	-- match — sender|expected-subject keyed (no staged fp lives
+	-- on a local rec); the GMW1M wire wid is the body-read
+	-- fallback when the subject guess misses
+	local matsWantsMail
+	for _, rec in pairs(box) do
+		if rec.mats == "prepaid" and not rec.matsGot
+				and rec.state ~= "declined"
+				and rec.state ~= "done" then
+			matsWantsMail = matsWantsMail or {}
+			matsWantsMail[FN(rec.fromChar or rec.sender)
+				.. "|[GM Writ] mats " .. (rec.name or "?")] = rec
+		end
+	end
 	for i = 1, GM.MailCount() do
 		local _, _, sender, subject, _, cod, _, items =
 			GetInboxHeaderInfo(i)
 		subject = subject or ""
 		local sLow = (sender or ""):lower()
 		if subject:match("^%[GM Writ%]") and FN(sender) ~= myName then
-			if subject:match(" mats ") and (items or 0) > 0
-					and matsWants then
+			if subject:match(" mats ") and (items or 0) > 0 then
 				-- mats shipment BEFORE the request gate — "[GM
 				-- Writ] mats x" matches the order prefix too and
-				-- would mint a phantom order
-				local w = matsWants[matsFp(sender, subject,
-					mailItemCSV(i))]
+				-- would mint a phantom order. Match order:
+				-- staged mesh fp — mail-rec sender|subject
+				-- — GMW1M wire wid via body read
+				local w = matsWants and matsWants[
+					matsFp(sender, subject, mailItemCSV(i))]
+				if not w and matsWantsMail then
+					w = matsWantsMail[FN(sender) .. "|" .. subject]
+				end
+				if not w and bodyReads < 2 and GetInboxText then
+					bodyReads = bodyReads + 1
+					local ok, body = pcall(GetInboxText, i)
+					local rep = ok and W.MailParseReply(body)
+					if rep and rep.verb == "M" and rep.wid then
+						for _, rec in pairs(box) do
+							if rec.wid == rep.wid then
+								w = rec break
+							end
+						end
+					end
+				end
 				if w then
+					if w.via == "mail" and not w.matsTransit then
+						w.matsTransit, w.updated = time(), time()
+					end
 					inIdx[i] = { kind = "mats", w = w,
 						sender = sender, subject = subject }
 				end
@@ -1681,6 +1767,52 @@ function W.ScanInbox(force)
 						inIdx[i].rec = W.FromMail(parsed, sender)
 					end
 				end
+			end
+		elseif subject:match("^%[GM Order%]")
+				and FN(sender) ~= myName then
+			-- order-channel prepaid mats — fingerprint first
+			-- (items identify the letter), the GMO1M wire's
+			-- oid;cid is the fallback when the fp misses
+			local hit = (items or 0) > 0 and ordMatsWants
+				and ordMatsWants[matsFp(sender, subject,
+					mailItemCSV(i))]
+			if not hit and bodyReads < 2 and GetInboxText then
+				bodyReads = bodyReads + 1
+				local ok, body = pcall(GetInboxText, i)
+				local wire = ok and body
+					and body:match("GMO1M;([^\n]+)")
+				if wire then
+					local f = {}
+					for x in wire:gmatch("[^;]*") do
+						f[#f + 1] = x
+					end
+					local oid, cid =
+						(f[1] ~= "-" and f[1]) or nil,
+						(f[2] ~= "-" and f[2]) or nil
+					if GM.Orders and GM.Orders.Boards then
+						for _, b in ipairs(GM.Orders.Boards()) do
+							if hit then break end
+							local bd = GM.Orders.Board(b)
+							for _, o in ipairs(
+									bd and bd.orders or {}) do
+								if hit or (oid and o.id ~= oid)
+										then break end
+								for _, c in ipairs(
+										o.commits or {}) do
+									if c.id == cid then
+										hit = { ord = o, com = c }
+										break
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+			if hit then
+				inIdx[i] = { kind = "mats", ord = hit.ord,
+					com = hit.com, sender = sender,
+					subject = subject }
 			end
 		elseif (cod or 0) > 0 then
 			local w = codWants[FN(sender)]
@@ -1756,25 +1888,44 @@ function W.MailMats(w)
 	end
 	local subject = "[GM Writ] mats " .. (w.name or wid)
 	local fp = matsFp(CharName(), subject, csv)
+	-- the wire: GMW1M = mats-shipped leg of the handshake —
+	-- a GM crafter client maps the letter to the writ by wid
+	-- even when the header fingerprint misses
+	local wire = table.concat({ "GMW1M",
+		(w and w.wid) or wid, "0", CharName() }, ";")
 	local ok = GM.Ops.SendMail({ to = to, subject = subject,
 		body = "mats for your writ — " .. (w.name or wid)
+			.. "\n\n— " .. CharName() .. "\n" .. wire
 			.. "\n" .. W.MAIL_TAGLINE })
 	if ok then
 		mailDB("writMatsFp")[wid] = fp
-		W.Act((w and w.state == "agreed") and "wmeet" or "waccept",
-			w or wid, { matsFp = fp })
+		if w and (w.via == "mail" or w._mail) then
+			-- letter-channeled writs have no server row — the
+			-- GMW1M wire IS their mats leg of the handshake
+			w.matsSent, w.updated = time(), time()
+		else
+			W.Act((w and w.state == "agreed") and "wmeet"
+				or "waccept", w or wid, { matsFp = fp })
+		end
 	end
 	return ok and fp or nil
 end
 
--- mats status for a crafter-side writ: sent | transit | arrived
+-- mats status: sent | transit | arrived — whichever leg is
+-- furthest along wins (a local mark beats a stale pull)
 function W.MatsStatus(w)
-	if not (w and w.matsFp) then return nil end
-	if mailDB("writMatsGot")[w.id] then return "arrived" end
-	for _, m in pairs(W.ScanInbox()) do
-		if m.kind == "mats" and m.w == w then return "transit" end
+	if not w then return nil end
+	if w.matsGot or w.matsGot == 1
+			or mailDB("writMatsGot")[w.id or "?"]
+			or mailDB("writMatsGot")[w.wid or "?"] then
+		return "arrived"
 	end
-	return "sent"
+	if w.matsTransit then return "transit" end
+	for _, m in pairs(W.ScanInbox()) do
+		if m.kind == "mats" and (m.w == w or m.rec == w)
+				then return "transit" end
+	end
+	return (w.matsFp or w.matsSent) and "sent" or nil
 end
 
 -- ============ 2d: COD-loot → wrecv ============
@@ -1833,8 +1984,35 @@ local function hookTake(index)
 	elseif m.kind == "mats" and m.w then
 		m.done = true
 		mailDB("writMatsGot")[m.w.id] = time()
+		if m.w.wid then
+			mailDB("writMatsGot")[m.w.wid] = time()
+		end
+		if m.w.via == "mail" then
+			-- letter-channeled order: taking the mats IS the
+			-- crafter's confirm — GMW1C rides back so a
+			-- GM buyer's client marks the mats arrived
+			m.w.matsGot, m.w.updated = time(), time()
+			local to = m.w.fromChar or m.w.sender
+			if to then
+				mailWire(to, "Re: " .. (m.w.subject or "[GM Writ]"),
+					"Materials arrived — starting your order.",
+					"C", m.w.wid or m.w.id)
+			end
+		else
+			W.Act("wmats", m.w)
+		end
 		GM.Print(GM.CC("accent") .. "writ mats arrived — "
 			.. (m.w.name or m.w.id or "?") .. "|r")
+	elseif m.kind == "mats" and m.com then
+		m.done = true
+		mailDB("ordMatsGot")[m.com.id] = time()
+		local OR = GM.Orders
+		if OR and OR.MatsRecv then
+			OR.MatsRecv(m.ord.board, m.com.id, m.ord.id)
+		end
+		GM.Print(GM.CC("accent") .. "order mats arrived — "
+			.. ((GM.ItemName and GM.ItemName(m.ord.itemID))
+				or "order") .. "|r")
 	end
 end
 

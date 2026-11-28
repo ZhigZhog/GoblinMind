@@ -100,8 +100,18 @@ local function Build()
 	ui.priceE:SetPoint("LEFT", ui.qtyE, "RIGHT", 6, 0)
 	ui.ttlE = MkEdit(post, 50, "hrs")
 	ui.ttlE:SetPoint("LEFT", ui.priceE, "RIGHT", 6, 0)
+	-- mats term: who supplies materials — buyer mails them after
+	-- claim-accept on 'prepaid' (the 2a prepaid handshake)
+	ui.matsB = MkBtn(post, "buyer", 52, 13)
+	ui.matsB:SetPoint("LEFT", ui.ttlE, "RIGHT", 6, 0)
+	ui.matsB:SetScript("OnClick", function()
+		local nx = { buyer = "crafter", crafter = "prepaid",
+			prepaid = "buyer" }
+		ui.matsB.text:SetText(
+			nx[ui.matsB.text:GetText()] or "buyer")
+	end)
 	ui.postBtn = MkBtn(post, "POST", 56)
-	ui.postBtn:SetPoint("LEFT", ui.ttlE, "RIGHT", 8, 0)
+	ui.postBtn:SetPoint("LEFT", ui.matsB, "RIGHT", 8, 0)
 	ui.postMsg = GM.MakeFontString(post, GM.FONT, 9, "textDim")
 	ui.postMsg:SetPoint("LEFT", ui.postBtn, "RIGHT", 8, 0)
 	ui.postMsg:SetPoint("RIGHT", post, "RIGHT", -8, 0)
@@ -299,6 +309,8 @@ local function Build()
 		r.cdeny:SetPoint("RIGHT", -50, 0)
 		r.cacc = MkBtn(r, "ACC", 34, 13)
 		r.cacc:SetPoint("RIGHT", -94, 0)
+		r.cmats = MkBtn(r, "MATS", 40, 13)
+		r.cmats:SetPoint("RIGHT", -132, 0)
 		ui.rows[i] = r
 	end
 
@@ -480,7 +492,8 @@ function OU.Post()
 		return
 	end
 	local ttl = hrs and math.floor(hrs * 3600) or nil
-	local rid = OR.Post(board, itemID, math.floor(qty), ppu, ttl)
+	local rid = OR.Post(board, itemID, math.floor(qty), ppu, ttl,
+		nil, ui.matsB.text:GetText())
 	if not OR.PurseCovers(0) then
 		ui.postMsg:SetText(GM.CC("warn")
 			.. "posted — UNDERFUNDED (purse < reserves)|r")
@@ -495,6 +508,7 @@ local function OrderRow(r, o, me)
 	local pend = o._pendOp
 	r.cbg:Hide()
 	r.ctxt:Hide(); r.cacc:Hide(); r.cdeny:Hide(); r.cforce:Hide()
+	r.cmats:Hide()
 	local ncm = #(o.commits or {})
 	r.fold:SetText(ui.expanded[o.id] and "-" or "+")
 	r.fold:SetShown(ncm > 0)
@@ -526,6 +540,9 @@ local function OrderRow(r, o, me)
 	-- actual warning (warn)
 	local flags = {}
 	if pend then flags[#flags + 1] = "pend:" .. pend end
+	if o.mats and o.mats ~= "buyer" then
+		flags[#flags + 1] = "mats:" .. o.mats
+	end
 	if not o.backed then flags[#flags + 1] = "unfunded" end
 	if o.posterStats and (o.posterStats.fills_rejected or 0) > 0 then
 		flags[#flags + 1] = "rej:" .. o.posterStats.fills_rejected
@@ -569,6 +586,8 @@ local function CommitRow(r, o, c, me)
 	r.cbg:Show()
 	local flag = c._pendOp and ("· pending " .. c._pendOp)
 		or (c.accepted and "· accepted") or ""
+	local mstat = OR.MatsStatus and OR.MatsStatus(c)
+	if mstat then flag = flag .. " ·mats:" .. mstat end
 	local stat = c.crafterStats or {}
 	local res = (stat.commits_filled or 0)
 		+ (stat.commits_forced or 0)
@@ -603,6 +622,18 @@ local function CommitRow(r, o, c, me)
 	r.cacc:SetShown(mine and not c.accepted)
 	r.cdeny:SetShown(mine)
 	r.cforce:SetShown(mine)
+	-- prepaid orders: MATS mails the send slots to the crafter and
+	-- stages the accept + fingerprint in one op — shown
+	-- until the crafter's mrecv lands
+	r.cmats:SetShown(mine and o.mats == "prepaid"
+		and not c.matsGot and c._pendOp ~= "mrecv")
+	r.cmats:SetScript("OnClick", function()
+		local ok = OR.MailMats and OR.MailMats(o, c)
+		ui.postMsg:SetText(ok
+			and "mats mailed — fingerprint staged on accept"
+			or "mats send failed — attach items at a mailbox")
+		OU.Refresh()
+	end)
 	r.cacc:SetScript("OnClick", function()
 		OR.Accept(o.board, o.id, c.id)
 		ui.postMsg:SetText("accept staged (flush to apply)")
@@ -973,6 +1004,8 @@ function OU.Refresh(vm)
 			local cpend = c._pendOp or (c._live and "claim")
 			local cflag = cpend and (" — pending " .. cpend)
 				or (c.accepted and " — accepted" or "")
+			local mst = OR.MatsStatus and OR.MatsStatus(c)
+			if mst then cflag = cflag .. " — mats " .. mst end
 			r.txt:SetText(string.format("%s x%d -> %s | %s (%s)%s",
 				GM.ItemNameOr(o.itemID), c.units or 0, o.poster or "?",
 				GoldText((c.unitPrice or 0) * (c.units or 0)),

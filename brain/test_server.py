@@ -425,10 +425,26 @@ def main():
                {'commit': cid5, 'op': 'ac0'}, tok_c)
     check('non-poster accept -> 403', c == 403, c)
     c, r = req(base, '/v1/boards/%s/orders/%s/accept' % (B, oid4),
-               {'commit': cid5, 'op': 'ac1'}, tok_p)
+               {'commit': cid5, 'op': 'ac1',
+                'matsFp': 'fp:poster:mats'}, tok_p)
     cm = next(x for x in r['order']['commits'] if x['id'] == cid5)
-    check('accept flags the commit',
-          c == 200 and cm['accepted'] is True, r)
+    check('accept flags the commit + attaches mats fp',
+          c == 200 and cm['accepted'] is True
+          and cm['matsFp'] == 'fp:poster:mats', r)
+    # prepaid handshake, board leg: the crafter's mrecv confirm —
+    # poster and strangers are gated out like release
+    c, _ = req(base, '/v1/boards/%s/commits/%s/mrecv' % (B, cid5),
+               {'op': 'mr0'}, tok_p)
+    check('non-crafter mrecv -> 403', c == 403, c)
+    c, r = req(base, '/v1/boards/%s/commits/%s/mrecv' % (B, cid5),
+               {'op': 'mr1'}, tok_c)
+    check('crafter mrecv -> matsGot', c == 200 and r.get('ok'), r)
+    c, r = req(base, '/v1/boards/%s/orders' % B)
+    cm = next(x for x in
+              next(o for o in r['orders'] if o['id'] == oid4)
+              ['commits'] if x['id'] == cid5)
+    check('matsGot readable on the board pull',
+          cm['matsGot'] is True, cm)
     c, r = req(base, '/v1/boards/%s/orders/%s/deny' % (B, oid4),
                {'commit': cid5, 'op': 'dn1'}, tok_p)
     cm = next(x for x in r['order']['commits'] if x['id'] == cid5)
@@ -737,6 +753,14 @@ def main():
           c == 200 and r['writ']['state'] == 'agreed'
           and r['writ']['meet'] == 'SW bank steps'
           and r['writ']['matsFp'] == 'fp:buylin:mats1', r)
+    # prepaid handshake, writ leg: crafter confirms the mats letter
+    # landed — gated 'to' like wship; state stays agreed
+    c, _ = req(base, '/v1/writs/%s/wmats' % wid, {'op': 'wm0'}, tok_u)
+    check('customer cannot wmats -> 403', c == 403, c)
+    c, r = req(base, '/v1/writs/%s/wmats' % wid, {'op': 'wm1'}, tok_s)
+    check('crafter wmats -> matsGot',
+          c == 200 and r['writ']['matsGot'] is True
+          and r['writ']['state'] == 'agreed', r)
     c, r = req(base, '/v1/writs/%s/wship' % wid,
                {'cod': 1500, 'mailFrom': 'SmithAlt', 'op': 's1'}, tok_s)
     check('crafter ships COD -> shipped',

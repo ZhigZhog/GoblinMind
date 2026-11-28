@@ -294,6 +294,10 @@ local function writActions(w, me)
 		if w._side == "out" then
 			if st == "mailed" then return { "WITHDRAW" } end
 			if st == "quoted" then return { "CONFIRM", "DECLINE" } end
+			if st == "agreed" and w.mats == "prepaid"
+					and not w.matsGot and not w.matsSent then
+				return { "MAIL MATS" }
+			end
 			return {}
 		end
 		if st == "received" then return { "ACCEPT", "DECLINE" } end

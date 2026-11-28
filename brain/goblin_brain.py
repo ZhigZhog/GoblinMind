@@ -2496,8 +2496,8 @@ def _ord_route(body):
              'accept', 'deny', 'force'):
         return ('/v1/boards/%s/orders/%s/%s' % (q(b), qi(oid), v)
                 if b and oid else None)
-    if v == 'release':
-        return ('/v1/boards/%s/commits/%s/release' % (q(b), qi(cid))
+    if v in ('release', 'mrecv'):
+        return ('/v1/boards/%s/commits/%s/%s' % (q(b), qi(cid), v)
                 if b and cid else None)
     if v == 'ignore':
         return '/v1/ignore'
@@ -2582,7 +2582,7 @@ def _writ_route(body):
     if v == 'wpost':
         return '/v1/writs'
     if v in ('wquote', 'waccept', 'wdecline', 'wship', 'wrecv',
-             'wcancel', 'wmeet'):
+             'wcancel', 'wmeet', 'wmats'):
         return ('/v1/writs/%s/%s' % (qi(wid), v)
                 if wid else None)
     return None
