@@ -134,11 +134,32 @@ end
 -- same item for refs, order joins and GroupFor lookups
 local function ItemKey(id) return tonumber(id) or id end
 
+-- versioned item->path index: membership mutations bump gVer; the
+-- flat map rebuilds on the next read — bulk callers (catalogue,
+-- member lists, ungrouped scans) get O(1) lookups instead of an
+-- O(#groups) scan per item
+local gVer, idxT, idxDb = 0, nil, nil
+function GM.Groups.Version() return gVer end
+function GM.Groups.ItemIndex()
+	if idxT == nil or idxDb ~= GM.Groups.db then
+		idxT = {}
+		for path, g in pairs(GM.Groups.db.groups) do
+			for id in pairs(g.items) do
+				local k = ItemKey(id)
+				idxT[k] = path
+				idxT[tostring(k)] = path
+			end
+		end
+		idxDb = GM.Groups.db
+	end
+	return idxT
+end
+local function bumpIdx() idxT = nil; gVer = gVer + 1 end
+
 local function GroupFor(itemID)
 	local k = ItemKey(itemID)
-	for path, g in pairs(GM.Groups.db.groups) do
-		if g.items[k] or g.items[tostring(k)] then return path end
-	end
+	local idx = GM.Groups.ItemIndex()
+	return idx[k] or idx[tostring(k)]
 end
 GM.Groups.GroupForItem = GroupFor
 
@@ -151,6 +172,7 @@ function GM.Groups.Assign(itemID, path)
 		g.items[tostring(k)] = nil
 	end
 	GM.Groups.db.groups[target].items[k] = true
+	bumpIdx()
 end
 
 function GM.Groups.Unassign(itemID)
@@ -159,6 +181,7 @@ function GM.Groups.Unassign(itemID)
 		g.items[k] = nil
 		g.items[tostring(k)] = nil
 	end
+	bumpIdx()
 end
 
 -- shipped protected groups: tools + vendor-bought supplies that should
@@ -339,6 +362,7 @@ function GM.Groups.SeedShipped()
 		end
 	end
 	db.shippedV = GM.Groups.SHIPPED_VERSION
+	bumpIdx()
 end
 
 -- protected groups shield member items from sell/post plan steps —
@@ -504,8 +528,10 @@ function GM.Groups.UngroupedIds()
 	local r = db.realms and db.realms[GM.Scope()]
 	local t = (r and r.items) or db.items
 	if not t then return out end
+	local idx = GM.Groups.ItemIndex()
 	for id in pairs(t) do
-		if not GroupFor(id) then out[#out + 1] = id end
+		local k = tonumber(id) or id
+		if not (idx[k] or idx[tostring(k)]) then out[#out + 1] = id end
 	end
 	return out
 end
@@ -547,6 +573,7 @@ end
 -- flattens to top level. Refuses self/descendant drops and leaf-name
 -- collisions so no group is silently overwritten.
 function GM.Groups.Nest(path, targetPath)
+	bumpIdx()
 	if not path or path == "Base Group" then
 		return nil, "Base Group can't be moved"
 	end

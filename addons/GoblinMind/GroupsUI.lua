@@ -315,7 +315,8 @@ local function BuildUI()
 			self.dirty = true
 			ui.catDirty = true
 			ui.catOff = 0
-			GU.RefreshCatalogue()
+			GM.Time.Debounce("gu-catq", 0.15,
+				function() GU.RefreshCatalogue() end)
 		end
 	end)
 	ui.catHint = GM.MakeFontString(catP, GM.FONT, 8, "secondary")
@@ -738,7 +739,11 @@ RowName = function(id)
 end
 
 local function MemberList()
-	local ids, path, explicit = {}, editPath(), {}
+	local path = editPath()
+	local v = GM.Groups.Version()
+	local c = ui.memCache
+	if c and c.path == path and c.v == v then return c.ids end
+	local ids, explicit = {}, {}
 	for id in GM.Groups.IterateItems(path) do
 		ids[#ids + 1] = id
 		explicit[id] = true
@@ -752,6 +757,7 @@ local function MemberList()
 		end
 	end
 	sort(ids, function(a, b) return CatName(a) < CatName(b) end)
+	ui.memCache = { path = path, v = v, ids = ids }
 	return ids
 end
 
@@ -798,15 +804,19 @@ end
 -- ============ refresh: catalogue ============
 
 local function CatList()
-	if ui.catList and not ui.catDirty then return ui.catList end
+	if ui.catList and not ui.catDirty
+		and ui.catV == GM.Groups.Version() then
+		return ui.catList
+	end
 	local q = strtrim((ui.search and ui.search:GetText() or "")):lower()
 	if q == NEWG_LBL then q = "" end
 	local owned = ui.ownedOnly and GM.BagItems() or nil
 	local out = {}
+	local gidx = GM.Groups.ItemIndex()
 	if GoblinMindDB and GoblinMindDB.items then
 		for id in pairs(GoblinMindDB.items) do
 			if not owned or owned[id] then
-				local grp = GM.Groups.GroupForItem(id)
+				local grp = gidx[id] or gidx[tostring(id)]
 				local name = CatName(id)
 				if q == "" or name:lower():find(q, 1, true)
 					or tostring(id):find(q, 1, true) then
@@ -821,6 +831,7 @@ local function CatList()
 	end)
 	ui.catList = out
 	ui.catDirty = nil
+	ui.catV = GM.Groups.Version()
 	return out
 end
 
