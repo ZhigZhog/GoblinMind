@@ -839,8 +839,13 @@ local function ItemRow(r, e, vm)
 		r.icon:Show()
 	end
 	r.item:SetText(GM.ItemNameOr(id))
-	r.item:SetTextColor(live and live._pendOp
-		and GM.RGB("textDim") or GM.NameColor(id))
+	-- and/or truncates the r,g,b multi-return to one value — keep
+	-- the calls at tail position per branch (SetTextColor needs 3)
+	if live and live._pendOp then
+		r.item:SetTextColor(GM.RGB("textDim"))
+	else
+		r.item:SetTextColor(GM.NameColor(id))
+	end
 	r.item:Show()
 	r.intent.text:SetText(INT_LBL[int])
 	r.intent.text:SetTextColor(GM.RGB(INT_COL[int]))
