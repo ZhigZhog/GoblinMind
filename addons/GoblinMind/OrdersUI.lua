@@ -1331,7 +1331,11 @@ local function idxSort(a, b)
 	if a.name and b.name and a.name ~= b.name then
 		return a.name < b.name
 	end
-	return a.id < b.id
+	-- ids can still be non-numeric strings — never let a type
+	-- mismatch inside the comparator kill the whole refresh
+	local an, bn = tonumber(a.id), tonumber(b.id)
+	if an and bn then return an < bn end
+	return tostring(a.id) < tostring(b.id)
 end
 
 local function BrowseIndex()
@@ -1340,6 +1344,9 @@ local function BrowseIndex()
 	local items = OR.Catalog() or {}
 	local idx = {}
 	for id in pairs(items) do
+		-- emits quote some numeric ids — string keys poison the
+		-- sort's a.id < b.id and downstream ItemIcon calls
+		id = tonumber(id) or id
 		local n = GM.ItemName(id)
 		idx[#idx + 1] = { id = id, name = n,
 			lname = (n or ""):lower() }
