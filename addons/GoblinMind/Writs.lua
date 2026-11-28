@@ -124,6 +124,40 @@ function W.Terms(ref)
 	return TermsFor(ref)
 end
 
+-- one intent per item (D2): the term row's intent field is the
+-- standing side — craft (work-for-hire roster offer) and sell
+-- (goods listing, ad only). buy/prepaid are NOT stored — they
+-- are live board orders; the row's effective intent derives from
+-- the open order, not a flag. SET stamps the initiating toon
+-- (replaces the recipe-stamp attribution layer).
+local INTENTS = { craft = true, sell = true }
+
+function W.SetIntent(ref, intent, opts)
+	if not (GM.db and ref) then return nil end
+	if intent ~= nil and not INTENTS[intent] then return nil end
+	GM.db.shopTerms = GM.db.shopTerms or {}
+	local t = GM.db.shopTerms[ref] or {}
+	t.intent = intent
+	t.toon = CharName()
+	if opts then
+		for k, v in pairs(opts) do t[k] = v end
+	end
+	GM.db.shopTerms[ref] = t
+	GM.db.shopDirty = true
+	return t
+end
+
+-- effective standing intent for a ref: "craft" | "sell" | nil
+function W.Intent(ref)
+	local t = TermsFor(ref)
+	return INTENTS[t.intent] and t.intent or nil
+end
+
+-- unpublished-drift flag for the PUBLISH badge
+function W.ShopDirty()
+	return GM.db and GM.db.shopDirty and true or false
+end
+
 -- profession → owning toon, inferred from stamped rows: a recipe
 -- scanned before toon-stamps existed has no owner — guess its
 -- profession's known owner rather than crediting whoever happens
@@ -162,69 +196,85 @@ local function ProfOwners()
 end
 
 function W.RosterOffers()
+	-- the offer set is the TERMS STORE, not the recipe scan: an
+	-- item/service ships on the roster iff its ref carries a
+	-- standing intent (D2). Item refs i:<id> resolve name/icon
+	-- from the item pipeline; s:<id> + custom refs keep their
+	-- scanned/hand-entered records. on is always true — an
+	-- intent being stored IS the listing.
 	local out = {}
-	local owners
-	local function ownerFor(stamp, prof)
-		owners = owners or ProfOwners()
-		return TrustedStamp(stamp, prof)
-			or owners[(prof or ""):lower()] or CharName()
-	end
-	-- ';' is the relay envelope's field delimiter — offer text must
-	-- never carry it (JSON in the queue is hex-packed and fine; the
-	-- tunneled copy is not)
-	local profs = GoblinMindCrafting
-		and (GoblinMindCrafting.recipes or {}) or {}
-	for id, r in pairs(profs) do
-		if not r.unlearned and r.name then
-			local ref = "r:" .. id
-			local t = TermsFor(ref)
-			out[#out + 1] = {
-				ref = ref, name = r.name:gsub(";", " "),
-				prof = r.prof and r.prof:gsub(";", " ") or nil,
-				itemID = r.itemID, kind = "craft",
-				numMade = r.numMade or 1, on = t.on == true,
-				-- the toon stamped at scan time owns the recipe —
-				-- requests route to it, not to chars[1]
-				toon = ownerFor(t.toon or r.toon, r.prof),
-				price = t.price, mats = t.mats,
-				note = t.note and t.note:gsub(";", " ") or nil,
-			}
-		end
-	end
-	local svc = GoblinMindCrafting
-		and (GoblinMindCrafting.services or {}) or {}
-	for id, r in pairs(svc) do
-		if r.name then
-			local ref = "s:" .. id
-			local t = TermsFor(ref)
-			out[#out + 1] = {
-				ref = ref, name = r.name:gsub(";", " "),
-				prof = r.prof and r.prof:gsub(";", " ") or nil,
-				kind = "service", on = t.on == true,
-				toon = ownerFor(t.toon or r.toon, r.prof),
-				price = t.price, mats = t.mats,
-				note = t.note and t.note:gsub(";", " ") or nil,
-			}
-		end
-	end
-	-- hand-entered work that the tradeskill scan can't see —
-	-- lockpicking, portals, summons. Every entry carries its own ref.
-	for _, s in ipairs(GM.db and GM.db.shopOffers or {}) do
-		if type(s) == "table" and s.name and s.ref
-				and not tostring(s.ref):find(";") then
-			local t = TermsFor(s.ref)
-			out[#out + 1] = {
-				ref = s.ref, name = tostring(s.name):gsub(";", " "),
-				prof = s.prof and tostring(s.prof):gsub(";", " ") or nil,
-				kind = s.kind == "service" and "service" or "craft",
-				itemID = s.itemID, on = t.on == true,
-				toon = s.toon and tostring(s.toon):gsub(";", " ")
-					or ownerFor(t.toon, s.prof),
-				price = t.price or s.price,
-				mats = t.mats or s.mats,
-				note = (t.note or s.note)
-					and tostring(t.note or s.note):gsub(";", " "),
-			}
+	for ref, t in pairs(GM.db and GM.db.shopTerms or {}) do
+		local kind, id = tostring(ref):match("^(%l+):(%d+)$")
+		id = tonumber(id)
+		local intent = t.intent
+		if intent == "craft" or intent == "sell" then
+			if kind == "i" and id then
+				local name = GM.ItemNameOr
+					and GM.ItemNameOr(id) or ("item " .. id)
+				-- opportunistic recipe join — a craftable item's
+				-- prof/numMade enrich the offer; absent is fine
+				local prof, numMade
+				for _, r in pairs(GoblinMindCrafting
+						and GoblinMindCrafting.recipes or {}) do
+					if r.itemID == id then
+						prof, numMade = r.prof, r.numMade
+						break
+					end
+				end
+				out[#out + 1] = {
+					ref = ref, name = tostring(name):gsub(";", " "),
+					prof = prof and prof:gsub(";", " ") or nil,
+					itemID = id,
+					kind = intent == "sell" and "goods" or "craft",
+					numMade = numMade or 1, on = true,
+					toon = t.toon or CharName(),
+					price = t.price, mats = t.mats, qty = t.qty,
+					note = t.note
+						and tostring(t.note):gsub(";", " ") or nil,
+				}
+			elseif kind == "s" and id then
+				local r = GoblinMindCrafting
+					and GoblinMindCrafting.services
+					and GoblinMindCrafting.services[id]
+				if r and r.name then
+					out[#out + 1] = {
+						ref = ref,
+						name = r.name:gsub(";", " "),
+						prof = r.prof
+							and r.prof:gsub(";", " ") or nil,
+						kind = "service", on = true,
+						toon = t.toon or r.toon or CharName(),
+						price = t.price, mats = t.mats,
+						note = t.note
+							and t.note:gsub(";", " ") or nil,
+					}
+				end
+			elseif not kind then
+				-- hand-entered shopOffers refs (arbitrary strings)
+				local s
+				for _, e in ipairs(GM.db.shopOffers or {}) do
+					if e.ref == ref then s = e break end
+				end
+				if s and s.name and not ref:find(";") then
+					out[#out + 1] = {
+						ref = ref,
+						name = tostring(s.name):gsub(";", " "),
+						prof = s.prof
+							and tostring(s.prof):gsub(";", " ") or nil,
+						kind = s.kind == "service" and "service"
+							or "craft",
+						itemID = s.itemID, on = true,
+						toon = t.toon or s.toon
+							and tostring(s.toon):gsub(";", " ")
+							or CharName(),
+						price = t.price or s.price,
+						mats = t.mats or s.mats,
+						note = (t.note or s.note)
+							and tostring(t.note or s.note)
+								:gsub(";", " "),
+					}
+				end
+			end
 		end
 	end
 	table.sort(out, function(a, b)
@@ -237,6 +287,20 @@ end
 function W.Resolve(ref)
 	local kind, id = tostring(ref or ""):match("^(%l+):(%d+)$")
 	id = tonumber(id)
+	if kind == "i" then
+		-- item offer: opportunistic recipe join feeds Suggest's
+		-- mats floor; the record stands without one
+		local rec = { itemID = id,
+			name = GM.ItemNameOr and GM.ItemNameOr(id) }
+		for _, r in pairs(GoblinMindCrafting
+				and GoblinMindCrafting.recipes or {}) do
+			if r.itemID == id and r.mats then
+				rec.mats = r.mats
+				break
+			end
+		end
+		return rec
+	end
 	if not id then return nil end
 	if kind == "r" then
 		return GoblinMindCrafting
@@ -324,6 +388,7 @@ function W.Publish(board)
 			enabled[#enabled + 1] = o
 		end
 	end
+	if GM.db then GM.db.shopDirty = false end
 	-- our own roster is known NOW — the pulled copy lags by
 	-- watcher-flush cadence (staged op → POST → pull → emit →
 	-- reload). Cache it so W.Rosters can overlay instantly; a
@@ -2368,4 +2433,42 @@ end)
 -- the view's Data() pass will reconcile again when a writs pane opens
 local wrinit = CreateFrame("Frame")
 wrinit:RegisterEvent("PLAYER_LOGIN")
-wrinit:SetScript("OnEvent", function() W.ClearAcked() end)
+wrinit:SetScript("OnEvent", function()
+	W.ClearAcked()
+	W.MigrateShopTerms()
+end)
+
+-- one-shot v2 migration (D12): r:<recipe> terms become i:<itemID>
+-- craft intents when the recipe resolves; s:<service> terms keep
+-- their ref with intent=craft (on=true -> craft); junk drops.
+function W.MigrateShopTerms()
+	local st = GM.db and GM.db.shopTerms
+	if not st or GM.db.shopTermsV2 then return end
+	GM.db.shopTermsV2 = true
+	for ref, t in pairs(st) do
+		local kind, id = tostring(ref):match("^(%l+):(%d+)$")
+		if kind == "r" then
+			local r = GoblinMindCrafting
+				and GoblinMindCrafting.recipes
+				and GoblinMindCrafting.recipes[tonumber(id)]
+			if r and r.itemID and t.on then
+				local nref = "i:" .. r.itemID
+				local nt = st[nref] or {}
+				nt.intent = nt.intent or "craft"
+				nt.price = nt.price or t.price
+				nt.mats = nt.mats or t.mats
+				nt.note = nt.note or t.note
+				nt.toon = nt.toon or t.toon or r.toon
+				st[nref] = nt
+				GM.db.shopDirty = true
+			end
+			st[ref] = nil
+		elseif kind == "s" or not kind then
+			if t.intent == nil then
+				t.intent = t.on and "craft" or nil
+				t.on = nil
+				if t.intent then GM.db.shopDirty = true end
+			end
+		end
+	end
+end

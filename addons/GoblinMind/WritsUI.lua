@@ -24,17 +24,6 @@ local MkBtn = GM.Widgets.ActionBtn
 
 -- Enter commits a GoldEdit — it's a 3-box composite, so each
 -- sub-edit gets the handler (the frame itself never sees it)
-local function GoldCommit(ge, fn)
-	for _, e in ipairs({ ge.g, ge.s, ge.c }) do
-		if e then
-			e:SetScript("OnEnterPressed", function()
-				fn()
-				e:ClearFocus()
-			end)
-		end
-	end
-end
-
 local MkEdit = GM.Widgets.HintEdit
 
 -- ============ SHOPS data ============
@@ -356,11 +345,10 @@ function WU.Build(f)
 	-- mode toggles ride the search row's right edge — the header
 	-- corner already belongs to the count fontstring
 	ui.modeBtns = {}
-	local modes = { { "market", "MARKET" }, { "crafter", "CRAFTERS" },
-		{ "myshop", "MY SHOP" } }
+	local modes = { { "market", "MARKET" }, { "crafter", "CRAFTERS" } }
 	for i, m in ipairs(modes) do
 		local b = MkBtn(sp, m[2], 62, 13)
-		b:SetPoint("TOPRIGHT", -4 - (3 - i) * 66, -16)
+		b:SetPoint("TOPRIGHT", -4 - (#modes - i) * 66, -16)
 		b:SetScript("OnClick", function()
 			ui.mode = m[1]
 			ui.scroll = 0
@@ -379,18 +367,9 @@ function WU.Build(f)
 		WU.Paint("shops")
 	end)
 
-	-- MY SHOP publish controls (hidden in other modes)
-	ui.pubBtn = MkBtn(sp, "PUBLISH", 66, 13)
-	ui.pubBtn:SetPoint("TOPLEFT", 206, -16)
-	ui.pubBtn:SetScript("OnClick", function()
-		local rid = W.Publish(ui.board)
-		ui.shopMsg:SetText(rid and ("publish staged " .. rid
-			.. " — live on mesh + next flush")
-			or "no board — join one first")
-		WU.Paint("shops")
-	end)
+	-- request feedback line (mode switch clears it)
 	ui.shopMsg = GM.MakeFontString(sp, GM.FONT, 9, "textDim")
-	ui.shopMsg:SetPoint("LEFT", ui.pubBtn, "RIGHT", 8, 0)
+	ui.shopMsg:SetPoint("TOPLEFT", 206, -16)
 	ui.shopMsg:SetWidth(210)
 	ui.shopMsg:SetWordWrap(false)
 	ui.shopMsg:SetJustifyH("LEFT")
@@ -428,7 +407,6 @@ function WU.Build(f)
 		local r = CreateFrame("Button", nil, sp)
 		r:SetSize(684, 21)
 		r:SetPoint("TOPLEFT", 8, -62 - (i - 1) * 21)
-		r.on = MkBtn(r, "", 20, 13)
 		r.on:SetPoint("LEFT", 0, 0)
 		r.icon = r:CreateTexture(nil, "ARTWORK")
 		r.icon:SetSize(13, 13)
@@ -462,10 +440,7 @@ function WU.Build(f)
 		r.act2:SetPoint("RIGHT", r.act, "LEFT", -4, 0)
 		r.act2:Hide()
 		-- MY SHOP inline editors (hidden in other modes)
-		r.gold = GM.Widgets.GoldEdit(r, 88)
-		r.mats = MkBtn(r, "buyer", 62, 13)
-		r.note = MkEdit(r, 104, "note…")
-		r.gold:Hide(); r.mats:Hide(); r.note:Hide()
+
 		r:SetScript("OnEnter", function(s)
 			-- capsule rows carry the raw link (enchants, spell and
 			-- trade capsules all tooltip through SetHyperlink);
@@ -639,25 +614,10 @@ end
 -- right against the gold field at the tail
 local function layoutRow(r, mode, ind)
 	ind = ind or 0
-	local pos
-	if mode == "myshop" then
-		-- GoldEdit's trailing "c" label spills ~10px past its
-		-- declared width — leave real air before SUGGEST. `who`
-		-- doubles as the toon column: on an account-shared recipe
-		-- DB the crafter attribution is per-offer, not per-roster.
-		-- `who` carries surnames now — it needs real width; the
-		-- note field absorbs the cost (user text clips anyway)
-		pos = { on = 0, mats = 24, icon = 92, name = 112,
-			prof = 232, who = 288, note = 400, gold = 486,
-			act = -2, price = false }
-	else
-		pos = { icon = 22 + ind * 14, name = 40 + ind * 14,
-			prof = 250, price = 330,
-			who = 420, act = -2, on = false, mats = false,
-			gold = false, note = false }
-	end
-	for _, k in ipairs({ "on", "mats", "icon", "name", "prof",
-		"price", "who", "note", "gold", "act", "act2" }) do
+	local pos = { icon = 22 + ind * 14, name = 40 + ind * 14,
+		prof = 250, price = 330, who = 420, act = -2 }
+	for _, k in ipairs({ "icon", "name", "prof",
+		"price", "who", "act", "act2" }) do
 		local w, x = r[k], pos[k]
 		w:ClearAllPoints()
 		if not x then
@@ -675,11 +635,9 @@ local function layoutRow(r, mode, ind)
 	if r.tail then r.tail:Hide() end
 	r:SetScript("OnClick", nil)
 	r.offerLink = nil
-	r.name:SetWidth(mode == "myshop" and 116
-		or (204 - ind * 14))
-	r.prof:SetWidth(mode == "myshop" and 52 or 74)
-	r.who:SetWidth(mode == "myshop" and 108 or 148)
-	r.note:SetWidth(mode == "myshop" and 82 or 104)
+	r.name:SetWidth(204 - ind * 14)
+	r.prof:SetWidth(74)
+	r.who:SetWidth(148)
 end
 
 local function offerIcon(o)
@@ -762,26 +720,11 @@ local function ShopsPaint(vm)
 		b.text:SetTextColor(GM.RGB(
 			ui.mode == i and "accent" or "textDim"))
 	end
-	ui.pubBtn:SetShown(mode == "myshop")
 	ui.shopMsg:SetShown(mode ~= "crafter")
 	ui.drillBack:SetShown(mode == "crafter" and ui.drill ~= nil)
-	ui.search:SetShown(mode ~= "myshop")
+	ui.search:Show()
 	local rows
-	if mode == "myshop" then
-		rows = W.RosterOffers()
-		sp.title:SetText("MY SHOP — " .. (ui.board or "no board"))
-		local en = 0
-		for _, o in ipairs(rows) do
-			if o.on then en = en + 1 end
-		end
-		sp.count:SetText(en .. " listed")
-		ui.shopMsg:SetText(ui.shopMsg:GetText() ~= ""
-			and ui.shopMsg:GetText()
-			or ("ON + terms → PUBLISH · "
-				.. en .. "/" .. #rows .. " listed"))
-		for i = 1, 8 do ui.chips[i]:Hide() end
-		for i = 1, #ui.sHeads do ui.sHeads[i]:Hide() end
-	elseif mode == "crafter" and not ui.drill then
+	if mode == "crafter" and not ui.drill then
 		rows = W.Rosters(ui.board)
 		sp.title:SetText("CRAFTERS — " .. (ui.board or "no board"))
 		sp.count:SetText(#rows .. " shops")
@@ -835,69 +778,6 @@ local function ShopsPaint(vm)
 		r._ent = e
 		if not e then
 			r:Hide()
-		elseif mode == "myshop" then
-			r:Show()
-			layoutRow(r, "myshop")
-			r.offerID = e.itemID
-			local ic = offerIcon(e)
-			if ic then r.icon:SetTexture(ic) r.icon:Show()
-			else r.icon:Hide() end
-			r.on.text:SetText(e.on and "on" or "—")
-			r.on.text:SetTextColor(GM.RGB(e.on and "pos" or "textDim"))
-			local ref = e.ref
-			r.on:SetScript("OnClick", function()
-				W.SetTerms(ref, "on", not e.on)
-				WU.Paint("shops")
-			end)
-			r.name:SetText(e.name or e.ref or "?")
-			r.name:SetTextColor(GM.RGB("text"))
-			r.prof:SetText(e.prof or "")
-			r.price:SetText(e.price and GoldText(e.price) or "")
-			GM.Widgets.NameTag(r.who, e.toon or "")
-			r.act.text:SetText("SUGGEST")
-			r.act.text:SetTextColor(GM.RGB("textDim"))
-			r.act:Show()
-			r.act:SetScript("OnClick", function()
-				local sug = W.Suggest(ref, 1)
-				if sug and sug.price then
-					r.gold:SetCopper(sug.price)
-					W.SetTerms(ref, "price", sug.price)
-					ui.shopMsg:SetText(string.format(
-						"%s → %s (mats %s + market %s)", e.name or ref,
-						GoldText(sug.price),
-						sug.mats and GoldText(sug.mats) or "—",
-						sug.market and GoldText(sug.market) or "—"))
-				else
-					ui.shopMsg:SetText("no suggestion — no mat or market data")
-				end
-				WU.Paint("shops")
-			end)
-			r.gold:Show()
-			r.gold:SetCopper(e.price)
-			if r.gold.ref ~= ref then
-				r.gold.ref = ref
-				GoldCommit(r.gold, function()
-					W.SetTerms(ref, "price", r.gold:GetCopper())
-				end)
-			end
-			r.mats:Show()
-			r.mats.text:SetText(e.mats or "buyer")
-			r.mats:SetScript("OnClick", function()
-				local next_ = { buyer = "crafter", crafter = "prepaid",
-					prepaid = "buyer" }
-				local v = next_[r.mats.text:GetText()] or "buyer"
-				r.mats.text:SetText(v)
-				W.SetTerms(ref, "mats", v)
-			end)
-			r.note:Show()
-			if r.note.ref ~= ref then
-				r.note:SetText(e.note or "")
-				r.note.ref = ref
-			end
-			r.note:SetScript("OnEnterPressed", function(s)
-				W.SetTerms(ref, "note", s:GetText())
-				s:ClearFocus()
-			end)
 		elseif mode == "crafter" and not ui.drill then
 			r:Show()
 			layoutRow(r, "browse")
@@ -1107,9 +987,7 @@ local function ShopsPaint(vm)
 	end
 	-- empty-state text through the count field
 	if #rows == 0 then
-		sp.count:SetText(mode == "myshop"
-			and "no offers — learn recipes or add shopOffers"
-			or "no rosters on this board yet")
+		sp.count:SetText("no rosters on this board yet")
 	end
 	-- the REQUEST popover survives repaints — re-anchor to wherever
 	-- its entry landed; the entry leaving the painted set (sold
