@@ -760,7 +760,7 @@ local function SpineDisp(vm)
 	end
 	if #svis > 0 or filter == "" then
 		disp[#disp + 1] = { sec = "svc", label = "SERVICES",
-			n = #svis }
+			n = #svis, depth = 0 }
 		if not ui.fold.svc then
 			table.sort(svis, function(a, b)
 				return tostring(a.name) < tostring(b.name)
@@ -808,7 +808,7 @@ local function SecRow(r, e)
 		ui.fold[e.sec] = not ui.fold[e.sec] or nil
 		OU.Refresh()
 	end)
-	r.sec:SetText(string.rep("  ", e.depth) .. e.label)
+	r.sec:SetText(string.rep("  ", e.depth or 0) .. e.label)
 	r.sec:Show()
 	r.status:SetText(tostring(e.n))
 	r.status:Show()
