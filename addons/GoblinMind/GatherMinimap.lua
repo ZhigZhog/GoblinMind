@@ -16,7 +16,6 @@ local CreateFrame = CreateFrame
 local ipairs, pairs, wipe = ipairs, pairs, wipe
 local sqrt, cos, sin, floor, abs =
 	math.sqrt, math.cos, math.sin, math.floor, math.abs
-local atan2 = math.atan2 or math.atan
 
 local DISC = "Interface\\AddOns\\" .. addonName .. "\\Media\\disc"
 local RING = "Interface\\AddOns\\" .. addonName .. "\\Media\\ring"
@@ -280,7 +279,11 @@ local function clip(u1, v1, u2, v2)
 		u1 + du * hi, v1 + dv * hi
 end
 
--- one route chord in normalized coords, clipped to the radar disc
+-- one route chord in normalized coords, clipped to the radar disc,
+-- drawn as a dash of square pins — SetRotation doesn't apply on the
+-- minimap surface (the same client quirk that drops rotated textures
+-- on the world-map canvas): a rotated strip paints unrotated, so
+-- every leg rendered as a horizontal streak
 local function seg(u1, v1, u2, v2, a)
 	local x1, y1, x2, y2 = clip(u1, v1, u2, v2)
 	if not x1 then return end
@@ -288,18 +291,15 @@ local function seg(u1, v1, u2, v2, a)
 	local dx, dy = x2 - x1, y2 - y1
 	local len = sqrt(dx * dx + dy * dy)
 	if len < 2 then return end
-	local t = put("seg")
-	t:SetSize(len, 2)
-	t:SetPoint("CENTER", host, "CENTER",
-		(x1 + x2) / 2, (y1 + y2) / 2)
-	if t.SetRotation then
-		-- y is up-positive here (CENTER offsets), so no
-		-- sign flip like the TOPLEFT-space map pane uses.
-		-- WoW's atan2/math.atan return degrees — SetRotation
-		-- wants radians
-		pcall(t.SetRotation, t, math.rad(atan2(dy, dx)))
+	local n = floor(len / 5)
+	if n < 1 then n = 1 end
+	for i = 0, n do
+		local t = put("seg")
+		t:SetSize(2, 2)
+		t:SetPoint("CENTER", host, "CENTER",
+			x1 + dx * i / n, y1 + dy * i / n)
+		t:SetVertexColor(0.4, 0.85, 1.0, a)
 	end
-	t:SetVertexColor(0.4, 0.85, 1.0, a)
 end
 
 -- ========================== view: minimap ==========================
