@@ -69,6 +69,18 @@ function GM.Print(...)
 	if GM.dbgCap then GM.dbgCap[#GM.dbgCap + 1] = line end
 end
 
+-- ReloadUI() is hardware-gated on some clients — a blocked call
+-- toasts "Interface action failed because of an AddOn". pcall it
+-- and fall back to a chat hint instead.
+function GM.ReloadUI()
+	local ok = pcall(ReloadUI)
+	if not ok then
+		GM.Print("reload blocked — type " ..
+			GM.CC("accent") .. "/reload|r")
+	end
+	return ok
+end
+
 -- Item-arg parse shared by price/inv: accepts real chat links
 -- (|cnQ|Hitem:…h[Name]|h|r on Forever), typed [names], i:id, bare ids.
 -- Returns (itemID|nil, remainder-of-input).

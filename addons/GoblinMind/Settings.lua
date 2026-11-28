@@ -571,7 +571,7 @@ local function Build()
 	rl.text = GM.MakeFontString(rl, GM.FONT_BOLD, 10, "contLowest")
 	rl.text:SetPoint("CENTER")
 	rl.text:SetText("RELOAD UI")
-	rl:SetScript("OnClick", function() ReloadUI() end)
+	rl:SetScript("OnClick", function() GM.ReloadUI() end)
 	bar:Hide()
 	ui.reloadBar = bar
 	if S.needReload then bar:Show() end

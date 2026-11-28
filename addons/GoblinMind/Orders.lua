@@ -2015,7 +2015,7 @@ function OR.RelayStart()
 			GM.db.refPend = nil
 		else
 			rp.fired = true
-			GM.Time.After(20, ReloadUI)
+			GM.Time.After(20, GM.ReloadUI)
 		end
 	end
 	local function loop()
@@ -2059,7 +2059,7 @@ function OR.RefreshLocal()
 		table.remove(GM.db.boardReqs, 1)
 	end
 	GM.db.refPend = { t = time(), rid = rid }
-	ReloadUI()
+	GM.ReloadUI()
 end
 
 -- ============ ledger reserve (advisory — addons can't custody gold) ============
