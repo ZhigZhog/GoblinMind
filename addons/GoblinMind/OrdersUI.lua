@@ -676,7 +676,7 @@ local function SpineDisp(vm)
 		if ui.open ~= ref then return end
 		disp[#disp + 1] = { det = ref, item = id }
 		for _, o in ipairs(vm.wantsByItem[id] or {}) do
-			disp[#disp + 1] = { want = o, item = id }
+			disp[#disp + 1] = { want = o }
 			if o.posterUUID == vm.me then
 				for _, c in ipairs(o.commits or {}) do
 					disp[#disp + 1] = { commit = { o, c } }
@@ -1063,13 +1063,15 @@ end
 
 local function PaintRow(r, e, vm)
 	HideAll(r)
+	-- specific kinds before e.item: det entries legitimately carry
+	-- item for context and any future sub-row may too
 	if e.sec then SecRow(r, e)
-	elseif e.item then ItemRow(r, e, vm)
-	elseif e.svc then SvcRow(r, e, vm)
 	elseif e.want then WantRow(r, e, vm)
 	elseif e.commit then CommitRow(r, e, vm)
 	elseif e.mine then MineRow(r, e, vm)
-	elseif e.cod then CodRow(r, e, vm) end
+	elseif e.cod then CodRow(r, e, vm)
+	elseif e.item then ItemRow(r, e, vm)
+	elseif e.svc then SvcRow(r, e, vm) end
 end
 
 -- ---- tall detail/batch frames ----
@@ -1301,7 +1303,8 @@ local function SpinePaint(vm)
 	for i = di + 1, DET_MAX do ui.det[i]:Hide() end
 	local n = 0
 	for _, e in ipairs(disp) do
-		if e.item or e.svc then n = n + 1 end
+		-- det entries carry item/svc for context but are not rows
+		if (e.item or e.svc) and not e.det then n = n + 1 end
 	end
 	ui.listP.title:SetText("TRADE — " .. tostring(ui.board or "no board")
 		.. " · " .. n .. " items")
