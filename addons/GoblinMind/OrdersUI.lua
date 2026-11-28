@@ -194,9 +194,12 @@ local function Build()
 	ui.claimLbl = GM.MakeFontString(list, GM.FONT, 9, "textDim")
 	ui.claimLbl:SetPoint("RIGHT", ui.claimQty, "LEFT", -4, -1)
 	ui.claimLbl:SetText("claim")
-	-- name filter narrows the spine to matching items
+	-- name filter narrows the spine to matching items — anchored off
+	-- claimQty (the -32 leaves claimLbl's width), not claimLbl itself:
+	-- a fontstring's TOP is its text cap, so the box dipped into the
+	-- first spine row
 	ui.filter = MkEdit(list, 110, "filter…")
-	ui.filter:SetPoint("TOPRIGHT", ui.claimLbl, "TOPLEFT", -8, -1)
+	ui.filter:SetPoint("TOPRIGHT", ui.claimQty, "TOPLEFT", -32, -2)
 	ui.filter:SetScript("OnTextChanged", function(s)
 		s.hint:SetShown(s:GetText() == "")
 		ui.scroll = 0
@@ -774,7 +777,9 @@ local function SpineDisp(vm)
 	for _, s in ipairs(svcs) do
 		if matchName(s.name) then svis[#svis + 1] = s end
 	end
-	if #svis > 0 or filter == "" then
+	-- nothing scanned or hand-entered → hide the header outright;
+	-- an empty SERVICES 0 reads as broken, not as empty
+	if #svis > 0 then
 		disp[#disp + 1] = { sec = "svc", label = "SERVICES",
 			n = #svis, depth = 0 }
 		if not ui.fold.svc then
