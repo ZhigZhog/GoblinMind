@@ -130,9 +130,14 @@ function GM.Groups.Ensure(path)
 	return seg
 end
 
+-- canonical member key: numeric ids — a string "3737" key is the
+-- same item for refs, order joins and GroupFor lookups
+local function ItemKey(id) return tonumber(id) or id end
+
 local function GroupFor(itemID)
+	local k = ItemKey(itemID)
 	for path, g in pairs(GM.Groups.db.groups) do
-		if g.items[itemID] then return path end
+		if g.items[k] or g.items[tostring(k)] then return path end
 	end
 end
 GM.Groups.GroupForItem = GroupFor
@@ -140,12 +145,20 @@ GM.Groups.GroupForItem = GroupFor
 function GM.Groups.Assign(itemID, path)
 	local target = GM.Groups.Ensure(path)
 	if not target then return end
-	for _, g in pairs(GM.Groups.db.groups) do g.items[itemID] = nil end
-	GM.Groups.db.groups[target].items[itemID] = true
+	local k = ItemKey(itemID)
+	for _, g in pairs(GM.Groups.db.groups) do
+		g.items[k] = nil
+		g.items[tostring(k)] = nil
+	end
+	GM.Groups.db.groups[target].items[k] = true
 end
 
 function GM.Groups.Unassign(itemID)
-	for _, g in pairs(GM.Groups.db.groups) do g.items[itemID] = nil end
+	local k = ItemKey(itemID)
+	for _, g in pairs(GM.Groups.db.groups) do
+		g.items[k] = nil
+		g.items[tostring(k)] = nil
+	end
 end
 
 -- shipped protected groups: tools + vendor-bought supplies that should
@@ -516,7 +529,9 @@ end
 function GM.Groups.IterateItems(path)
 	local g = GM.Groups.db.groups[path]
 	local ids = {}
-	if g then for id in pairs(g.items) do ids[#ids + 1] = id end end
+	if g then for id in pairs(g.items) do
+		ids[#ids + 1] = tonumber(id) or id
+	end end
 	local i = 0
 	return function() i = i + 1 return ids[i] end
 end
