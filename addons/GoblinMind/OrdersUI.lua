@@ -666,10 +666,29 @@ end
 -- commits + claims + CODs, all variable-height in one flow
 local function SpineDisp(vm)
 	local disp = {}
+	-- persistent name cache: sort comparators would otherwise hit
+	-- GM.ItemName (a pcall'd GetItemInfo + request-queue check)
+	-- ~n·log n times per paint over the whole catalogue. Resolved
+	-- names never change → cache forever; pending ids stay false and
+	-- re-check next refresh (the coalesced item-load repaint lands
+	-- the real name then)
+	ui.names = ui.names or {}
+	local names = ui.names
+	local function nameOf(id)
+		local n = names[id]
+		if n == nil then
+			n = GM.ItemName(id)
+			names[id] = n or false
+		elseif n == false then
+			n = GM.ItemName(id)
+			if n then names[id] = n end
+		end
+		return n or ("item " .. id)
+	end
 	local filter = (ui.filter:GetText() or ""):lower()
 	local function matchItem(id)
 		if filter == "" then return true end
-		return tostring(GM.ItemNameOr(id)):lower():find(filter, 1, true)
+		return nameOf(id):lower():find(filter, 1, true)
 			or tostring(id) == filter
 	end
 	local function matchName(n)
@@ -708,10 +727,7 @@ local function SpineDisp(vm)
 		if batchable and ui.batch[key] then
 			disp[#disp + 1] = { batch = key, secItems = vis }
 		end
-		table.sort(vis, function(a, b)
-			return tostring(GM.ItemNameOr(a))
-				< tostring(GM.ItemNameOr(b))
-		end)
+		table.sort(vis, function(a, b) return nameOf(a) < nameOf(b) end)
 		for _, id in ipairs(vis) do emitItem(id) end
 	end
 
@@ -1674,10 +1690,17 @@ function OU.Toggle()
 	else OU.Show() end
 end
 
--- names/icons resolve async — repaint when a requested item lands
+-- names/icons resolve async — repaint when a requested item lands.
+-- A bulk cache-warm produces hundreds of bursts in seconds; an
+-- uncoalesced refresh per burst rebuilds the whole spine each time
+-- (that loop pegged the client) — collapse to one pass per window
 if GM.OnItemInfoLoaded then
 	GM.OnItemInfoLoaded(function()
-		if ui and ui.frame and ui.frame:IsShown() then OU.Refresh() end
+		GM.View.Coalesced("orders", function()
+			if ui and ui.frame and ui.frame:IsShown() then
+				OU.Refresh()
+			end
+		end)
 	end)
 end
 
