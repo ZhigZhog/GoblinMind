@@ -166,7 +166,7 @@ local function Build()
 	ui.batch = {}     -- section key -> batch row open
 	ui.arm = nil      -- {key=, t=} two-tap confirm for batch posts
 
-	ui.modeBtn = MkBtn(list, "FIND ITEM", 66, 13)
+	ui.modeBtn = MkBtn(list, "FIND ITEM", 74, 13)
 	ui.modeBtn:SetPoint("TOPRIGHT", -4, -2)
 	ui.modeBtn:SetScript("OnClick", function()
 		ui.view = VIEW_NEXT[ui.view] or "orders"
@@ -193,7 +193,7 @@ local function Build()
 		OU.Refresh()
 	end)
 	ui.search:Hide()
-	ui.searchBack = MkBtn(list, "« ITEMS", 52, 13)
+	ui.searchBack = MkBtn(list, "« ITEMS", 60, 13)
 	ui.searchBack:SetPoint("BOTTOMLEFT", 6, 3)
 	ui.searchBack:SetScript("OnClick", function()
 		ui.searchItem = nil

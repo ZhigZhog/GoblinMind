@@ -347,8 +347,8 @@ function WU.Build(f)
 	ui.modeBtns = {}
 	local modes = { { "market", "MARKET" }, { "crafter", "CRAFTERS" } }
 	for i, m in ipairs(modes) do
-		local b = MkBtn(sp, m[2], 62, 13)
-		b:SetPoint("TOPRIGHT", -4 - (#modes - i) * 66, -16)
+		local b = MkBtn(sp, m[2], 76, 13)
+		b:SetPoint("TOPRIGHT", -4 - (#modes - i) * 80, -16)
 		b:SetScript("OnClick", function()
 			ui.mode = m[1]
 			ui.scroll = 0
@@ -375,7 +375,7 @@ function WU.Build(f)
 	ui.shopMsg:SetJustifyH("LEFT")
 
 	-- back out of a crafter drill
-	ui.drillBack = MkBtn(sp, "« CRAFTERS", 74, 13)
+	ui.drillBack = MkBtn(sp, "« CRAFTERS", 88, 13)
 	ui.drillBack:SetPoint("TOPLEFT", 206, -16)
 	ui.drillBack:SetScript("OnClick", function()
 		ui.drill = nil
