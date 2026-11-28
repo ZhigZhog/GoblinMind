@@ -100,7 +100,7 @@ end
 local function BuildUI()
 	if ui then return end
 	ui = { catOff = 0, memOff = 0, treeOff = 0, page = "items",
-		nameCache = {}, collapsed = {} }
+		collapsed = {} }
 	local f = GM.Widgets.Window({
 		name = "GoblinMindGroupsUI", title = "GROUPS",
 		w = WIN_W, h = WIN_H, x = -40, y = 20, level = 100,
@@ -711,32 +711,15 @@ end
 
 -- ============ refresh: members ============
 
--- cached-name lookups. The client item cache evicts under pressure,
--- which let rows flicker back to "item N" after resolving — so every
--- resolved name is pinned into ui.nameCache and never degrades again.
--- CatName never requests a load (the catalogue iterates every DB
--- item — RequestLoad-per-miss would loop forever); RowName may, for
--- the ~15 visible rows.
-local CachedInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
-local function CatName(id)
-	local c = ui and ui.nameCache
-	local n = c and c[id]
-	if not n then
-		n = CachedInfo and CachedInfo(id)
-		if n and c then c[id] = n end
-	end
-	return n or ("item " .. id)
-end
+-- name tiers ride the shared GM.names cache (Core): CatName is the
+-- bulk read — cache-only, never requests (the catalogue iterates
+-- every DB item — request-per-miss would loop forever); RowName may
+-- request, for the ~15 visible rows. Resolved names pin forever, so
+-- the client's own item-cache evictions can't flicker rows back to
+-- "item N".
+local function CatName(id) return GM.NameOr(id) end
 
-RowName = function(id)
-	local c = ui and ui.nameCache
-	local n = c and c[id]
-	if not n then
-		n = GM.ItemName(id) -- requests load; repaint lands it in cache
-		if n and c then c[id] = n end
-	end
-	return n or ("item " .. id)
-end
+RowName = function(id) return GM.ItemNameOr(id) end
 
 local function MemberList()
 	local path = editPath()

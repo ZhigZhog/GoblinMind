@@ -652,25 +652,10 @@ end
 -- commits + claims + CODs, all variable-height in one flow
 local function SpineDisp(vm)
 	local disp = {}
-	-- persistent name cache: sort comparators would otherwise hit
-	-- GM.ItemName (a pcall'd GetItemInfo + request-queue check)
-	-- ~n·log n times per paint over the whole catalogue. Resolved
-	-- names never change → cache forever; pending ids stay false and
-	-- re-check next refresh (the coalesced item-load repaint lands
-	-- the real name then)
-	ui.names = ui.names or {}
-	local names = ui.names
-	local function nameOf(id)
-		local n = names[id]
-		if n == nil then
-			n = GM.ItemName(id)
-			names[id] = n or false
-		elseif n == false then
-			n = GM.ItemName(id)
-			if n then names[id] = n end
-		end
-		return n or ("item " .. id)
-	end
+	-- GM.names is the shared pinned cache (Core) — sort comparators
+	-- hit a Lua table, not ~n·log n pcall'd GetItemInfos; pending ids
+	-- re-check next refresh via the coalesced item-load repaint
+	local function nameOf(id) return GM.ItemNameOr(id) end
 	local filter = (ui.filter:GetText() or ""):lower()
 	local function matchItem(id)
 		if filter == "" then return true end

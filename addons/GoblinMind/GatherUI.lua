@@ -1285,3 +1285,9 @@ GM.View.Register("gather", {
 	Show = UI.Show, Hide = UI.Hide, Toggle = UI.Toggle,
 	Data = Data,
 	Refresh = UI.Refresh, IsShown = UI.IsShown })
+
+if GM.OnItemInfoLoaded then
+	GM.OnItemInfoLoaded(function()
+		if UI.IsShown() then UI.Refresh() end
+	end)
+end

@@ -237,3 +237,9 @@ GM.View.Register("tasks", { class = "contextual",
 	Show = TU.Show, Hide = TU.Hide, Toggle = TU.Toggle,
 	Data = Tasks,
 	Refresh = TU.Refresh, IsShown = TU.IsOpen })
+
+if GM.OnItemInfoLoaded then
+	GM.OnItemInfoLoaded(function()
+		if TU.IsOpen() then TU.Refresh() end
+	end)
+end
