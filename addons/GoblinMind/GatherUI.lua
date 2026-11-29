@@ -263,7 +263,7 @@ local function ScopeMaps()
 	if ui.zoneFilter then return { [ui.zoneFilter] = true } end
 	if not ui.contFilter then return nil end
 	local s = { [ui.contFilter.id] = true }
-	for src in pairs({ GoblinMindGather.nodes,
+	for _, src in pairs({ GoblinMindGather.nodes,
 		GoblinMindGather.zones }) do
 		for m in pairs(src) do
 			if ContLabel(MapContinent(m)) == ui.contFilter.label then
