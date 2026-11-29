@@ -1019,6 +1019,7 @@ local function MineRow(r, e, vm)
 	r.ctxt:Show()
 	r.claim.text:SetText("SEND COD")
 	r.claim:SetWidth(64)
+	r.claim.text:SetWidth(56)
 	r.claim:Show()
 	r.claim:SetScript("OnClick", function()
 		if GM.MailUI and GM.MailUI.PrepareWrit then
