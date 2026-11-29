@@ -147,42 +147,12 @@ local function DrawPane()
 	ui.mapTitle:SetText(map and GM.Gather.ZoneName(map)
 		or "zone map")
 	local r = ui.mapRow and ui.mapRow.stops and ui.mapRow
-	-- "top" scope (the no-kind-filter default): the pane draws only
-	-- what the best five ranked entries own — their camp blobs and
-	-- the node records their route stops sit on — instead of the
-	-- zone's whole record field. A named stop with no nd ref (a
-	-- saved route) falls back to matching spawn names
-	local topRows, top
-	if not ui.kindFilter and ui.rows then
-		topRows = {}
-		top = { zones = {}, nodes = {}, spots = {} }
-		for i = 1, math.min(5, #ui.rows) do
-			local r = ui.rows[i]
-			topRows[#topRows + 1] = r
-			if r.zone then top.zones[r.zone] = true end
-			for _, st in ipairs(r.stops or {}) do
-				-- fresh-solve stops ARE the node records; wrapped
-				-- stops carry .nd; serialized saved stops only keep
-				-- a map position — match spawns near it
-				local nd = st.nd or (st.kind and st)
-				if nd then
-					top.nodes[nd] = true
-				elseif st.x and st.y then
-					top.spots[#top.spots + 1] =
-						{ map = st.map, x = st.x, y = st.y }
-				end
-			end
-		end
-	end
 	local marks
 	if map and GM.GatherMap.IsWorldy
 		and GM.GatherMap.IsWorldy(map) then
 		-- a marker-calc error must not take the whole refresh
-		-- down — the pane would keep the previous map's tiles. The
-		-- top scope reaches the continent view too: marks only for
-		-- the zones the best-ranked entries live in
-		local okM, mk = pcall(ZoneMarks, map,
-			topRows or ui._all)
+		-- down — the pane would keep the previous map's tiles
+		local okM, mk = pcall(ZoneMarks, map, ui._all)
 		if okM then marks = mk end
 		ui.mapLegend:SetText(
 			"marker = farm activity · count = camps+routes · "
@@ -192,7 +162,7 @@ local function DrawPane()
 			"icons = best drop · size = spawns grouped · "
 			.. "blue loop = route · discs = hunt zones")
 	end
-	ui.pane:SetData(map, r, ui.mapRow, ui.kindFilter, marks, top)
+	ui.pane:SetData(map, r, ui.mapRow, ui.kindFilter, marks)
 	if not map then
 		ui.mapLegend:SetText(
 			"no farm data yet — gather nodes or kill mobs to seed")
@@ -390,8 +360,7 @@ local function Refresh(lite, vm)
 	-- the world scope was the load-everything path — it's gone from
 	-- the picker, and the default is wherever the player stands.
 	-- continent scope still works (the dropdown's column headers)
-	if not ui.zoneFilter and not ui.contFilter
-		and not ui.zoneAll then
+	if not ui.zoneFilter and not ui.contFilter then
 		local m = RecordMap(GM.Gather.CurrentMap() or PaneMap())
 		ui.zoneFilter, ui.mapSel = m, m
 	end
@@ -565,14 +534,7 @@ end
 local function SetZoneFilter(m)
 	ui.zoneFilter = RecordMap(m)
 	ui.contFilter = nil
-	-- an explicit world pick must survive the current-zone default
-	ui.zoneAll = not m
-	if m then
-		ui.mapSel = ui.zoneFilter
-	elseif ui.zoneAll then
-		-- the world scope draws the world map, not a stale zone
-		ui.mapSel = 947
-	end
+	if m then ui.mapSel = ui.zoneFilter end
 	ui.scroll = 0
 	Refresh()
 end
@@ -582,7 +544,6 @@ end
 local function SetContFilter(cid, label)
 	ui.contFilter = { id = cid, label = label }
 	ui.zoneFilter = nil
-	ui.zoneAll = nil
 	ui.mapSel = cid -- the pane gets the whole continent
 	ui.scroll = 0
 	Refresh()
@@ -740,10 +701,6 @@ local function OpenZoneMenu(btn)
 			end or nil)
 			b:Show()
 		end
-		-- "Azeroth" spans the whole menu: the world = every zone
-		Row(2, -2, width - 4, "Azeroth",
-			not ui.zoneFilter and not ui.contFilter,
-			function() SetZoneFilter(nil) end)
 		-- continent headers are clickable — selecting one scopes
 		-- the rows to the whole continent — then paged entries
 		for ci, col in ipairs(cols) do
@@ -795,7 +752,7 @@ local function OpenZoneMenu(btn)
 end
 
 local function FilterEntries()
-	local e = { { label = "top 5",
+	local e = { { label = "everything",
 		checked = not ui.kindFilter,
 		cb = function()
 			ui.kindFilter = nil ui.scroll = 0 Refresh()
@@ -918,7 +875,7 @@ local function Toggle()
 			OpenZoneMenu(s)
 		end)
 		ui.zoneBtn:SetPoint("LEFT", ui.current, "RIGHT", 6, 0)
-		ui.filterBtn = Btn(ui, 130, "FILTER: top", function(s)
+		ui.filterBtn = Btn(ui, 130, "FILTER: all", function(s)
 			W.PopupMenu(s, FilterEntries(), { host = ui, w = 150 })
 		end)
 		ui.filterBtn:SetPoint("LEFT", ui.zoneBtn, "RIGHT", 6, 0)

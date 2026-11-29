@@ -1032,7 +1032,7 @@ function M.CreatePane(parent, w)
 	-- art tiles cover a TOPLEFT-anchored rect sized to the art's own
 	-- aspect (letterboxed into the pane); overlays map 0-1 coords
 	-- onto the same rect
-	local function draw(self, mapID, route, sel, filter, marks, top)
+	local function draw(self, mapID, route, sel, filter, marks)
 		clear()
 		-- invalidate any in-flight stream: a stale continuation
 		-- would draw the previous paint's objects into the pool we
@@ -1382,26 +1382,11 @@ function M.CreatePane(parent, w)
 		-- every record that projects into the displayed frame —
 		-- Forever stores one place under several mapIDs, so the
 		-- exact-key lists miss cross-map records that draw fine
-		-- "top" scope swaps the whole-record-field draw for just
-		-- what the best-ranked entries own — the camp blobs and the
-		-- spawns their loops visit. nil top = the old everything
 		local zones, nodes = {}, {}
 		for _, list in pairs(GoblinMindGather.zones or {}) do
 			for _, zn in ipairs(list) do
-				if MapXY(zn, mapID)
-					and (not top or top.zones[zn]) then
+				if MapXY(zn, mapID) then
 					zones[#zones + 1] = zn
-				end
-			end
-		end
-		-- serialized stops keep a map position, not a node ref —
-		-- a spawn near a top route's stop counts as owned
-		local function nearSpot(x, y)
-			for _, s in ipairs(top and top.spots or {}) do
-				if s.map == mapID
-					and abs(x - s.x) < 0.004
-					and abs(y - s.y) < 0.004 then
-					return true
 				end
 			end
 		end
@@ -1411,9 +1396,7 @@ function M.CreatePane(parent, w)
 				-- the category filter isolates the overlay —
 				-- non-matching camps drop off the map entirely
 				if M.OnFrame(x, y)
-					and (not filter or nd.kind == filter)
-					and (not top or top.nodes[nd]
-						or nearSpot(x, y)) then
+					and (not filter or nd.kind == filter) then
 					nodes[#nodes + 1] = nd
 				end
 			end
@@ -1514,15 +1497,15 @@ function M.CreatePane(parent, w)
 	-- tiles forever (the "Eastern Kingdoms shows Kalimdor" bug).
 	-- Now the flag always clears and the error is stashed where
 	-- the host can surface it instead of failing silently
-	function pane:SetData(mapID, route, sel, filter, marks, top)
+	function pane:SetData(mapID, route, sel, filter, marks)
 		self._mapID, self._route, self._sel, self._filter,
-			self._marks, self._top =
-				mapID, route, sel, filter, marks, top
+			self._marks =
+				mapID, route, sel, filter, marks
 		if self._drawing then return end
 		self._drawing = true
 		local ok, err = xpcall(draw, function(e)
 			return tostring(e)
-		end, self, mapID, route, sel, filter, marks, top)
+		end, self, mapID, route, sel, filter, marks)
 		self._drawing = nil
 		self._err = ok and nil or err
 	end
@@ -1534,7 +1517,7 @@ function M.CreatePane(parent, w)
 		if self._mapID and w and h and w > 0 and h > 0
 			and (self._dw ~= w or self._dh ~= floor(h)) then
 			self:SetData(self._mapID, self._route, self._sel,
-				self._filter, self._marks, self._top)
+				self._filter, self._marks)
 		end
 	end)
 
