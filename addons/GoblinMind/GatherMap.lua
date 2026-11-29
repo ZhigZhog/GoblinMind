@@ -15,6 +15,16 @@ local floor, sqrt, cos, sin = math.floor, math.sqrt,
 	math.cos, math.sin
 local format = string.format
 
+-- first-paint budget, universal across the map surfaces: the sync
+-- pass draws art + the biggest objects inside one frame, the rest
+-- streams in via the surface's OnUpdate. The pane declared its own
+-- pair near its draw (PANE_FIRST/PANE_STREAM_TICK); these are the
+-- world map's — fullscreen surface, slightly larger caps
+local WORLD_FIRST = { zones = 10, clusters = 120 }
+local WORLD_STREAM_TICK = 40
+
+local worldView -- forward decl: the host's OnUpdate drain reads it
+
 -- canvas lookup: modern frames expose GetCanvas() (the frame
 -- MapWise attaches its terrain layer to); older keep a
 -- ScrollContainer.Child; last resort the frame itself. Pins
@@ -47,6 +57,13 @@ local function Host(canvas)
 		host = CreateFrame("Frame", nil, canvas)
 		host:SetAllPoints(canvas)
 		host:EnableMouse(false)
+		-- first-paint stream drain: a capped Paint hands back a
+		-- continuation; OnUpdate only ticks while the map shows,
+		-- so a closed map never burns frames finishing its draw
+		host:SetScript("OnUpdate", function()
+			local p = worldView and worldView._pendingPaint
+			if p then p(WORLD_STREAM_TICK) end
+		end)
 	end
 	-- +6 over the canvas on a bare client. MapWise re-levels its
 	-- layers dynamically (terrain view, Reveal fog, explored-tile
@@ -101,6 +118,7 @@ end
 local worldML
 local function Reclaim()
 	if worldML then worldML:clear() end
+	if worldView then worldView._pendingPaint = nil end
 end
 local function Layer(draw)
 	if not worldML or worldML.host ~= draw then
@@ -483,11 +501,12 @@ end
 -- ====================== view: world map ======================
 -- the manager's adapter for the WorldMapFrame overlay: fractions
 -- -> canvas px, pools through worldML, tags + hover enabled
-local worldView = {
+worldView = {
 	id = "world",
 	feats = { tag = true, hot = true },
 	fit = setmetatable({}, { __mode = "k" }),
 }
+GM.MapMgr.RegisterView("world", worldView)
 function worldView:proj(rec)
 	local x, y = MapXY(rec, self.mapID)
 	if not x then return end
@@ -562,6 +581,11 @@ function M.Refresh()
 	worldView.w, worldView.h = w, h
 	worldView.L = L
 	worldView.fitScale = w * 4096 + h
+	-- a newer paint kills any in-flight stream: the stale
+	-- continuation would draw the old pass's objects into a pool
+	-- L:clear() just emptied
+	worldView._paintGen = (worldView._paintGen or 0) + 1
+	worldView._pendingPaint = nil
 
 	-- continent/world view: one mark per zone SLOT replaces the
 	-- camps entirely (record mapIDs roll up under their display
@@ -607,7 +631,11 @@ function M.Refresh()
 
 	local mapName = G.ZoneName and G.ZoneName(map)
 	local tid = G.TargetID and G.TargetID()
-	GM.MapMgr.Paint(worldView, {
+	local gen = worldView._paintGen
+	-- first-paint budget: the fullscreen map gets art + the biggest
+	-- objects inside one frame; the stream continuation (host
+	-- OnUpdate, WORLD_STREAM_TICK units/tick) fills the rest
+	local step = GM.MapMgr.Paint(worldView, {
 		mapID = map,
 		zones = zones,
 		nodes = nodes,
@@ -630,7 +658,18 @@ function M.Refresh()
 				mapID = map,
 			}
 		end,
-	})
+	}, WORLD_FIRST)
+	-- the pending slot self-clears: drained stream and stale
+	-- generation both end the continuation without the driver
+	-- needing to nil it back
+	worldView._pendingPaint = step and function(n)
+		if worldView._paintGen ~= gen then return end
+		if not step(n) then
+			worldView._pendingPaint = nil
+			return
+		end
+		return true
+	end
 end
 
 -- ======================== window pane ========================

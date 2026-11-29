@@ -1725,6 +1725,11 @@ lua.execute(r'''
 		n = -1200, w = -1000, c = 0, kind = "hunt", kills = 6, r = 40 }
 	_DRAWLOG = {}
 	GM.GatherMap.Refresh()
+	-- the world map streams its first paint now — the sim has no
+	-- OnUpdate pump, so drain the continuation by hand (same as
+	-- the pane tests)
+	local wv = GM.MapMgr.Views.world
+	while wv._pendingPaint do wv._pendingPaint(999) end
 ''')
 tags = [d for d in g._DRAWLOG.values() if '/m' in str(d[1])]
 far = [d for d in tags if '6k' in str(d[1])]
