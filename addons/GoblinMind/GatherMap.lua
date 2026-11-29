@@ -1024,7 +1024,7 @@ function M.CreatePane(parent, w)
 	-- art tiles cover a TOPLEFT-anchored rect sized to the art's own
 	-- aspect (letterboxed into the pane); overlays map 0-1 coords
 	-- onto the same rect
-	local function draw(self, mapID, route, sel, filter, marks)
+	local function draw(self, mapID, route, sel, filter, marks, top)
 		clear()
 		-- invalidate any in-flight stream: a stale continuation
 		-- would draw the previous paint's objects into the pool we
@@ -1374,10 +1374,14 @@ function M.CreatePane(parent, w)
 		-- every record that projects into the displayed frame —
 		-- Forever stores one place under several mapIDs, so the
 		-- exact-key lists miss cross-map records that draw fine
+		-- "top" scope swaps the whole-record-field draw for just
+		-- what the best-ranked entries own — the camp blobs and the
+		-- spawns their loops visit. nil top = the old everything
 		local zones, nodes = {}, {}
 		for _, list in pairs(GoblinMindGather.zones or {}) do
 			for _, zn in ipairs(list) do
-				if MapXY(zn, mapID) then
+				if MapXY(zn, mapID)
+					and (not top or top.zones[zn]) then
 					zones[#zones + 1] = zn
 				end
 			end
@@ -1388,7 +1392,9 @@ function M.CreatePane(parent, w)
 				-- the category filter isolates the overlay —
 				-- non-matching camps drop off the map entirely
 				if M.OnFrame(x, y)
-					and (not filter or nd.kind == filter) then
+					and (not filter or nd.kind == filter)
+					and (not top or top.nodes[nd]
+						or top.names[nd.name]) then
 					nodes[#nodes + 1] = nd
 				end
 			end
@@ -1489,14 +1495,15 @@ function M.CreatePane(parent, w)
 	-- tiles forever (the "Eastern Kingdoms shows Kalimdor" bug).
 	-- Now the flag always clears and the error is stashed where
 	-- the host can surface it instead of failing silently
-	function pane:SetData(mapID, route, sel, filter, marks)
+	function pane:SetData(mapID, route, sel, filter, marks, top)
 		self._mapID, self._route, self._sel, self._filter,
-			self._marks = mapID, route, sel, filter, marks
+			self._marks, self._top =
+				mapID, route, sel, filter, marks, top
 		if self._drawing then return end
 		self._drawing = true
 		local ok, err = xpcall(draw, function(e)
 			return tostring(e)
-		end, self, mapID, route, sel, filter, marks)
+		end, self, mapID, route, sel, filter, marks, top)
 		self._drawing = nil
 		self._err = ok and nil or err
 	end
@@ -1508,7 +1515,7 @@ function M.CreatePane(parent, w)
 		if self._mapID and w and h and w > 0 and h > 0
 			and (self._dw ~= w or self._dh ~= floor(h)) then
 			self:SetData(self._mapID, self._route, self._sel,
-				self._filter, self._marks)
+				self._filter, self._marks, self._top)
 		end
 	end)
 

@@ -137,7 +137,24 @@ local function DrawPane()
 			"icons = best drop · size = spawns grouped · "
 			.. "blue loop = route · discs = hunt zones")
 	end
-	ui.pane:SetData(map, r, ui.mapRow, ui.kindFilter, marks)
+	-- "top" scope (the no-kind-filter default): the pane draws only
+	-- what the best five ranked entries own — their camp blobs and
+	-- the node records their route stops sit on — instead of the
+	-- zone's whole record field. A named stop with no nd ref (a
+	-- saved route) falls back to matching spawn names
+	local top
+	if not ui.kindFilter and ui.rows then
+		top = { zones = {}, nodes = {}, names = {} }
+		for i = 1, math.min(5, #ui.rows) do
+			local r = ui.rows[i]
+			if r.zone then top.zones[r.zone] = true end
+			for _, st in ipairs(r.stops or {}) do
+				if st.nd then top.nodes[st.nd] = true end
+				if st.name then top.names[st.name] = true end
+			end
+		end
+	end
+	ui.pane:SetData(map, r, ui.mapRow, ui.kindFilter, marks, top)
 	if not map then
 		ui.mapLegend:SetText(
 			"no farm data yet — gather nodes or kill mobs to seed")
@@ -452,7 +469,7 @@ local function Refresh(lite, vm)
 		and ui.contFilter.label or ui.zoneFilter
 		and GM.Gather.ZoneName(ui.zoneFilter) or "all"))
 	ui.filterBtn.text:SetText("FILTER: " .. (ui.kindFilter
-		and string.lower(KindLabel(ui.kindFilter)) or "all"))
+		and string.lower(KindLabel(ui.kindFilter)) or "top"))
 	if GM.GatherMinimap then
 		local n, total = GM.GatherMinimap.Count()
 		ui.mmBtn.text:SetText("MINIMAP: " .. n .. "/" .. total)
@@ -724,7 +741,7 @@ local function OpenZoneMenu(btn)
 end
 
 local function FilterEntries()
-	local e = { { label = "everything",
+	local e = { { label = "top 5",
 		checked = not ui.kindFilter,
 		cb = function()
 			ui.kindFilter = nil ui.scroll = 0 Refresh()
@@ -847,7 +864,7 @@ local function Toggle()
 			OpenZoneMenu(s)
 		end)
 		ui.zoneBtn:SetPoint("LEFT", ui.current, "RIGHT", 6, 0)
-		ui.filterBtn = Btn(ui, 130, "FILTER: all", function(s)
+		ui.filterBtn = Btn(ui, 130, "FILTER: top", function(s)
 			W.PopupMenu(s, FilterEntries(), { host = ui, w = 150 })
 		end)
 		ui.filterBtn:SetPoint("LEFT", ui.zoneBtn, "RIGHT", 6, 0)
