@@ -1398,6 +1398,49 @@ z6 = g.GoblinMindGather.zones[7306]
 check('shared-pocket camps folded', len(z6) == 1
       and z6[1].kills == 7)
 
+print('== first-paint stream: capped sync + deferred detail ==')
+# 150 nodes spaced 90yd apart on a fresh map -> ~150 clusters,
+# over the 100-cluster sync cap -> the rest must stream in
+lua.execute('''
+	local nl = {}
+	for i = 1, 150 do
+		nl[i] = { map = 7601,
+			n = -1200 + (i % 12) * 90,
+			w = -1200 + math.floor(i / 12) * 180,
+			c = 0, kind = 'mine', name = 'Stream Vein',
+			hits = 1 }
+	end
+	GoblinMindGather.nodes[7601] = nl
+''')
+pane2 = g.CreateFrame('Frame')
+p2 = M.CreatePane(pane2, 400)
+p2.SetData(p2, 7601, None)
+def icons(p):
+    return sum(1 for e in p.live.values() if e[1] == 'icon')
+i0 = icons(p2)
+# 100-cluster sync cap + a few foreign zones reprojecting in —
+# the point is the sync set is bounded well under the 150 total
+check('sync pass capped the clusters', 0 < i0 < 140)
+check('pending stream returned',
+      callable(getattr(p2, '_pendingPaint', None)))
+# drain the stream
+guard = 0
+while getattr(p2, '_pendingPaint', None) and guard < 60:
+    p2._pendingPaint(30)
+    guard += 1
+i1 = icons(p2)
+check('stream filled the rest', i1 > i0)
+check('stream drained to nil', getattr(p2, '_pendingPaint', None) is None)
+# a fresh SetData mid-stream kills the stale continuation
+p2.SetData(p2, 7601, None)
+stale = getattr(p2, '_pendingPaint', None)
+if stale:
+    p2.SetData(p2, 7601, None)   # bump gen again
+    check('stale stream dies on repaint', stale(30) is None)
+    check('gen drop self-clears',
+          getattr(p2, '_pendingPaint', None) is None
+          or getattr(p2, '_pendingPaint')(30) is not None)
+
 print()
 fails = [n for n, ok in CHECKS if not ok]
 if fails:

@@ -246,7 +246,14 @@ end
 --   zoneSt(zn)   -> st for Draw.zone (sel/match/tag state)
 -- }
 
-function MM.Paint(view, ctx)
+-- stream = { zones = N, clusters = N } caps the synchronous pass —
+-- a first paint creating ~1000 regions at once is the multi-second
+-- open stall. Overflow comes back as a continuation: step(n) draws
+-- n more cost-units per call (a zone blob counts 5 — PolyFill
+-- scanlines are ~40 regions where a cluster icon is 1-3). Objects
+-- draw biggest-first under the cap so the landmark content lands in
+-- frame one and the specks stream in behind it.
+function MM.Paint(view, ctx, stream)
 	G = G or GM.Gather
 	local S = GM.Widgets.MapStyle.A
 	local oa = ctx.oa or {}
@@ -259,26 +266,86 @@ function MM.Paint(view, ctx)
 		return
 	end
 
-	for _, zn in ipairs(ctx.zones or {}) do
-		local ok, st = pcall(function()
-			if ctx.zoneSt then return ctx.zoneSt(zn) end
-			return {}
+	local zcap = stream and stream.zones
+	local zlist = ctx.zones or {}
+	if zcap and #zlist > zcap then
+		local srt = {}
+		for _, zn in ipairs(zlist) do srt[#srt + 1] = zn end
+		table.sort(srt, function(a, b)
+			return (a.r or 0) > (b.r or 0)
 		end)
-		-- nil st = the surface's own filter dropped this object
-		if ok and st then
-			pcall(MM.Draw.zone, view, zn, st)
+		zlist = srt
+	end
+	local zrest
+	for i, zn in ipairs(zlist) do
+		if zcap and i > zcap then
+			zrest = zrest or {}
+			zrest[#zrest + 1] = zn
+		else
+			local ok, st = pcall(function()
+				if ctx.zoneSt then return ctx.zoneSt(zn) end
+				return {}
+			end)
+			-- nil st = the surface's own filter dropped this object
+			if ok and st then
+				pcall(MM.Draw.zone, view, zn, st)
+			end
 		end
 	end
 
 	local cst = { tid = ctx.tid, mapID = ctx.mapID,
 		oa = oa.n or 1 }
-	for _, c in ipairs(view:clusters(ctx.nodes or {})) do
-		pcall(MM.Draw.cluster, view, c, cst)
+	local cls = view:clusters(ctx.nodes or {})
+	local ccap = stream and stream.clusters
+	if ccap and #cls > ccap then
+		-- biggest groups first — the capped set is the informative
+		-- one; the singleton specks fill in behind it
+		table.sort(cls, function(a, b) return a.n > b.n end)
+	end
+	local crest
+	for i, c in ipairs(cls) do
+		if ccap and i > ccap then
+			crest = crest or {}
+			crest[#crest + 1] = c
+		else
+			pcall(MM.Draw.cluster, view, c, cst)
+		end
 	end
 
 	if ctx.route and ctx.route.stops
 		and #ctx.route.stops > 1 then
 		ctx.route.oa = oa.n or 1
 		MM.Draw.route(view, ctx.route, ctx.route)
+	end
+
+	if not (zrest or crest) then return end
+	local zi, ci = 1, 1
+	-- step(n): draw n cost-units of remainder, truthy while more
+	-- remain. zoneSt re-resolves at draw time so a target/filter
+	-- flip mid-stream doesn't paint stale state
+	return function(n)
+		n = n or 30
+		while n > 0 do
+			if zrest and zrest[zi] then
+				local zn = zrest[zi]
+				zi = zi + 1
+				local ok, st = pcall(function()
+					if ctx.zoneSt then return ctx.zoneSt(zn) end
+					return {}
+				end)
+				if ok and st then
+					pcall(MM.Draw.zone, view, zn, st)
+				end
+				n = n - 5
+			elseif crest and crest[ci] then
+				local c = crest[ci]
+				ci = ci + 1
+				pcall(MM.Draw.cluster, view, c, cst)
+				n = n - 1
+			else
+				return
+			end
+		end
+		return true
 	end
 end

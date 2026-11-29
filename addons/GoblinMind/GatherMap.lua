@@ -634,6 +634,13 @@ function M.Refresh()
 end
 
 -- ======================== window pane ========================
+-- first-paint budget — the sync pass draws art + the biggest
+-- objects inside one frame; the rest streams in via pane OnUpdate
+-- (zones cost ~40 regions each where a cluster icon is 1-3, so a
+-- zone counts 5 units toward the tick budget)
+local PANE_FIRST = { zones = 8, clusters = 100 }
+local PANE_STREAM_TICK = 30
+
 -- self-contained zone map for the GATHER window: map-art tiles when
 -- the client exposes them (dark fill otherwise), hunt-zone discs
 -- with a centered drop icon, node spawn icons clustered by proximity
@@ -956,6 +963,11 @@ function M.CreatePane(parent, w)
 	-- onto the same rect
 	local function draw(self, mapID, route, sel, filter, marks)
 		clear()
+		-- invalidate any in-flight stream: a stale continuation
+		-- would draw the previous paint's objects into the pool we
+		-- just cleared. Fresh gen + drop, whatever path we take
+		self._paintGen = (self._paintGen or 0) + 1
+		self._pendingPaint = nil
 		local G = GM.Gather
 		local w = self:GetWidth()
 		if not (mapID and w and w > 0) then return end
@@ -1358,7 +1370,13 @@ function M.CreatePane(parent, w)
 		paneView.mapID, paneView.w, paneView.h = mapID, w, h
 		paneView.L, paneView.upy = L, upy
 		paneView.fitScale = w * 4096 + h
-		GM.MapMgr.Paint(paneView, {
+		local gen = self._paintGen
+		-- first-paint budget: the window opens with art + top
+		-- objects inside one frame; the stream continuation (pane
+		-- OnUpdate, PANE_STREAM_TICK units/tick) fills the rest.
+		-- gen guard drops a stale continuation when a newer
+		-- SetData cleared the pool mid-stream
+		local step = GM.MapMgr.Paint(paneView, {
 			mapID = mapID,
 			zones = worldy and nil or zones,
 			nodes = worldy and nil or nodes,
@@ -1389,7 +1407,18 @@ function M.CreatePane(parent, w)
 					mapID = mapID,
 				}
 			end,
-		})
+		}, PANE_FIRST)
+		-- the pending slot self-clears: drained stream and stale
+		-- generation both end the continuation without the driver
+		-- needing to nil it back
+		self._pendingPaint = step and function(n)
+			if self._paintGen ~= gen then return end
+			if not step(n) then
+				self._pendingPaint = nil
+				return
+			end
+			return true
+		end
 	end
 
 	-- the draw is wrapped: a mid-draw error used to leave
@@ -1417,6 +1446,15 @@ function M.CreatePane(parent, w)
 			and (self._dw ~= w or self._dh ~= floor(h)) then
 			self:SetData(self._mapID, self._route, self._sel,
 				self._filter, self._marks)
+		end
+	end)
+
+	-- first-paint stream: continuation from the capped Paint —
+	-- OnUpdate only ticks while the pane is shown, so a hidden
+	-- pane never burns frames finishing a draw nobody sees
+	pane:SetScript("OnUpdate", function(self)
+		if self._pendingPaint then
+			self._pendingPaint(PANE_STREAM_TICK)
 		end
 	end)
 
