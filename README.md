@@ -6,7 +6,7 @@ buy-order boards, crafting planner, ledger, gathering routes +
 map overlays, group/operation system, market terminal, session
 takeovers — TSM-styled dark UI, **no TSM required**.
 
-**0.3.0-beta** — live on
+**0.3.2-beta** — live on
 [CurseForge](https://www.curseforge.com/wow/addons/goblinmind) and
 [Releases](https://github.com/ZhigZhog/GoblinMind/releases).
 Expect rough edges; bug reports file themselves to the issue
@@ -121,20 +121,36 @@ visible cadence. A detachable **ticker tape** watchlist strip
 (stock-strip sized, move/lock/dim/click-through in settings)
 follows prices on whatever you're watching.
 
-### Buy-order boards (`/goblin writs`)
+### Buy-order boards + the open shop (`/goblin writs`)
 
-Standing buy orders for anything — including items you don't own.
-Post a unit price and total quantity on a realm board; crafters
-reserve part or all of it and mail their fill **C.O.D.** Partial
-fills, delivery windows, partial or full cancel, and per-crafter
-reliability ratings are built in. **FIND ITEM** searches the whole
-catalogue to post an order; **MY BUY ORDERS** tracks yours.
+One CRAFT window — **ORDERS / FIND ITEM / SEARCH** for goods,
+**SHOPS / MY WRITS** for services.
 
-Boards live on the server when you're connected — and keep working
-when you're not: orders **relay peer-to-peer over the mesh** through
-installs that can reach it, and live board updates stream from a
-nearby peer over a second dedicated channel (`goblinwritx`, separate
-from market diffs so heavy boards never starve your prices).
+**Standing buy orders** for anything — including items you don't
+own. Post a unit price and total quantity on a realm board;
+crafters reserve part or all of it and mail their fill **C.O.D.**
+Partial fills, delivery windows, partial or full cancel, and
+per-crafter reliability ratings are built in. The storefront
+spine groups your catalogue, cycles BUY/CRAFT/SELL/PREPAID
+intents per item, and posts terms in one push.
+
+**The open shop** — crafters publish curated **rosters** on
+boards (enchants, lockpicks, portal scrolls — services a buy
+order can't express); customers send point-to-point **writs**:
+`open → quoted → agreed → shipped → done`, with price
+negotiation, meet-and-confirm for service trades, prepaid-mats
+handshake, and a real **mail channel** — non-GM crafters get a
+tagged letter that GM recipients parse back into a live writ.
+The SHOPS tab also turns trade-channel yells into browsable
+offers — enchanter barks parse into per-offer shop rows with
+profession filter chips.
+
+Boards live on the server when you're connected — and keep
+working when you're not: orders **relay peer-to-peer over the
+mesh** through installs that can reach it, and live board
+updates stream from a nearby peer over a second dedicated
+channel (`goblinwritx`, separate from market diffs so heavy
+boards never starve your prices).
 
 ### Sniper (`/goblin snipe`)
 
