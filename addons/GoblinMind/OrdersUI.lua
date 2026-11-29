@@ -468,6 +468,9 @@ function OU.SetItem(itemID)
 		or "no market data for this item")
 end
 
+local PostItem   -- fwd: defined with the term helpers below,
+                 -- OU.Post + the intent badges call it
+
 -- POST is the single "go live" button (D13): a dropped item posts
 -- its buy order from the row's stored terms (suggest → market
 -- fallback, blocks unpriced), and a dirty roster publishes the
@@ -528,7 +531,7 @@ local function ItemPpu(id, ref, qty)
 	return ppu
 end
 
-local function PostItem(id, mats, qty, ppu, ttl)
+PostItem = function(id, mats, qty, ppu, ttl)
 	local ref = ItemRef(id)
 	local t = W.Terms(ref)
 	qty = qty or math.max(1, math.floor(tonumber(t.qty) or 1))
