@@ -217,6 +217,7 @@ local MOB_RESPAWN_PRIOR = 180 -- classic open-world respawn guess
 local RESPAWN_OBS_MIN = 45  -- rekill gaps under this carry no info
 local KILL_RATE_PRIOR = 3   -- kills/min before a zone has data
 local COALESCE_S = 4        -- loot windows this close = one kill
+local EMPTY_KILLS = 10      -- kills with zero yield = barren camp
 
 -- transport modes (yards/sec) — the GPM model's travel cost;
 -- db.speedIx picks which the solver assumes
@@ -856,6 +857,21 @@ local function CoalesceZones()
 			if again then break end
 		end
 	end
+	-- barren camps self-cull: enough kills with no item drops AND
+	-- no coin (vTot carries both at event time) leave a ghost blob
+	-- on the map. Under the threshold a camp is still allowed to be
+	-- unlucky — drop rolls are stochastic, ten misses is evidence
+	for _, list in pairs(db.zones) do
+		for i = #list, 1, -1 do
+			local zn = list[i]
+			if (zn.kills or 0) >= EMPTY_KILLS
+				and not (zn.items and next(zn.items))
+				and (zn.vTot or 0) == 0 then
+				tremove(list, i)
+				Bump()
+			end
+		end
+	end
 end
 
 -- the subzone the player is standing in ("Witherbark Village") —
@@ -947,6 +963,21 @@ local function MergeZone(p, kind, items, mob, mobMoney)
 		local d = DistYd(zn, p)
 		if d and d > (zn.r or 0) then zn.r = floor(d + 25) end
 		return zn
+	end
+	-- a proven-barren spawn can't seed a new camp: the per-mob
+	-- yield rec counts its looted kills — past the threshold with a
+	-- still-empty drop table, this mob produces nothing worth a map
+	-- blob. Mergeable existing camps still absorb the kill (it
+	-- happened there), and a kill that produced ANYTHING — items
+	-- now, coin now — outranks a barren history
+	if mob and (kind == "hunt" or kind == "skin")
+		and not (items and next(items))
+		and not (mobMoney and mobMoney > 0) then
+		local y = db.yields and db.yields[kind .. ":" .. mob]
+		if y and (y.cnt or 0) >= EMPTY_KILLS
+			and not (y.items and next(y.items)) then
+			return nil
+		end
 	end
 	local zn = {
 		map = p.map, x = p.x, y = p.y,

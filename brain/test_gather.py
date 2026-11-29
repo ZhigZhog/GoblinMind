@@ -1441,6 +1441,66 @@ if stale:
           getattr(p2, '_pendingPaint', None) is None
           or getattr(p2, '_pendingPaint')(30) is not None)
 
+
+print('== barren camp cull + reseed gate ==')
+# a named mob that drops nothing, killed past EMPTY_KILLS, gets its
+# ghost camp culled by the sweep — and the proven-barren yield rec
+# keeps it from seeding a fresh camp elsewhere
+lua.execute('_POS.n, _POS.w = 1750, 1750')
+for i in range(12):
+    lua.execute('_NOW.t = _NOW.t + 20; _NAME = "Husk Rat"; SetLoot({})')
+    ev('LOOT_OPENED')
+yhr = g.GoblinMindGather.yields['hunt:Husk Rat']
+check('barren mob yield counted kills', yhr is not None and yhr['cnt'] >= 12)
+check('barren mob dropped nothing', not dict(yhr['items']))
+G.Leaderboard()   # dataV changed -> CoalesceZones + cull sweep
+found = False
+for m, zl in g.GoblinMindGather.zones.items():
+    for z in zl.values():
+        if z.mobs and z.mobs['Husk Rat']:
+            found = True
+check('barren camp culled by sweep', not found)
+# a fresh empty kill far away: merge fails -> create branch -> gate
+lua.execute('_POS.n, _POS.w = 1990, 1990; _NOW.t = _NOW.t + 20; '
+            '_NAME = "Husk Rat"; SetLoot({})')
+ev('LOOT_OPENED')
+found = False
+for m, zl in g.GoblinMindGather.zones.items():
+    for z in zl.values():
+        if z.mobs and z.mobs['Husk Rat']:
+            found = True
+check('proven-barren mob cannot reseed camp', not found)
+# but a kill that DID drop outranks the barren history — real loot
+# means the mob is not barren no matter what the past said
+lua.execute('_POS.n, _POS.w = 1900, 1900; _NOW.t = _NOW.t + 20')
+lua.execute('''
+_NAME = "Husk Rat"
+SetLoot({ { name = "Tender Wolf Meat", qty = 1,
+            link = "|Hitem:12208::::::::|h[Tender Wolf Meat]|h" } })
+''')
+ev('LOOT_OPENED')
+found = False
+for m, zl in g.GoblinMindGather.zones.items():
+    for z in zl.values():
+        if z.mobs and z.mobs['Husk Rat']:
+            found = True
+check('real drop still seeds a camp', found)
+# and a money-only camp is NOT culled — coin is real yield even
+# though it draws no item icons
+lua.execute('_POS.n, _POS.w = 900, 1900')
+lua.execute('GetLootMoney = function() return 500 end')
+for i in range(12):
+    lua.execute('_NOW.t = _NOW.t + 20; _NAME = "Coin Pouch"; SetLoot({})')
+    ev('LOOT_OPENED')
+lua.execute('GetLootMoney = nil')
+G.Leaderboard()
+found = False
+for m, zl in g.GoblinMindGather.zones.items():
+    for z in zl.values():
+        if z.mobs and z.mobs['Coin Pouch']:
+            found = True
+check('coin-only camp survives cull', found)
+
 print()
 fails = [n for n, ok in CHECKS if not ok]
 if fails:
