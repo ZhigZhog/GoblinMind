@@ -590,6 +590,26 @@ function worldView:clusters(nodes)
 	return FlatClusters(self, nodes, WORLD_CL_CAP)
 end
 
+-- record maps whose records can land a mark on this display —
+-- MapUnder rolls each record mapID up to its display ancestor
+-- (memoized). The world-map equivalent of the pane's ScopeMaps:
+-- the Leaderboard call below shouldn't enqueue solves or build
+-- rows for maps whose rows could never draw here. m == display
+-- has no slot (ZoneMarks skips it the same way), so it's out too
+local function MarkScope(display)
+	local s
+	for _, src in pairs({ GoblinMindGather.nodes or {},
+		GoblinMindGather.zones or {} }) do
+		for m in pairs(src) do
+			if M.MapUnder(m, display) then
+				s = s or {}
+				s[m] = true
+			end
+		end
+	end
+	return s
+end
+
 function M.Refresh()
 	G = G or GM.Gather
 	if not MapShown() or not G then
@@ -627,26 +647,40 @@ function M.Refresh()
 	-- ancestor — Forever stores one place under several IDs)
 	local marks
 	if M.IsWorldy(map) then
-		marks = M.ZoneMarks(map,
-			G.Leaderboard and G.Leaderboard() or {})
+		-- {} not nil on an empty scope: a display with nothing
+		-- under it must NOT fall back to the everything build
+		marks = M.ZoneMarks(map, G.Leaderboard
+			and G.Leaderboard(MarkScope(map) or {}) or {})
 	end
 
 	-- every record landing on the displayed map, whatever mapID
-	-- the client stored it under (custom zones, Riverglades, ...)
+	-- the client stored it under (custom zones, Riverglades, ...).
+	-- Skip whole lists provably on another continent — proj would
+	-- reject each record through the worldID check anyway, but
+	-- only after paying a transform apiece
 	local zones, nodes
 	if not marks then
 		zones, nodes = {}, {}
-		for _, zl in pairs(GoblinMindGather.zones or {}) do
-			for _, zn in ipairs(zl) do
-				if worldView:proj(zn) then
-					zones[#zones + 1] = zn
+		local dispCont = GM.MapCont and GM.MapCont(map)
+		local function sameSpace(m)
+			local cm = GM.MapCont and GM.MapCont(m)
+			return not (dispCont and cm and cm ~= dispCont)
+		end
+		for m, zl in pairs(GoblinMindGather.zones or {}) do
+			if sameSpace(m) then
+				for _, zn in ipairs(zl) do
+					if worldView:proj(zn) then
+						zones[#zones + 1] = zn
+					end
 				end
 			end
 		end
-		for _, list in pairs(GoblinMindGather.nodes or {}) do
-			for _, nd in ipairs(list) do
-				if worldView:proj(nd) then
-					nodes[#nodes + 1] = nd
+		for m, list in pairs(GoblinMindGather.nodes or {}) do
+			if sameSpace(m) then
+				for _, nd in ipairs(list) do
+					if worldView:proj(nd) then
+						nodes[#nodes + 1] = nd
+					end
 				end
 			end
 		end
