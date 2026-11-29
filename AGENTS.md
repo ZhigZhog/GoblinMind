@@ -364,6 +364,23 @@ Primary data = the in-house book feed below.
   returns it) — don't max-t pick, results share second-granularity
   timestamps. `orders` has `qty_held` between filled and remaining;
   any pool assertion must read it, `qty_filled==0` is vacuous.
+  **`python brain\test_writ_flood.py --uses N --clients K
+  --burst B --seed S`** — Monte-Carlo *use* flood over the same
+  real stack (one "use" = one UI-action API call through the
+  unmodified addon → watcher → real server → pull/emit/reload).
+  Sim-only lifts (printed at start): `ORDER_RATE` (60/10m/install)
+  + `ORDER_OPEN_CAP`/`WRIT_OPEN_CAP` (20/24→500) or 1M uses would
+  be months of 429s — caps/rate still covered by early-run 429s.
+  Keep-alive HTTP pool monkeypatched onto `gb._backend_*` (urllib's
+  conn-per-op exhausts Windows ephemeral ports — WinError 10048).
+  Ops stage to `orderQueue`/`writQueue` and flush next watcher pass
+  — pace `uses` by staged count, not `order_ops` rows. Invariants:
+  fill-bounds, orphan commits, writ state legality, self-addressed
+  writs, unpriced agreed writs, terminal-state resurrection;
+  writes `flood_report.json` (hist + state mix + violations).
+  Bugs it found: rid same-second collision (now `<t>-<rand>-<seq>`)
+  and `W.Op` nil-board concat crash (now guarded). Roughly
+  100-300 uses/s — 1M ≈ hours, run it backgrounded.
   **`python brain\test_mesh_scale.py`** — scale model: Phase A
   measures real wire/dispatch constants in the harness, Phase B
   extrapolates. v1 protocol is FATAL ≳100k clients (167ms/frame
