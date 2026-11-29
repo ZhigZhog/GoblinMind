@@ -471,7 +471,7 @@ function WU.Build(f)
 		r.act:SetPoint("RIGHT", -2, 0)
 		-- yell rows get a second tail button: MAIL converts the bark
 		-- into a prefilled GMW1 mail-writ (2a compose path)
-		r.act2 = MkBtn(r, "MAIL", 34, 13)
+		r.act2 = MkBtn(r, "MAIL", 42, 13)
 		r.act2:SetPoint("RIGHT", r.act, "LEFT", -4, 0)
 		r.act2:Hide()
 		-- MY SHOP inline editors (hidden in other modes)
