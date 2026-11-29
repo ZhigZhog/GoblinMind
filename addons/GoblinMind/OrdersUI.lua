@@ -340,7 +340,7 @@ local function Build()
 		-- effW or the next field overlaps the copper box
 		r.ttl:SetPoint("LEFT", r.price, "LEFT",
 			(r.price.effW or 118) + 6, 0)
-		r.mats = MkBtn(r, "mats:buyer", 62, 13, true)
+		r.mats = MkBtn(r, "mats:buyer", 88, 13, true)
 		r.mats:SetPoint("LEFT", r.ttl, "RIGHT", 6, 0)
 		r.note = MkEdit(r, 140, "note…")
 		r.note:SetPoint("LEFT", r.mats, "RIGHT", 6, 0)
