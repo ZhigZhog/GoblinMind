@@ -1501,6 +1501,97 @@ for m, zl in g.GoblinMindGather.zones.items():
             found = True
 check('coin-only camp survives cull', found)
 
+
+print('== family merge: shared creature type widens reach ==')
+# a camp's kills record the corpse's creature family — a same-family
+# kill 250yd out (past the 150yd raw reach) joins the camp instead
+# of splitting off a sibling
+lua.execute('_POS.map = 7413')
+lua.execute('UnitCreatureType = function(u) return "Humanoid" end')
+lua.execute('_POS.n, _POS.w = 1200, 1200')
+lua.execute('''
+_NAME = "Murkgill Hunter"
+SetLoot({ { name = "Thick Murloc Scale", qty = 1,
+            link = "|Hitem:5785::::::::|h[Thick Murloc Scale]|h" } })
+''')
+ev('LOOT_OPENED')
+lua.execute('_POS.n, _POS.w = 1200, 950; _NOW.t = _NOW.t + 300')
+lua.execute('''
+_NAME = "Murkgill Warrior"
+SetLoot({ { name = "Thick Murloc Scale", qty = 1,
+            link = "|Hitem:5785::::::::|h[Thick Murloc Scale]|h" } })
+''')
+ev('LOOT_OPENED')
+zns = []
+for m, zl in g.GoblinMindGather.zones.items():
+    for z in zl.values():
+        if z.mobs and (z.mobs['Murkgill Hunter'] or z.mobs['Murkgill Warrior']):
+            zns.append(z)
+check('same-family kill merged at extended reach', len(zns) == 1)
+zn = zns[0]
+check('zone recorded the family', zn.fams is not None and zn.fams['Humanoid'] == 2)
+check('both mob names tracked', zn.kills == 2)
+
+# a different family at the same 250yd does NOT merge — the
+# creature-type evidence is what grants the wider reach
+lua.execute('UnitCreatureType = function(u) return "Beast" end')
+lua.execute('_POS.n, _POS.w = 1200, 700; _NOW.t = _NOW.t + 300')
+lua.execute('''
+_NAME = "Snapjaw Crocolisk"
+SetLoot({ { name = "Crocolisk Meat", qty = 1,
+            link = "|Hitem:2924::::::::|h[Crocolisk Meat]|h" } })
+''')
+ev('LOOT_OPENED')
+croc = 0
+for m, zl in g.GoblinMindGather.zones.items():
+    for z in zl.values():
+        if z.mobs and z.mobs['Snapjaw Crocolisk']:
+            croc += 1
+check('different-family kill seeds own camp', croc == 1)
+check('murloc camp did not absorb beast kill', zn.kills == 2)
+
+# the sweep tier: two same-family camps recorded 250yd apart fold
+# in CoalesceZones; a different-family pair at the same distance
+# stays split
+lua.execute('''
+do
+	local zl = GoblinMindGather.zones[7601] or {}
+	GoblinMindGather.zones[7601] = zl
+	zl[#zl + 1] = { map = 7601, n = 4800, w = 4800, c = 0, kind = "hunt",
+		kills = 5, items = { [5785] = 4 }, cnt = 5, vTot = 100,
+		pockets = {}, r = 60,
+		fams = { Humanoid = 5 }, mobs = { ["Murloc A"] = 5 } }
+	zl[#zl + 1] = { map = 7601, n = 4800, w = 5050, c = 0, kind = "hunt",
+		kills = 3, items = { [5785] = 2 }, cnt = 3, vTot = 50,
+		pockets = {}, r = 60,
+		fams = { Humanoid = 3 }, mobs = { ["Murloc B"] = 3 } }
+	zl[#zl + 1] = { map = 7601, n = 4400, w = 4800, c = 0, kind = "hunt",
+		kills = 4, items = { [2924] = 3 }, cnt = 4, vTot = 60,
+		pockets = {}, r = 60,
+		fams = { Beast = 4 }, mobs = { ["Raptor X"] = 4 } }
+	zl[#zl + 1] = { map = 7601, n = 4400, w = 5050, c = 0, kind = "hunt",
+		kills = 4, items = { [2924] = 3 }, cnt = 4, vTot = 60,
+		pockets = {}, r = 60,
+		fams = { Elemental = 4 }, mobs = { ["Golem Y"] = 4 } }
+end
+''')
+# a recorded event bumps dataV so the sweep re-runs
+lua.execute('_POS.n, _POS.w = 1200, 1200; _NOW.t = _NOW.t + 30')
+lua.execute('_NAME = "Murkgill Hunter"; SetLoot({})')
+ev('LOOT_OPENED')
+G.Leaderboard()
+zl76 = g.GoblinMindGather.zones[7601]
+murl = [z for z in zl76.values() if z.mobs and (z.mobs['Murloc A'] or z.mobs['Murloc B'])]
+check('same-family camps coalesced at 250yd', len(murl) == 1)
+if len(murl) == 1:
+    z = murl[0]
+    check('fold summed family counts',
+          z.fams is not None and z.fams['Humanoid'] == 8)
+    check('fold summed kills', z.kills == 8)
+beasts = [z for z in zl76.values() if z.mobs and (z.mobs['Raptor X'] or z.mobs['Golem Y'])]
+check('different-family camps stay split', len(beasts) == 2)
+lua.execute('UnitCreatureType = nil')
+
 print()
 fails = [n for n, ok in CHECKS if not ok]
 if fails:

@@ -198,6 +198,7 @@ local NODE_MERGE_YD = 14    -- one record ≈ one spawn point: routes
                             -- centroids (gather range ≈10yd, so one
                             -- physical node still folds approaches)
 local ZONE_MERGE_YD = 150   -- kills this close join one farm zone
+local FAMILY_MERGE_YD = 300 -- same creature family doubles the reach
 local LINK_YD = 250         -- route-solver component link distance
 local DEFAULT_YPU = 1500    -- yards per normalized map unit (fallback)
 local SOLVE_PTS_MAX = 350   -- past this the O(n^2) solver passes
@@ -726,16 +727,21 @@ end
 -- of splitting into two "camps" at an arbitrary centroid radius.
 -- Returns the qualifying distance so the caller feeds the
 -- NEAREST candidate, not the first in pair order.
-local function ZoneMergeDist(zn, p)
+local function ZoneMergeDist(zn, p, fam)
 	-- fixed reach only — gating on zn.r snowballs: every absorbed
 	-- kill extends r, which extends the next merge's reach, until
 	-- one "camp" swallows half the zone (the giant Witherbark disc)
+	-- reach doubles for a kill of a family the camp already hunts:
+	-- a murloc village sprawls past 150yd, and the shared creature
+	-- type is evidence the two spots ARE the same farm
+	local reach = (fam and zn.fams and zn.fams[fam])
+		and FAMILY_MERGE_YD or ZONE_MERGE_YD
 	local bd
 	local d = DistYd(zn, p)
-	if d and d <= ZONE_MERGE_YD then bd = d end
+	if d and d <= reach then bd = d end
 	for _, pk in ipairs(zn.pockets or {}) do
 		local pd = DistYd(pk, p)
-		if pd and pd <= ZONE_MERGE_YD
+		if pd and pd <= reach
 			and (not bd or pd < bd) then bd = pd end
 	end
 	return bd
@@ -767,6 +773,13 @@ local function ZonesNear(a, b)
 			if dd and dd <= POCKET_YD * 1.5 then return true end
 		end
 	end
+	-- shared creature family widens the net: two Murkgill camps a
+	-- field apart are the same murloc village — the recorded mob
+	-- family is evidence, not a guess at taxonomy
+	for f in pairs(a.fams or {}) do
+		if b.fams and b.fams[f]
+			and d and d <= FAMILY_MERGE_YD then return true end
+	end
 	return false
 end
 
@@ -785,6 +798,10 @@ local function FoldZone(dst, src)
 	for mob, k in pairs(src.mobs or {}) do
 		dst.mobs = dst.mobs or {}
 		dst.mobs[mob] = (dst.mobs[mob] or 0) + k
+	end
+	for f, k in pairs(src.fams or {}) do
+		dst.fams = dst.fams or {}
+		dst.fams[f] = (dst.fams[f] or 0) + k
 	end
 	for t, q in pairs(src.subs or {}) do
 		dst.subs = dst.subs or {}
@@ -905,7 +922,7 @@ function G.ZonePlace(zn)
 	return best or zn.area
 end
 
-local function MergeZone(p, kind, items, mob, mobMoney)
+local function MergeZone(p, kind, items, mob, mobMoney, fam)
 	local list = ZoneList(p.map)
 	if not list then return nil end
 	local now = GetTime()
@@ -920,7 +937,7 @@ local function MergeZone(p, kind, items, mob, mobMoney)
 	for _, zl in pairs(db.zones) do
 		for _, zn in ipairs(zl) do
 			if zn.kind == kind and zn.c == p.c then
-				local dm = ZoneMergeDist(zn, p)
+				local dm = ZoneMergeDist(zn, p, fam)
 				if dm and (not bestD or dm < bestD) then
 					bestZ, bestD = zn, dm
 				end
@@ -955,6 +972,10 @@ local function MergeZone(p, kind, items, mob, mobMoney)
 			zn.mobs = zn.mobs or {}
 			zn.mobs[mob] = (zn.mobs[mob] or 0) + 1
 			zn.lastMob = mob
+		end
+		if fam then
+			zn.fams = zn.fams or {}
+			zn.fams[fam] = (zn.fams[fam] or 0) + 1
 		end
 		UpdateYield(zn, items)
 		ZoneEvent(zn, now, items, mobMoney)
@@ -995,6 +1016,7 @@ local function MergeZone(p, kind, items, mob, mobMoney)
 		end)(),
 	}
 	if mob then zn.mobs = { [mob] = 1 } zn.lastMob = mob end
+	if fam then zn.fams = { [fam] = 1 } end
 	UpdateYield(zn, items)
 	ZoneEvent(zn, now, items, mobMoney)
 	MergePocket(zn, p)
@@ -2986,6 +3008,7 @@ local function OnLoot()
 	-- 1.12-API clients; UnitIsFriend/UnitReaction are the
 	-- classic-era belts for the same check
 	local srcName = winName
+	local srcFam
 	local deadFn = UnitIsDeadOrGhost or UnitIsDead
 	local srcDead = srcName ~= nil
 	if deadFn then
@@ -3010,11 +3033,27 @@ local function OnLoot()
 			end
 			if okD and dead and atk then
 				srcDead = true
+				if UnitCreatureType then
+					local okC, ft = pcall(UnitCreatureType, u)
+					if okC and ft then srcFam = ft end
+				end
 				local nm = UnitName and UnitName(u)
 				if nm then srcName = nm break end
 			end
 		end
 		if not srcName then srcName = winName end
+	end
+	-- a skinnable corpse doesn't always flag dead — name-match the
+	-- still-targeted body so skin kills carry a family too
+	if not srcFam and srcName and UnitCreatureType then
+		for _, u in ipairs({ "target", "mouseover" }) do
+			local okN, nm = pcall(UnitName, u)
+			if okN and nm == srcName then
+				local okC, ft = pcall(UnitCreatureType, u)
+				if okC and ft then srcFam = ft end
+				break
+			end
+		end
 	end
 
 	-- disposition: an armed cast wins; the item verdict overrides
@@ -3102,7 +3141,7 @@ local function OnLoot()
 			-- reading the purse, not the window
 			local rawM = (GetLootMoney and GetLootMoney()) or 0
 			local money = min(rawM, 50000)
-			local zn, tail = MergeZone(pos, "skin", items, srcName, money)
+			local zn, tail = MergeZone(pos, "skin", items, srcName, money, srcFam)
 			UpdateYield(YieldRec("skin"), items, tail)
 			if srcName then
 				UpdateYield(YieldRec("skin:" .. srcName), items, tail)
@@ -3129,7 +3168,7 @@ local function OnLoot()
 			-- (LoneBit tracks it per mob); capped like the skin path
 			local rawM = (GetLootMoney and GetLootMoney()) or 0
 			local money = min(rawM, 50000)
-			local zn, tail = MergeZone(pos, "hunt", items, srcName, money)
+			local zn, tail = MergeZone(pos, "hunt", items, srcName, money, srcFam)
 			-- every hunt event re-anchors the skin-tail window:
 			-- leather looting this corpse in the next seconds is
 			-- its skin, not a second kill
