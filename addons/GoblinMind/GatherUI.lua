@@ -122,12 +122,42 @@ local function DrawPane()
 	ui.mapTitle:SetText(map and GM.Gather.ZoneName(map)
 		or "zone map")
 	local r = ui.mapRow and ui.mapRow.stops and ui.mapRow
+	-- "top" scope (the no-kind-filter default): the pane draws only
+	-- what the best five ranked entries own — their camp blobs and
+	-- the node records their route stops sit on — instead of the
+	-- zone's whole record field. A named stop with no nd ref (a
+	-- saved route) falls back to matching spawn names
+	local topRows, top
+	if not ui.kindFilter and ui.rows then
+		topRows = {}
+		top = { zones = {}, nodes = {}, spots = {} }
+		for i = 1, math.min(5, #ui.rows) do
+			local r = ui.rows[i]
+			topRows[#topRows + 1] = r
+			if r.zone then top.zones[r.zone] = true end
+			for _, st in ipairs(r.stops or {}) do
+				-- fresh-solve stops ARE the node records; wrapped
+				-- stops carry .nd; serialized saved stops only keep
+				-- a map position — match spawns near it
+				local nd = st.nd or (st.kind and st)
+				if nd then
+					top.nodes[nd] = true
+				elseif st.x and st.y then
+					top.spots[#top.spots + 1] =
+						{ map = st.map, x = st.x, y = st.y }
+				end
+			end
+		end
+	end
 	local marks
 	if map and GM.GatherMap.IsWorldy
 		and GM.GatherMap.IsWorldy(map) then
 		-- a marker-calc error must not take the whole refresh
-		-- down — the pane would keep the previous map's tiles
-		local okM, mk = pcall(ZoneMarks, map, ui._all)
+		-- down — the pane would keep the previous map's tiles. The
+		-- top scope reaches the continent view too: marks only for
+		-- the zones the best-ranked entries live in
+		local okM, mk = pcall(ZoneMarks, map,
+			topRows or ui._all)
 		if okM then marks = mk end
 		ui.mapLegend:SetText(
 			"marker = farm activity · count = camps+routes · "
@@ -136,23 +166,6 @@ local function DrawPane()
 		ui.mapLegend:SetText(
 			"icons = best drop · size = spawns grouped · "
 			.. "blue loop = route · discs = hunt zones")
-	end
-	-- "top" scope (the no-kind-filter default): the pane draws only
-	-- what the best five ranked entries own — their camp blobs and
-	-- the node records their route stops sit on — instead of the
-	-- zone's whole record field. A named stop with no nd ref (a
-	-- saved route) falls back to matching spawn names
-	local top
-	if not ui.kindFilter and ui.rows then
-		top = { zones = {}, nodes = {}, names = {} }
-		for i = 1, math.min(5, #ui.rows) do
-			local r = ui.rows[i]
-			if r.zone then top.zones[r.zone] = true end
-			for _, st in ipairs(r.stops or {}) do
-				if st.nd then top.nodes[st.nd] = true end
-				if st.name then top.names[st.name] = true end
-			end
-		end
 	end
 	ui.pane:SetData(map, r, ui.mapRow, ui.kindFilter, marks, top)
 	if not map then

@@ -1386,6 +1386,17 @@ function M.CreatePane(parent, w)
 				end
 			end
 		end
+		-- serialized stops keep a map position, not a node ref —
+		-- a spawn near a top route's stop counts as owned
+		local function nearSpot(x, y)
+			for _, s in ipairs(top and top.spots or {}) do
+				if s.map == mapID
+					and abs(x - s.x) < 0.004
+					and abs(y - s.y) < 0.004 then
+					return true
+				end
+			end
+		end
 		for _, list in pairs(GoblinMindGather.nodes or {}) do
 			for _, nd in ipairs(list) do
 				local x, y = MapXY(nd, mapID)
@@ -1394,7 +1405,7 @@ function M.CreatePane(parent, w)
 				if M.OnFrame(x, y)
 					and (not filter or nd.kind == filter)
 					and (not top or top.nodes[nd]
-						or top.names[nd.name]) then
+						or nearSpot(x, y)) then
 					nodes[#nodes + 1] = nd
 				end
 			end
