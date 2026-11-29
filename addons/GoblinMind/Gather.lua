@@ -199,6 +199,14 @@ local NODE_MERGE_YD = 14    -- one record ≈ one spawn point: routes
                             -- physical node still folds approaches)
 local ZONE_MERGE_YD = 150   -- kills this close join one farm zone
 local FAMILY_MERGE_YD = 300 -- same creature family doubles the reach
+local CAMP_R_MAX = 500      -- a camp's claimed radius, hard bound —
+                            -- r rides the merge gates below, so an
+                            -- uncapped fold snowballs a continent-
+                            -- wide disc (the 40km r collapse)
+local CAMP_YD_MAX = 800     -- absolute camp extent: kills/folds
+                            -- this far from the centroid are a
+                            -- different farm, whatever the pocket
+                            -- chain says
 
 -- size/age/disposition adjectives carry no species signal — strip
 -- them so "Young Raptor" and "Rabid Raptor" group as raptors while
@@ -734,6 +742,8 @@ local function MergePocket(zn, p)
 		if d and d <= (bd or POCKET_YD) then best, bd = pk, d end
 	end
 	if not best then
+		local cd = DistYd(zn, p)
+		if cd and cd > CAMP_YD_MAX then return end
 		-- the pocket's x,y frame is the KILL's map, not the
 		-- zone's — cross-map merging mislabels it otherwise
 		best = { map = p.map or zn.map,
@@ -799,10 +809,15 @@ local function ZoneMergeDist(zn, p, fam, mobGrp)
 	end
 	local bd
 	local d = DistYd(zn, p)
+	-- the kill landed outside the camp's own extent — a pocket
+	-- may reach it, but pockets only extend a camp out to the
+	-- boundary, never past it
+	if d and d > CAMP_YD_MAX then return nil end
 	if d and d <= reach then bd = d end
 	for _, pk in ipairs(zn.pockets or {}) do
 		local pd = DistYd(pk, p)
-		if pd and pd <= reach
+		local pc = DistYd(zn, pk)
+		if pd and pd <= reach and pc and pc <= CAMP_YD_MAX
 			and (not bd or pd < bd) then bd = pd end
 	end
 	return bd
@@ -823,7 +838,7 @@ local function ZonesNear(a, b)
 	if d and d <= ZONE_MERGE_YD then return true end
 	if d then
 		local lo = min(a.r or 0, b.r or 0)
-		local hi = max(a.r or 0, b.r or 0)
+		local hi = min(max(a.r or 0, b.r or 0), CAMP_R_MAX)
 		if d + lo <= hi then return true end
 	end
 	for _, pk in ipairs(a.pockets or {}) do
@@ -859,8 +874,8 @@ local function FoldZone(dst, src)
 	dst.vTot = (dst.vTot or 0) + (src.vTot or 0)
 	dst.lastGT = max(dst.lastGT or 0, src.lastGT or 0)
 	dst.resp = min(dst.resp or 9e9, src.resp or 9e9)
-	dst.r = floor(max(dst.r or 0, src.r or 0,
-		(DistYd(dst, src) or 0) + (src.r or 0)))
+	dst.r = min(floor(max(dst.r or 0, src.r or 0,
+		(DistYd(dst, src) or 0) + (src.r or 0))), CAMP_R_MAX)
 	for mob, k in pairs(src.mobs or {}) do
 		dst.mobs = dst.mobs or {}
 		dst.mobs[mob] = (dst.mobs[mob] or 0) + k
@@ -913,6 +928,20 @@ local function CoalesceZones()
 	for _, list in pairs(db.zones) do
 		for _, zn in ipairs(list) do
 			flat[#flat + 1] = zn
+		end
+	end
+	-- heal records the avalanche already stretched: r clamps to
+	-- the bound, pockets outside the extent stop counting (they
+	-- belonged to camps that should never have folded — spawn
+	-- geometry was the wrong thing to keep)
+	for _, zn in ipairs(flat) do
+		if (zn.r or 0) > CAMP_R_MAX then zn.r = CAMP_R_MAX end
+		for i = #(zn.pockets or {}), 1, -1 do
+			local pk = zn.pockets[i]
+			local pd = DistYd(zn, pk)
+			if pd and pd > CAMP_YD_MAX then
+				tremove(zn.pockets, i)
+			end
 		end
 	end
 	local again = true
@@ -1052,7 +1081,9 @@ local function MergeZone(p, kind, items, mob, mobMoney, fam)
 		MergePocket(zn, p)
 		NoteSub(zn)
 		local d = DistYd(zn, p)
-		if d and d > (zn.r or 0) then zn.r = floor(d + 25) end
+		if d and d > (zn.r or 0) then
+			zn.r = min(floor(d + 25), CAMP_R_MAX)
+		end
 		return zn
 	end
 	-- a proven-barren spawn can't seed a new camp: the per-mob

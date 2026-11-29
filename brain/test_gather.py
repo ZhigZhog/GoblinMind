@@ -1390,7 +1390,7 @@ lua.execute('''
 			kills=4, cnt=4, r=40,
 			pockets={ { map=7306, n=81000, w=81000, c=0 } },
 			items={ [14047]=4 } },
-		{ map=7306, n=82000, w=82000, c=0, kind='cloth',
+		{ map=7306, n=81700, w=81000, c=0, kind='cloth',
 			kills=3, cnt=3, r=40,
 			pockets={ { map=7306, n=81020, w=81000, c=0 } },
 			items={ [14047]=3 } },
@@ -1705,10 +1705,15 @@ tags = [d for d in g._DRAWLOG.values() if '/m' in str(d[1])]
 mine = [d for d in tags if '9k' in str(d[1]) or '4k' in str(d[1])]
 check('same-spot kinds emit both lines', len(mine) == 2)
 if len(mine) == 2:
+    ax = float(mine[0][2])
+    stack = [d for d in tags
+             if abs(float(d[2]) - ax) < 0.5]
     xs = sorted(float(d[2]) for d in mine)
-    ys = sorted(-float(d[3]) for d in mine)
+    ys = sorted(-float(d[3]) for d in stack)
     check('stacked tags share the anchor x', abs(xs[1] - xs[0]) < 0.5)
-    check('stacked lines at 11px pitch', abs(ys[1] - ys[0] - 11) < 0.5)
+    check('stacked lines at 11px pitch',
+          all(abs(ys[i + 1] - ys[i] - 11) < 0.5
+              for i in range(len(ys) - 1)))
 # without clustering the pair would sit at the SAME point (their
 # anchors are identical); no two drawn tags may overdraw a point
 groups = {}
