@@ -1592,6 +1592,92 @@ beasts = [z for z in zl76.values() if z.mobs and (z.mobs['Raptor X'] or z.mobs['
 check('different-family camps stay split', len(beasts) == 2)
 lua.execute('UnitCreatureType = nil')
 
+print('== legacy merge: mob-name species word covers old camps ==')
+# camps recorded before fams existed carry mobs only — the species
+# word ("Murkgill" from "Murkgill Hunter") is the same evidence in
+# older clothing. Two name-only camps 250yd apart coalesce
+lua.execute('''
+do
+	local zl = GoblinMindGather.zones[7701] or {}
+	GoblinMindGather.zones[7701] = zl
+	zl[#zl + 1] = { map = 7701, n = 5000, w = 5000, c = 0, kind = "hunt",
+		kills = 6, items = { [5785] = 4 }, cnt = 6, vTot = 120,
+		pockets = {}, r = 60,
+		mobs = { ["Murkgill Hunter"] = 4, ["Murkgill Warrior"] = 2 } }
+	zl[#zl + 1] = { map = 7701, n = 5000, w = 5250, c = 0, kind = "hunt",
+		kills = 3, items = { [5785] = 2 }, cnt = 3, vTot = 60,
+		pockets = {}, r = 60,
+		mobs = { ["Murkgill Forager"] = 3 } }
+	-- different species at the same distance stays split
+	zl[#zl + 1] = { map = 7701, n = 5400, w = 5000, c = 0, kind = "hunt",
+		kills = 4, items = { [2924] = 2 }, cnt = 4, vTot = 50,
+		pockets = {}, r = 60,
+		mobs = { ["Snapjaw Crocolisk"] = 4 } }
+end
+''')
+lua.execute('_POS.n, _POS.w = 1200, 1200; _NOW.t = _NOW.t + 30')
+lua.execute('_NAME = "Murkgill Hunter"; SetLoot({})')
+ev('LOOT_OPENED')
+G.Leaderboard()
+zl77 = g.GoblinMindGather.zones[7701]
+murl = [z for z in zl77.values() if z.mobs and (
+    (z.mobs or {})['Murkgill Hunter'] or (z.mobs or {})['Murkgill Forager'])]
+check('name-only camps coalesced by species word', len(murl) == 1)
+if len(murl) == 1:
+    check('fold combined old-camp kills', murl[0].kills == 9)
+croc = [z for z in zl77.values() if z.mobs and (z.mobs or {})['Snapjaw Crocolisk']]
+check('different-species name-only camp stays split', len(croc) == 1)
+
+# generic adjectives strip: "Young Raptor" and "Rabid Raptor" are
+# the same farm; "Young Raptor" and "Young Panther" are not —
+# "Young" alone must NOT merge
+lua.execute('''
+do
+	local zl = GoblinMindGather.zones[7702] or {}
+	GoblinMindGather.zones[7702] = zl
+	zl[#zl + 1] = { map = 7702, n = 6000, w = 6000, c = 0, kind = "hunt",
+		kills = 5, items = { [2924] = 3 }, cnt = 5, vTot = 80,
+		pockets = {}, r = 60,
+		mobs = { ["Young Raptor"] = 5 } }
+	zl[#zl + 1] = { map = 7702, n = 6000, w = 6250, c = 0, kind = "hunt",
+		kills = 2, items = { [2924] = 1 }, cnt = 2, vTot = 30,
+		pockets = {}, r = 60,
+		mobs = { ["Rabid Raptor"] = 2 } }
+	zl[#zl + 1] = { map = 7702, n = 6400, w = 6000, c = 0, kind = "hunt",
+		kills = 4, items = { [2924] = 2 }, cnt = 4, vTot = 60,
+		pockets = {}, r = 60,
+		mobs = { ["Young Panther"] = 4 } }
+end
+''')
+lua.execute('_POS.n, _POS.w = 1200, 1200; _NOW.t = _NOW.t + 30')
+lua.execute('_NAME = "Murkgill Hunter"; SetLoot({})')
+ev('LOOT_OPENED')
+G.Leaderboard()
+zl78 = g.GoblinMindGather.zones[7702]
+rapt = [z for z in zl78.values() if z.mobs and (
+    (z.mobs or {})['Young Raptor'] or (z.mobs or {})['Rabid Raptor'])]
+check('adjective-stripped species merged', len(rapt) == 1)
+panth = [z for z in zl78.values() if z.mobs and (z.mobs or {})['Young Panther']]
+check('shared adjective "Young" did not merge species', len(panth) == 1)
+
+# the kill-side half: a live kill of a species-word match joins a
+# name-only camp at family reach (no fams on either side needed).
+# ~195yd from either survivor endpoint — beyond the 150 raw reach
+lua.execute('_POS.n, _POS.w = 6150, 6125; _NOW.t = _NOW.t + 300')
+lua.execute('UnitCreatureType = nil')
+lua.execute('''
+_NAME = "Elder Raptor"
+SetLoot({ { name = "Crocolisk Meat", qty = 1,
+            link = "|Hitem:2924::::::::|h[Crocolisk Meat]|h" } })
+''')
+ev('LOOT_OPENED')
+rapt2 = [z for z in zl78.values() if z.mobs and (
+    (z.mobs or {})['Young Raptor'] or (z.mobs or {})['Rabid Raptor']
+    or (z.mobs or {})['Elder Raptor'])]
+check('species-word kill merged into name-only camp', len(rapt2) == 1)
+if len(rapt2) == 1:
+    check('elder raptor counted in merged camp', rapt2[0].kills == 8)
+
 print()
 fails = [n for n, ok in CHECKS if not ok]
 if fails:

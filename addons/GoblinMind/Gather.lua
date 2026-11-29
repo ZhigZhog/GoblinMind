@@ -199,6 +199,40 @@ local NODE_MERGE_YD = 14    -- one record ≈ one spawn point: routes
                             -- physical node still folds approaches)
 local ZONE_MERGE_YD = 150   -- kills this close join one farm zone
 local FAMILY_MERGE_YD = 300 -- same creature family doubles the reach
+
+-- size/age/disposition adjectives carry no species signal — strip
+-- them so "Young Raptor" and "Rabid Raptor" group as raptors while
+-- "Murkgill Hunter"/"Murkgill Warrior" group as murkgills
+local GENERIC_MOB_WORD = {
+	Young = true, Elder = true, Aged = true, Old = true,
+	Greater = true, Lesser = true, Giant = true, Feral = true,
+	Ferocious = true, Rabid = true, Mature = true, Hulking = true,
+	Enraged = true, Crazed = true, Sickly = true, Starving = true,
+	Savage = true, Dire = true, Mangy = true, Scrawny = true,
+	Wretched = true, Monstrous = true, Corrupted = true,
+	Black = true, Bleak = true, Dread = true,
+}
+local function MobGroup(name)
+	for w in name:gmatch("%S+") do
+		if not GENERIC_MOB_WORD[w] then return w end
+	end
+	return name:match("^(%S+)")
+end
+
+-- a zone's merge-identity keys: recorded creature families (new
+-- kills) plus species words from its mob names (every camp ever
+-- recorded — old data merges under the same rule)
+local function FamKeys(zn)
+	local k
+	for f in pairs(zn.fams or {}) do
+		k = k or {}; k[f] = true
+	end
+	for mob in pairs(zn.mobs or {}) do
+		local g = MobGroup(mob)
+		if g then k = k or {}; k[g] = true end
+	end
+	return k
+end
 local LINK_YD = 250         -- route-solver component link distance
 local DEFAULT_YPU = 1500    -- yards per normalized map unit (fallback)
 local SOLVE_PTS_MAX = 350   -- past this the O(n^2) solver passes
@@ -727,15 +761,22 @@ end
 -- of splitting into two "camps" at an arbitrary centroid radius.
 -- Returns the qualifying distance so the caller feeds the
 -- NEAREST candidate, not the first in pair order.
-local function ZoneMergeDist(zn, p, fam)
+local function ZoneMergeDist(zn, p, fam, mobGrp)
 	-- fixed reach only — gating on zn.r snowballs: every absorbed
 	-- kill extends r, which extends the next merge's reach, until
 	-- one "camp" swallows half the zone (the giant Witherbark disc)
 	-- reach doubles for a kill of a family the camp already hunts:
 	-- a murloc village sprawls past 150yd, and the shared creature
-	-- type is evidence the two spots ARE the same farm
-	local reach = (fam and zn.fams and zn.fams[fam])
-		and FAMILY_MERGE_YD or ZONE_MERGE_YD
+	-- type is evidence the two spots ARE the same farm. The kill's
+	-- species word ("Murkgill" from "Murkgill Hunter") counts too —
+	-- camps recorded before fams existed still name their mobs
+	local reach = ZONE_MERGE_YD
+	if fam or mobGrp then
+		local fk = FamKeys(zn)
+		if fk and ((fam and fk[fam]) or (mobGrp and fk[mobGrp])) then
+			reach = FAMILY_MERGE_YD
+		end
+	end
 	local bd
 	local d = DistYd(zn, p)
 	if d and d <= reach then bd = d end
@@ -774,11 +815,16 @@ local function ZonesNear(a, b)
 		end
 	end
 	-- shared creature family widens the net: two Murkgill camps a
-	-- field apart are the same murloc village — the recorded mob
-	-- family is evidence, not a guess at taxonomy
-	for f in pairs(a.fams or {}) do
-		if b.fams and b.fams[f]
-			and d and d <= FAMILY_MERGE_YD then return true end
+	-- field apart are the same murloc village. FamKeys covers both
+	-- eras — fams on new records, species words from mob names on
+	-- camps recorded before families existed
+	if d and d <= FAMILY_MERGE_YD then
+		local ka, kb = FamKeys(a), FamKeys(b)
+		if ka and kb then
+			for f in pairs(ka) do
+				if kb[f] then return true end
+			end
+		end
 	end
 	return false
 end
@@ -934,10 +980,11 @@ local function MergeZone(p, kind, items, mob, mobMoney, fam)
 	-- first zone in pair order is how sibling camps starve each
 	-- other into permanent splits
 	local bestZ, bestD
+	local mobGrp = mob and MobGroup(mob)
 	for _, zl in pairs(db.zones) do
 		for _, zn in ipairs(zl) do
 			if zn.kind == kind and zn.c == p.c then
-				local dm = ZoneMergeDist(zn, p, fam)
+				local dm = ZoneMergeDist(zn, p, fam, mobGrp)
 				if dm and (not bestD or dm < bestD) then
 					bestZ, bestD = zn, dm
 				end
