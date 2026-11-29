@@ -42,7 +42,7 @@ function MM.View(id) return MM.Views[id] end
 
 local min, max, sqrt, floor = math.min, math.max,
 	math.sqrt, math.floor
-local cos = math.cos
+local cos, sin = math.cos, math.sin
 
 local G -- GM.Gather, resolved lazily (file order)
 

@@ -113,6 +113,23 @@ end
 -- item unless overridden
 PRICES = {}
 GM.Price = function(_, id) return PRICES[id] or 10000 end
+-- farm EV reads the pricing spine (Pricing.lua isn't loaded) —
+-- mirrors its contract: grays sell at vendor price only, others
+-- floor at the vendor sell price under the market quote
+GM.FarmValue = function(id)
+	local e = ITEM_DB[id] or {}
+	local sell = e.sell
+	if sell and sell > 50000 then sell = nil end
+	if e.quality == 0 then return sell end
+	local a = GM.Price("dbminbuyout", id)
+	local b = GM.Price("dbmarket", id)
+	local best
+	if a and b then best = math.min(a, b)
+	elseif a then best = math.min(a, 500000)
+	else best = b end
+	if sell and sell > (best or 0) then return sell end
+	return best or sell
+end
 GM.MoneyShort = function(c) return tostring(math.floor(c / 10000)) .. "g" end
 GM.ItemName = function(id)
 	local e = ITEM_DB[id] or {}
@@ -179,9 +196,20 @@ function GetItemIcon(id) return 40000 + id end
 GM.ItemIcon = function(id) return id and GetItemIcon(id) end
 ''')
 
+# load Drops.lua first — Gather's LootItems delegates the window
+# decode to GM.Drops.ReadWindow (the shared loot parser)
+src = open('addons/GoblinMind/Drops.lua', encoding='utf-8').read()
+chunk = g.load(src, '@Drops.lua')
+chunk('GoblinMind', g.GM)
+
 # load Gather.lua with the addon vararg contract
 src = open('addons/GoblinMind/Gather.lua', encoding='utf-8').read()
 chunk = g.load(src, '@Gather.lua')
+chunk('GoblinMind', g.GM)
+
+# MapManager owns the object-draw pipeline GatherMap paints through
+src = open('addons/GoblinMind/MapManager.lua', encoding='utf-8').read()
+chunk = g.load(src, '@MapManager.lua')
 chunk('GoblinMind', g.GM)
 
 # GatherMap for the window-pane checks
@@ -1177,6 +1205,198 @@ if r:
     check('shift-clear deletes the saved record',
           g.GoblinMindGather.saved['1420:mine'] is None)
 
+
+print('== transport graph: walk + ship legs ==')
+# same-continent = straight walk, no via
+t0, via0 = lua.execute('''
+	return GM.Gather.TravelSec(
+		{ c = 0, n = 0, w = 0 }, { c = 0, n = 1000, w = 0 }, 10)
+''')
+check('walk leg = dist/speed', abs(t0 - 100) < 1 and via0 is None)
+
+# Ratchet dock -> Booty Bay dock: ~0 walk each side, so the total
+# is boarding wait + ride time, via names the arrival port
+t1, via1 = lua.execute('''
+	return GM.Gather.TravelSec(
+		{ c = 1, n = -1005.6, w = -3841.6 },
+		{ c = 0, n = -14277.7, w = 582.9 })
+''')
+check('boat beats impossible walk', t1 is not None
+      and abs(t1 - (175.4 + 106.8)) < 5)
+check('via names the ship leg', via1 == 'Booty Bay boat')
+
+# faction gate: Horde can't ride Alliance ships — Menethil ->
+# Theramore must detour onto neutral/Horde links, never the
+# direct 270s Alliance boat
+t_all = lua.execute('''
+	return GM.Gather.TravelSec(
+		{ c = 0, n = -3905.2, w = -585.8 },
+		{ c = 1, n = -4016.4, w = -4740.6 })
+''')
+t_all = t_all[0]
+lua.execute('UnitFactionGroup = function() return "Horde" end')
+t_h, via_h = lua.execute('''
+	return GM.Gather.TravelSec(
+		{ c = 0, n = -3905.2, w = -585.8 },
+		{ c = 1, n = -4016.4, w = -4740.6 })
+''')
+check('alliance ship is direct', t_all < 300)
+check('horde detours off A-gated docks', t_h > 1500
+      and via_h != 'Theramore boat')
+lua.execute('UnitFactionGroup = nil')
+
+print('== solver: border-chain pooling across maps ==')
+# a pocket straddling a zone border: 3 nodes on 7301, 2 on 7302
+# inside LINK_YD of them -> one component, one loop with stops on
+# both maps. The detached 7303 pocket (same continent, far away)
+# holds no query-map node -> never enters the candidate set.
+lua.execute('''
+	GoblinMindGather.nodes[7301] = {
+		{ map=7301, n=50000, w=50000, c=0, kind='mine',
+			name='Pool Vein', hits=1 },
+		{ map=7301, n=50040, w=50000, c=0, kind='mine',
+			name='Pool Vein', hits=1 },
+		{ map=7301, n=50040, w=50040, c=0, kind='mine',
+			name='Pool Vein', hits=1 },
+	}
+	GoblinMindGather.nodes[7302] = {
+		{ map=7302, n=50100, w=50000, c=0, kind='mine',
+			name='Pool Vein', hits=1 },
+		{ map=7302, n=50140, w=50040, c=0, kind='mine',
+			name='Pool Vein', hits=1 },
+	}
+	GoblinMindGather.nodes[7303] = {
+		{ map=7303, n=60000, w=60000, c=0, kind='mine',
+			name='Pool Vein', hits=1 },
+		{ map=7303, n=60040, w=60000, c=0, kind='mine',
+			name='Pool Vein', hits=1 },
+		{ map=7303, n=60040, w=60040, c=0, kind='mine',
+			name='Pool Vein', hits=1 },
+	}
+	GoblinMindGather.yields['Pool Vein'] =
+		{ items = { [9999] = 100 }, cnt = 1 }
+	GoblinMindGather.resp[7301] = { mine = 3600 }
+	GoblinMindGather.resp[7302] = { mine = 3600 }
+''')
+rp = G.SolveRoute(7301, 'mine')
+check('pooled route solved', rp is not None)
+if rp:
+    pmaps = set(rp.maps.values())
+    check('loop chained across the border', pmaps == {7301, 7302})
+    check('foreign pocket stayed out',
+          all(s.map != 7303 for s in rp.stops.values()))
+    check('route carries sig + maps', rp.sig is not None)
+# the same component solved from the neighboring map's row
+rp2 = G.SolveRoute(7302, 'mine')
+check('solves anchored from either map',
+      rp2 is not None and set(rp2.maps.values()) == {7301, 7302})
+
+print('== mesh node sharing: one hop, dedup merge ==')
+# a wire rec from a peer lands through MeshNodeIn -> merge through
+# the same dedup a live gather uses, flagged remote so it never
+# re-shares
+lua.execute('GM.Gather.sharedRx = 0')
+nd = lua.execute('''
+	return GM.Gather.MeshNodeIn(
+		{ "7411", "0.40", "0.50", "70000", "70000",
+		  "0", "mine", "Far Vein" }, "peer-1")
+''')
+check('remote node merged', nd is not None
+      and len(g.GoblinMindGather.nodes[7411]) == 1)
+check('remote flag blocks re-share', nd.remote == True)
+check('sharedRx counted', g.GM.Gather.sharedRx == 1)
+lua.execute('''
+	GM.Gather.MeshNodeIn(
+		{ "7411", "0.40", "0.50", "70003", "70002",
+		  "0", "mine", "Far Vein" }, "peer-2")
+''')
+check('same spawn dedups (still 1)',
+      len(g.GoblinMindGather.nodes[7411]) == 1)
+
+# wire round-trip: a LOCAL record queues a share; the flush emits
+# "map;x;y;n;w;c;kind;name" recs a peer can feed straight back
+lua.execute('''
+	_SENT = {}
+	GM.Mesh = GM.Mesh or {}
+	GM.Mesh.Send = function(kind, recs)
+		_SENT[#_SENT + 1] = { kind = kind, recs = recs }
+	end
+	-- drain whatever earlier records queued
+	for i = 1, 40 do run_every() end
+	_SENT = {}
+	_POS.map, _POS.c = 7413, 0
+	_POS.n, _POS.w = 1800, 1800   -- inside the stub's +/-2000 map square
+	_NAME = "Mesh Vein"
+''')
+ev('UNIT_SPELLCAST_SUCCEEDED', 'player', 'm1', 2383)
+lua.execute('''SetLoot({ { name = "Copper Ore", qty = 2,
+	link = "|Hitem:2770::::::::|h[Copper Ore]|h" } })''')
+ev('LOOT_OPENED')
+check('local record on share map',
+      g.GoblinMindGather.nodes[7413] is not None
+      and len(g.GoblinMindGather.nodes[7413]) == 1)
+for _ in range(40):
+    lua.execute('run_every()')
+sent = lua.eval('_SENT')
+recs = [r for batch in sent.values() for r in batch.recs.values()
+        if batch.kind == 'G']
+check('share flush emitted G recs', len(recs) > 0)
+wire7413 = [r for r in recs if r.startswith('7413;')]
+check('local node hit the wire', len(wire7413) == 1)
+if wire7413:
+    f = wire7413[0].split(';')
+    check('wire shape map;x;y;n;w;c;kind;name',
+          len(f) == 8 and f[5] == '0' and f[6] == 'mine')
+    # feed our own wire rec back -> dedup merge, no second node
+    lua.execute('GM.Gather.MeshNodeIn(...)',
+                wire7413[0].split(';'), 'peer-9')
+    check('self-echo dedups',
+          len(g.GoblinMindGather.nodes[7413]) == 1)
+# and a REMOTE record never goes back out: feed a fresh map, flush
+# hard, assert no wire rec for it
+lua.execute('''
+	GM.Gather.MeshNodeIn(
+		{ "7412", "0.10", "0.10", "72000", "72000",
+		  "0", "mine", "Quiet Vein" }, "peer-3")
+	_SENT = {}
+	for i = 1, 40 do run_every() end
+''')
+sent = lua.eval('_SENT')
+recs2 = [r for batch in sent.values() for r in batch.recs.values()
+         if batch.kind == 'G']
+check('remote records travel one hop only',
+      all(not r.startswith('7412;') for r in recs2))
+
+print('== zone coalesce: containment + shared-pocket tiers ==')
+# two camps recorded 200yd apart, but the smaller disc sits inside
+# the bigger one's recorded footprint -> same camp, fold
+lua.execute('''
+	GoblinMindGather.zones[7305] = {
+		{ map=7305, n=80000, w=80000, c=0, kind='cloth',
+			kills=10, cnt=10, r=300, items={ [14047]=10 } },
+		{ map=7305, n=80200, w=80000, c=0, kind='cloth',
+			kills=5, cnt=5, r=60, items={ [14047]=5 } },
+	}
+	-- shared spawn pocket across far-apart centroids -> same mob
+	-- recorded under two camps, fold
+	GoblinMindGather.zones[7306] = {
+		{ map=7306, n=81000, w=81000, c=0, kind='cloth',
+			kills=4, cnt=4, r=40,
+			pockets={ { map=7306, n=81000, w=81000, c=0 } },
+			items={ [14047]=4 } },
+		{ map=7306, n=82000, w=82000, c=0, kind='cloth',
+			kills=3, cnt=3, r=40,
+			pockets={ { map=7306, n=81020, w=81000, c=0 } },
+			items={ [14047]=3 } },
+	}
+''')
+G.Leaderboard()  # CoalesceZones rides the leaderboard pass
+z5 = g.GoblinMindGather.zones[7305]
+check('contained camps folded', len(z5) == 1
+      and z5[1].kills == 15)
+z6 = g.GoblinMindGather.zones[7306]
+check('shared-pocket camps folded', len(z6) == 1
+      and z6[1].kills == 7)
 
 print()
 fails = [n for n, ok in CHECKS if not ok]

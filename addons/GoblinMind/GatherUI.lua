@@ -72,11 +72,26 @@ local function RowText(r)
 	end
 	-- route row: kind · stops · lap time — the GPM column
 	-- already carries the money readout, so a second /lap for
-	-- lap EV just reads as a duplicated lap time
-	return format("%s%-5s|r  %s  ·  %d stops  ·  %s/lap",
+	-- lap EV just reads as a duplicated lap time. Border-chained
+	-- loops name their zones; far loops wear their travel cost
+	local extra = {}
+	if r.maps and #r.maps > 1 then
+		local zs = {}
+		for _, m in ipairs(r.maps) do
+			zs[#zs + 1] = GM.Gather.ZoneName(m) or tostring(m)
+		end
+		extra[#extra + 1] = table.concat(zs, "+")
+	end
+	if r.travelSec and r.travelSec > 90 then
+		extra[#extra + 1] = "+"
+			.. GM.Gather.SecondsText(r.travelSec)
+			.. (r.travelVia and (" via " .. r.travelVia) or "")
+	end
+	return format("%s%-5s|r  %s  ·  %d stops  ·  %s/lap%s",
 		col, KindLabel(r.kind), r.zoneName,
 		r.stops and #r.stops or 0,
-		GM.Gather.SecondsText(r.lapObs or r.lapSec))
+		GM.Gather.SecondsText(r.lapObs or r.lapSec),
+		extra[1] and ("  ·  " .. table.concat(extra, " · ")) or "")
 end
 
 -- the pane shows the selected row's map; default = wherever the

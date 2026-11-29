@@ -268,6 +268,190 @@ local function DistYd(a, b)
 	end
 end
 
+-- ======================== transport graph ========================
+-- boats/zeppelins/tram as dock-stop edges for travel-to-loop
+-- costing. Baked from MapWise's RouteData (Nauticus-sourced
+-- timings); when MapWise is installed its own live copy wins so
+-- client-side route edits carry through. Conventions:
+--   stops[i] = { c=continent, n,w=world yards, port=name, f=fac }
+--   f: "A"|"H"|"AH" faction gate; ship.w = avg boarding wait;
+--   ship.s[i] = ride secs stop[i] -> stop[i+1] (wraps)
+local SHIPS = {
+	{ k = "boat", w = 175.4, s = { 106.8, 124.0 },
+	  stops = { { c = 1, n = -1005.6, w = -3841.6, port = "Ratchet", f = "AH" },
+	            { c = 0, n = -14277.7, w = 582.9, port = "Booty Bay", f = "AH" } } },
+	{ k = "zeppelin", w = 151.7, s = { 105.2, 78.3 },
+	  stops = { { c = 0, n = -12464, w = 231.6, port = "Grom'gol", f = "H" },
+	            { c = 1, n = 1360.9, w = -4631.3, port = "Orgrimmar", f = "H" } } },
+	{ k = "boat", w = 164.7, s = { 104.0, 105.3 },
+	  stops = { { c = 0, n = -3905.2, w = -585.8, port = "Menethil", f = "A" },
+	            { c = 1, n = -4016.4, w = -4740.6, port = "Theramore", f = "A" } } },
+	{ k = "boat", w = 158.1, s = { 104.5, 91.8 },
+	  stops = { { c = 1, n = 8532, w = 1023.7, port = "Rut'theran", f = "A" },
+	            { c = 1, n = 6594.4, w = 759.8, port = "Auberdine", f = "A" } } },
+	{ k = "zeppelin", w = 167.6, s = { 119.3, 96.0 },
+	  stops = { { c = 0, n = -12406.9, w = 211.8, port = "Grom'gol", f = "H" },
+	            { c = 0, n = 2062.6, w = 235.3, port = "Undercity", f = "H" } } },
+	{ k = "zeppelin", w = 178.1, s = { 131.1, 105.1 },
+	  stops = { { c = 1, n = 1318.1, w = -4658, port = "Orgrimmar", f = "H" },
+	            { c = 0, n = 2062.4, w = 293, port = "Undercity", f = "H" } } },
+	{ k = "boat", w = 158.5, s = { 59.9, 137.2 },
+	  stops = { { c = 1, n = -4197.3, w = 3286.6, port = "Feathermoon Isle", f = "A" },
+	            { c = 1, n = -4347.8, w = 2444.4, port = "Feathermoon", f = "AH" } } },
+	{ k = "boat", w = 243.1, s = { 142.3, 83.5, 81.2 },
+	  stops = { { c = 0, n = -3709.5, w = -575.1, port = "Menethil", f = "A" },
+	            { c = 0, n = -1102.6, w = -554.7, port = "Southshore", f = "A" },
+	            { c = 1, n = 6406.2, w = 823.1, port = "Auberdine", f = "A" } } },
+	{ k = "boat", w = 135.7, s = { 78.0, 73.4 },
+	  stops = { { c = 1, n = -6932.6, w = -4950.8, port = "Steamwheedle", f = "AH" },
+	            { c = 0, n = -8232.3, w = -5800.8, port = "Powderfuse", f = "AH" } } },
+	{ k = "boat", w = 123.3, s = { 68.9, 58.0 },
+	  stops = { { c = 1, n = 6548.3, w = 942.2, port = "Auberdine", f = "A" },
+	            { c = 0, n = -8654.5, w = 1344.4, port = "Stormwind", f = "AH" } } },
+	{ k = "zeppelin", w = 173.5, s = { 152.8, 104.6 },
+	  stops = { { c = 2991, n = 1953.5, w = 1011.3, port = "Zephras Isle", f = "H" },
+	            { c = 1, n = -795.1, w = 362.9, port = "Skywatch, Mulgore", f = "H" } } },
+	{ k = "zeppelin", w = 176.5, s = { 124.8, 109.0 },
+	  stops = { { c = 2991, n = 1850.5, w = 565.7, port = "Zephras Isle", f = "A" },
+	            { c = 0, n = 546.4, w = 420.5, port = "Dalaran", f = "A" } } },
+}
+-- Deeprun Tram: single same-continent shortcut edge
+local TRAM = { w = 71.7, s = 58.6, port = "Deeprun Tram",
+	a = { c = 0, n = -8346.5, w = 514.0, port = "Stormwind" },
+	b = { c = 0, n = -4840.3, w = -1330.5, port = "Ironforge" } }
+
+local shipRows
+local function ShipRows()
+	if shipRows then return shipRows end
+	shipRows = SHIPS
+	-- MapWise installed: ride its own ship table (same data, fresher
+	-- for client patches); shape {x,y} -> our {n,w}
+	local ok, data = pcall(function()
+		return MapWiseAPI and MapWiseAPI.RoutePlanner
+			and MapWiseAPI.RoutePlanner:Data()
+	end)
+	if ok and type(data) == "table" and type(data.ships) == "table"
+		and #data.ships > 0 then
+		local rows = {}
+		for _, sh in ipairs(data.ships) do
+			if type(sh.stops) == "table" and #sh.stops > 1 then
+				local r = { k = sh.k or "boat", w = sh.w or 120,
+					s = {}, stops = {} }
+				for i, st in ipairs(sh.stops) do
+					r.stops[i] = { c = st.c, n = st.x, w = st.y,
+						port = st.n, f = st.f or "AH" }
+					r.s[i] = (sh.s and sh.s[i]) or 90
+				end
+				rows[#rows + 1] = r
+			end
+		end
+		if #rows > 0 then shipRows = rows end
+	end
+	return shipRows
+end
+
+local function PlayerFac()
+	local ok, f = pcall(UnitFactionGroup, "player")
+	if ok and f == "Horde" then return "H" end
+	return "A"
+end
+
+-- seconds (+ via label) from world pos `from` to world pos `to`:
+-- same-continent = straight walk; otherwise the cheapest
+-- walk->dock->ride->dock->walk path over the ship graph. The dock
+-- graph is a dozen nodes — a flat Dijkstra costs nothing. via
+-- names the winning ship leg ("Ratchet boat"), nil for pure walk.
+function G.TravelSec(from, to, speed)
+	if not (from and from.c and to and to.c) then return nil end
+	speed = speed or G.SPEEDS[db.speedIx or 2].yps
+	local fac = PlayerFac()
+	local direct = DistYd(from, to)
+	local best, via = (direct and direct / speed) or math.huge
+
+	-- flatten eligible docks into node list { ship, stopIx, c,n,w }
+	local nodes, edges = {}, {}
+	local function nid(ship, i) return ship * 100 + i end
+	for si, sh in ipairs(ShipRows()) do
+		for i, st in ipairs(sh.stops) do
+			if st.f == "AH" or st.f == fac then
+				nodes[nid(si, i)] = st
+			end
+		end
+		-- consecutive-stop legs, both directions; boarding wait is
+		-- charged on the walk->dock edge below
+		for i = 1, #sh.stops do
+			local j = i % #sh.stops + 1
+			local ride = (sh.s and sh.s[i]) or 90
+			local a, b = nid(si, i), nid(si, j)
+			if nodes[a] and nodes[b] then
+				edges[#edges + 1] = { a, b, ride, sh }
+				edges[#edges + 1] = { b, a, ride, sh }
+			end
+		end
+	end
+	-- tram: one bidirectional same-continent edge
+	if TRAM then
+		local ta, tb = 999001, 999002
+		nodes[ta], nodes[tb] = TRAM.a, TRAM.b
+		edges[#edges + 1] = { ta, tb, TRAM.s, TRAM }
+		edges[#edges + 1] = { tb, ta, TRAM.s, TRAM }
+	end
+
+	-- seed: walk to every same-continent dock (wait charged here)
+	local dist, fromShip = {}, {}
+	for id, st in pairs(nodes) do
+		if st.c == from.c then
+			local d = DistYd(from, st)
+			if d then
+				local ship = floor(id / 100)
+				local wait = ship == 9990 and TRAM.w
+					or (ShipRows()[ship] and ShipRows()[ship].w) or 90
+				dist[id] = d / speed + wait
+				fromShip[id] = ship
+			end
+		end
+	end
+
+	-- relax ship legs; then close on walk-out to the target
+	local done = {}
+	for _ = 1, 40 do
+		local u, du
+		for id, d in pairs(dist) do
+			if not done[id] and (not du or d < du) then
+				u, du = id, d
+			end
+		end
+		if not u then break end
+		done[u] = true
+		for _, e in ipairs(edges) do
+			if e[1] == u and nodes[e[2]] then
+				local nd = du + e[3]
+				if not dist[e[2]] or nd < dist[e[2]] then
+					dist[e[2]] = nd
+					fromShip[e[2]] = fromShip[u]
+				end
+			end
+		end
+	end
+	for id, d in pairs(dist) do
+		local st = nodes[id]
+		if st.c == to.c then
+			local walk = DistYd(st, to)
+			if walk and d + walk / speed < best then
+				best = d + walk / speed
+				local ship = fromShip[id]
+				local sh = ship == 9990 and TRAM or ShipRows()[ship]
+				if sh then
+					local a = nodes[id]
+					via = (a and a.port or "?") .. " " .. (sh.k or "tram")
+				end
+			end
+		end
+	end
+	if best == math.huge then return nil end
+	return best, via
+end
+
 -- ======================== records ========================
 
 local function NodeList(map)
@@ -340,6 +524,9 @@ local function MergeNode(p, kind, name, opt)
 				end
 				nd.hits = (nd.hits or 0) + 1
 				if stamp then nd.last = now end
+				-- a local gather confirming a remote record makes
+				-- it our observation too -> shareable again
+				nd.remote = (opt and opt.remote) or nil
 				if name then nd.name = name end
 				Bump()
 				return nd
@@ -354,10 +541,91 @@ local function MergeNode(p, kind, name, opt)
 		map = p.map, x = p.x, y = p.y,
 		n = p.n, w = p.w, z = p.z, c = p.c,
 		kind = kind, name = name, hits = 1,
+		src = opt and opt.src,
+		remote = (opt and opt.remote) or nil,
 	}
 	if stamp then nd.last = now end
 	tinsert(list, nd)
 	Bump()
+	-- mesh sharing: live-observed NEW spawn points queue for the
+	-- trickle broadcast. Remote records (opt.remote) and imports
+	-- (stamp=false — GatherLite history isn't our observation to
+	-- republish) never re-share, so records travel exactly one hop
+	if stamp and not (opt and opt.remote) then
+		G.QueueNodeShare(nd)
+	end
+	return nd
+end
+
+-- ======================== mesh node sharing ========================
+-- trickle broadcast: locally-observed spawn points pack onto the
+-- market bus ("G" kind) a few records at a time; receivers merge
+-- through the same 14yd dedup a live gather uses. One hop only —
+-- a shared node never re-shares, so propagation is honest
+-- fan-out, not an echo storm.
+local shareQ = {}
+local SHARE_MAX = 8        -- records per send batch
+local SHARE_QCAP = 200     -- queue bound; oldest drop first
+local SHARE_SEC = 30       -- flush cadence
+local REMOTE_CAP = 3000    -- remote records per map — bound on
+                          -- what a flooding peer can write into us
+G.sharedRx = 0
+
+function G.QueueNodeShare(nd)
+	if not (nd and nd.map and nd.x and nd.y and nd.kind) then
+		return
+	end
+	if #shareQ >= SHARE_QCAP then tremove(shareQ, 1) end
+	shareQ[#shareQ + 1] = nd
+end
+
+local function NodeWire(nd)
+	local nm = (nd.name or ""):gsub("[;,|]", "")
+	return format("%d;%.4f;%.4f;%.1f;%.1f;%d;%s;%s",
+		nd.map, nd.x or 0, nd.y or 0,
+		nd.n or 0, nd.w or 0, nd.c or 0, nd.kind or "", nm)
+end
+
+local function FlushNodeShare()
+	if #shareQ == 0 then return end
+	if not (GM.Mesh and GM.Mesh.Send) then
+		wipe(shareQ)
+		return
+	end
+	local recs = {}
+	for _ = 1, SHARE_MAX do
+		local nd = tremove(shareQ, 1)
+		if not nd then break end
+		recs[#recs + 1] = NodeWire(nd)
+	end
+	if recs[1] then GM.Mesh.Send("G", recs) end
+end
+GM.Time.Every(SHARE_SEC, FlushNodeShare)
+
+-- wire record -> MergeNode: semicolon fields, same map ids (same
+-- client build), world coords carried so cross-map dedup and the
+-- continent pool see the shared frame. stamp=false: remote
+-- spawns don't touch our respawn learning or depletion dims.
+-- opt.remote: never re-share (one hop).
+function G.MeshNodeIn(f, sender)
+	local map = tonumber(f[1])
+	local kind = f[7]
+	if not (map and kind and G.KindDefs[kind]) then return end
+	local n, w = tonumber(f[4]), tonumber(f[5])
+	if n == 0 then n = nil end
+	if w == 0 then w = nil end
+	local p = { map = map,
+		x = tonumber(f[2]), y = tonumber(f[3]),
+		n = n, w = w, c = tonumber(f[6]) }
+	-- the cap bounds INSERTS — a peer confirming a spawn we
+	-- already know merges free even past it
+	if #((db.nodes or {})[map] or {}) >= REMOTE_CAP
+		and not MergeNode(p, kind, nil, { mergeOnly = true }) then
+		return
+	end
+	local nd = MergeNode(p, kind, f[8] ~= "" and f[8] or nil,
+		{ stamp = false, remote = true, src = sender })
+	if nd then G.sharedRx = G.sharedRx + 1 end
 	return nd
 end
 
@@ -454,33 +722,48 @@ end
 -- a kill joins a zone when it lands within merge range of the
 -- centroid OR any recorded pocket — a sprawling camp (a murloc
 -- beach, a raptor ridge) accumulates pockets in a chain instead
--- of splitting into two "camps" at an arbitrary centroid radius
-local function ZoneMergeable(zn, p)
-	local d = DistYd(zn, p)
+-- of splitting into two "camps" at an arbitrary centroid radius.
+-- Returns the qualifying distance so the caller feeds the
+-- NEAREST candidate, not the first in pair order.
+local function ZoneMergeDist(zn, p)
 	-- fixed reach only — gating on zn.r snowballs: every absorbed
 	-- kill extends r, which extends the next merge's reach, until
 	-- one "camp" swallows half the zone (the giant Witherbark disc)
-	if d and d <= ZONE_MERGE_YD then
-		return true
-	end
+	local bd
+	local d = DistYd(zn, p)
+	if d and d <= ZONE_MERGE_YD then bd = d end
 	for _, pk in ipairs(zn.pockets or {}) do
 		local pd = DistYd(pk, p)
-		if pd and pd <= ZONE_MERGE_YD then return true end
+		if pd and pd <= ZONE_MERGE_YD
+			and (not bd or pd < bd) then bd = pd end
 	end
-	return false
+	return bd
 end
 
 -- do two zones' farm areas interpenetrate? used by the coalesce
--- pass that heals splits already recorded under centroid merging
+-- pass that heals splits already recorded under centroid merging.
+-- Three evidence tiers: raw proximity (the original gate), a
+-- shared spawn point (pockets ~a spawn apart ARE the same mob
+-- recorded under two camps), and near-containment — the smaller
+-- disc sitting inside the bigger one's recorded footprint is the
+-- "same camp split at the border" signature. Containment can't
+-- chain outward the way a raw rA+rB overlap would: it only
+-- absorbs what fits inside evidence already gathered — r only
+-- ever grew where a kill actually landed.
 local function ZonesNear(a, b)
 	local d = DistYd(a, b)
 	if d and d <= ZONE_MERGE_YD then return true end
+	if d then
+		local lo = min(a.r or 0, b.r or 0)
+		local hi = max(a.r or 0, b.r or 0)
+		if d + lo <= hi then return true end
+	end
 	for _, pk in ipairs(a.pockets or {}) do
 		local pd = DistYd(pk, b)
 		if pd and pd <= ZONE_MERGE_YD then return true end
 		for _, qk in ipairs(b.pockets or {}) do
 			local dd = DistYd(pk, qk)
-			if dd and dd <= ZONE_MERGE_YD then return true end
+			if dd and dd <= POCKET_YD * 1.5 then return true end
 		end
 	end
 	return false
@@ -614,46 +897,56 @@ local function MergeZone(p, kind, items, mob, mobMoney)
 	-- spot to different mapIDs (a Riverglades beach reporting as
 	-- Tanaris), so merge candidates come from EVERY map's list —
 	-- the shared continent world frame is what makes distance real
+	-- nearest mergeable zone wins — boundary kills feeding the
+	-- first zone in pair order is how sibling camps starve each
+	-- other into permanent splits
+	local bestZ, bestD
 	for _, zl in pairs(db.zones) do
 		for _, zn in ipairs(zl) do
-		if zn.kind == kind and zn.c == p.c
-			and ZoneMergeable(zn, p) then
-			-- one kill fires SEVERAL loot windows (the item window,
-			-- the money tail, a re-open while the corpse is still
-			-- targeted). Fold a burst into the last event — same or
-			-- unresolvable mob within COALESCE_S is that kill's
-			-- tail, not a new kill. A DIFFERENT named mob this fast
-			-- is a real second kill.
-			local last = zn.hist and zn.hist[#zn.hist]
-			if last and (now - last.t) <= COALESCE_S
-				and (not mob or not zn.lastMob or mob == zn.lastMob) then
-				UpdateYield(zn, items, true)
-				ZoneEventFold(zn, now, items, mobMoney)
-				MergePocket(zn, p)
-				return zn, true
+			if zn.kind == kind and zn.c == p.c then
+				local dm = ZoneMergeDist(zn, p)
+				if dm and (not bestD or dm < bestD) then
+					bestZ, bestD = zn, dm
+				end
 			end
-			-- kills < ACTIVE_GAP apart = one farming session —
-			-- the zone's rate is kills per active second, so
-			-- breaks don't dilute it
-			if zn.lastGT and now - zn.lastGT < ACTIVE_GAP then
-				zn.activeT = (zn.activeT or 0) + (now - zn.lastGT)
-			end
-			zn.lastGT = now
-			zn.kills = (zn.kills or 0) + 1
-			if mob then
-				zn.mobs = zn.mobs or {}
-				zn.mobs[mob] = (zn.mobs[mob] or 0) + 1
-				zn.lastMob = mob
-			end
-			UpdateYield(zn, items)
-			ZoneEvent(zn, now, items, mobMoney)
+		end
+	end
+	local zn = bestZ
+	if zn then
+		-- one kill fires SEVERAL loot windows (the item window,
+		-- the money tail, a re-open while the corpse is still
+		-- targeted). Fold a burst into the last event — same or
+		-- unresolvable mob within COALESCE_S is that kill's
+		-- tail, not a new kill. A DIFFERENT named mob this fast
+		-- is a real second kill.
+		local last = zn.hist and zn.hist[#zn.hist]
+		if last and (now - last.t) <= COALESCE_S
+			and (not mob or not zn.lastMob or mob == zn.lastMob) then
+			UpdateYield(zn, items, true)
+			ZoneEventFold(zn, now, items, mobMoney)
 			MergePocket(zn, p)
-			NoteSub(zn)
-			local d = DistYd(zn, p)
-			if d and d > (zn.r or 0) then zn.r = floor(d + 25) end
-			return zn
+			return zn, true
 		end
+		-- kills < ACTIVE_GAP apart = one farming session —
+		-- the zone's rate is kills per active second, so
+		-- breaks don't dilute it
+		if zn.lastGT and now - zn.lastGT < ACTIVE_GAP then
+			zn.activeT = (zn.activeT or 0) + (now - zn.lastGT)
 		end
+		zn.lastGT = now
+		zn.kills = (zn.kills or 0) + 1
+		if mob then
+			zn.mobs = zn.mobs or {}
+			zn.mobs[mob] = (zn.mobs[mob] or 0) + 1
+			zn.lastMob = mob
+		end
+		UpdateYield(zn, items)
+		ZoneEvent(zn, now, items, mobMoney)
+		MergePocket(zn, p)
+		NoteSub(zn)
+		local d = DistYd(zn, p)
+		if d and d > (zn.r or 0) then zn.r = floor(d + 25) end
+		return zn
 	end
 	local zn = {
 		map = p.map, x = p.x, y = p.y,
@@ -1463,22 +1756,51 @@ end
 function SolveNow(map, kind, ms)
 	local list = NodeList(map)
 	if not list then return nil end
+	-- continent-wide pool, query-map anchored: the query map's own
+	-- nodes pin the continent, then every same-continent map's
+	-- kind-matching nodes join so pockets straddling a zone border
+	-- chain into one loop. Components containing no query-map node
+	-- can never seed or join — foreign-zone pockets don't teleport
+	-- in (adjacent chains, not continental merges).
 	local pts, evs = {}, {}
-	for _, nd in ipairs(list) do
-		if nd.kind == kind then
-			-- x,y-only records (older imports) backfill real world
-			-- yards once — persists on the record, so the solver,
-			-- minimap, and live-merge dedup all see the same frame
-			if not nd.n and nd.x and nd.y then
-				local n, w, c = GM.WorldPos(map, nd.x, nd.y)
-				if n then nd.n, nd.w, nd.c = n, w, c end
+	local function Collect(m2)
+		for _, nd in ipairs(NodeList(m2) or {}) do
+			if nd.kind == kind then
+				-- x,y-only records (older imports) backfill real
+				-- world yards once — persists on the record, so the
+				-- solver, minimap, and live-merge dedup all see the
+				-- same frame
+				if not nd.n and nd.x and nd.y then
+					local n, w, c = GM.WorldPos(m2, nd.x, nd.y)
+					if n then nd.n, nd.w, nd.c = n, w, c end
+				end
+				-- either coordinate frame routes: cross-frame pairs
+				-- get nil distance -> unlinked components, so mixed
+				-- records can never corrupt a shared loop
+				if nd.n or (nd.x and nd.y) then
+					pts[#pts + 1] = nd
+					evs[#evs + 1] = NodeEV(nd)
+				end
 			end
-			-- either coordinate frame routes: cross-frame pairs
-			-- get nil distance -> unlinked components, so mixed
-			-- records can never corrupt a shared loop
-			if nd.n or (nd.x and nd.y) then
-				pts[#pts + 1] = nd
-				evs[#evs + 1] = NodeEV(nd)
+		end
+	end
+	Collect(map)
+	local cont
+	for _, nd in ipairs(pts) do
+		if nd.c then cont = nd.c break end
+	end
+	if cont then
+		for m2 in pairs(db.nodes) do
+			if m2 ~= map then Collect(m2) end
+		end
+		-- other-continent records can't chain (nil dist) but would
+		-- still burn pool + sparsify budget — drop them; unprojected
+		-- x,y-only records on foreign maps drop the same way
+		for i = #pts, 1, -1 do
+			local nd = pts[i]
+			if nd.map ~= map and nd.c ~= cont then
+				tremove(pts, i)
+				tremove(evs, i)
 			end
 		end
 	end
@@ -1487,19 +1809,22 @@ function SolveNow(map, kind, ms)
 		-- standstill kinds (fishing): the farm IS one spot —
 		-- no loop to solve; the best single record is the row,
 		-- gpm = spot EV over the cast cadence
-		if not (def and def.spot) or #pts == 0 then return nil end
-		local bi
-		for i = 1, #pts do
-			if not bi or evs[i] > evs[bi] then bi = i end
+		local home
+		for i, nd in ipairs(pts) do
+			if nd.map == map
+				and (not home or evs[i] > evs[home]) then
+				home = i
+			end
 		end
+		if not (def and def.spot) or not home then return nil end
 		local cyc = def.cycleSec or GATHER_SEC
 		return {
-			stops = { pts[bi] },
+			stops = { pts[home] },
 			kind = kind, map = map,
 			speed = G.SPEEDS[db.speedIx or 2].yps,
 			respawn = G.RespawnSec(map, kind),
-			gpm = evs[bi] * 60 / cyc * G.ContF(),
-			lapSec = cyc, yards = 0, evLoop = evs[bi],
+			gpm = evs[home] * 60 / cyc * G.ContF(),
+			lapSec = cyc, yards = 0, evLoop = evs[home],
 			spot = true,
 		}
 	end
@@ -1522,13 +1847,25 @@ function SolveNow(map, kind, ms)
 		deadline = PerfNow() + (ms or 200),
 	}
 
-	-- candidate sets: every component alone, greedy merges while
-	-- union GPM improves, and the whole zone. Sub-pockets can win
-	-- outright — that's the point of the saturation model.
+	-- candidate sets: every query-map-touching component alone,
+	-- greedy merges while union GPM improves, and their union.
+	-- Sub-pockets can win outright — that's the point of the
+	-- saturation model. Foreign components (no node on the queried
+	-- map) never enter — a cross-border pocket arrives INSIDE a
+	-- component already when records chain the border.
 	local comps = Components(pts)
-	table.sort(comps, function(a, b) return #a > #b end)
-	local best, merged
+	local acomps = {}
 	for _, c in ipairs(comps) do
+		for _, i in ipairs(c) do
+			if pts[i].map == map then
+				acomps[#acomps + 1] = c
+				break
+			end
+		end
+	end
+	table.sort(acomps, function(a, b) return #a > #b end)
+	local best, merged
+	for _, c in ipairs(acomps) do
 		if PerfNow() > ctx.deadline then break end
 		local r = BuildLoop(c, pts, evs, ctx)
 		if r and (not best or r.gpm > best.gpm) then
@@ -1538,7 +1875,7 @@ function SolveNow(map, kind, ms)
 	if merged then
 		local inM = {}
 		for _, i in ipairs(merged) do inM[i] = true end
-		for _, c in ipairs(comps) do
+		for _, c in ipairs(acomps) do
 			if c ~= merged then
 				local union = {}
 				for i in pairs(inM) do tinsert(union, i) end
@@ -1551,9 +1888,11 @@ function SolveNow(map, kind, ms)
 			end
 		end
 	end
-	if PerfNow() <= ctx.deadline then
+	if PerfNow() <= ctx.deadline and #acomps > 1 then
 		local all = {}
-		for i = 1, #pts do tinsert(all, i) end
+		for _, c in ipairs(acomps) do
+			for _, i in ipairs(c) do tinsert(all, i) end
+		end
 		local r = BuildLoop(all, pts, evs, ctx)
 		if r and (not best or r.gpm > best.gpm) then best = r end
 	end
@@ -1568,6 +1907,20 @@ function SolveNow(map, kind, ms)
 	best.map = map
 	best.speed = ctx.speed
 	best.respawn = ctx.respawn
+	-- multi-zone attribution: the set of maps the loop touches
+	-- (border chains) + a set signature so the leaderboard can drop
+	-- the same loop solved from a neighboring zone's row
+	local seen = {}
+	best.maps = {}
+	for _, st in ipairs(best.stops) do
+		local m = st.map or map
+		if not seen[m] then
+			seen[m] = true
+			best.maps[#best.maps + 1] = m
+		end
+	end
+	best.sig = tostring(best.stops[1]) .. ":" .. #best.stops
+		.. ":" .. tostring(best.stops[#best.stops])
 	-- contention derates every route the same — ordering unaffected
 	best.gpm = best.gpm * G.ContF()
 	return best
@@ -1795,12 +2148,35 @@ function G.Leaderboard()
 	end
 	local rows = {}
 	-- node kinds from the registry: cached hits render now,
-	-- misses stream in via the solve pump (OnRouteSolved)
+	-- misses stream in via the solve pump (OnRouteSolved). A
+	-- border-chained loop solves identically from each zone it
+	-- touches — sig dedup keeps one row, anchored to whichever
+	-- zone landed it first
+	local pos = PosNow()
+	local seenSig = {}
 	for map in pairs(db.nodes or {}) do
 		for kind in pairs(G.NODE_KINDS) do
 			local r = SolveCached(map, kind)
-			if r then
+			if r and not (r.sig and seenSig[r.sig]) then
+				if r.sig then seenSig[r.sig] = true end
 				r.zoneName = G.ZoneName(map)
+				-- reach cost to the loop's nearest stop — a richer
+				-- but farther circuit now wears its travel honestly
+				-- (NearestStop is declared further down; the pick is
+				-- three lines, inlined rather than forward-declared)
+				if pos and pos.c and r.stops then
+					local st, bd
+					for _, s in ipairs(r.stops) do
+						local d = DistYd(pos, s)
+						if d and (not bd or d < bd) then
+							bd, st = d, s
+						end
+					end
+					if st and st.c then
+						r.travelSec, r.travelVia =
+							G.TravelSec(pos, st)
+					end
+				end
 				tinsert(rows, r)
 			end
 		end
