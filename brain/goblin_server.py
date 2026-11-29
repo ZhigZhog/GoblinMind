@@ -198,10 +198,17 @@ def init_db():
         state TEXT DEFAULT 'active')''')
     conn.execute('''CREATE INDEX IF NOT EXISTS cmt_order
         ON commits(order_id, state, expires)''')
-    if 'accepted' not in {
-            r[1] for r in conn.execute('PRAGMA table_info(commits)')}:
-        conn.execute('ALTER TABLE commits ADD COLUMN accepted '
-                     'INTEGER DEFAULT 0')
+    ccols = {r[1] for r in conn.execute('PRAGMA table_info(commits)')}
+    for col, typ in (('accepted', 'INTEGER DEFAULT 0'),
+                     ('mats_fp', 'TEXT'), ('mats_got', 'INTEGER')):
+        if col not in ccols:
+            conn.execute('ALTER TABLE commits ADD COLUMN %s %s'
+                         % (col, typ))
+    # prepaid-mats term on the standing order itself: 'prepaid'
+    # advertises that the poster mails reagents ahead of the craft
+    if 'mats' not in {
+            r[1] for r in conn.execute('PRAGMA table_info(orders)')}:
+        conn.execute('ALTER TABLE orders ADD COLUMN mats TEXT')
     conn.execute('''CREATE TABLE IF NOT EXISTS ignores(
         install_id INTEGER, target_uuid TEXT,
         PRIMARY KEY(install_id, target_uuid))''')
@@ -264,6 +271,11 @@ def init_db():
         if col not in wcols:
             conn.execute(
                 'ALTER TABLE writs ADD COLUMN %s TEXT' % col)
+    # mats_got = the crafter's receipt confirm — the last leg of
+    # the prepaid-mats handshake (mats_fp in transit -> got on loot)
+    if 'mats_got' not in wcols:
+        conn.execute('ALTER TABLE writs ADD COLUMN mats_got '
+                     'INTEGER DEFAULT 0')
     # staged-op dedup — SV replays POST the same op id; first result
     # is replayed verbatim instead of re-applying the mutation
     conn.execute('''CREATE TABLE IF NOT EXISTS order_ops(
@@ -648,7 +660,8 @@ def _order_row(conn, oid):
     return conn.execute(
         'SELECT id,board,item_id,qty_total,qty_filled,qty_held,'
         'price_per_unit,claim_ttl,poster,poster_uuid,backed,'
-        'created,expires,state,install_id FROM orders WHERE id=?',
+        'created,expires,state,install_id,mats '
+        'FROM orders WHERE id=?',
         (oid,)).fetchone()
 
 
@@ -662,7 +675,8 @@ def _order_dicts(conn, rows):
     iids = {r[14] for r in rows}
     if oids:
         q = ('SELECT order_id,id,units,units_filled,crafter,'
-             'crafter_uuid,expires,state,install_id,accepted '
+             'crafter_uuid,expires,state,install_id,accepted,'
+             'mats_fp,mats_got '
              'FROM commits WHERE order_id IN (%s) ORDER BY created'
              % ','.join('?' * len(oids)))
         for c in conn.execute(q, oids):
@@ -683,11 +697,13 @@ def _order_dicts(conn, rows):
             'created': int(created), 'expires': int(expires),
             'state': state,
             'posterStats': stats[r[14]],
+            'mats': r[15] if len(r) > 15 else None,
             'commits': [
                 {'id': c[1], 'units': c[2],
                  'unitsFilled': c[3], 'crafter': c[4],
                  'crafterUUID': c[5], 'expires': int(c[6]),
                  'state': c[7], 'accepted': bool(c[9]),
+                 'matsFp': c[10], 'matsGot': bool(c[11]),
                  'crafterStats': stats[c[8]]}
                 for c in cms[oid]]})
     return out
@@ -702,13 +718,15 @@ def _order_json(conn, oid):
 def _commit_of(conn, board, cid):
     r = conn.execute(
         'SELECT id,order_id,units,units_filled,crafter,'
-        'crafter_uuid,unit_price,expires,state,install_id '
+        'crafter_uuid,unit_price,expires,state,install_id,'
+        'mats_fp,mats_got '
         'FROM commits WHERE board=? AND id=?',
         (board, cid)).fetchone()
     return {'id': r[0], 'orderID': r[1], 'units': r[2],
             'unitsFilled': r[3], 'crafter': r[4],
             'crafterUUID': r[5], 'unitPrice': r[6],
-            'expires': int(r[7]), 'state': r[8]}
+            'expires': int(r[7]), 'state': r[8],
+            'matsFp': r[9], 'matsGot': bool(r[10])}
 
 
 def _commit_pick(conn, oid, body):
@@ -1195,9 +1213,11 @@ def o_post(conn, ctx):
         'INSERT OR IGNORE INTO orders(id,board,install_id,'
         'item_id,qty_total,qty_filled,qty_held,price_per_unit,'
         'claim_ttl,poster,poster_uuid,backed,created,expires,'
-        'state) VALUES(?,?,?,?,?,0,0,?,?,?,?,?,?,?,"open")',
+        'state,mats) VALUES(?,?,?,?,?,0,0,?,?,?,?,?,?,?,"open",?)',
         (oid, board, install, iid, qty, ppu, ttl, poster, uid,
-         1 if body.get('backed', True) else 0, now, exp))
+         1 if body.get('backed', True) else 0, now, exp,
+         body.get('mats')
+         if body.get('mats') in MATS_KINDS else None))
     row = _order_row(conn, oid)
     if not row or row[14] != install:
         ctx['send'](403, {'error': 'id'})
@@ -1345,8 +1365,10 @@ def _op_accept(conn, ctx, row):
     if not c:
         ctx['send'](404, {'error': 'commit'})
         return None
-    conn.execute('UPDATE commits SET accepted=1 WHERE id=?',
-                 (cid,))
+    mfp = ctx['body'].get('matsFp')
+    conn.execute('UPDATE commits SET accepted=1,'
+                 'mats_fp=COALESCE(?,mats_fp) WHERE id=?',
+                 (str(mfp)[:80] if mfp else None, cid))
     conn.commit()
     return {'ok': True, 'order': _order_json(conn, oid)}
 
@@ -1439,6 +1461,26 @@ def o_release(conn, ctx):
     return {'ok': True}
 
 
+@_route('POST', '/v1/boards/{b}/commits/{cid}/mrecv', ORDOP)
+def o_mrecv(conn, ctx):
+    """Crafter looted the poster's prepaid-mats letter — the
+    confirm leg of the prepaid handshake (mats_fp in transit ->
+    mats_got on take). Crafter-gated like release."""
+    r = conn.execute(
+        "SELECT install_id, state FROM commits WHERE "
+        "board=? AND id=?", (ctx['b'], ctx['cid'])).fetchone()
+    if not r or r[1] != 'active':
+        ctx['send'](404, {'error': 'commit'})
+        return None
+    if r[0] != ctx['install']:
+        ctx['send'](403, {'error': 'crafter'})
+        return None
+    conn.execute('UPDATE commits SET mats_got=1 WHERE id=?',
+                 (ctx['cid'],))
+    conn.commit()
+    return {'ok': True}
+
+
 # ---- crafting writs v2: rosters + point-to-point requests ----
 #
 # Where buy orders are pools, writs are contracts between two install
@@ -1452,14 +1494,14 @@ def _writ_row(conn, wid):
         'SELECT id,board,from_install,from_uuid,from_char,'
         'to_install,to_uuid,to_char,ref,name,item_id,qty,offer,mats,'
         'deliver,note,quote,cod,mail_from,created,updated,expires,state,'
-        'meet,mats_fp '
+        'meet,mats_fp,mats_got '
         'FROM writs WHERE id=?', (wid,)).fetchone()
 
 
 def _writ_dict(r):
     (wid, board, fi, fu, fc, ti, tu, tc, ref, name, iid, qty, offer,
      mats, deliver, note, quote, cod, mail_from, created, updated,
-     expires, state, meet, mats_fp) = r
+     expires, state, meet, mats_fp, mats_got) = r
     return {'id': wid, 'board': board,
             'fromUUID': fu, 'fromChar': fc,
             'toUUID': tu, 'toChar': tc,
@@ -1467,6 +1509,7 @@ def _writ_dict(r):
             'offer': offer, 'mats': mats, 'deliver': deliver,
             'note': note, 'quote': quote, 'cod': cod,
             'mailFrom': mail_from, 'meet': meet, 'matsFp': mats_fp,
+            'matsGot': bool(mats_got),
             'created': int(created), 'updated': int(updated),
             'expires': int(expires), 'state': state,
             # price currently on the table: the latest quote, else the
@@ -1794,6 +1837,15 @@ def _w_cancel(conn, ctx, row):
     return _w_set(conn, ctx, row, 'cancelled')
 
 
+def _w_mats(conn, ctx, row):
+    # crafter-side confirm that the prepaid-mats letter landed —
+    # the receipt leg of the handshake; the row stays 'agreed'/
+    # 'shipped', only the flag moves
+    conn.execute('UPDATE writs SET mats_got=1,updated=? WHERE id=?',
+                 (ctx['now'], row[0]))
+    return {'ok': True, 'writ': _writ_dict(_writ_row(conn, row[0]))}
+
+
 # (required role, allowed source states, handler)
 WRIT_VERBS = {
     'wquote':   ('to',     ('open', 'quoted'), _w_quote),
@@ -1803,6 +1855,7 @@ WRIT_VERBS = {
     'wrecv':    ('from',   ('shipped',), _w_recv),
     'wcancel':  ('from',   ('open', 'quoted'), _w_cancel),
     'wmeet':    ('either', ('open', 'quoted', 'agreed'), _w_meet),
+    'wmats':    ('to',     ('agreed', 'shipped'), _w_mats),
 }
 
 

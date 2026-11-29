@@ -124,6 +124,40 @@ function W.Terms(ref)
 	return TermsFor(ref)
 end
 
+-- one intent per item (D2): the term row's intent field is the
+-- standing side — craft (work-for-hire roster offer) and sell
+-- (goods listing, ad only). buy/prepaid are NOT stored — they
+-- are live board orders; the row's effective intent derives from
+-- the open order, not a flag. SET stamps the initiating toon
+-- (replaces the recipe-stamp attribution layer).
+local INTENTS = { craft = true, sell = true }
+
+function W.SetIntent(ref, intent, opts)
+	if not (GM.db and ref) then return nil end
+	if intent ~= nil and not INTENTS[intent] then return nil end
+	GM.db.shopTerms = GM.db.shopTerms or {}
+	local t = GM.db.shopTerms[ref] or {}
+	t.intent = intent
+	t.toon = CharName()
+	if opts then
+		for k, v in pairs(opts) do t[k] = v end
+	end
+	GM.db.shopTerms[ref] = t
+	GM.db.shopDirty = true
+	return t
+end
+
+-- effective standing intent for a ref: "craft" | "sell" | nil
+function W.Intent(ref)
+	local t = TermsFor(ref)
+	return INTENTS[t.intent] and t.intent or nil
+end
+
+-- unpublished-drift flag for the PUBLISH badge
+function W.ShopDirty()
+	return GM.db and GM.db.shopDirty and true or false
+end
+
 -- profession → owning toon, inferred from stamped rows: a recipe
 -- scanned before toon-stamps existed has no owner — guess its
 -- profession's known owner rather than crediting whoever happens
@@ -162,69 +196,85 @@ local function ProfOwners()
 end
 
 function W.RosterOffers()
+	-- the offer set is the TERMS STORE, not the recipe scan: an
+	-- item/service ships on the roster iff its ref carries a
+	-- standing intent (D2). Item refs i:<id> resolve name/icon
+	-- from the item pipeline; s:<id> + custom refs keep their
+	-- scanned/hand-entered records. on is always true — an
+	-- intent being stored IS the listing.
 	local out = {}
-	local owners
-	local function ownerFor(stamp, prof)
-		owners = owners or ProfOwners()
-		return TrustedStamp(stamp, prof)
-			or owners[(prof or ""):lower()] or CharName()
-	end
-	-- ';' is the relay envelope's field delimiter — offer text must
-	-- never carry it (JSON in the queue is hex-packed and fine; the
-	-- tunneled copy is not)
-	local profs = GoblinMindCrafting
-		and (GoblinMindCrafting.recipes or {}) or {}
-	for id, r in pairs(profs) do
-		if not r.unlearned and r.name then
-			local ref = "r:" .. id
-			local t = TermsFor(ref)
-			out[#out + 1] = {
-				ref = ref, name = r.name:gsub(";", " "),
-				prof = r.prof and r.prof:gsub(";", " ") or nil,
-				itemID = r.itemID, kind = "craft",
-				numMade = r.numMade or 1, on = t.on == true,
-				-- the toon stamped at scan time owns the recipe —
-				-- requests route to it, not to chars[1]
-				toon = ownerFor(t.toon or r.toon, r.prof),
-				price = t.price, mats = t.mats,
-				note = t.note and t.note:gsub(";", " ") or nil,
-			}
-		end
-	end
-	local svc = GoblinMindCrafting
-		and (GoblinMindCrafting.services or {}) or {}
-	for id, r in pairs(svc) do
-		if r.name then
-			local ref = "s:" .. id
-			local t = TermsFor(ref)
-			out[#out + 1] = {
-				ref = ref, name = r.name:gsub(";", " "),
-				prof = r.prof and r.prof:gsub(";", " ") or nil,
-				kind = "service", on = t.on == true,
-				toon = ownerFor(t.toon or r.toon, r.prof),
-				price = t.price, mats = t.mats,
-				note = t.note and t.note:gsub(";", " ") or nil,
-			}
-		end
-	end
-	-- hand-entered work that the tradeskill scan can't see —
-	-- lockpicking, portals, summons. Every entry carries its own ref.
-	for _, s in ipairs(GM.db and GM.db.shopOffers or {}) do
-		if type(s) == "table" and s.name and s.ref
-				and not tostring(s.ref):find(";") then
-			local t = TermsFor(s.ref)
-			out[#out + 1] = {
-				ref = s.ref, name = tostring(s.name):gsub(";", " "),
-				prof = s.prof and tostring(s.prof):gsub(";", " ") or nil,
-				kind = s.kind == "service" and "service" or "craft",
-				itemID = s.itemID, on = t.on == true,
-				toon = s.toon and tostring(s.toon):gsub(";", " ")
-					or ownerFor(t.toon, s.prof),
-				price = t.price or s.price,
-				mats = t.mats or s.mats,
-				note = (t.note or s.note)
-					and tostring(t.note or s.note):gsub(";", " "),
-			}
+	for ref, t in pairs(GM.db and GM.db.shopTerms or {}) do
+		local kind, id = tostring(ref):match("^(%l+):(%d+)$")
+		id = tonumber(id)
+		local intent = t.intent
+		if intent == "craft" or intent == "sell" then
+			if kind == "i" and id then
+				local name = GM.ItemNameOr
+					and GM.ItemNameOr(id) or ("item " .. id)
+				-- opportunistic recipe join — a craftable item's
+				-- prof/numMade enrich the offer; absent is fine
+				local prof, numMade
+				for _, r in pairs(GoblinMindCrafting
+						and GoblinMindCrafting.recipes or {}) do
+					if r.itemID == id then
+						prof, numMade = r.prof, r.numMade
+						break
+					end
+				end
+				out[#out + 1] = {
+					ref = ref, name = tostring(name):gsub(";", " "),
+					prof = prof and prof:gsub(";", " ") or nil,
+					itemID = id,
+					kind = intent == "sell" and "goods" or "craft",
+					numMade = numMade or 1, on = true,
+					toon = t.toon or CharName(),
+					price = t.price, mats = t.mats, qty = t.qty,
+					note = t.note
+						and tostring(t.note):gsub(";", " ") or nil,
+				}
+			elseif kind == "s" and id then
+				local r = GoblinMindCrafting
+					and GoblinMindCrafting.services
+					and GoblinMindCrafting.services[id]
+				if r and r.name then
+					out[#out + 1] = {
+						ref = ref,
+						name = r.name:gsub(";", " "),
+						prof = r.prof
+							and r.prof:gsub(";", " ") or nil,
+						kind = "service", on = true,
+						toon = t.toon or r.toon or CharName(),
+						price = t.price, mats = t.mats,
+						note = t.note
+							and t.note:gsub(";", " ") or nil,
+					}
+				end
+			elseif not kind then
+				-- hand-entered shopOffers refs (arbitrary strings)
+				local s
+				for _, e in ipairs(GM.db.shopOffers or {}) do
+					if e.ref == ref then s = e break end
+				end
+				if s and s.name and not ref:find(";") then
+					out[#out + 1] = {
+						ref = ref,
+						name = tostring(s.name):gsub(";", " "),
+						prof = s.prof
+							and tostring(s.prof):gsub(";", " ") or nil,
+						kind = s.kind == "service" and "service"
+							or "craft",
+						itemID = s.itemID, on = true,
+						toon = t.toon or s.toon
+							and tostring(s.toon):gsub(";", " ")
+							or CharName(),
+						price = t.price or s.price,
+						mats = t.mats or s.mats,
+						note = (t.note or s.note)
+							and tostring(t.note or s.note)
+								:gsub(";", " "),
+					}
+				end
+			end
 		end
 	end
 	table.sort(out, function(a, b)
@@ -237,6 +287,20 @@ end
 function W.Resolve(ref)
 	local kind, id = tostring(ref or ""):match("^(%l+):(%d+)$")
 	id = tonumber(id)
+	if kind == "i" then
+		-- item offer: opportunistic recipe join feeds Suggest's
+		-- mats floor; the record stands without one
+		local rec = { itemID = id,
+			name = GM.ItemNameOr and GM.ItemNameOr(id) }
+		for _, r in pairs(GoblinMindCrafting
+				and GoblinMindCrafting.recipes or {}) do
+			if r.itemID == id and r.mats then
+				rec.mats = r.mats
+				break
+			end
+		end
+		return rec
+	end
 	if not id then return nil end
 	if kind == "r" then
 		return GoblinMindCrafting
@@ -286,8 +350,11 @@ end
 
 -- ============ staged ops ============
 
+local opSeq = 0
 function W.Stage(fields)
-	local rid = string.format("wrt-%d-%d", time(), math.random(100, 999))
+	opSeq = opSeq + 1
+	local rid = string.format("wrt-%d-%d-%d", time(),
+		math.random(100, 999), opSeq)
 	GM.db.writQueue = GM.db.writQueue or {}
 	GM.db.writQueue[#GM.db.writQueue + 1] =
 		rid .. "|" .. hexenc(OpJSON(fields))
@@ -324,6 +391,7 @@ function W.Publish(board)
 			enabled[#enabled + 1] = o
 		end
 	end
+	if GM.db then GM.db.shopDirty = false end
 	-- our own roster is known NOW — the pulled copy lags by
 	-- watcher-flush cadence (staged op → POST → pull → emit →
 	-- reload). Cache it so W.Rosters can overlay instantly; a
@@ -527,7 +595,8 @@ end
 local SHADOW_KEYS = { "id", "board", "state", "_side", "fromUUID",
 	"fromChar", "toUUID", "toChar", "ref", "name", "itemID",
 	"qty", "offer", "mats", "deliver", "price", "quote", "meet",
-	"cod", "mailFrom", "matsFp", "expires", "created", "updated" }
+	"cod", "mailFrom", "matsFp", "matsGot", "expires", "created",
+	"updated" }
 
 -- attention chime when the other party moves a writ — the whisper
 -- sound if the client exposes it; pcall'd so a missing kit/file
@@ -545,7 +614,8 @@ end
 -- verbs that mean "the other party moved" — a new order landed, a
 -- quote came back, a confirm, a ship, a decline, a delivery
 local PING_VERBS = { wpost = true, wquote = true, waccept = true,
-	wship = true, wdecline = true, wrecv = true, wcancel = true }
+	wship = true, wdecline = true, wrecv = true, wcancel = true,
+	wmats = true }
 
 function W.LiveEvent(board, ev)
 	if not board or board == "" then return end
@@ -829,6 +899,19 @@ WVERBS.wcancel = {
 	apply = stateApply("cancelled"),
 	confirm = stateConfirm("cancelled"), replay = widReplay(),
 }
+WVERBS.wmats = {
+	ev = function(f) return { wid = f.wid, matsGot = true } end,
+	wire = widWire("wmats"), parse = widParse(),
+	apply = function(ev, view, byId)
+		local w = widApply(ev, view, byId)
+		if w then w.matsGot = true end
+	end,
+	confirm = function(ev, byId)
+		local w = ev.wid and byId[ev.wid]
+		return w and w.matsGot and true or false
+	end,
+	replay = widReplay(),
+}
 WVERBS.wmeet = {
 	ev = function(f) return { wid = f.wid, meet = f.meet,
 		matsFp = f.matsFp } end,
@@ -976,6 +1059,7 @@ function W.Op(verb, board, fields, evFields)
 	fields.v = verb
 	fields.b = fields.b or board
 	board = fields.b
+	if not board then return nil end
 	local remote = board and GM.Orders and GM.Orders.IsRemote
 		and GM.Orders.IsRemote(board)
 	local creds
@@ -1271,7 +1355,7 @@ end
 -- wid;price;char layout on every one.
 function W.MailParseReply(body)
 	if type(body) ~= "string" then return nil end
-	local verb, rest = body:match("GMW1([RADS]);([^\n]+)")
+	local verb, rest = body:match("GMW1([RADSCM]);([^\n]+)")
 	if not verb then return nil end
 	local f = {}
 	for x in rest:gmatch("[^;]*") do f[#f + 1] = x end
@@ -1542,6 +1626,7 @@ local function sendItemCSV()
 	table.sort(parts)
 	return table.concat(parts, ",")
 end
+W.MailItemCSV = mailItemCSV
 
 local function matsFp(sender, subject, csv)
 	-- sender rides the fingerprint — normalize to the base name so a
@@ -1550,6 +1635,8 @@ local function matsFp(sender, subject, csv)
 	return (s or "?"):lower() .. "|" .. (subject or "")
 		.. "|" .. (csv or "")
 end
+W.MatsFp = matsFp
+W.SendItemCSV = sendItemCSV
 
 -- a parsed reply wire lands on whichever store owns the wid:
 -- seller-side writIn (buyer confirmed my quote / declined it) or
@@ -1576,6 +1663,20 @@ local function routeReply(rep, sender)
 			break
 		end
 	end
+	if rep.verb == "M" then
+		for _, rec in pairs(mailDB("writIn")) do
+			if rec.wid == rep.wid then
+				if not rec.matsTransit then
+					rec.matsTransit = time()
+					GM.Print(GM.CC("accent")
+						.. "writ mats on the way — " .. (rec.name
+							or rec.subject or "?") .. "|r")
+					dirty = true
+				end
+				break
+			end
+		end
+	end
 	local m = mailDB("writMail")[rep.wid]
 	if m then
 		if rep.verb == "R" and (m.state ~= "quoted"
@@ -1596,6 +1697,12 @@ local function routeReply(rep, sender)
 		elseif rep.verb == "S" and m.state ~= "shipped"
 				and m.state ~= "done" then
 			m.state = "shipped"
+			dirty = true
+		elseif rep.verb == "C" and not m.matsGot then
+			m.matsGot = time()
+			GM.Print(GM.CC("accent")
+				.. "crafter confirmed your mats — " .. (m.name
+					or "?") .. "|r")
 			dirty = true
 		end
 		m.updated = time()
@@ -1649,21 +1756,69 @@ function W.ScanInbox(force)
 			matsWants[w.matsFp] = w
 		end
 	end
+	-- board orders: my active commits carrying the poster's
+	-- staged fp expect a "[GM Order] mats <name>" letter
+	local ordMatsWants
+	if GM.Orders and GM.Orders.Boards and GM.Orders.MyCommits then
+		for _, b in ipairs(GM.Orders.Boards()) do
+			for _, mc in ipairs(GM.Orders.MyCommits(b)) do
+				local c = mc.commit
+				if c.matsFp and c.state == "active" then
+					ordMatsWants = ordMatsWants or {}
+					ordMatsWants[c.matsFp] =
+						{ ord = mc.order, com = c }
+				end
+			end
+		end
+	end
 	local box, bodyReads = mailDB("writIn"), 0
+	-- letter-channeled orders expecting prepaid mats join the
+	-- match — sender|expected-subject keyed (no staged fp lives
+	-- on a local rec); the GMW1M wire wid is the body-read
+	-- fallback when the subject guess misses
+	local matsWantsMail
+	for _, rec in pairs(box) do
+		if rec.mats == "prepaid" and not rec.matsGot
+				and rec.state ~= "declined"
+				and rec.state ~= "done" then
+			matsWantsMail = matsWantsMail or {}
+			matsWantsMail[FN(rec.fromChar or rec.sender)
+				.. "|[GM Writ] mats " .. (rec.name or "?")] = rec
+		end
+	end
 	for i = 1, GM.MailCount() do
 		local _, _, sender, subject, _, cod, _, items =
 			GetInboxHeaderInfo(i)
 		subject = subject or ""
 		local sLow = (sender or ""):lower()
 		if subject:match("^%[GM Writ%]") and FN(sender) ~= myName then
-			if subject:match(" mats ") and (items or 0) > 0
-					and matsWants then
+			if subject:match(" mats ") and (items or 0) > 0 then
 				-- mats shipment BEFORE the request gate — "[GM
 				-- Writ] mats x" matches the order prefix too and
-				-- would mint a phantom order
-				local w = matsWants[matsFp(sender, subject,
-					mailItemCSV(i))]
+				-- would mint a phantom order. Match order:
+				-- staged mesh fp — mail-rec sender|subject
+				-- — GMW1M wire wid via body read
+				local w = matsWants and matsWants[
+					matsFp(sender, subject, mailItemCSV(i))]
+				if not w and matsWantsMail then
+					w = matsWantsMail[FN(sender) .. "|" .. subject]
+				end
+				if not w and bodyReads < 2 and GetInboxText then
+					bodyReads = bodyReads + 1
+					local ok, body = pcall(GetInboxText, i)
+					local rep = ok and W.MailParseReply(body)
+					if rep and rep.verb == "M" and rep.wid then
+						for _, rec in pairs(box) do
+							if rec.wid == rep.wid then
+								w = rec break
+							end
+						end
+					end
+				end
 				if w then
+					if w.via == "mail" and not w.matsTransit then
+						w.matsTransit, w.updated = time(), time()
+					end
 					inIdx[i] = { kind = "mats", w = w,
 						sender = sender, subject = subject }
 				end
@@ -1681,6 +1836,52 @@ function W.ScanInbox(force)
 						inIdx[i].rec = W.FromMail(parsed, sender)
 					end
 				end
+			end
+		elseif subject:match("^%[GM Order%]")
+				and FN(sender) ~= myName then
+			-- order-channel prepaid mats — fingerprint first
+			-- (items identify the letter), the GMO1M wire's
+			-- oid;cid is the fallback when the fp misses
+			local hit = (items or 0) > 0 and ordMatsWants
+				and ordMatsWants[matsFp(sender, subject,
+					mailItemCSV(i))]
+			if not hit and bodyReads < 2 and GetInboxText then
+				bodyReads = bodyReads + 1
+				local ok, body = pcall(GetInboxText, i)
+				local wire = ok and body
+					and body:match("GMO1M;([^\n]+)")
+				if wire then
+					local f = {}
+					for x in wire:gmatch("[^;]*") do
+						f[#f + 1] = x
+					end
+					local oid, cid =
+						(f[1] ~= "-" and f[1]) or nil,
+						(f[2] ~= "-" and f[2]) or nil
+					if GM.Orders and GM.Orders.Boards then
+						for _, b in ipairs(GM.Orders.Boards()) do
+							if hit then break end
+							local bd = GM.Orders.Board(b)
+							for _, o in ipairs(
+									bd and bd.orders or {}) do
+								if hit or (oid and o.id ~= oid)
+										then break end
+								for _, c in ipairs(
+										o.commits or {}) do
+									if c.id == cid then
+										hit = { ord = o, com = c }
+										break
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+			if hit then
+				inIdx[i] = { kind = "mats", ord = hit.ord,
+					com = hit.com, sender = sender,
+					subject = subject }
 			end
 		elseif (cod or 0) > 0 then
 			local w = codWants[FN(sender)]
@@ -1756,25 +1957,44 @@ function W.MailMats(w)
 	end
 	local subject = "[GM Writ] mats " .. (w.name or wid)
 	local fp = matsFp(CharName(), subject, csv)
+	-- the wire: GMW1M = mats-shipped leg of the handshake —
+	-- a GM crafter client maps the letter to the writ by wid
+	-- even when the header fingerprint misses
+	local wire = table.concat({ "GMW1M",
+		(w and w.wid) or wid, "0", CharName() }, ";")
 	local ok = GM.Ops.SendMail({ to = to, subject = subject,
 		body = "mats for your writ — " .. (w.name or wid)
+			.. "\n\n— " .. CharName() .. "\n" .. wire
 			.. "\n" .. W.MAIL_TAGLINE })
 	if ok then
 		mailDB("writMatsFp")[wid] = fp
-		W.Act((w and w.state == "agreed") and "wmeet" or "waccept",
-			w or wid, { matsFp = fp })
+		if w and (w.via == "mail" or w._mail) then
+			-- letter-channeled writs have no server row — the
+			-- GMW1M wire IS their mats leg of the handshake
+			w.matsSent, w.updated = time(), time()
+		else
+			W.Act((w and w.state == "agreed") and "wmeet"
+				or "waccept", w or wid, { matsFp = fp })
+		end
 	end
 	return ok and fp or nil
 end
 
--- mats status for a crafter-side writ: sent | transit | arrived
+-- mats status: sent | transit | arrived — whichever leg is
+-- furthest along wins (a local mark beats a stale pull)
 function W.MatsStatus(w)
-	if not (w and w.matsFp) then return nil end
-	if mailDB("writMatsGot")[w.id] then return "arrived" end
-	for _, m in pairs(W.ScanInbox()) do
-		if m.kind == "mats" and m.w == w then return "transit" end
+	if not w then return nil end
+	if w.matsGot or w.matsGot == 1
+			or mailDB("writMatsGot")[w.id or "?"]
+			or mailDB("writMatsGot")[w.wid or "?"] then
+		return "arrived"
 	end
-	return "sent"
+	if w.matsTransit then return "transit" end
+	for _, m in pairs(W.ScanInbox()) do
+		if m.kind == "mats" and (m.w == w or m.rec == w)
+				then return "transit" end
+	end
+	return (w.matsFp or w.matsSent) and "sent" or nil
 end
 
 -- ============ 2d: COD-loot → wrecv ============
@@ -1833,8 +2053,35 @@ local function hookTake(index)
 	elseif m.kind == "mats" and m.w then
 		m.done = true
 		mailDB("writMatsGot")[m.w.id] = time()
+		if m.w.wid then
+			mailDB("writMatsGot")[m.w.wid] = time()
+		end
+		if m.w.via == "mail" then
+			-- letter-channeled order: taking the mats IS the
+			-- crafter's confirm — GMW1C rides back so a
+			-- GM buyer's client marks the mats arrived
+			m.w.matsGot, m.w.updated = time(), time()
+			local to = m.w.fromChar or m.w.sender
+			if to then
+				mailWire(to, "Re: " .. (m.w.subject or "[GM Writ]"),
+					"Materials arrived — starting your order.",
+					"C", m.w.wid or m.w.id)
+			end
+		else
+			W.Act("wmats", m.w)
+		end
 		GM.Print(GM.CC("accent") .. "writ mats arrived — "
 			.. (m.w.name or m.w.id or "?") .. "|r")
+	elseif m.kind == "mats" and m.com then
+		m.done = true
+		mailDB("ordMatsGot")[m.com.id] = time()
+		local OR = GM.Orders
+		if OR and OR.MatsRecv then
+			OR.MatsRecv(m.ord.board, m.com.id, m.ord.id)
+		end
+		GM.Print(GM.CC("accent") .. "order mats arrived — "
+			.. ((GM.ItemName and GM.ItemName(m.ord.itemID))
+				or "order") .. "|r")
 	end
 end
 
@@ -1870,7 +2117,7 @@ end
 -- backend. Deliberately loose keyword match; GM.db.yellTerms adds
 -- user terms. Session-only ring, deduped per sender.
 local yellRing, yellSeen = {}, {}
-local YELL_MAX, YELL_TTL = 100, 30
+local YELL_MAX, YELL_TTL = 100, 10
 local YELL_WORDS = { "enchant", "lockpick", "lock pick", "lfw",
 	"will craft", "crafting", "portal", "summon", "wts", "wtb",
 	"selling", "buying" }
@@ -2093,7 +2340,7 @@ local function armSweep()
 	-- while any row lives, disarms when the ring drains
 	if sweepArmed or not GM.After then return end
 	sweepArmed = true
-	GM.After(yellTTL() * 60, function()
+	GM.After(math.min(yellTTL() * 60, 60), function()
 		sweepArmed = false
 		pokeShops()
 		if (W.YellOffers() or {})[1] then armSweep() end
@@ -2190,4 +2437,42 @@ end)
 -- the view's Data() pass will reconcile again when a writs pane opens
 local wrinit = CreateFrame("Frame")
 wrinit:RegisterEvent("PLAYER_LOGIN")
-wrinit:SetScript("OnEvent", function() W.ClearAcked() end)
+wrinit:SetScript("OnEvent", function()
+	W.ClearAcked()
+	W.MigrateShopTerms()
+end)
+
+-- one-shot v2 migration (D12): r:<recipe> terms become i:<itemID>
+-- craft intents when the recipe resolves; s:<service> terms keep
+-- their ref with intent=craft (on=true -> craft); junk drops.
+function W.MigrateShopTerms()
+	local st = GM.db and GM.db.shopTerms
+	if not st or GM.db.shopTermsV2 then return end
+	GM.db.shopTermsV2 = true
+	for ref, t in pairs(st) do
+		local kind, id = tostring(ref):match("^(%l+):(%d+)$")
+		if kind == "r" then
+			local r = GoblinMindCrafting
+				and GoblinMindCrafting.recipes
+				and GoblinMindCrafting.recipes[tonumber(id)]
+			if r and r.itemID and t.on then
+				local nref = "i:" .. r.itemID
+				local nt = st[nref] or {}
+				nt.intent = nt.intent or "craft"
+				nt.price = nt.price or t.price
+				nt.mats = nt.mats or t.mats
+				nt.note = nt.note or t.note
+				nt.toon = nt.toon or t.toon or r.toon
+				st[nref] = nt
+				GM.db.shopDirty = true
+			end
+			st[ref] = nil
+		elseif kind == "s" or not kind then
+			if t.intent == nil then
+				t.intent = t.on and "craft" or nil
+				t.on = nil
+				if t.intent then GM.db.shopDirty = true end
+			end
+		end
+	end
+end

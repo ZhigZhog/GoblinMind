@@ -24,17 +24,6 @@ local MkBtn = GM.Widgets.ActionBtn
 
 -- Enter commits a GoldEdit — it's a 3-box composite, so each
 -- sub-edit gets the handler (the frame itself never sees it)
-local function GoldCommit(ge, fn)
-	for _, e in ipairs({ ge.g, ge.s, ge.c }) do
-		if e then
-			e:SetScript("OnEnterPressed", function()
-				fn()
-				e:ClearFocus()
-			end)
-		end
-	end
-end
-
 local MkEdit = GM.Widgets.HintEdit
 
 -- ============ SHOPS data ============
@@ -259,6 +248,35 @@ local function writRows()
 	for _, w in ipairs(v.out) do out[#out + 1] = w end
 	for _, w in ipairs(v.mailOut or {}) do out[#out + 1] = w end
 	for _, w in ipairs(v.mailIn or {}) do out[#out + 1] = w end
+	-- my open board orders: the storefront has no consolidated
+	-- "my postings" surface — MY WRITS is it. Orders paint with a
+	-- board party cell and a CANCEL action.
+	local me = W.MyUUID()
+	for _, b in ipairs(GM.Orders and GM.Orders.Boards() or {}) do
+		for _, o in ipairs(
+				(GM.Orders and GM.Orders.Orders(b)) or {}) do
+			if o.posterUUID == me
+					and (o.qtyFilled or 0) < (o.qtyTotal or 0) then
+				out[#out + 1] = {
+					_order = true, _side = "out",
+					id = o.id, board = b, itemID = o.itemID,
+					ref = "i:" .. tostring(o.itemID),
+					name = ((GM.ItemNameOr
+						and GM.ItemNameOr(o.itemID))
+						or ("item " .. tostring(o.itemID)))
+						.. " x" .. (o.qtyFilled or 0)
+						.. "/" .. (o.qtyTotal or 0),
+					qty = o.qtyTotal, filled = o.qtyFilled or 0,
+					offer = o.pricePerUnit, mats = o.mats,
+					state = "open",
+					t = o.t or o.created,
+					updated = o.t or o.created,
+					expires = o.expires,
+					_pendOp = o._pendOp, _live = o._live,
+				}
+			end
+		end
+	end
 	table.sort(out, function(a, b)
 		return (a.updated or a.t or 0) > (b.updated or b.t or 0)
 	end)
@@ -274,6 +292,10 @@ local STATE_KEY = {
 
 local function partyName(w, me)
 	local NC = GM.NameColored or function(n) return n end
+	if w._order then
+		return "you " .. GM.CC("textDim") .. "→|r "
+			.. (w.board or "?") .. " board"
+	end
 	if w._side == "inb" then
 		return NC(w.fromChar or w.sender or "?")
 			.. GM.CC("textDim") .. " → you|r"
@@ -286,6 +308,9 @@ end
 -- label pairs; the click handlers live in writRowPaint where the
 -- row's edit boxes are reachable.
 local function writActions(w, me)
+	if w._order then
+		return (w.state == "open") and { "CANCEL" } or {}
+	end
 	if w._mail then
 		-- letter-channeled eStore: seller confirms (accept/quote/
 		-- decline), buyer confirms a quote or declines, seller
@@ -294,6 +319,10 @@ local function writActions(w, me)
 		if w._side == "out" then
 			if st == "mailed" then return { "WITHDRAW" } end
 			if st == "quoted" then return { "CONFIRM", "DECLINE" } end
+			if st == "agreed" and w.mats == "prepaid"
+					and not w.matsGot and not w.matsSent then
+				return { "MAIL MATS" }
+			end
 			return {}
 		end
 		if st == "received" then return { "ACCEPT", "DECLINE" } end
@@ -352,11 +381,10 @@ function WU.Build(f)
 	-- mode toggles ride the search row's right edge — the header
 	-- corner already belongs to the count fontstring
 	ui.modeBtns = {}
-	local modes = { { "market", "MARKET" }, { "crafter", "CRAFTERS" },
-		{ "myshop", "MY SHOP" } }
+	local modes = { { "market", "MARKET" }, { "crafter", "CRAFTERS" } }
 	for i, m in ipairs(modes) do
-		local b = MkBtn(sp, m[2], 62, 13)
-		b:SetPoint("TOPRIGHT", -4 - (3 - i) * 66, -16)
+		local b = MkBtn(sp, m[2], 76, 13)
+		b:SetPoint("TOPRIGHT", -4 - (#modes - i) * 80, -16)
 		b:SetScript("OnClick", function()
 			ui.mode = m[1]
 			ui.scroll = 0
@@ -375,24 +403,15 @@ function WU.Build(f)
 		WU.Paint("shops")
 	end)
 
-	-- MY SHOP publish controls (hidden in other modes)
-	ui.pubBtn = MkBtn(sp, "PUBLISH", 66, 13)
-	ui.pubBtn:SetPoint("TOPLEFT", 206, -16)
-	ui.pubBtn:SetScript("OnClick", function()
-		local rid = W.Publish(ui.board)
-		ui.shopMsg:SetText(rid and ("publish staged " .. rid
-			.. " — live on mesh + next flush")
-			or "no board — join one first")
-		WU.Paint("shops")
-	end)
+	-- request feedback line (mode switch clears it)
 	ui.shopMsg = GM.MakeFontString(sp, GM.FONT, 9, "textDim")
-	ui.shopMsg:SetPoint("LEFT", ui.pubBtn, "RIGHT", 8, 0)
+	ui.shopMsg:SetPoint("TOPLEFT", 206, -16)
 	ui.shopMsg:SetWidth(210)
 	ui.shopMsg:SetWordWrap(false)
 	ui.shopMsg:SetJustifyH("LEFT")
 
 	-- back out of a crafter drill
-	ui.drillBack = MkBtn(sp, "« CRAFTERS", 74, 13)
+	ui.drillBack = MkBtn(sp, "« CRAFTERS", 88, 13)
 	ui.drillBack:SetPoint("TOPLEFT", 206, -16)
 	ui.drillBack:SetScript("OnClick", function()
 		ui.drill = nil
@@ -424,8 +443,6 @@ function WU.Build(f)
 		local r = CreateFrame("Button", nil, sp)
 		r:SetSize(684, 21)
 		r:SetPoint("TOPLEFT", 8, -62 - (i - 1) * 21)
-		r.on = MkBtn(r, "", 20, 13)
-		r.on:SetPoint("LEFT", 0, 0)
 		r.icon = r:CreateTexture(nil, "ARTWORK")
 		r.icon:SetSize(13, 13)
 		r.icon:SetPoint("LEFT", 22, 0)
@@ -452,16 +469,13 @@ function WU.Build(f)
 		r.who:SetJustifyH("LEFT")
 		r.act = MkBtn(r, "REQUEST", 62, 13)
 		r.act:SetPoint("RIGHT", -2, 0)
-		-- yell rows get a second tail button: "+" converts the bark
+		-- yell rows get a second tail button: MAIL converts the bark
 		-- into a prefilled GMW1 mail-writ (2a compose path)
-		r.act2 = MkBtn(r, "+", 16, 13)
+		r.act2 = MkBtn(r, "MAIL", 42, 13)
 		r.act2:SetPoint("RIGHT", r.act, "LEFT", -4, 0)
 		r.act2:Hide()
 		-- MY SHOP inline editors (hidden in other modes)
-		r.gold = GM.Widgets.GoldEdit(r, 88)
-		r.mats = MkBtn(r, "buyer", 62, 13)
-		r.note = MkEdit(r, 104, "note…")
-		r.gold:Hide(); r.mats:Hide(); r.note:Hide()
+
 		r:SetScript("OnEnter", function(s)
 			-- capsule rows carry the raw link (enchants, spell and
 			-- trade capsules all tooltip through SetHyperlink);
@@ -506,13 +520,24 @@ function WU.Build(f)
 	pop.gold = GM.Widgets.GoldEdit(pop, 110)
 	pop.gold:SetPoint("LEFT", pop.qty, "RIGHT", 6, 0)
 	pop.send = MkBtn(pop, "SEND", 56, 15)
-	pop.send:SetPoint("LEFT", pop.gold, "RIGHT", 8, 0)
+	-- GoldEdit paints wider than declared — anchor off effW
+	pop.send:SetPoint("LEFT", pop.gold, "LEFT",
+		(pop.gold.effW or 110) + 8, 0)
 	pop.hint = GM.MakeFontString(pop, GM.FONT, 9, "textDim")
 	pop.hint:SetPoint("TOPLEFT", 8, -46)
 	pop.hint:SetWidth(284)
 	pop.hint:SetWordWrap(false)
 	pop.hint:SetJustifyH("LEFT")
 	pop:Hide()
+	-- click-outside dismissal: a full-pane catcher under the pop
+	-- swallows clicks that aren't on the pop itself
+	local catch = CreateFrame("Button", nil, sp)
+	catch:SetAllPoints(sp)
+	catch:SetFrameLevel(sp:GetFrameLevel() + 9)
+	catch:SetScript("OnClick", function() pop:Hide() end)
+	catch:Hide()
+	pop:HookScript("OnShow", function() catch:Show() end)
+	pop:HookScript("OnHide", function() catch:Hide() end)
 
 	-- ===== MY WRITS pane =====
 	local wp = TitledPanel(f, "MY WRITS", 10, -76, 700, 458)
@@ -635,30 +660,17 @@ end
 -- right against the gold field at the tail
 local function layoutRow(r, mode, ind)
 	ind = ind or 0
-	local pos
-	if mode == "myshop" then
-		-- GoldEdit's trailing "c" label spills ~10px past its
-		-- declared width — leave real air before SUGGEST. `who`
-		-- doubles as the toon column: on an account-shared recipe
-		-- DB the crafter attribution is per-offer, not per-roster.
-		-- `who` carries surnames now — it needs real width; the
-		-- note field absorbs the cost (user text clips anyway)
-		pos = { on = 0, mats = 24, icon = 92, name = 112,
-			prof = 232, who = 288, note = 400, gold = 486,
-			act = -2, price = false }
-	else
-		pos = { icon = 22 + ind * 14, name = 40 + ind * 14,
-			prof = 250, price = 330,
-			who = 420, act = -2, on = false, mats = false,
-			gold = false, note = false }
-	end
-	for _, k in ipairs({ "on", "mats", "icon", "name", "prof",
-		"price", "who", "note", "gold", "act", "act2" }) do
+	local pos = { icon = 22 + ind * 14, name = 40 + ind * 14,
+		prof = 250, price = 330, who = 420, act = -2 }
+	for _, k in ipairs({ "icon", "name", "prof",
+		"price", "who", "act", "act2" }) do
 		local w, x = r[k], pos[k]
-		w:ClearAllPoints()
 		if not x then
+			-- hide only: act2 anchors to act, not the row —
+			-- clearing its points orphaned the MAIL button
 			w:Hide()
 		else
+			w:ClearAllPoints()
 			w:Show()
 			if x < 0 then w:SetPoint("RIGHT", x, 0)
 			else w:SetPoint("LEFT", x, 0) end
@@ -671,11 +683,9 @@ local function layoutRow(r, mode, ind)
 	if r.tail then r.tail:Hide() end
 	r:SetScript("OnClick", nil)
 	r.offerLink = nil
-	r.name:SetWidth(mode == "myshop" and 116
-		or (204 - ind * 14))
-	r.prof:SetWidth(mode == "myshop" and 52 or 74)
-	r.who:SetWidth(mode == "myshop" and 108 or 148)
-	r.note:SetWidth(mode == "myshop" and 82 or 104)
+	r.name:SetWidth(204 - ind * 14)
+	r.prof:SetWidth(74)
+	r.who:SetWidth(148)
 end
 
 local function offerIcon(o)
@@ -758,26 +768,11 @@ local function ShopsPaint(vm)
 		b.text:SetTextColor(GM.RGB(
 			ui.mode == i and "accent" or "textDim"))
 	end
-	ui.pubBtn:SetShown(mode == "myshop")
 	ui.shopMsg:SetShown(mode ~= "crafter")
 	ui.drillBack:SetShown(mode == "crafter" and ui.drill ~= nil)
-	ui.search:SetShown(mode ~= "myshop")
+	ui.search:Show()
 	local rows
-	if mode == "myshop" then
-		rows = W.RosterOffers()
-		sp.title:SetText("MY SHOP — " .. (ui.board or "no board"))
-		local en = 0
-		for _, o in ipairs(rows) do
-			if o.on then en = en + 1 end
-		end
-		sp.count:SetText(en .. " listed")
-		ui.shopMsg:SetText(ui.shopMsg:GetText() ~= ""
-			and ui.shopMsg:GetText()
-			or ("ON + terms → PUBLISH · "
-				.. en .. "/" .. #rows .. " listed"))
-		for i = 1, 8 do ui.chips[i]:Hide() end
-		for i = 1, #ui.sHeads do ui.sHeads[i]:Hide() end
-	elseif mode == "crafter" and not ui.drill then
+	if mode == "crafter" and not ui.drill then
 		rows = W.Rosters(ui.board)
 		sp.title:SetText("CRAFTERS — " .. (ui.board or "no board"))
 		sp.count:SetText(#rows .. " shops")
@@ -805,8 +800,11 @@ local function ShopsPaint(vm)
 			local p = profs[i]
 			if p then
 				b:Show()
-				b.text:SetText(p:sub(1, 8))
-				b:SetWidth(10 + math.min(#p, 8) * 7)
+				b.text:SetText(p)
+				b:SetWidth(10 + #p * 7)
+				-- fontstring caps at w-8 from construction — resize
+				-- it too or the 2px box clips the label to nothing
+				b.text:SetWidth(b:GetWidth() - 8)
 				b:ClearAllPoints()
 				local x = 8
 				for j = 1, i - 1 do
@@ -831,69 +829,6 @@ local function ShopsPaint(vm)
 		r._ent = e
 		if not e then
 			r:Hide()
-		elseif mode == "myshop" then
-			r:Show()
-			layoutRow(r, "myshop")
-			r.offerID = e.itemID
-			local ic = offerIcon(e)
-			if ic then r.icon:SetTexture(ic) r.icon:Show()
-			else r.icon:Hide() end
-			r.on.text:SetText(e.on and "on" or "—")
-			r.on.text:SetTextColor(GM.RGB(e.on and "pos" or "textDim"))
-			local ref = e.ref
-			r.on:SetScript("OnClick", function()
-				W.SetTerms(ref, "on", not e.on)
-				WU.Paint("shops")
-			end)
-			r.name:SetText(e.name or e.ref or "?")
-			r.name:SetTextColor(GM.RGB("text"))
-			r.prof:SetText(e.prof or "")
-			r.price:SetText(e.price and GoldText(e.price) or "")
-			GM.Widgets.NameTag(r.who, e.toon or "")
-			r.act.text:SetText("SUGGEST")
-			r.act.text:SetTextColor(GM.RGB("textDim"))
-			r.act:Show()
-			r.act:SetScript("OnClick", function()
-				local sug = W.Suggest(ref, 1)
-				if sug and sug.price then
-					r.gold:SetCopper(sug.price)
-					W.SetTerms(ref, "price", sug.price)
-					ui.shopMsg:SetText(string.format(
-						"%s → %s (mats %s + market %s)", e.name or ref,
-						GoldText(sug.price),
-						sug.mats and GoldText(sug.mats) or "—",
-						sug.market and GoldText(sug.market) or "—"))
-				else
-					ui.shopMsg:SetText("no suggestion — no mat or market data")
-				end
-				WU.Paint("shops")
-			end)
-			r.gold:Show()
-			r.gold:SetCopper(e.price)
-			if r.gold.ref ~= ref then
-				r.gold.ref = ref
-				GoldCommit(r.gold, function()
-					W.SetTerms(ref, "price", r.gold:GetCopper())
-				end)
-			end
-			r.mats:Show()
-			r.mats.text:SetText(e.mats or "buyer")
-			r.mats:SetScript("OnClick", function()
-				local next_ = { buyer = "crafter", crafter = "prepaid",
-					prepaid = "buyer" }
-				local v = next_[r.mats.text:GetText()] or "buyer"
-				r.mats.text:SetText(v)
-				W.SetTerms(ref, "mats", v)
-			end)
-			r.note:Show()
-			if r.note.ref ~= ref then
-				r.note:SetText(e.note or "")
-				r.note.ref = ref
-			end
-			r.note:SetScript("OnEnterPressed", function(s)
-				W.SetTerms(ref, "note", s:GetText())
-				s:ClearFocus()
-			end)
 		elseif mode == "crafter" and not ui.drill then
 			r:Show()
 			layoutRow(r, "browse")
@@ -936,8 +871,8 @@ local function ShopsPaint(vm)
 		else
 			-- market row (flat or crafter drill)
 			r:Show()
-			layoutRow(r, "browse",
-				e.offer and e.offer._indent or 0)
+			local ind = e.offer and e.offer._indent or 0
+			layoutRow(r, "browse", ind)
 			local o, ros = e.offer, e.roster
 			r.offerID = o.itemID
 			r.offerLink = o._link and o._link.link or nil
@@ -947,12 +882,13 @@ local function ShopsPaint(vm)
 			local ic = offerIcon(o)
 			if ic then r.icon:SetTexture(ic) r.icon:Show()
 			else r.icon:Hide() end
-			-- terms ride the name cell: prepaid | ·buyer (you supply
-			-- mats) | ·crafter (provided, priced in). Unset policy
-			-- defaults to buyer — the writ contract's own default.
+			-- terms ride the name cell: the mats: tag is the
+			-- supply policy (buyer brings mats | crafter provides,
+			-- priced in | prepaid mails ahead) — spelled out so it
+			-- can't read as a role badge
 			local nm = o.name or o.ref or "?"
 			if not o._yell and not o._folder then
-				nm = nm .. GM.CC("textDim") .. " ·"
+				nm = nm .. GM.CC("textDim") .. " ·mats:"
 					.. (o.mats or "buyer") .. "|r"
 			end
 			r.name:SetText(nm)
@@ -979,7 +915,7 @@ local function ShopsPaint(vm)
 					-- unfolded bark line: pre-wrapped text across
 					-- the offer+prof+price span — the name cell
 					-- would clip at 204 so widen it for this row
-					r.name:SetWidth(500)
+					r.name:SetWidth(500 - ind * 14)
 					r.name:SetText(GM.CC("textDim")
 						.. o.name .. "|r")
 					r.prof:SetText("")
@@ -1004,7 +940,7 @@ local function ShopsPaint(vm)
 					r.chip = r.chip
 						or GM.Widgets.LinkChip(r, 286, 13)
 					r.chip:ClearAllPoints()
-					r.chip:SetPoint("LEFT", 40, 0)
+					r.chip:SetPoint("LEFT", 40 + ind * 14, 0)
 					r.chip._pre = function()
 						-- the yeller IS the owner — pre-stamp so
 						-- attribution never needs the chat ring
@@ -1012,7 +948,7 @@ local function ShopsPaint(vm)
 							t = time(), kind = "trade" }
 					end
 					r.chip:SetCapsule(l.link, o.name)
-					r.act.text:SetText("+")
+					r.act.text:SetText("MAIL")
 					r.act.text:SetTextColor(GM.RGB("accent"))
 					r.act:Show()
 					r.act:SetScript("OnClick", function()
@@ -1103,9 +1039,7 @@ local function ShopsPaint(vm)
 	end
 	-- empty-state text through the count field
 	if #rows == 0 then
-		sp.count:SetText(mode == "myshop"
-			and "no offers — learn recipes or add shopOffers"
-			or "no rosters on this board yet")
+		sp.count:SetText("no rosters on this board yet")
 	end
 	-- the REQUEST popover survives repaints — re-anchor to wherever
 	-- its entry landed; the entry leaving the painted set (sold
@@ -1271,6 +1205,17 @@ local function detailRowPaint(r, w, me)
 end
 
 function WU.Act(w, lbl)
+	if w._order then
+		if lbl == "CANCEL" then
+			GM.Orders.Cancel(w.board, w.id, nil)
+			if GM.Orders.ReserveRelease then
+				GM.Orders.ReserveRelease(w.id)
+			end
+			ui.wMsg:SetText("cancel staged (flush to apply)")
+			WU.Paint("writs")
+		end
+		return
+	end
 	local board = w.board or ui.board
 	local function msg(t) ui.wMsg:SetText(t) end
 	-- detail rows are pooled — a repainted slot carries another

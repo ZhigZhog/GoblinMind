@@ -1010,3 +1010,9 @@ function GM.PlanQueue.Refresh(...)
 	pqRefresh(...)
 	if MU.Refresh then MU.Refresh() end
 end
+
+if GM.OnItemInfoLoaded then
+	GM.OnItemInfoLoaded(function()
+		if mp and mp:IsShown() then MU.Refresh() end
+	end)
+end

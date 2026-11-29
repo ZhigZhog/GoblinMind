@@ -257,6 +257,7 @@ VERBS.post = {
 			board = f.b, itemID = f.itemID, qtyTotal = f.qtyTotal,
 			pricePerUnit = f.pricePerUnit, ttl = f.claimTTL,
 			poster = f.poster, posterUUID = OR.MyUUID(),
+			mats = f.mats,
 		}
 		local inst = OR.MyInstallID()
 		if inst then ev.realID = inst .. ":" .. rid end
@@ -266,7 +267,7 @@ VERBS.post = {
 		return table.concat({ "P", board, rid, ev.itemID,
 			ev.qtyTotal, ev.pricePerUnit, ev.ttl or 0,
 			OR.MyInstallID() or "?", ev.posterUUID or "?",
-			ev.poster or "?", time() }, ";")
+			ev.poster or "?", time(), ev.mats or "buyer" }, ";")
 	end,
 	parse = function(f)
 		local ev = {
@@ -274,6 +275,8 @@ VERBS.post = {
 			qtyTotal = tonumber(f[5]),
 			pricePerUnit = tonumber(f[6]), ttl = tonumber(f[7]),
 			posterUUID = f[9], poster = f[10], t = tonumber(f[11]),
+			mats = (f[12] ~= "" and f[12] ~= "buyer") and f[12]
+				or nil,
 		}
 		if f[8] and f[8] ~= "?" and f[8] ~= "0" then
 			ev.realID = f[8] .. ":" .. f[3]
@@ -285,7 +288,7 @@ VERBS.post = {
 			board = ctx.board, itemID = f.itemID,
 			qtyTotal = f.qtyTotal, pricePerUnit = f.pricePerUnit,
 			ttl = f.claimTTL, poster = f.poster,
-			posterUUID = ctx.uuid,
+			posterUUID = ctx.uuid, mats = f.mats,
 		}
 		if ctx.inst then ev.realID = ctx.inst .. ":" .. ctx.rid end
 		return ev
@@ -299,6 +302,7 @@ VERBS.post = {
 				pricePerUnit = ev.pricePerUnit,
 				claimTTL = ev.ttl, poster = ev.poster,
 				posterUUID = ev.posterUUID, backed = true,
+				mats = ev.mats,
 				created = ev.t, expires = ev.t + 7 * 86400,
 				state = "open", _live = true, _pendOp = "post",
 				commits = {},
@@ -522,13 +526,20 @@ VERBS.release = {
 -- books the vendor's rating
 VERBS.accept = {
 	letter = "A",
-	ev = cidEv,
+	ev = function(f)
+		return { oid = f.oid, cid = f.commit, matsFp = f.matsFp }
+	end,
 	wire = function(ev, rid, board)
 		return table.concat({ "A", board, ev.oid, ev.cid,
-			time() }, ";")
+			time(), ev.matsFp or "" }, ";")
 	end,
-	parse = cidParse,
-	replay = cidEv,
+	parse = function(f)
+		return { oid = f[3], cid = f[4], t = tonumber(f[5]),
+			matsFp = (f[6] ~= "" and f[6]) or nil }
+	end,
+	replay = function(f)
+		return { oid = f.oid, cid = f.commit, matsFp = f.matsFp }
+	end,
 	apply = function(ev, view, byId)
 		local o = byId[ev.oid]
 		if not o then return end
@@ -536,6 +547,7 @@ VERBS.accept = {
 		for _, c in ipairs(o.commits or {}) do
 			if c.id == ev.cid then
 				c.accepted = true
+				c.matsFp = ev.matsFp or c.matsFp
 				c._pendOp = "accept"
 			end
 		end
@@ -574,6 +586,45 @@ VERBS.force = {
 	replay = cidEv,
 	apply = relApply,
 	confirm = relConfirm,
+}
+
+-- crafter's confirm leg of the prepaid-mats handshake — the
+-- commit-scoped counterpart of the writs' wmats (cid-only stage,
+-- oid resolved like release)
+VERBS.mrecv = {
+	letter = "M",
+	ev = function(f)
+		return { oid = oidForCommit(f.b, f.cid), cid = f.cid }
+	end,
+	wire = function(ev, rid, board)
+		return table.concat({ "M", board, ev.oid or "", ev.cid,
+			time() }, ";")
+	end,
+	parse = cidParse,
+	replay = function(f, ctx)
+		return { oid = oidForCommit(ctx.board, f.cid), cid = f.cid }
+	end,
+	apply = function(ev, view, byId)
+		local o = byId[ev.oid]
+		if not o then return end
+		o._pendOp = "mrecv"
+		for _, c in ipairs(o.commits or {}) do
+			if c.id == ev.cid then
+				c.matsGot = true
+				c._pendOp = "mrecv"
+			end
+		end
+	end,
+	confirm = function(ev, byId)
+		local o = ev.oid and byId[ev.oid]
+		if not o then return false end
+		for _, c in ipairs(o.commits or {}) do
+			if c.id == ev.cid then
+				return c.matsGot and true or false
+			end
+		end
+		return false
+	end,
 }
 
 -- stage-only verbs: moderation ops have no overlay and no mesh
@@ -750,9 +801,12 @@ end
 
 -- stage a verb into GM.db.orderQueue; returns the rid (which the
 -- server also uses as the op nonce → orderResults key)
+local opSeq = 0
 function OR.Stage(fields)
 	fields.v = fields.v or "post"
-	local rid = string.format("ord-%d-%d", time(), math.random(100, 999))
+	opSeq = opSeq + 1
+	local rid = string.format("ord-%d-%d-%d", time(),
+		math.random(100, 999), opSeq)
 	GM.db.orderQueue = GM.db.orderQueue or {}
 	GM.db.orderQueue[#GM.db.orderQueue + 1] =
 		rid .. "|" .. hexenc(OpJSON(fields))
@@ -823,10 +877,11 @@ function OR.Op(verb, board, fields, evFields)
 	return rid
 end
 
-function OR.Post(board, itemID, qty, ppu, ttl, charname)
+function OR.Post(board, itemID, qty, ppu, ttl, charname, mats)
 	local rid = OR.Op("post", board, {
 		itemID = itemID, qtyTotal = qty, pricePerUnit = ppu,
 		claimTTL = ttl, poster = charname or CharName(),
+		mats = mats,
 		backed = OR.PurseCovers(ppu * qty),
 	})
 	-- the advisory reserve lives with the op itself, not the UI —
@@ -867,8 +922,17 @@ function OR.Release(board, cid, oid)
 		{ oid = oid, cid = cid })
 end
 
-function OR.Accept(board, oid, cid)
-	return OR.Op("accept", board, { oid = oid, commit = cid })
+function OR.Accept(board, oid, cid, matsFp)
+	return OR.Op("accept", board,
+		{ oid = oid, commit = cid, matsFp = matsFp })
+end
+
+-- crafter's mats-received confirm — the commit-scoped
+-- counterpart of Writs' wmats (server route is cid-only; the
+-- overlay needs the parent oid, passed as evFields like release)
+function OR.MatsRecv(board, cid, oid)
+	return OR.Op("mrecv", board, { cid = cid },
+		{ oid = oid, cid = cid })
 end
 
 function OR.Deny(board, oid, cid)
@@ -877,6 +941,72 @@ end
 
 function OR.Force(board, oid, cid)
 	return OR.Op("force", board, { oid = oid, commit = cid })
+end
+
+-- ============ prepaid mats (2a counterpart of writs' 2c) ============
+-- poster mails materials to an accepted crafter: the letter
+-- carries the sender|subject|items fingerprint + a GMO1M wire;
+-- staging accept with matsFp is the attach leg — the
+-- crafter's client matches their inbox against the pulled fp and
+-- the loot fires mrecv, the confirm leg. A non-GM crafter gets a
+-- plain letter and the poster sees 'sent' forever — by
+-- design (the claim itself required GM, so this is belt-only).
+
+local function ordMatsDB(key)
+	GM.db[key] = GM.db[key] or {}
+	return GM.db[key]
+end
+
+function OR.MailMats(o, c)
+	local to = c and c.crafter
+	if not (o and o.id and to and to ~= "" and to ~= "?") then
+		GM.Print(GM.CC("warn")
+			.. "no crafter on that commit — can't mail mats|r")
+		return nil
+	end
+	local W = GM.Writs
+	if not (W and W.SendItemCSV and W.MatsFp) then return nil end
+	local csv = W.SendItemCSV()
+	if csv == "" then
+		GM.Print(GM.CC("warn")
+			.. "attach the mats in the send slots first|r")
+		return nil
+	end
+	local name = (GM.ItemName and GM.ItemName(o.itemID))
+		or ("item " .. tostring(o.itemID or "?"))
+	local subject = "[GM Order] mats " .. name
+	local fp = W.MatsFp(CharName(), subject, csv)
+	local wire = table.concat({ "GMO1M", o.id or "-",
+		c.id or "-", "0", CharName() }, ";")
+	local ok = GM.Ops.SendMail({ to = to, subject = subject,
+		body = "mats for your claim on my order — " .. name
+			.. "\n\n— " .. CharName() .. "\n" .. wire
+			.. "\n" .. W.MAIL_TAGLINE })
+	if ok then
+		ordMatsDB("ordMatsFp")[c.id] = fp
+		OR.Accept(o.board, o.id, c.id, fp)
+	end
+	return ok and fp or nil
+end
+
+-- mats status on a commit: sent | transit | arrived — the
+-- furthest leg wins; transit needs the inbox match (crafter view)
+function OR.MatsStatus(c)
+	if not c then return nil end
+	if c.matsGot or ordMatsDB("ordMatsGot")[c.id or "?"] then
+		return "arrived"
+	end
+	local W = GM.Writs
+	if W and W.ScanInbox then
+		for _, m in pairs(W.ScanInbox()) do
+			if m.kind == "mats" and m.com
+					and m.com.id == c.id then
+				return "transit"
+			end
+		end
+	end
+	return (c.matsFp or ordMatsDB("ordMatsFp")[c.id or "?"])
+		and "sent" or nil
 end
 
 -- mesh 'O' receive: ';'-separated records — ':' can't be the
@@ -992,12 +1122,13 @@ local RELAY_PEER_TTL = 600  -- a T beacon older than this is stale
 -- back into the staged body; v/b/op/uuid/rtoken ride the envelope
 local RELAY_KEYS = {
 	post = { "itemID", "qtyTotal", "pricePerUnit", "claimTTL",
-		"expires", "poster", "backed" },
+		"expires", "poster", "backed", "mats" },
 	claim = { "oid", "units", "crafter" },
 	fill = { "oid", "units", "commit", "mailFrom" },
 	reject = { "oid", "commit", "mailFrom" },
 	cancel = { "oid", "units" },
-	accept = { "oid", "commit" },
+	accept = { "oid", "commit", "matsFp" },
+	mrecv = { "cid" },
 	deny = { "oid", "commit" },
 	force = { "oid", "commit" },
 	release = { "cid" },
@@ -1017,6 +1148,7 @@ local RELAY_KEYS = {
 	wrecv = { "wid" },
 	wcancel = { "wid" },
 	wmeet = { "wid", "meet", "matsFp" },
+	wmats = { "wid" },
 }
 
 local STAT_FIELDS = { "commits_filled", "commits_expired",
@@ -1886,7 +2018,7 @@ function OR.RelayStart()
 			GM.db.refPend = nil
 		else
 			rp.fired = true
-			GM.Time.After(20, ReloadUI)
+			GM.Time.After(20, GM.ReloadUI)
 		end
 	end
 	local function loop()
@@ -1930,7 +2062,7 @@ function OR.RefreshLocal()
 		table.remove(GM.db.boardReqs, 1)
 	end
 	GM.db.refPend = { t = time(), rid = rid }
-	ReloadUI()
+	GM.ReloadUI()
 end
 
 -- ============ ledger reserve (advisory — addons can't custody gold) ============

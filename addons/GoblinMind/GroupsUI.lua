@@ -100,7 +100,7 @@ end
 local function BuildUI()
 	if ui then return end
 	ui = { catOff = 0, memOff = 0, treeOff = 0, page = "items",
-		nameCache = {}, collapsed = {} }
+		collapsed = {} }
 	local f = GM.Widgets.Window({
 		name = "GoblinMindGroupsUI", title = "GROUPS",
 		w = WIN_W, h = WIN_H, x = -40, y = 20, level = 100,
@@ -315,7 +315,8 @@ local function BuildUI()
 			self.dirty = true
 			ui.catDirty = true
 			ui.catOff = 0
-			GU.RefreshCatalogue()
+			GM.Time.Debounce("gu-catq", 0.15,
+				function() GU.RefreshCatalogue() end)
 		end
 	end)
 	ui.catHint = GM.MakeFontString(catP, GM.FONT, 8, "secondary")
@@ -710,35 +711,22 @@ end
 
 -- ============ refresh: members ============
 
--- cached-name lookups. The client item cache evicts under pressure,
--- which let rows flicker back to "item N" after resolving — so every
--- resolved name is pinned into ui.nameCache and never degrades again.
--- CatName never requests a load (the catalogue iterates every DB
--- item — RequestLoad-per-miss would loop forever); RowName may, for
--- the ~15 visible rows.
-local CachedInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
-local function CatName(id)
-	local c = ui and ui.nameCache
-	local n = c and c[id]
-	if not n then
-		n = CachedInfo and CachedInfo(id)
-		if n and c then c[id] = n end
-	end
-	return n or ("item " .. id)
-end
+-- name tiers ride the shared GM.names cache (Core): CatName is the
+-- bulk read — cache-only, never requests (the catalogue iterates
+-- every DB item — request-per-miss would loop forever); RowName may
+-- request, for the ~15 visible rows. Resolved names pin forever, so
+-- the client's own item-cache evictions can't flicker rows back to
+-- "item N".
+local function CatName(id) return GM.NameOr(id) end
 
-RowName = function(id)
-	local c = ui and ui.nameCache
-	local n = c and c[id]
-	if not n then
-		n = GM.ItemName(id) -- requests load; repaint lands it in cache
-		if n and c then c[id] = n end
-	end
-	return n or ("item " .. id)
-end
+RowName = function(id) return GM.ItemNameOr(id) end
 
 local function MemberList()
-	local ids, path, explicit = {}, editPath(), {}
+	local path = editPath()
+	local v = GM.Groups.Version()
+	local c = ui.memCache
+	if c and c.path == path and c.v == v then return c.ids end
+	local ids, explicit = {}, {}
 	for id in GM.Groups.IterateItems(path) do
 		ids[#ids + 1] = id
 		explicit[id] = true
@@ -752,6 +740,7 @@ local function MemberList()
 		end
 	end
 	sort(ids, function(a, b) return CatName(a) < CatName(b) end)
+	ui.memCache = { path = path, v = v, ids = ids }
 	return ids
 end
 
@@ -798,15 +787,19 @@ end
 -- ============ refresh: catalogue ============
 
 local function CatList()
-	if ui.catList and not ui.catDirty then return ui.catList end
+	if ui.catList and not ui.catDirty
+		and ui.catV == GM.Groups.Version() then
+		return ui.catList
+	end
 	local q = strtrim((ui.search and ui.search:GetText() or "")):lower()
 	if q == NEWG_LBL then q = "" end
 	local owned = ui.ownedOnly and GM.BagItems() or nil
 	local out = {}
+	local gidx = GM.Groups.ItemIndex()
 	if GoblinMindDB and GoblinMindDB.items then
 		for id in pairs(GoblinMindDB.items) do
 			if not owned or owned[id] then
-				local grp = GM.Groups.GroupForItem(id)
+				local grp = gidx[id] or gidx[tostring(id)]
 				local name = CatName(id)
 				if q == "" or name:lower():find(q, 1, true)
 					or tostring(id):find(q, 1, true) then
@@ -821,6 +814,7 @@ local function CatList()
 	end)
 	ui.catList = out
 	ui.catDirty = nil
+	ui.catV = GM.Groups.Version()
 	return out
 end
 

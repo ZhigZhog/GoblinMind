@@ -9,11 +9,16 @@ local _, GM = ...
 GM.OrdersUI = {}
 local OU = GM.OrdersUI
 local OR = GM.Orders
+local W = GM.Writs
 local ui
 
-local ROWS = 14
+local ROWS = 26    -- spine row pool (variable-y flow)
 local BROWSEROWS = 12
 local BROWSE_MAX = 600
+local DET_MAX = 3  -- tall detail/batch frames
+local DET_H = 46
+local SEC_H = 16
+local ROW_H = 15
 
 local TitledPanel = GM.Widgets.TitledPanel
 local MkBtn = GM.Widgets.ActionBtn
@@ -33,9 +38,21 @@ local function has(t, v)
 	return false
 end
 
+-- intent cycle (D2): off -> buy -> prepaid -> craft -> sell -> off.
+-- buy/prepaid are TRIGGERS — the click posts the real order;
+-- craft/sell are STANDING — they stage terms until PUBLISH.
+local INT_NEXT = { off = "buy", buy = "prepaid", prepaid = "craft",
+	craft = "sell", sell = "off" }
+local INT_LBL = { off = "—", buy = "BUY", prepaid = "PREPAID",
+	craft = "CRAFT", sell = "SELL" }
+local INT_COL = { off = "textDim", buy = "secondary",
+	prepaid = "accent", craft = "pos", sell = "warn" }
+
+local function ItemRef(id) return "i:" .. (tonumber(id) or id) end
+
 local function Build()
 	if ui then return end
-	ui = { expanded = {} }   -- order-id → nested-claims open
+	ui = {}   -- fold[sec] batch[sec] open=ref scroll/arm
 	local f = GM.Widgets.Window({
 		name = "GoblinMindOrders", title = "WRITS",
 		w = 720, h = 540, tab = "orders",
@@ -86,6 +103,12 @@ local function Build()
 		onItem = function(id, link)
 			GM.PlanQueue.SetItem(id, link)
 			OU.SetItem(id)
+			-- the item box is the picker: filter the spine to just
+			-- this item so the row can be opened and acted on
+			if id and ui.filter then
+				ui.filter:SetText(tostring(id))
+				ui.scroll = 0
+			end
 		end,
 	})
 	strip:SetPoint("TOPLEFT", 8, -14)
@@ -93,48 +116,57 @@ local function Build()
 	ui.icon, ui.iconBtn = strip.icon, strip.iconBtn
 	ui.itemName, ui.itemSub = strip.name, strip.sub
 
-	-- input row below the strip
-	ui.qtyE = MkEdit(post, 60, "qty")
-	ui.qtyE:SetPoint("BOTTOMLEFT", 10, 8)
-	ui.priceE = GM.Widgets.GoldEdit(post, 118)
-	ui.priceE:SetPoint("LEFT", ui.qtyE, "RIGHT", 6, 0)
-	ui.ttlE = MkEdit(post, 50, "hrs")
-	ui.ttlE:SetPoint("LEFT", ui.priceE, "RIGHT", 6, 0)
+	-- one push row: POST posts the dropped item's buy order from its
+	-- row terms AND publishes the standing craft/sell intents — the
+	-- term fields live in the item's expanded row, not here
 	ui.postBtn = MkBtn(post, "POST", 56)
-	ui.postBtn:SetPoint("LEFT", ui.ttlE, "RIGHT", 8, 0)
+	ui.postBtn:SetPoint("BOTTOMLEFT", 10, 8)
+	ui.dirty = GM.MakeFontString(post, GM.FONT, 9, "warn")
+	ui.dirty:SetPoint("LEFT", ui.postBtn, "RIGHT", 6, 0)
+	ui.dirty:SetText("· unpublished")
+	ui.filter = MkEdit(post, 110, "filter…")
+	ui.filter:SetPoint("LEFT", ui.dirty, "RIGHT", 14, 0)
+	ui.filter:SetScript("OnTextChanged", function(s)
+		s.hint:SetShown(s:GetText() == "")
+		ui.scroll = 0
+		OU.Refresh()
+	end)
 	ui.postMsg = GM.MakeFontString(post, GM.FONT, 9, "textDim")
-	ui.postMsg:SetPoint("LEFT", ui.postBtn, "RIGHT", 8, 0)
+	ui.postMsg:SetPoint("LEFT", ui.filter, "RIGHT", 8, 0)
 	ui.postMsg:SetPoint("RIGHT", post, "RIGHT", -8, 0)
 	ui.postMsg:SetJustifyH("LEFT")
 	ui.postMsg:SetWordWrap(false)
 	ui.postBtn:SetScript("OnClick", function() OU.Post() end)
 	OU.SetItem(nil)
 
-	-- ===== orders list / item browser (same rect, mode toggles) =====
-	-- column grid: [fold 0-16][icon 18][item 36][qty 190][price 258]
-	-- [poster 348][status 452][action right] — headers label the
-	-- same x's so the eye learns the grid once
-	local list = TitledPanel(f, "BOARD", 10, -166, 700, 216)
+	-- ===== storefront spine =====
+	-- sections (OPEN, SERVICES, groups) -> item rows (intent cycle
+	-- + icon + name + status) -> expanded: detail frame (term
+	-- fields + action buttons) + every open want on the item
+	-- (claimable inline) + commits + my claims + inbound CODs.
+	local list = TitledPanel(f, "TRADE", 10, -166, 700, 368)
 	ui.listP = list
+	list:SetClipsChildren(true)
 	list:EnableMouseWheel(true)
 	list:SetScript("OnMouseWheel", function(_, d)
 		if ui.view ~= "orders" then
 			ui.browseScroll = math.max(0,
 				(ui.browseScroll or 0) - d * 3)
 		else
-			ui.scroll = math.max(0, (ui.scroll or 0) - d * 3)
+			ui.scroll = math.max(0, (ui.scroll or 0) - d * 45)
 		end
 		OU.Refresh()
 	end)
 	ui.scroll = 0
 	ui.browseScroll = 0
 	ui.view = "orders"
-	ui.mineOnly = true
 	ui.searchItem = nil
-	-- view toggle rides the panel header row — cycles
-	-- MY ORDERS -> FIND ITEM -> SEARCH -> back. Count folds into
-	-- the title text so the corner is free for it
-	ui.modeBtn = MkBtn(list, "FIND ITEM", 66, 13)
+	ui.open = nil     -- expanded ref ("i:<id>" | "s:<id>" | custom)
+	ui.fold = {}      -- section key -> collapsed
+	ui.batch = {}     -- section key -> batch row open
+	ui.arm = nil      -- {key=, t=} two-tap confirm for batch posts
+
+	ui.modeBtn = MkBtn(list, "FIND ITEM", 74, 13)
 	ui.modeBtn:SetPoint("TOPRIGHT", -4, -2)
 	ui.modeBtn:SetScript("OnClick", function()
 		ui.view = VIEW_NEXT[ui.view] or "orders"
@@ -142,52 +174,26 @@ local function Build()
 		if ui.view ~= "search" then ui.searchItem = nil end
 		OU.Refresh()
 	end)
-	-- MINE filter — the MY BUY ORDERS view: only my postings,
-	-- aggregated across every board. Default on — the window's
-	-- primary job is your orders, the full board is one click away
-	ui.mineBtn = MkBtn(list, "MINE", 34, 13)
-	ui.mineBtn:SetPoint("TOPRIGHT", ui.modeBtn, "TOPLEFT", -3, -1)
-	ui.mineBtn:SetScript("OnClick", function()
-		ui.mineOnly = not ui.mineOnly
-		ui.scroll = 0
-		OU.Refresh()
-	end)
-	-- claim-units box lives in the header next to the mode toggle —
-	-- it feeds the CLAIM buttons in the rows, so it sits where the
-	-- action's affordances are instead of floating at the corner
+	-- claim-units box feeds the CLAIM buttons on want rows
 	ui.claimQty = MkEdit(list, 40, "units")
-	ui.claimQty:SetPoint("TOPRIGHT", ui.mineBtn, "TOPLEFT", -4, -1)
+	ui.claimQty:SetPoint("TOPRIGHT", ui.modeBtn, "TOPLEFT", -8, -1)
 	ui.claimQty:SetText("1")
 	ui.claimLbl = GM.MakeFontString(list, GM.FONT, 9, "textDim")
 	ui.claimLbl:SetPoint("RIGHT", ui.claimQty, "LEFT", -4, -1)
 	ui.claimLbl:SetText("claim")
-	-- board titles can outgrow the header — clip, don't collide
-	ui.listP.title:SetWidth(340)
+	ui.listP.title:SetWidth(268)
 	ui.listP.title:SetWordWrap(false)
-	-- column headers (board mode only)
-	ui.colHeads = {}
-	local heads = { { 36, "ITEM" }, { 190, "QTY" }, { 258, "PRICE" },
-		{ 348, "POSTER" }, { 452, "STATUS" } }
-	for i, h in ipairs(heads) do
-		local fs = GM.MakeFontString(list, GM.FONT_BOLD, 8, "secondary")
-		fs:SetPoint("TOPLEFT", 8 + h[1], -16)
-		fs:SetText(h[2])
-		ui.colHeads[i] = fs
-	end
-	-- browser search box + rows (hidden in the orders view)
+
+	-- browser search box + rows (find/search views only)
 	ui.search = MkEdit(list, 220, "filter by name or item id")
 	ui.search:SetPoint("TOPLEFT", 8, -16)
-	-- SetScript replaces MkEdit's own handler — keep the hint
-	-- toggle or it draws under the typed text
 	ui.search:SetScript("OnTextChanged", function(s)
 		s.hint:SetShown(s:GetText() == "")
 		ui.browseScroll = 0
 		OU.Refresh()
 	end)
 	ui.search:Hide()
-	-- back-to-picker in search results — bottom edge, clear of the
-	-- column headers and the search box that share the top row
-	ui.searchBack = MkBtn(list, "« ITEMS", 52, 13)
+	ui.searchBack = MkBtn(list, "« ITEMS", 60, 13)
 	ui.searchBack:SetPoint("BOTTOMLEFT", 6, 3)
 	ui.searchBack:SetScript("OnClick", function()
 		ui.searchItem = nil
@@ -232,16 +238,12 @@ local function Build()
 				return
 			end
 			if ui.view == "search" then
-				-- mesh search: pick the item, broadcast the query,
-				-- results list takes over the rows
 				ui.searchItem = s.itemID
 				OR.SearchItem(s.itemID)
 				ui.browseScroll = 0
 				OU.Refresh()
 				return
 			end
-			-- shared target channel — planner retargets too — then
-			-- the strip shows the same pick
 			local _, link = GetItemInfo and GetItemInfo(s.itemID)
 			GM.PlanQueue.SetItem(s.itemID, link)
 			OU.SetItem(s.itemID)
@@ -249,16 +251,16 @@ local function Build()
 		r:Hide()
 		ui.browseRows[i] = r
 	end
+
+	-- shared 15px row pool: every spine row type paints onto the
+	-- same element set (fold/icon/name/intent/status/claim for
+	-- headers+items; cbg/ctxt/cacc/cdeny/cforce/cmats for sub-rows)
 	ui.rows = {}
 	for i = 1, ROWS do
 		local r = CreateFrame("Frame", nil, list)
 		r:SetSize(684, 15)
-		r:SetPoint("TOPLEFT", 8, -28 - (i - 1) * 15)
-		-- nested-commit tint: subtle lift off the contLowest list so
-		-- expanded claims read as a sub-block, not sibling orders
 		r.cbg = r:CreateTexture(nil, "BACKGROUND")
-		r.cbg:SetPoint("TOPLEFT", 16, 0)
-		r.cbg:SetPoint("BOTTOMRIGHT", 0, 0)
+		r.cbg:SetAllPoints()
 		r.cbg:SetColorTexture(GM.RGB("contLow"))
 		r.cbg:Hide()
 		r.fold = MkBtn(r, "+", 14, 13)
@@ -268,88 +270,84 @@ local function Build()
 		r.icon:SetPoint("LEFT", 18, 0)
 		r.item = GM.MakeFontString(r, GM.FONT, 10, "text")
 		r.item:SetPoint("LEFT", 36, 0)
-		r.item:SetWidth(148)
+		r.item:SetWidth(188)
 		r.item:SetWordWrap(false)
-		r.qty = GM.MakeFontString(r, GM.FONT, 10, "textDim")
-		r.qty:SetPoint("LEFT", 190, 0)
-		r.qty:SetWidth(62)
-		r.price = GM.MakeFontString(r, GM.FONT, 10, "text")
-		r.price:SetPoint("LEFT", 258, 0)
-		r.price:SetWidth(84)
-		r.poster = GM.MakeFontString(r, GM.FONT, 10, "textDim")
-		r.poster:SetPoint("LEFT", 348, 0)
-		r.poster:SetWidth(98)
-		r.poster:SetWordWrap(false)
+		r.item:SetJustifyH("LEFT")
+		-- bare text badge, no panel bg: a MkBtn here fused into a
+		-- continuous button column at 15px row pitch (the "overlapping
+		-- buttons" report)
+		r.intent = CreateFrame("Button", nil, r)
+		r.intent:SetSize(60, 14)
+		r.intent.text = GM.MakeFontString(r.intent, GM.FONT_BOLD, 10, "textDim")
+		r.intent.text:SetPoint("CENTER")
+		r.intent.text:SetWidth(56)
+		r.intent.text:SetWordWrap(false)
+		r.intent.text:SetText("—")
+		r.intent:SetPoint("LEFT", 230, 0)
 		r.status = GM.MakeFontString(r, GM.FONT, 9, "textDim")
-		r.status:SetPoint("LEFT", 452, 0)
-		r.status:SetWidth(170)
+		r.status:SetPoint("LEFT", 300, 0)
+		r.status:SetWidth(296)
 		r.status:SetWordWrap(false)
+		r.status:SetJustifyH("LEFT")
 		r.claim = MkBtn(r, "CLAIM", 48, 13)
 		r.claim:SetPoint("RIGHT", -4, 0)
-		-- nested-commit paint elements (hidden unless the row
-		-- renders a claim under an expanded order)
+		-- section-header pieces
+		r.sec = GM.MakeFontString(r, GM.FONT_BOLD, 10, "secondary")
+		r.sec:SetPoint("LEFT", 20, 0)
+		r.gact = MkBtn(r, "BATCH", 48, 13)
+		r.gact:SetPoint("RIGHT", -4, 0)
+		-- nested sub-row elements
 		r.ctxt = GM.MakeFontString(r, GM.FONT, 9, "textDim")
 		r.ctxt:SetPoint("LEFT", 36, 0)
 		r.ctxt:SetWidth(390)
 		r.ctxt:SetWordWrap(false)
 		r.ctxt:SetJustifyH("LEFT")
 		r.cforce = MkBtn(r, "FORCE", 46, 13)
-		r.cforce:SetPoint("RIGHT", -2, 0)
 		r.cdeny = MkBtn(r, "DENY", 42, 13)
-		r.cdeny:SetPoint("RIGHT", -50, 0)
 		r.cacc = MkBtn(r, "ACC", 34, 13)
-		r.cacc:SetPoint("RIGHT", -94, 0)
+		r.cmats = MkBtn(r, "MATS", 40, 13)
 		ui.rows[i] = r
 	end
 
-	-- ===== my commits + inbound COD =====
-	local mine = TitledPanel(f, "MY COMMITS", 10, -388, 342, 146)
-	ui.mineP = mine
-	mine.hint = GM.MakeFontString(mine, GM.FONT, 9, "textDim")
-	mine.hint:SetPoint("LEFT", mine.title, "RIGHT", 6, 0)
-	mine.hint:SetText("— items you owe, mail COD")
-	ui.mineEmpty = GM.MakeFontString(mine, GM.FONT, 9, "textDim")
-	ui.mineEmpty:SetPoint("CENTER", 0, -6)
-	ui.mineEmpty:SetText("no open commits — claim an order above")
-	ui.mineEmpty:Hide()
-	ui.mineRows = {}
-	for i = 1, 6 do
-		local r = CreateFrame("Frame", nil, mine)
-		r:SetSize(326, 20)
-		r:SetPoint("TOPLEFT", 8, -18 - (i - 1) * 21)
-		r.txt = GM.MakeFontString(r, GM.FONT, 9, "text")
-		r.txt:SetPoint("LEFT", 0, 0)
-		r.txt:SetWidth(240)
-		r.txt:SetWordWrap(false)
-		r.send = MkBtn(r, "SEND COD", 66)
-		r.send:SetPoint("RIGHT", 0, 0)
-		ui.mineRows[i] = r
+	-- tall detail frames: term fields + action buttons. They sit in
+	-- the scroll flow under the expanded item (or as a section's
+	-- batch row), consuming 46px of flow height.
+	ui.det = {}
+	for i = 1, DET_MAX do
+		local r = CreateFrame("Frame", nil, list)
+		r:SetSize(684, DET_H)
+		r.bg = r:CreateTexture(nil, "BACKGROUND")
+		r.bg:SetAllPoints()
+		r.bg:SetColorTexture(GM.RGB("contLowest"))
+		r.qty = MkEdit(r, 44, "qty")
+		r.qty:SetPoint("TOPLEFT", 36, -4)
+		r.price = GM.Widgets.GoldEdit(r, 118)
+		r.price:SetPoint("LEFT", r.qty, "RIGHT", 6, 0)
+		r.ttl = MkEdit(r, 44, "hrs")
+		-- GoldEdit paints wider than its declared w — anchor off
+		-- effW or the next field overlaps the copper box
+		r.ttl:SetPoint("LEFT", r.price, "LEFT",
+			(r.price.effW or 118) + 6, 0)
+		r.mats = MkBtn(r, "mats:buyer", 62, 13)
+		r.mats:SetPoint("LEFT", r.ttl, "RIGHT", 6, 0)
+		r.note = MkEdit(r, 140, "note…")
+		r.note:SetPoint("LEFT", r.mats, "RIGHT", 6, 0)
+		r.sug = MkBtn(r, "SUGGEST", 60, 13)
+		r.sug:SetPoint("LEFT", r.note, "RIGHT", 6, 0)
+		r.b = {}
+		for j = 1, 5 do
+			local b = MkBtn(r, "", 72, 13)
+			b:SetPoint("BOTTOMLEFT", 36 + (j - 1) * 78, 4)
+			r.b[j] = b
+		end
+		r.hint = GM.MakeFontString(r, GM.FONT, 9, "textDim")
+		r.hint:SetPoint("BOTTOMLEFT", 36 + 5 * 78 + 6, 4)
+		r.hint:SetWidth(190)
+		r.hint:SetWordWrap(false)
+		r.hint:SetJustifyH("LEFT")
+		ui.det[i] = r
 	end
 
-	local inc = TitledPanel(f, "INBOUND CODs", 362, -388, 348, 146)
-	ui.incP = inc
-	inc.hint = GM.MakeFontString(inc, GM.FONT, 9, "textDim")
-	inc.hint:SetPoint("LEFT", inc.title, "RIGHT", 6, 0)
-	inc.hint:SetText("— payment due on delivery")
-	ui.incEmpty = GM.MakeFontString(inc, GM.FONT, 9, "textDim")
-	ui.incEmpty:SetPoint("CENTER", 0, -6)
-	ui.incEmpty:SetText("nothing inbound")
-	ui.incEmpty:Hide()
-	ui.incRows = {}
-	for i = 1, 6 do
-		local r = CreateFrame("Frame", nil, inc)
-		r:SetSize(332, 20)
-		r:SetPoint("TOPLEFT", 8, -18 - (i - 1) * 21)
-		r.txt = GM.MakeFontString(r, GM.FONT, 9, "text")
-		r.txt:SetPoint("LEFT", 0, 0)
-		r.txt:SetWidth(196)
-		r.txt:SetWordWrap(false)
-		r.acc = MkBtn(r, "PAY", 40)
-		r.acc:SetPoint("RIGHT", -46, 0)
-		r.rej = MkBtn(r, "REJ", 40)
-		r.rej:SetPoint("RIGHT", 0, 0)
-		ui.incRows[i] = r
-	end
 
 	-- WritsUI builds its two panes into the same content rect —
 	-- hand anchors below cover the post+list+pair union; under the
@@ -386,10 +384,7 @@ local function Build()
 		root:Add(postN, { width = 700, height = 84 })
 		local listN = u:Adopt(list)
 		root:Add(listN, { width = "fill", height = "fill" })
-		local pair = u:Row(root, { gap = 6 })
-		root:Add(pair, { width = "fill", height = 146 })
-		pair:Add(u:Adopt(mine), { width = 342, height = "fill" })
-		pair:Add(u:Adopt(inc), { width = "fill", height = "fill" })
+		ui.ordNodes = { postN, listN }
 		ui.ordNodes = { postN, listN, pair }
 		if ui.shopsP then
 			local sp = u:Adopt(ui.shopsP)
@@ -405,7 +400,7 @@ local function Build()
 		-- hand-laid fallback: tab strip under the header, writs
 		-- panes sit on the same rect the panels already occupy
 		ui.tabHost:SetPoint("TOPLEFT", 12, -50)
-		ui.ordPanels = { post, list, mine, inc }
+		ui.ordPanels = { post, list }
 	end
 	-- panes adopt into the managed tree as hidden siblings; SetTab
 	-- resolves which one shows
@@ -461,122 +456,491 @@ function OU.SetItem(itemID)
 		or "no market data for this item")
 end
 
+-- POST is the single "go live" button (D13): a dropped item posts
+-- its buy order from the row's stored terms (suggest → market
+-- fallback, blocks unpriced), and a dirty roster publishes the
+-- standing craft/sell intents — both in one push.
 function OU.Post()
-	local board = ui.board
-	if not board then
+	if not ui.board then
 		ui.postMsg:SetText("no board — join one first (/goblin board <name>)")
 		return
 	end
-	local itemID = ui.itemID
-	local qty = tonumber(ui.qtyE:GetText())
-	local ppu = ui.priceE:GetCopper()
-	local hrs = tonumber(ui.ttlE:GetText())
-	if not itemID then
-		ui.postMsg:SetText("drop an item on the strip first")
-		return
+	local parts = {}
+	if ui.itemID then
+		local _, m = PostItem(ui.itemID, "buyer")
+		parts[#parts + 1] = m or "post failed"
 	end
-	if not (qty and ppu) or qty < 1 or ppu <= 0 then
-		ui.postMsg:SetText("qty + price required")
-		return
+	if W.ShopDirty() then
+		local rid = W.Publish(ui.board)
+		parts[#parts + 1] = rid and ("publish staged " .. rid
+			.. " — live on mesh + next flush") or "publish failed"
 	end
-	local ttl = hrs and math.floor(hrs * 3600) or nil
-	local rid = OR.Post(board, itemID, math.floor(qty), ppu, ttl)
-	if not OR.PurseCovers(0) then
-		ui.postMsg:SetText(GM.CC("warn")
-			.. "posted — UNDERFUNDED (purse < reserves)|r")
-	else
-		ui.postMsg:SetText("posted " .. rid .. " — live on mesh + next flush")
-	end
-	ui.qtyE:SetText(""); ui.priceE:SetCopper(nil)
+	ui.postMsg:SetText(#parts > 0 and table.concat(parts, " · ")
+		or "drop an item, or set a standing intent first")
+	OU.Refresh()
 end
 
-local function OrderRow(r, o, me)
-	-- overlay-only ops carry their verb — pending post/cancel/claim/...
-	local pend = o._pendOp
-	r.cbg:Hide()
-	r.ctxt:Hide(); r.cacc:Hide(); r.cdeny:Hide(); r.cforce:Hide()
-	local ncm = #(o.commits or {})
-	r.fold:SetText(ui.expanded[o.id] and "-" or "+")
-	r.fold:SetShown(ncm > 0)
+-- ============ storefront spine ============
+
+-- my open order on an item on this board — the live buy/prepaid
+-- intent the row reports. Others' orders are wants, not intent.
+local function LiveOrder(id, vm)
+	local want = tonumber(id) or id
+	for _, o in ipairs(vm.orders) do
+		if (tonumber(o.itemID) or o.itemID) == want
+				and o.posterUUID == vm.me then return o end
+	end
+end
+
+local function RowIntent(id, vm)
+	local o = LiveOrder(id, vm)
+	if o then
+		return (o.mats == "prepaid") and "prepaid" or "buy", o
+	end
+	return W.Intent(ItemRef(id)) or "off"
+end
+
+-- posting terms: stored fields first, then suggested/market price —
+-- a buy order without a price is meaningless, so callers gate on 0
+local function ItemPpu(id, ref, qty)
+	local ppu = tonumber(W.Terms(ref).price) or 0
+	if ppu <= 0 then
+		local sug = W.Suggest(ref, qty)
+		ppu = sug and sug.price
+			and math.floor(sug.price / qty + 0.5) or 0
+	end
+	if ppu <= 0 then
+		local e = GM.ItemEntry and GM.ItemEntry(id)
+		ppu = e and (e.mkt or e.mb or e.p) or 0
+	end
+	return ppu
+end
+
+local function PostItem(id, mats, qty, ppu, ttl)
+	local ref = ItemRef(id)
+	local t = W.Terms(ref)
+	qty = qty or math.max(1, math.floor(tonumber(t.qty) or 1))
+	ppu = ppu or ItemPpu(id, ref, qty)
+	if ppu <= 0 then
+		ui.open = ref
+		return nil, GM.CC("warn") .. GM.ItemNameOr(id)
+			.. ": set a price first — expand the row|r"
+	end
+	if not ui.board then
+		return nil, "no board — join one first"
+	end
+	ttl = ttl or (tonumber(t.ttl) or 24) * 3600
+	local rid = OR.Post(ui.board, id, qty, ppu, ttl, nil, mats)
+	if rid and not OR.PurseCovers(0) then
+		return rid, GM.CC("warn") .. "posted " .. rid
+			.. " — UNDERFUNDED (purse < reserves)|r"
+	end
+	return rid, rid and ("posted " .. rid
+		.. " — live on mesh + next flush") or "post failed"
+end
+
+-- intent-badge click (D8): live order opens the detail instead of
+-- cycling; otherwise advance the cycle — buy/prepaid trigger a post,
+-- craft/sell stage a standing intent, back to off clears it.
+local function CycleItem(id, vm)
+	local ref = ItemRef(id)
+	local o = LiveOrder(id, vm)
+	if o then
+		ui.open = (ui.open == ref) and nil or ref
+		OU.Refresh()
+		return
+	end
+	local nx = INT_NEXT[W.Intent(ref) or "off"]
+	if nx == "buy" then
+		local _, m = PostItem(id, "crafter")
+		ui.postMsg:SetText(m)
+		return
+	elseif nx == "prepaid" then
+		local _, m = PostItem(id, "prepaid")
+		ui.postMsg:SetText(m)
+		return
+	elseif nx == "off" then
+		W.SetIntent(ref, nil)
+	else
+		local t = W.Terms(ref)
+		local opts = {}
+		if not t.price then
+			local sug = W.Suggest(ref, 1)
+			opts.price = sug and sug.price
+		end
+		W.SetIntent(ref, nx, opts)
+		ui.postMsg:SetText(nx .. " listed — POST to go live")
+	end
+	OU.Refresh()
+end
+
+-- batch apply (D9/D10): shared qty/ttl, per-item suggested prices.
+-- buy/prepaid are real posts → two-tap confirm arms then executes.
+local function BatchPost(e, mats, qty, ttl, vm)
+	local key = e.batch .. "|" .. mats
+	if not (ui.arm and ui.arm.key == key and time() - ui.arm.t < 5) then
+		ui.arm = { key = key, t = time() }
+		ui.postMsg:SetText(GM.CC("warn") .. "click again to post "
+			.. #e.secItems .. " orders|r")
+		return
+	end
+	ui.arm = nil
+	if not ui.board then
+		ui.postMsg:SetText("no board — join one first")
+		return
+	end
+	local posted, skipped = 0, 0
+	for _, id in ipairs(e.secItems) do
+		local ref = ItemRef(id)
+		if not LiveOrder(id, vm) and not W.Intent(ref) then
+			local ppu = ItemPpu(id, ref, qty)
+			if ppu > 0 then
+				OR.Post(ui.board, id, qty, ppu, ttl, nil, mats)
+				posted = posted + 1
+			else skipped = skipped + 1 end
+		else skipped = skipped + 1 end
+	end
+	ui.postMsg:SetText(string.format(
+		"posted %d orders (%d skipped — live/listed/unpriced)",
+		posted, skipped))
+	OU.Refresh()
+end
+
+local function BatchStand(e, kind, vm)
+	local n = 0
+	for _, id in ipairs(e.secItems) do
+		local ref = ItemRef(id)
+		if not LiveOrder(id, vm) then
+			local t = W.Terms(ref)
+			local opts = {}
+			if not t.price then
+				local sug = W.Suggest(ref, 1)
+				opts.price = sug and sug.price
+			end
+			W.SetIntent(ref, kind, opts)
+			n = n + 1
+		end
+	end
+	ui.postMsg:SetText(string.format(
+		"%s listed on %d items — POST to go live", kind, n))
+	OU.Refresh()
+end
+
+-- collapsed-row status line: order progress, wants, owed work, price
+local function ItemStatus(id, vm)
+	local parts = {}
+	local o = LiveOrder(id, vm)
+	if o then
+		parts[#parts + 1] = string.format("%d/%d +%d",
+			o.qtyFilled or 0, o.qtyTotal or 0, o.remaining or 0)
+		local ncm = #(o.commits or {})
+		if ncm > 0 then parts[#parts + 1] = ncm .. " claims" end
+	end
+	local nw = 0
+	for _, w in ipairs(vm.wantsByItem[id] or {}) do
+		if w.posterUUID ~= vm.me then nw = nw + 1 end
+	end
+	if nw > 0 then parts[#parts + 1] = nw .. " wants" end
+	local owe = vm.oweByItem[id]
+	if owe then parts[#parts + 1] = "you owe x" .. owe end
+	if not o and W.Intent(ItemRef(id)) then
+		local p = W.Terms(ItemRef(id)).price
+		parts[#parts + 1] = (p and p > 0)
+			and ("@" .. GoldText(p)) or "unpriced"
+	end
+	return table.concat(parts, " · ")
+end
+
+-- display list: sections -> item rows -> expanded detail + wants +
+-- commits + claims + CODs, all variable-height in one flow
+local function SpineDisp(vm)
+	local disp = {}
+	-- GM.names is the shared pinned cache (Core) — sort comparators
+	-- hit a Lua table, not ~n·log n pcall'd GetItemInfos; pending ids
+	-- re-check next refresh via the coalesced item-load repaint
+	local function nameOf(id) return GM.ItemNameOr(id) end
+	local filter = (ui.filter:GetText() or ""):lower()
+	local function matchItem(id)
+		if filter == "" then return true end
+		return nameOf(id):lower():find(filter, 1, true)
+			or tostring(id) == filter
+	end
+	local function matchName(n)
+		return filter == "" or tostring(n):lower()
+			:find(filter, 1, true) ~= nil
+	end
+	local emitted = {}
+	local function emitItem(id)
+		id = tonumber(id) or id
+		if emitted[id] then return end
+		emitted[id] = true
+		local ref = ItemRef(id)
+		disp[#disp + 1] = { item = id, ref = ref }
+		if ui.open ~= ref then return end
+		disp[#disp + 1] = { det = ref, item = id }
+		for _, o in ipairs(vm.wantsByItem[id] or {}) do
+			disp[#disp + 1] = { want = o }
+			if o.posterUUID == vm.me then
+				for _, c in ipairs(o.commits or {}) do
+					disp[#disp + 1] = { commit = { o, c } }
+				end
+			end
+		end
+		for _, mc in ipairs(vm.mineByItem[id] or {}) do
+			disp[#disp + 1] = { mine = mc }
+		end
+		for _, hit in ipairs(vm.codByItem[id] or {}) do
+			disp[#disp + 1] = { cod = hit }
+		end
+	end
+	local function emitSec(key, label, items, depth, batchable)
+		local vis, seenIt = {}, {}
+		for _, id in ipairs(items) do
+			id = tonumber(id) or id
+			if not seenIt[id] and matchItem(id) then
+				seenIt[id] = true
+				vis[#vis + 1] = id
+			end
+		end
+		if filter ~= "" and #vis == 0 then return end
+		disp[#disp + 1] = { sec = key, label = label, n = #vis,
+			depth = depth or 0, batchable = batchable }
+		if ui.fold[key] then return end
+		if batchable and ui.batch[key] then
+			disp[#disp + 1] = { batch = key, secItems = vis }
+		end
+		table.sort(vis, function(a, b) return nameOf(a) < nameOf(b) end)
+		for _, id in ipairs(vis) do emitItem(id) end
+	end
+
+	-- OPEN: ungrouped items with wants, my claims, a standing intent
+	local open, seen = {}, {}
+	local function openAdd(id)
+		id = id and (tonumber(id) or id)
+		if id and not seen[id]
+			and not GM.Groups.GroupForItem(id) then
+			seen[id] = true
+			open[#open + 1] = id
+		end
+	end
+	for id in pairs(vm.wantsByItem) do openAdd(id) end
+	for id in pairs(vm.mineByItem) do openAdd(id) end
+	for ref in pairs(GM.db and GM.db.shopTerms or {}) do
+		local id = tonumber(tostring(ref):match("^i:(%d+)$") or "")
+		if id and W.Intent(ref) then openAdd(id) end
+	end
+	if #open > 0 or #vm.ucods > 0 then
+		emitSec("open", "OPEN · ungrouped live items", open)
+		if not ui.fold.open then
+			for _, hit in ipairs(vm.ucods) do
+				disp[#disp + 1] = { cod = hit }
+			end
+		end
+	end
+
+	-- SERVICES: scanned services + hand-entered offers (craft only)
+	local svcs = {}
+	for id, r in pairs(GoblinMindCrafting
+			and GoblinMindCrafting.services or {}) do
+		if r and r.name then
+			svcs[#svcs + 1] = { ref = "s:" .. id,
+				name = r.name, prof = r.prof }
+		end
+	end
+	for _, e in ipairs(GM.db and GM.db.shopOffers or {}) do
+		if e.ref and e.name then
+			svcs[#svcs + 1] = { ref = e.ref,
+				name = e.name, prof = e.prof }
+		end
+	end
+	local svis = {}
+	for _, s in ipairs(svcs) do
+		if matchName(s.name) then svis[#svis + 1] = s end
+	end
+	-- nothing scanned or hand-entered → hide the header outright;
+	-- an empty SERVICES 0 reads as broken, not as empty
+	if #svis > 0 then
+		disp[#disp + 1] = { sec = "svc", label = "SERVICES",
+			n = #svis, depth = 0 }
+		if not ui.fold.svc then
+			table.sort(svis, function(a, b)
+				return tostring(a.name) < tostring(b.name)
+			end)
+			for _, s in ipairs(svis) do
+				disp[#disp + 1] = { svc = s, ref = s.ref }
+				if ui.open == s.ref then
+					disp[#disp + 1] = { det = s.ref, svc = s }
+				end
+			end
+		end
+	end
+
+	-- real groups (Base Group never renders — it's the catalogue)
+	local paths = {}
+	for path in pairs(GM.Groups.db.groups) do
+		if path ~= "Base Group" then paths[#paths + 1] = path end
+	end
+	table.sort(paths)
+	for _, path in ipairs(paths) do
+		local items = {}
+		for id in GM.Groups.IterateItems(path) do
+			items[#items + 1] = id
+		end
+		local _, depth = path:gsub("/", "")
+		emitSec("g:" .. path, GM.Groups.Leaf(path), items, depth, true)
+	end
+	return disp
+end
+
+-- ---- painters: every kind onto the shared element set ----
+local function HideAll(r)
+	r.cbg:Hide(); r.fold:Hide(); r.icon:Hide(); r.item:Hide()
+	r.intent:Hide(); r.status:Hide(); r.claim:Hide()
+	r.sec:Hide(); r.gact:Hide()
+	r.ctxt:Hide(); r.cacc:Hide(); r.cdeny:Hide()
+	r.cforce:Hide(); r.cmats:Hide()
+end
+
+local function SecRow(r, e)
+	r.cbg:Show()
+	r.fold:SetText(ui.fold[e.sec] and "+" or "-")
+	r.fold:Show()
 	r.fold:SetScript("OnClick", function()
-		ui.expanded[o.id] = not ui.expanded[o.id] or nil
+		ui.fold[e.sec] = not ui.fold[e.sec] or nil
 		OU.Refresh()
 	end)
-	local icon = GM.ItemIcon(o.itemID)
+	r.sec:SetText(string.rep("  ", e.depth or 0) .. e.label)
+	r.sec:Show()
+	r.status:SetText(tostring(e.n))
+	r.status:Show()
+	r.gact:SetShown(e.batchable and not ui.fold[e.sec])
+	r.gact.text:SetText(ui.batch[e.sec] and "BATCH ▾" or "BATCH")
+	r.gact:SetScript("OnClick", function()
+		ui.batch[e.sec] = not ui.batch[e.sec] or nil
+		OU.Refresh()
+	end)
+	r:Show()
+end
+
+local function ItemRow(r, e, vm)
+	local id, ref = e.item, e.ref
+	local int, live = RowIntent(id, vm)
+	local open = ui.open == ref
+	r.fold:SetText(open and "-" or "+")
+	r.fold:Show()
+	r.fold:SetScript("OnClick", function()
+		ui.open = open and nil or ref
+		OU.Refresh()
+	end)
+	local icon = GM.ItemIcon(id)
 	if icon then
 		r.icon:SetTexture(icon)
-		r.icon:SetDesaturated(pend and true or false)
-		r.icon:SetAlpha(pend and 0.5 or 1)
+		r.icon:SetDesaturated(live and live._pendOp and true or false)
+		r.icon:SetAlpha(live and live._pendOp and 0.5 or 1)
 		r.icon:Show()
-	else r.icon:Hide() end
-	r.item:SetText(GM.ItemNameOr(o.itemID))
-	-- and/or truncates GM.RGB's r,g,b to the first value — keep the
-	-- multi-return calls at tail position per branch
-	if pend then r.item:SetTextColor(GM.RGB("textDim"))
-	else r.item:SetTextColor(GM.NameColor(o.itemID)) end
-	r.qty:SetText(string.format("%d/%d (+%d)", o.qtyFilled or 0,
-		o.qtyTotal or 0, o.remaining or 0))
-	r.price:SetText(GoldText(o.pricePerUnit or 0) .. " ea")
-	r.price:SetTextColor(GM.RGB(pend and "textDim" or "text"))
-	local tag = o.poster or "?"
-	if o.posterUUID == me then tag = tag .. " |cff5fd35f(you)|r" end
-	r.poster:SetText(tag)
-	-- short flag tokens — the column is narrow and flags used to
-	-- collide; pending is informational (dim), underfunded is the
-	-- actual warning (warn)
-	local flags = {}
-	if pend then flags[#flags + 1] = "pend:" .. pend end
-	if not o.backed then flags[#flags + 1] = "unfunded" end
-	if o.posterStats and (o.posterStats.fills_rejected or 0) > 0 then
-		flags[#flags + 1] = "rej:" .. o.posterStats.fills_rejected
 	end
-	r.status:SetText(table.concat(flags, " "))
-	if not o.backed then r.status:SetTextColor(GM.RGB("warn"))
-	else r.status:SetTextColor(GM.RGB("textDim")) end
-	-- a cancel in flight leaves nothing to act on — re-clicking CANCEL
-	-- would stage a second op, CLAIM-ing it is meaningless
-	r.claim:SetShown(pend ~= "cancel")
+	r.item:SetText(GM.ItemNameOr(id))
+	-- and/or truncates the r,g,b multi-return to one value — keep
+	-- the calls at tail position per branch (SetTextColor needs 3)
+	if live and live._pendOp then
+		r.item:SetTextColor(GM.RGB("textDim"))
+	else
+		r.item:SetTextColor(GM.NameColor(id))
+	end
+	r.item:Show()
+	r.intent.text:SetText(INT_LBL[int])
+	r.intent.text:SetTextColor(GM.RGB(INT_COL[int]))
+	r.intent:Show()
+	r.intent:SetScript("OnClick", function() CycleItem(id, vm) end)
+	r.status:SetText(ItemStatus(id, vm))
+	r.status:Show()
+	r:Show()
+end
+
+local function SvcRow(r, e, vm)
+	local ref = e.ref
+	local open = ui.open == ref
+	r.fold:SetText(open and "-" or "+")
+	r.fold:Show()
+	r.fold:SetScript("OnClick", function()
+		ui.open = open and nil or ref
+		OU.Refresh()
+	end)
+	r.item:SetText(tostring(e.svc.name))
+	r.item:SetTextColor(GM.RGB("text"))
+	r.item:Show()
+	local on = W.Intent(ref) == "craft"
+	r.intent.text:SetText(on and "CRAFT" or "—")
+	r.intent.text:SetTextColor(GM.RGB(on and "pos" or "textDim"))
+	r.intent:Show()
+	r.intent:SetScript("OnClick", function()
+		W.SetIntent(ref, on and nil or "craft")
+		ui.postMsg:SetText(on and "unlisted"
+			or "craft listed — POST to go live")
+		OU.Refresh()
+	end)
+	local t = W.Terms(ref)
+	local st = e.svc.prof or ""
+	if on then
+		local p = tonumber(t.price) or 0
+		st = st .. (st ~= "" and " · " or "")
+			.. (p > 0 and ("@" .. GoldText(p)) or "unpriced")
+	end
+	r.status:SetText(st)
+	r.status:Show()
+	r:Show()
+end
+
+local function WantRow(r, e, vm)
+	local o = e.want
+	r.cbg:Show()
+	local flags = {}
+	if o._pendOp then flags[#flags + 1] = "pend:" .. o._pendOp end
+	if o.mats and o.mats ~= "buyer" then
+		flags[#flags + 1] = "mats:" .. o.mats end
+	if not o.backed then flags[#flags + 1] = "unfunded" end
+	local tag = o.poster or "?"
+	if o.posterUUID == vm.me then tag = tag .. " |cff5fd35f(you)|r" end
+	local left = (o.expires or 0) - time()
+	if left > 0 then
+		flags[#flags + 1] = string.format("%dh left",
+			math.ceil(left / 3600))
+	end
+	r.ctxt:SetText(string.format("» %s  x%d/%d @%s ea  %s",
+		tag, o.qtyFilled or 0, o.qtyTotal or 0,
+		GoldText(o.pricePerUnit or 0),
+		table.concat(flags, " ")))
+	r.ctxt:Show()
+	local mine = o.posterUUID == vm.me
+	r.claim.text:SetText(mine and "CANCEL" or "CLAIM")
+	r.claim:SetWidth(48)
+	r.claim:SetShown(o._pendOp ~= "cancel")
 	r.claim:SetScript("OnClick", function()
-		if o.posterUUID == me then
-			-- CANCEL always cancels the whole order — the units box
-			-- belongs to CLAIM; sharing it made every cancel a
-			-- PARTIAL cancel of N units and "cancelled" orders kept
-			-- coming back on the next pull
+		if mine then
 			OR.Cancel(o.board, o.id, nil)
 			OR.ReserveRelease(o.id)
 			ui.postMsg:SetText("cancel staged (flush to apply)")
 		else
-			local units = math.max(1,
-				math.floor(tonumber(ui.claimQty:GetText()) or 1))
+			local units = math.max(1, math.floor(
+				tonumber(ui.claimQty:GetText()) or 1))
 			OR.Claim(o.board, o.id, units)
 			ui.postMsg:SetText("claim staged (flush to apply)")
 		end
 		OU.Refresh()
 	end)
-	r.claim.text:SetText(o.posterUUID == me and "CANCEL" or "CLAIM")
 	r:Show()
 end
 
--- a claim nested under its expanded order. Poster of the order
--- gets accept/deny/force on live claims; anyone else sees the
--- claim's state and the vendor's rating.
-local function CommitRow(r, o, c, me)
-	r.icon:Hide(); r.fold:Hide(); r.claim:Hide()
-	r.item:SetText(""); r.qty:SetText(""); r.price:SetText("")
-	r.poster:SetText(""); r.status:SetText("")
-	-- indented tinted sub-block + "»" leader — reads as nested
-	-- under the parent order, not a sibling row
+local function CommitRow(r, e, vm)
+	local o, c = e.commit[1], e.commit[2]
 	r.cbg:Show()
 	local flag = c._pendOp and ("· pending " .. c._pendOp)
 		or (c.accepted and "· accepted") or ""
+	local mstat = OR.MatsStatus and OR.MatsStatus(c)
+	if mstat then flag = flag .. " ·mats:" .. mstat end
 	local stat = c.crafterStats or {}
-	local res = (stat.commits_filled or 0)
-		+ (stat.commits_forced or 0)
+	local res = (stat.commits_filled or 0) + (stat.commits_forced or 0)
 		+ (stat.commits_expired or 0)
-	-- completed-claim % once history exists; denied and voluntary
-	-- releases don't count either way — that's the design. Colored
-	-- so reliability reads at a glance (pos/warn/err tiers, dim
-	-- while the vendor is still unknown)
 	local rating, rkey
 	if res >= 3 then
 		local pct = math.floor(
@@ -584,25 +948,43 @@ local function CommitRow(r, o, c, me)
 		rating = pct .. "%"
 		rkey = pct >= 80 and "pos" or (pct >= 50 and "warn" or "err")
 	else
-		rating = "new"
-		rkey = "textDim"
+		rating, rkey = "new", "textDim"
 	end
 	rating = GM.CC(rkey) .. rating .. "|r"
 	local left = (c.expires or 0) - time()
 	r.ctxt:SetText(string.format("» %s%s  x%d/%d  %s  %s  %s%s",
 		(GM.NameColored and GM.NameColored(c.crafter))
 			or c.crafter or "?",
-		c.crafterUUID == me and " |cff5fd35f(you)|r" or "",
-		c.unitsFilled or 0, c.units or 0,
-		rating,
+		c.crafterUUID == vm.me and " |cff5fd35f(you)|r" or "",
+		c.unitsFilled or 0, c.units or 0, rating,
 		left > 0 and string.format("%dh left",
 			math.ceil(left / 3600)) or "expired",
 		c.state ~= "active" and (c.state .. "  ") or "", flag))
-	local mine = o.posterUUID == me and c.state == "active"
+	r.ctxt:Show()
+	local mine = o.posterUUID == vm.me and c.state == "active"
 		and not c._pendOp
+	r.cacc:ClearAllPoints()
+	r.cacc:SetPoint("RIGHT", -94, 0)
+	r.cdeny:ClearAllPoints()
+	r.cdeny:SetPoint("RIGHT", -50, 0)
+	r.cforce:ClearAllPoints()
+	r.cforce:SetPoint("RIGHT", -2, 0)
+	r.cmats:ClearAllPoints()
+	r.cmats:SetPoint("RIGHT", -132, 0)
+	r.cacc.text:SetText("ACC")
+	r.cdeny.text:SetText("DENY")
 	r.cacc:SetShown(mine and not c.accepted)
 	r.cdeny:SetShown(mine)
 	r.cforce:SetShown(mine)
+	r.cmats:SetShown(mine and o.mats == "prepaid"
+		and not c.matsGot and c._pendOp ~= "mrecv")
+	r.cmats:SetScript("OnClick", function()
+		local ok = OR.MailMats and OR.MailMats(o, c)
+		ui.postMsg:SetText(ok
+			and "mats mailed — fingerprint staged on accept"
+			or "mats send failed — attach items at a mailbox")
+		OU.Refresh()
+	end)
 	r.cacc:SetScript("OnClick", function()
 		OR.Accept(o.board, o.id, c.id)
 		ui.postMsg:SetText("accept staged (flush to apply)")
@@ -618,15 +1000,324 @@ local function CommitRow(r, o, c, me)
 		ui.postMsg:SetText("force cancel staged — counts against vendor")
 		OU.Refresh()
 	end)
-	r.ctxt:Show()
 	r:Show()
 end
 
--- every item the backend has ever priced, as {id, name, lname}
--- sorted by name (unnamed items sink to the bottom, still
--- reachable via the numeric filter). Rebuilt when the emit
--- changes; names resolve async via ReqOnce and a later refresh
--- picks them up.
+local function MineRow(r, e, vm)
+	local o, c = e.mine.order, e.mine.commit
+	r.cbg:Show()
+	local left = (c.expires or 0) - time()
+	local flag = c._pendOp and ("· pending " .. c._pendOp)
+		or (c.accepted and "· accepted") or ""
+	local mst = OR.MatsStatus and OR.MatsStatus(c)
+	if mst then flag = flag .. " ·mats:" .. mst end
+	r.ctxt:SetText(string.format("» you owe x%d/%d → %s  %s  %s%s",
+		c.unitsFilled or 0, c.units or 0, o.poster or "?",
+		GoldText((c.unitPrice or 0) * (c.units or 0)),
+		left > 0 and string.format("%dh left",
+			math.ceil(left / 3600)) or "expired", flag))
+	r.ctxt:Show()
+	r.claim.text:SetText("SEND COD")
+	r.claim:SetWidth(64)
+	r.claim.text:SetWidth(56)
+	r.claim:Show()
+	r.claim:SetScript("OnClick", function()
+		if GM.MailUI and GM.MailUI.PrepareWrit then
+			GM.MailUI.PrepareWrit(o.poster, o.itemID,
+				(c.units or 1) - (c.unitsFilled or 0),
+				c.unitPrice or 0)
+		else
+			GM.Print("MailUI unavailable")
+		end
+	end)
+	r:Show()
+end
+
+local function CodRow(r, e, vm)
+	local hit = e.cod
+	r.cbg:Show()
+	r.ctxt:SetText(string.format("» cod: %s — %s  %s%s",
+		hit.sender or "?", GoldText(hit.cod or 0),
+		hit.subject or "",
+		hit.order and "" or "  |cffd35f5f(unmatched)|r"))
+	r.ctxt:Show()
+	r.cacc.text:SetText("PAY")
+	r.cacc:ClearAllPoints()
+	r.cacc:SetPoint("RIGHT", -46, 0)
+	r.cacc:SetShown(hit.order ~= nil)
+	r.cdeny.text:SetText("REJ")
+	r.cdeny:ClearAllPoints()
+	r.cdeny:SetPoint("RIGHT", -2, 0)
+	r.cdeny:SetShown(hit.order ~= nil)
+	r.cacc:SetScript("OnClick", function()
+		if hit.order and OR.AcceptCOD(hit) then
+			ui.postMsg:SetText("fill staged (flush to apply)")
+			OR.ReserveRetire(hit.order.id, hit.cod)
+		end
+		OU.Refresh()
+	end)
+	r.cdeny:SetScript("OnClick", function()
+		if hit.order and OR.RejectCOD(hit) then
+			ui.postMsg:SetText("reject staged (flush to apply)")
+		end
+		OU.Refresh()
+	end)
+	r:Show()
+end
+
+local function PaintRow(r, e, vm)
+	HideAll(r)
+	-- specific kinds before e.item: det entries legitimately carry
+	-- item for context and any future sub-row may too
+	if e.sec then SecRow(r, e)
+	elseif e.want then WantRow(r, e, vm)
+	elseif e.commit then CommitRow(r, e, vm)
+	elseif e.mine then MineRow(r, e, vm)
+	elseif e.cod then CodRow(r, e, vm)
+	elseif e.item then ItemRow(r, e, vm)
+	elseif e.svc then SvcRow(r, e, vm) end
+end
+
+-- ---- tall detail/batch frames ----
+local function DetBtn(r, j, lbl, key, fn)
+	local b = r.b[j]
+	b.text:SetText(lbl)
+	b.text:SetTextColor(GM.RGB(key or "text"))
+	b:SetScript("OnClick", fn)
+	b:Show()
+end
+
+local function DetRow(r, e, vm)
+	local ref = e.det
+	local id = e.item
+	local isSvc = not id
+	local t = W.Terms(ref)
+	local live = id and LiveOrder(id, vm)
+	if r._ref ~= ref then
+		r._ref = ref
+		r.qty:SetText(t.qty and tostring(t.qty) or "")
+		r.price:SetCopper(t.price)
+		r.mats.text:SetText("mats:" .. (t.mats or "buyer"))
+		r.ttl:SetText(t.ttl and tostring(t.ttl) or "")
+		r.note:SetText(t.note or "")
+	end
+	local function dirtyIfListed()
+		if W.Intent(ref) then GM.db.shopDirty = true end
+	end
+	r.qty:SetShown(not isSvc)
+	r.ttl:SetShown(not isSvc)
+	r.price:Show()
+	r.note:Show()
+	r.qty:SetScript("OnEnterPressed", function(s)
+		local v = tonumber(s:GetText())
+		W.SetTerms(ref, "qty", v and v > 0 and math.floor(v) or nil)
+		s:ClearFocus()
+	end)
+	r.ttl:SetScript("OnEnterPressed", function(s)
+		local v = tonumber(s:GetText())
+		W.SetTerms(ref, "ttl", v and v > 0 and v or nil)
+		s:ClearFocus()
+	end)
+	if r.price._ref ~= ref then
+		r.price._ref = ref
+		for _, ge in ipairs({ r.price.g, r.price.s, r.price.c }) do
+			if ge then
+				ge:SetScript("OnEnterPressed", function()
+					W.SetTerms(ref, "price", r.price:GetCopper())
+					dirtyIfListed()
+					ge:ClearFocus()
+				end)
+			end
+		end
+	end
+	r.mats:SetShown(not live)
+	r.mats:SetScript("OnClick", function()
+		local nx = { buyer = "crafter", crafter = "prepaid",
+			prepaid = "buyer" }
+		local v = nx[(r.mats.text:GetText() or "")
+			:gsub("^mats:", "")] or "buyer"
+		r.mats.text:SetText("mats:" .. v)
+		W.SetTerms(ref, "mats", v)
+		dirtyIfListed()
+	end)
+	r.note:SetScript("OnEnterPressed", function(s)
+		local v = s:GetText()
+		W.SetTerms(ref, "note", v ~= "" and v or nil)
+		dirtyIfListed()
+		s:ClearFocus()
+	end)
+	r.sug:Show()
+	r.sug:SetScript("OnClick", function()
+		local sug = W.Suggest(ref,
+			tonumber(r.qty:GetText()) or tonumber(t.qty) or 1)
+		if sug and sug.price then
+			r.price:SetCopper(sug.price)
+			W.SetTerms(ref, "price", sug.price)
+			dirtyIfListed()
+			ui.postMsg:SetText(string.format(
+				"suggest %s (mats %s · market %s)",
+				GoldText(sug.price),
+				sug.mats and GoldText(sug.mats) or "—",
+				sug.market and GoldText(sug.market) or "—"))
+		else
+			ui.postMsg:SetText("no suggestion — no mat or market data")
+		end
+		OU.Refresh()
+	end)
+	local function fields()
+		return math.max(1, math.floor(tonumber(r.qty:GetText())
+				or tonumber(t.qty) or 1)),
+			r.price:GetCopper() or tonumber(t.price) or 0,
+			(tonumber(r.ttl:GetText()) or tonumber(t.ttl) or 24) * 3600
+	end
+	for j = 1, 5 do r.b[j]:Hide() end
+	if live then
+		r.hint:SetText(string.format("order live: %d/%d filled%s",
+			live.qtyFilled or 0, live.qtyTotal or 0,
+			live._pendOp and (" · pending " .. live._pendOp) or ""))
+		DetBtn(r, 5, "CANCEL", "warn", function()
+			OR.Cancel(live.board, live.id, nil)
+			OR.ReserveRelease(live.id)
+			ui.postMsg:SetText("cancel staged (flush to apply)")
+			OU.Refresh()
+		end)
+	else
+		local int = W.Intent(ref)
+		r.hint:SetText(int and (int .. " listed — POST to go live")
+			or "pick an intent")
+		if not isSvc then
+			DetBtn(r, 1, "BUY", "secondary", function()
+				local q, p, tl = fields()
+				local _, m = PostItem(id, "crafter", q, p, tl)
+				ui.postMsg:SetText(m)
+				OU.Refresh()
+			end)
+			DetBtn(r, 2, "PREPAID", "accent", function()
+				local q, p, tl = fields()
+				local _, m = PostItem(id, "prepaid", q, p, tl)
+				ui.postMsg:SetText(m)
+				OU.Refresh()
+			end)
+		end
+		DetBtn(r, 3, "CRAFT", "pos", function()
+			local _, p = fields()
+			W.SetIntent(ref, "craft", {
+				price = p > 0 and p or nil,
+				mats = t.mats,
+				note = r.note:GetText() ~= "" and r.note:GetText() or nil })
+			ui.postMsg:SetText("craft listed — POST to go live")
+			OU.Refresh()
+		end)
+		if not isSvc then
+			DetBtn(r, 4, "SELL", "warn", function()
+				local q, p = fields()
+				W.SetIntent(ref, "sell", {
+					price = p > 0 and p or nil,
+					qty = q,
+					note = r.note:GetText() ~= "" and r.note:GetText() or nil })
+				ui.postMsg:SetText("sell listed — POST to go live")
+				OU.Refresh()
+			end)
+		end
+		if int then
+			DetBtn(r, 5, "UNLIST", "textDim", function()
+				W.SetIntent(ref, nil)
+				ui.postMsg:SetText("unlisted — POST to push")
+				OU.Refresh()
+			end)
+		end
+	end
+	r:Show()
+end
+
+local function BatchRow(r, e, vm)
+	local key = e.batch
+	if r._ref ~= key then
+		r._ref = key
+		r.qty:SetText("")
+		r.ttl:SetText("")
+	end
+	r.qty:Show(); r.ttl:Show()
+	r.price:Hide(); r.mats:Hide(); r.note:Hide(); r.sug:Hide()
+	local function shared()
+		return math.max(1, math.floor(tonumber(r.qty:GetText()) or 1)),
+			(tonumber(r.ttl:GetText()) or 24) * 3600
+	end
+	local function armed(m)
+		return ui.arm and time() - ui.arm.t < 5
+			and ui.arm.key == key .. "|" .. m
+	end
+	for j = 1, 5 do r.b[j]:Hide() end
+	DetBtn(r, 1, armed("crafter") and "CONFIRM?" or "ALL BUY",
+		"secondary", function()
+			local q, tl = shared()
+			BatchPost(e, "crafter", q, tl, vm)
+		end)
+	DetBtn(r, 2, armed("prepaid") and "CONFIRM?" or "ALL PREPAID",
+		"accent", function()
+			local q, tl = shared()
+			BatchPost(e, "prepaid", q, tl, vm)
+		end)
+	DetBtn(r, 3, "ALL CRAFT", "pos", function()
+		BatchStand(e, "craft", vm)
+	end)
+	DetBtn(r, 4, "ALL SELL", "warn", function()
+		BatchStand(e, "sell", vm)
+	end)
+	r.hint:SetText(#e.secItems
+		.. " items · per-item suggested prices")
+	r:Show()
+end
+
+local function SpinePaint(vm)
+	local disp = SpineDisp(vm)
+	local viewH = (ui.listP:GetHeight() or 368) - 32
+	local total = 0
+	for _, e in ipairs(disp) do
+		total = total + ((e.det or e.batch) and DET_H
+			or e.sec and SEC_H or ROW_H)
+	end
+	ui.scroll = math.max(0, math.min(ui.scroll or 0,
+		math.max(0, total - viewH)))
+	local y, ri, di = 0, 0, 0
+	for _, e in ipairs(disp) do
+		local h = (e.det or e.batch) and DET_H
+			or e.sec and SEC_H or ROW_H
+		if y + h > ui.scroll and y < ui.scroll + viewH then
+			if e.det or e.batch then
+				if di < DET_MAX then
+					di = di + 1
+					local r = ui.det[di]
+					r:ClearAllPoints()
+					r:SetPoint("TOPLEFT", 8, -28 - (y - ui.scroll))
+					if e.det then DetRow(r, e, vm)
+					else BatchRow(r, e, vm) end
+				end
+			elseif ri < ROWS then
+				ri = ri + 1
+				local r = ui.rows[ri]
+				r:ClearAllPoints()
+				r:SetPoint("TOPLEFT", 8, -28 - (y - ui.scroll))
+				PaintRow(r, e, vm)
+			end
+		end
+		y = y + h
+		if y - ui.scroll > viewH + 60 then break end
+	end
+	for i = ri + 1, ROWS do ui.rows[i]:Hide() end
+	for i = di + 1, DET_MAX do ui.det[i]:Hide() end
+	local n = 0
+	for _, e in ipairs(disp) do
+		-- det entries carry item/svc for context but are not rows
+		if (e.item or e.svc) and not e.det then n = n + 1 end
+	end
+	ui.listP.title:SetText("TRADE — " .. tostring(ui.board or "no board")
+		.. " · " .. n .. " items")
+	-- count corner is where the header buttons live — stay out
+	ui.listP.count:SetText("")
+end
+
+
 local function idxSort(a, b)
 	if (a.name ~= nil) ~= (b.name ~= nil) then
 		return a.name ~= nil
@@ -634,7 +1325,11 @@ local function idxSort(a, b)
 	if a.name and b.name and a.name ~= b.name then
 		return a.name < b.name
 	end
-	return a.id < b.id
+	-- ids can still be non-numeric strings — never let a type
+	-- mismatch inside the comparator kill the whole refresh
+	local an, bn = tonumber(a.id), tonumber(b.id)
+	if an and bn then return an < bn end
+	return tostring(a.id) < tostring(b.id)
 end
 
 local function BrowseIndex()
@@ -642,7 +1337,10 @@ local function BrowseIndex()
 	if ui.idxGen == gen and ui.idx then return ui.idx end
 	local items = OR.Catalog() or {}
 	local idx = {}
-	for id in pairs(items) do
+	for rid in pairs(items) do
+		-- emits quote some numeric ids — string keys poison the
+		-- sort's a.id < b.id and downstream ItemIcon calls
+		local id = tonumber(rid) or rid
 		local n = GM.ItemName(id)
 		idx[#idx + 1] = { id = id, name = n,
 			lname = (n or ""):lower() }
@@ -774,24 +1472,39 @@ local function SearchPaint()
 	ui.listP.title:SetText(("SEARCH — %s · %d listings · %ds")
 		:format(name, rows and #rows or 0, age or 0))
 	ui.listP.count:SetText("")
-	local me = OR.MyUUID()
 	for i = 1, ROWS do
 		local r = ui.rows[i]
-		local e = rows and rows[i + (ui.scroll or 0)]
+		local e = rows and rows[i + (ui.browseScroll or 0)]
 		if not e then
 			r:Hide()
 		else
-			OrderRow(r, {
-				id = e.oid, board = e.board,
-				itemID = ui.searchItem, qtyTotal = e.qty or 0,
-				qtyFilled = (e.qty or 0) - (e.rem or 0),
-				remaining = e.rem or 0,
-				pricePerUnit = e.ppu or 0, expires = e.exp,
-				poster = e.poster, backed = e.backed,
-				commits = {},
-			}, me)
+			HideAll(r)
+			local icon = GM.ItemIcon(ui.searchItem)
+			if icon then
+				r.icon:SetTexture(icon)
+				r.icon:Show()
+			end
 			r.item:SetText("[" .. (e.board or "?") .. "] "
-				.. r.item:GetText())
+				.. name)
+			r.item:SetTextColor(GM.NameColor(ui.searchItem))
+			r.item:Show()
+			local flags = {}
+			if e.backed == false then flags[#flags + 1] = "unfunded" end
+			r.status:SetText(string.format("x%d @%s · %s  %s",
+				e.rem or 0, GoldText(e.ppu or 0),
+				e.poster or "?", table.concat(flags, " ")))
+			r.status:Show()
+			r.claim.text:SetText("CLAIM")
+			r.claim:SetWidth(48)
+			r.claim:Show()
+			r.claim:SetScript("OnClick", function()
+				local units = math.max(1, math.floor(
+					tonumber(ui.claimQty:GetText()) or 1))
+				OR.Claim(e.board, e.oid, units)
+				ui.postMsg:SetText("claim staged (flush to apply)")
+				OU.Refresh()
+			end)
+			r:Show()
 		end
 	end
 end
@@ -810,36 +1523,61 @@ local function Data()
 		board = boards[1]
 	end
 	local remote = board and OR.IsRemote(board)
-	local orders
-	if ui.mineOnly then
-		orders = {}
-		local me = OR.MyUUID()
-		for _, b in ipairs(boards) do
-			for _, o in ipairs(OR.Orders(b)) do
-				if o.posterUUID == me then orders[#orders + 1] = o end
+	local me = OR.MyUUID()
+	local orders = board and OR.Orders(board) or {}
+	-- index the board by item for the spine: wants = every open
+	-- order (any poster — claimable inline), mineByItem = my
+	-- claims as crafter, owe = outstanding units I owe
+	local wantsByItem, mineByItem, oweByItem = {}, {}, {}
+	local function ikey(id) return tonumber(id) or id end
+	for _, o in ipairs(orders) do
+		if o.itemID then
+			local w = wantsByItem[ikey(o.itemID)] or {}
+			w[#w + 1] = o
+			wantsByItem[ikey(o.itemID)] = w
+		end
+		for _, c in ipairs(o.commits or {}) do
+			if c.crafterUUID == me and c.state == "active" then
+				local m = mineByItem[ikey(o.itemID)] or {}
+				m[#m + 1] = { order = o, commit = c }
+				mineByItem[ikey(o.itemID)] = m
+				oweByItem[ikey(o.itemID)] = (oweByItem[ikey(o.itemID)] or 0)
+					+ ((c.units or 0) - (c.unitsFilled or 0))
 			end
 		end
-	else
-		orders = board and OR.Orders(board) or {}
 	end
-	local disp = {}
-	for _, o in ipairs(orders) do
-		disp[#disp + 1] = o
-		if ui.expanded and ui.expanded[o.id] then
-			for _, c in ipairs(o.commits or {}) do
-				disp[#disp + 1] = { order = o, commit = c }
-			end
+	-- mine first inside a wants list — the owner sees their own
+	-- order (and its commits) before competitors
+	for _, w in pairs(wantsByItem) do
+		table.sort(w, function(a, b)
+			local am = a.posterUUID == me and 0 or 1
+			local bm = b.posterUUID == me and 0 or 1
+			if am ~= bm then return am < bm end
+			return tostring(a.poster) < tostring(b.poster)
+		end)
+	end
+	local cods = OR.InboxCODs()
+	local codByItem, ucods = {}, {}
+	for _, hit in ipairs(cods) do
+		local id = hit.order and hit.order.itemID
+		if id then
+			local t = codByItem[ikey(id)] or {}
+			t[#t + 1] = hit
+			codByItem[ikey(id)] = t
+		else
+			ucods[#ucods + 1] = hit
 		end
 	end
 	return {
 		boards = boards, board = board, remote = remote,
-		reserve = OR.ReserveTotal(),
-		underfunded = OR.Underfunded(),
-		orders = orders, disp = disp, me = OR.MyUUID(),
-		mine = board and OR.MyCommits(board) or {},
-		cods = OR.InboxCODs(),
+		reserve = OR.ReserveTotal(), underfunded = OR.Underfunded(),
+		orders = orders, me = me,
+		wantsByItem = wantsByItem, mineByItem = mineByItem,
+		oweByItem = oweByItem, codByItem = codByItem,
+		cods = cods, ucods = ucods,
 	}
 end
+
 
 function OU.Refresh(vm)
 	if not ui then return end
@@ -913,116 +1651,29 @@ function OU.Refresh(vm)
 		return
 	end
 
-	-- orders list / item browser / mesh search
+	-- storefront spine / item browser / mesh search
 	ui.modeBtn.text:SetText(VIEW_LBL[ui.view] or "BOARD")
 	ui.search:SetShown(ui.view ~= "orders")
 	ui.searchBack:SetShown(ui.view == "search"
 		and ui.searchItem ~= nil)
 	local showOrders = ui.view == "orders"
+	ui.dirty:SetShown(W.ShopDirty())
 	ui.claimQty:SetShown(showOrders or ui.searchItem ~= nil)
 	ui.claimLbl:SetShown(showOrders or ui.searchItem ~= nil)
-	ui.mineBtn:SetShown(showOrders)
-	for i = 1, #ui.colHeads do
-		ui.colHeads[i]:SetShown(showOrders
-			or ui.searchItem ~= nil)
-	end
 	if ui.view == "find" then
+		for i = 1, ROWS do ui.rows[i]:Hide() end
+		for i = 1, DET_MAX do ui.det[i]:Hide() end
 		BrowsePaint()
 	elseif ui.view == "search" then
+		for i = 1, ROWS do ui.rows[i]:Hide() end
+		for i = 1, DET_MAX do ui.det[i]:Hide() end
 		SearchPaint()
 	else
 		for i = 1, BROWSEROWS do ui.browseRows[i]:Hide() end
-		local orders = vm.orders
-		-- flatten happened in Data() — commits nest under expanded
-		-- orders and consume row-pool slots
-		local disp = vm.disp
-		ui.listP.title:SetText(ui.mineOnly
-			and ("MY BUY ORDERS · " .. #orders)
-			or ("BOARD — " .. tostring(ui.board or "none")
-				.. " · " .. #orders .. " open"))
-		ui.listP.count:SetText("")
-		local me = vm.me
-		for i = 1, ROWS do
-			local r = ui.rows[i]
-			local e = disp[i + (ui.scroll or 0)]
-			if not e then
-				r:Hide()
-			elseif e.commit then
-				CommitRow(r, e.order, e.commit, me)
-			else
-				OrderRow(r, e, me)
-				-- mine aggregates boards — name the board on the row
-				if ui.mineOnly then
-					r.item:SetText("[" .. (e.board or "?")
-						.. "] " .. r.item:GetText())
-				end
-			end
-		end
-	end
-
-	-- my commits
-	local mine = vm.mine
-	ui.mineP.count:SetText(tostring(#mine))
-	ui.mineEmpty:SetShown(#mine == 0)
-	for i = 1, 6 do
-		local r = ui.mineRows[i]
-		local mc = mine[i]
-		if mc then
-			local c, o = mc.commit, mc.order
-			local left = (c.expires or 0) - time()
-			local cpend = c._pendOp or (c._live and "claim")
-			local cflag = cpend and (" — pending " .. cpend)
-				or (c.accepted and " — accepted" or "")
-			r.txt:SetText(string.format("%s x%d -> %s | %s (%s)%s",
-				GM.ItemNameOr(o.itemID), c.units or 0, o.poster or "?",
-				GoldText((c.unitPrice or 0) * (c.units or 0)),
-				left > 0 and string.format("%dh left",
-					math.ceil(left / 3600)) or "expired", cflag))
-			r.txt:SetTextColor(GM.RGB(cpend and "textDim" or "text"))
-			r.send:SetScript("OnClick", function()
-				if GM.MailUI and GM.MailUI.PrepareWrit then
-					GM.MailUI.PrepareWrit(o.poster, o.itemID,
-						(c.units or 1) - (c.unitsFilled or 0),
-						c.unitPrice or 0)
-				else
-					GM.Print("MailUI unavailable")
-				end
-			end)
-			r:Show()
-		else r:Hide() end
-	end
-
-	-- inbound CODs
-	local hits = vm.cods
-	ui.incP.count:SetText(tostring(#hits))
-	ui.incEmpty:SetShown(#hits == 0)
-	for i = 1, 6 do
-		local r = ui.incRows[i]
-		local hit = hits[i]
-		if hit then
-			r.txt:SetText(string.format("%s: %s | %s",
-				hit.sender or "?", hit.subject or "?",
-				GoldText(hit.cod or 0)))
-			if not hit.order then
-				r.txt:SetText(r.txt:GetText() .. " |cffd35f5f(unmatched)|r")
-			end
-			r.acc:SetScript("OnClick", function()
-				if hit.order and OR.AcceptCOD(hit) then
-					ui.postMsg:SetText("fill staged (flush to apply)")
-					OR.ReserveRetire(hit.order.id, hit.cod)
-				end
-				OU.Refresh()
-			end)
-			r.rej:SetScript("OnClick", function()
-				if hit.order and OR.RejectCOD(hit) then
-					ui.postMsg:SetText("reject staged (flush to apply)")
-				end
-				OU.Refresh()
-			end)
-			r:Show()
-		else r:Hide() end
+		SpinePaint(vm)
 	end
 end
+
 
 function OU.Show()
 	Build()
@@ -1039,10 +1690,17 @@ function OU.Toggle()
 	else OU.Show() end
 end
 
--- names/icons resolve async — repaint when a requested item lands
+-- names/icons resolve async — repaint when a requested item lands.
+-- A bulk cache-warm produces hundreds of bursts in seconds; an
+-- uncoalesced refresh per burst rebuilds the whole spine each time
+-- (that loop pegged the client) — collapse to one pass per window
 if GM.OnItemInfoLoaded then
 	GM.OnItemInfoLoaded(function()
-		if ui and ui.frame and ui.frame:IsShown() then OU.Refresh() end
+		GM.View.Coalesced("orders", function()
+			if ui and ui.frame and ui.frame:IsShown() then
+				OU.Refresh()
+			end
+		end)
 	end)
 end
 

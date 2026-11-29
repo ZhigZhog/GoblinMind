@@ -69,6 +69,18 @@ function GM.Print(...)
 	if GM.dbgCap then GM.dbgCap[#GM.dbgCap + 1] = line end
 end
 
+-- ReloadUI() is hardware-gated on some clients — a blocked call
+-- toasts "Interface action failed because of an AddOn". pcall it
+-- and fall back to a chat hint instead.
+function GM.ReloadUI()
+	local ok = pcall(ReloadUI)
+	if not ok then
+		GM.Print("reload blocked — type " ..
+			GM.CC("accent") .. "/reload|r")
+	end
+	return ok
+end
+
 -- Item-arg parse shared by price/inv: accepts real chat links
 -- (|cnQ|Hitem:…h[Name]|h|r on Forever), typed [names], i:id, bare ids.
 -- Returns (itemID|nil, remainder-of-input).
@@ -1454,34 +1466,69 @@ local function ReqOnce(id)
 	pcall(ReqLoad, id)
 end
 
+-- ============ shared item-identity cache ============
+-- ONE resolved-name/icon table for every view — a name resolved in
+-- one window is free in all of them, and misses pin false so a
+-- repeated pass doesn't re-pay the API call. Two read tiers:
+--   NameCached/NameOr   — bulk scans, sorts, filters: cache-only,
+--                         NEVER requests a load (a request-per-miss
+--                         inside an n-wide pass loops forever)
+--   ItemName/ItemIcon   — visible rows: requests once per 60s via
+--                         ReqOnce; the itemWatch burst repaints
+--                         subscribers when the data lands
+GM.names = {}
+GM.icons = {}
+local function ikey(id) return tonumber(id) or id end
+
+local function cachedName(id)
+	local k = ikey(id)
+	local n = GM.names[k]
+	if n == nil or n == false then
+		-- unresolvable ids can THROW on Forever, not just return nil;
+		-- "" (truthy, poisons `or` chains) and tables/numbers (SetText
+		-- fodder — custom ids return whatever shape they like) fail
+		local ok, v = pcall(function()
+			return GetInfo and GetInfo(id) end)
+		v = (ok and type(v) == "string" and v ~= "") and v or nil
+		GM.names[k] = v or false
+		n = v
+	end
+	return n or nil
+end
+GM.NameCached = cachedName
+
+local function cachedIcon(id)
+	local k = ikey(id)
+	local v = GM.icons[k]
+	if v == nil or v == false then
+		local ok, ic = pcall(function()
+			return GetIcon and GetIcon(id) end)
+		ic = ok and ic or nil
+		if (type(ic) ~= "number" and type(ic) ~= "string")
+			or ic == "" or ic == 0 then ic = nil end
+		GM.icons[k] = ic or false
+		v = ic
+	end
+	return v or nil
+end
+GM.IconCached = cachedIcon
+
 function GM.ItemName(id)
 	if not id then return end
-	-- unresolvable ids can THROW on Forever, not just return nil
-	local ok, n = pcall(function() return GetInfo and GetInfo(id) end)
-	n = ok and n or nil
-	-- only a real name string is a result: "" (truthy, poisons
-	-- `or` chains) and tables/numbers (SetText fodder — Forever's
-	-- custom ids return whatever shape they like) both fail
-	if type(n) ~= "string" or n == "" then n = nil end
+	local n = cachedName(id)
 	if not n then ReqOnce(id) end
 	return n
 end
 
 function GM.ItemIcon(id)
 	if not id then return end
-	local ok, icon = pcall(function()
-		return GetIcon and GetIcon(id) end)
-	icon = ok and icon or nil
-	-- valid answers are a fileID number or a texture path —
-	-- everything else (0, "", table) means unresolved
-	if type(icon) ~= "number" and type(icon) ~= "string" then
-		icon = nil
-	elseif icon == "" or icon == 0 then
-		icon = nil
-	end
-	if not icon then ReqOnce(id) end
-	return icon
+	local ic = cachedIcon(id)
+	if not ic then ReqOnce(id) end
+	return ic
 end
+
+-- bulk-read fallbacks — same answer, no load request
+function GM.NameOr(id) return cachedName(id) or ("item " .. id) end
 
 function GM.ItemNameOr(id)
 	return GM.ItemName(id) or ("item " .. id)

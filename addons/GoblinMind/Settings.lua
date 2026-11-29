@@ -571,7 +571,7 @@ local function Build()
 	rl.text = GM.MakeFontString(rl, GM.FONT_BOLD, 10, "contLowest")
 	rl.text:SetPoint("CENTER")
 	rl.text:SetText("RELOAD UI")
-	rl:SetScript("OnClick", function() ReloadUI() end)
+	rl:SetScript("OnClick", function() GM.ReloadUI() end)
 	bar:Hide()
 	ui.reloadBar = bar
 	if S.needReload then bar:Show() end
@@ -1362,7 +1362,7 @@ function S.Refresh(vm)
 	ui.age:SetText(tostring(vm.age or ""))
 	ui.yellTTL:SetText(tostring(vm.yellTTL
 		or (GM.Writs and GM.Writs.YellTTL and GM.Writs.YellTTL())
-		or 30))
+		or 10))
 	ui.mmHide.paint()
 	ui.embed.paint()
 	ui.mod.paint()
