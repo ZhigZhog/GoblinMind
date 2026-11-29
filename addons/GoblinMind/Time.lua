@@ -142,3 +142,41 @@ function T.Throttle(key, interval, fn)
 		fn()
 	end)
 end
+
+-- ============ warm queue ============
+-- first-load prewarm: deferrable-but-expensive work (widget builds,
+-- item-info streams, projection caches, art tiles, leaderboard
+-- passes) registers as small step functions; the pump drains them
+-- during idle frames under a per-tick ms budget so a window's
+-- first open doesn't pay the full streaming cost live.
+--   T.Warm(fn)  fn() runs each tick; returns truthy while it has
+--               more work (chunked tasks keep their slot), nil or
+--               false when finished — errors drop the task.
+local Now = debugprofilestop
+	or function() return GetTime() * 1000 end
+local WARM_MS = 12         -- per-tick budget — under a frame at 60fps
+
+local warmQ, warmF = {}, nil
+local function WarmTick()
+	local t0 = Now()
+	while warmQ[1] do
+		local ok, more = pcall(warmQ[1])
+		if not (ok and more) then tremove(warmQ, 1) end
+		if Now() - t0 > WARM_MS then break end
+	end
+	if not warmQ[1] and warmF then
+		warmF:SetScript("OnUpdate", nil)
+		warmF = nil
+	end
+end
+
+function T.Warm(fn)
+	warmQ[#warmQ + 1] = fn
+	if not warmF then
+		warmF = CreateFrame("Frame")
+		warmF:SetScript("OnUpdate", WarmTick)
+	end
+end
+
+-- pending-task count — /goblin perf surfaces queue depth
+function T.WarmDepth() return #warmQ end

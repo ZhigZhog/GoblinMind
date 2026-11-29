@@ -1296,6 +1296,65 @@ function UI.IsShown()
 	return ui and ui:IsShown()
 end
 
+-- ============ first-load warm ============
+-- login-time prewarm so the first open reads instant: Toggle()
+-- builds the ~200-widget frame and runs one full paint (mapRect
+-- projections, clusters, zone polys, art-tile SetTextures, the
+-- first Leaderboard — coalesce + row build + solve enqueues);
+-- ui:Hide() lands in the SAME tick so nothing ever renders. The
+-- Warm steps then stream the remaining cold data (projection
+-- rects for off-screen maps, item names/icons for every recorded
+-- drop) under the pump's per-tick ms budget.
+function UI.Prewarm()
+	if not ui then
+		Toggle()
+		if ui then ui:Hide() end
+	end
+	-- projection rect per recorded map — 3 corner API calls each;
+	-- first SetData reuses the cache instead of paying it live
+	local ml = {}
+	for m in pairs(GoblinMindGather.nodes or {}) do ml[m] = true end
+	for m in pairs(GoblinMindGather.zones or {}) do ml[m] = true end
+	local maps, mi = {}, 0
+	for m in pairs(ml) do maps[#maps + 1] = m end
+	GM.Time.Warm(function()
+		mi = mi + 1
+		local m = maps[mi]
+		if not m then return end
+		GM.MapPos(0, 0, 0, m)
+		return maps[mi + 1] and true
+	end)
+	-- item data: one name+icon touch per recorded drop — misses pin
+	-- in the shared caches, answerable ids land in GM.names/icons,
+	-- unstreamed ones queue a load whose bursts repaint subscribers
+	local ids, seen = {}, {}
+	local function harvest(items)
+		for id in pairs(items or {}) do
+			if not seen[id] then
+				seen[id] = true
+				ids[#ids + 1] = id
+			end
+		end
+	end
+	for _, y in pairs(GoblinMindGather.yields or {}) do
+		harvest(y.items)
+	end
+	for _, list in pairs(GoblinMindGather.zones or {}) do
+		for _, zn in ipairs(list) do harvest(zn.items) end
+	end
+	local ii = 0
+	GM.Time.Warm(function()
+		for _ = 1, 40 do
+			ii = ii + 1
+			local id = ids[ii]
+			if not id then return end
+			GM.ItemName(id)
+			GM.ItemIcon(id)
+		end
+		return ids[ii + 1] and true
+	end)
+end
+
 GM.View.Register("gather", {
 	Show = UI.Show, Hide = UI.Hide, Toggle = UI.Toggle,
 	Data = Data,

@@ -46,6 +46,9 @@ GM.frame:SetScript("OnEvent", function(_, event, arg1)
 		-- and paying that at first AH open reads as a multi-second
 		-- stall. Build hides the frame — visibility follows the AH.
 		if GM.PlanQueue and GM.PlanQueue.Prewarm then pcall(GM.PlanQueue.Prewarm) end
+		-- gather window rides the same contract — build + first
+		-- paint at login, streaming warm chunked over idle ticks
+		if GM.GatherUI and GM.GatherUI.Prewarm then pcall(GM.GatherUI.Prewarm) end
 		-- a first-load dead font (FONT_MED blanks until /reload) gets a
 		-- second shot after Prewarm once the client is fully up
 		if GM.FixupFonts then GM.Time.After(1, GM.FixupFonts) end
