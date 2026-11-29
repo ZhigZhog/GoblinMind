@@ -23,6 +23,17 @@ local format = string.format
 local WORLD_FIRST = { zones = 10, clusters = 120 }
 local WORLD_STREAM_TICK = 40
 
+-- painted-cluster density bound: spawn specks merge in screen-px
+-- space until the surviving groups fit the icon budget. Specks
+-- closer than CLUSTER_PX overlap their own art anyway — merging
+-- loses nothing (the badge still reports how many spawns the
+-- group covers) but bounds the per-paint object count on dense
+-- zones regardless of how many records the DB holds
+local CLUSTER_PX = 14
+local CLUSTER_PX_MAX = 46
+local PANE_CL_CAP = 260
+local WORLD_CL_CAP = 480
+
 local worldView -- forward decl: the host's OnUpdate drain reads it
 
 -- canvas lookup: modern frames expose GetCanvas() (the frame
@@ -329,6 +340,37 @@ end
 -- shared proximity merge — GatherMinimap clusters in world-yard
 -- space with the same routine instead of a second merge
 M.Cluster = Cluster
+
+-- flat-surface node clustering with a density bound: project each
+-- record once (re-clustering rounds never re-resolve the map
+-- frame), then merge in screen-px space — same routine, pixel
+-- yardstick. A group count over cap coarsens the radius a step at
+-- a time: hundreds of overlapping specks become fewer, larger
+-- badges with no records dropped. Returns raw node records +
+-- canvas-px centroids, same contract the yard-space version had
+local function FlatClusters(view, nodes, cap)
+	local pts = {}
+	for _, nd in ipairs(nodes) do
+		local x, y = MapXY(nd, view.mapID)
+		if M.OnFrame(x, y) then
+			pts[#pts + 1] = { nd = nd,
+				x = x * view.w, y = y * view.h }
+		end
+	end
+	local thresh, cls = CLUSTER_PX, nil
+	for _ = 1, 4 do
+		cls = Cluster(pts, function(p) return p.x, p.y end, thresh)
+		if #cls <= cap or thresh >= CLUSTER_PX_MAX then break end
+		thresh = thresh * 1.5
+	end
+	local out = {}
+	for _, c in ipairs(cls) do
+		local raw = {}
+		for i, p in ipairs(c.nodes) do raw[i] = p.nd end
+		out[#out + 1] = { nodes = raw, n = c.n, x = c.x, y = c.y }
+	end
+	return out
+end
 -- same story for the camp fit: the minimap draws the identical
 -- blob in its own pixel space, so it consumes the support-fn fit
 -- and the pad/floor/cap constants rather than re-deriving them
@@ -541,18 +583,7 @@ function worldView:routeSeg(x1, y1, x2, y2, a)
 end
 function worldView:routeStop() end -- flat views draw the loop only
 function worldView:clusters(nodes)
-	local ref = nodes[1]
-	local upy = UnitsPerYard(self.mapID, ref)
-	local function frac(nd)
-		local x, y = MapXY(nd, self.mapID)
-		if M.OnFrame(x, y) then return x, y end
-	end
-	local out = {}
-	for _, c in ipairs(Cluster(nodes, frac, 70 * upy)) do
-		out[#out + 1] = { nodes = c.nodes, n = c.n,
-			x = c.x * self.w, y = c.y * self.h }
-	end
-	return out
+	return FlatClusters(self, nodes, WORLD_CL_CAP)
 end
 
 function M.Refresh()
@@ -876,14 +907,7 @@ function paneView:routeSeg(x1, y1, x2, y2, a)
 end
 function paneView:routeStop() end
 function paneView:clusters(nodes)
-	local out = {}
-	for _, c in ipairs(Cluster(nodes,
-			function(nd) return MapXY(nd, self.mapID) end,
-			70 * self.upy)) do
-		out[#out + 1] = { nodes = c.nodes, n = c.n,
-			x = c.x * self.w, y = c.y * self.h }
-	end
-	return out
+	return FlatClusters(self, nodes, PANE_CL_CAP)
 end
 
 local function TerrainTiles(mapID)
