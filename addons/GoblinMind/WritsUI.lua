@@ -433,9 +433,9 @@ function WU.Build(f)
 		r.who:SetJustifyH("LEFT")
 		r.act = MkBtn(r, "REQUEST", 62, 13)
 		r.act:SetPoint("RIGHT", -2, 0)
-		-- yell rows get a second tail button: "+" converts the bark
+		-- yell rows get a second tail button: MAIL converts the bark
 		-- into a prefilled GMW1 mail-writ (2a compose path)
-		r.act2 = MkBtn(r, "+", 16, 13)
+		r.act2 = MkBtn(r, "MAIL", 34, 13)
 		r.act2:SetPoint("RIGHT", r.act, "LEFT", -4, 0)
 		r.act2:Hide()
 		-- MY SHOP inline editors (hidden in other modes)
@@ -895,7 +895,7 @@ local function ShopsPaint(vm)
 							t = time(), kind = "trade" }
 					end
 					r.chip:SetCapsule(l.link, o.name)
-					r.act.text:SetText("+")
+					r.act.text:SetText("MAIL")
 					r.act.text:SetTextColor(GM.RGB("accent"))
 					r.act:Show()
 					r.act:SetScript("OnClick", function()
