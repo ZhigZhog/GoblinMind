@@ -324,7 +324,10 @@ local function Build()
 		r.price = GM.Widgets.GoldEdit(r, 118)
 		r.price:SetPoint("LEFT", r.qty, "RIGHT", 6, 0)
 		r.ttl = MkEdit(r, 44, "hrs")
-		r.ttl:SetPoint("LEFT", r.price, "RIGHT", 6, 0)
+		-- GoldEdit paints wider than its declared w — anchor off
+		-- effW or the next field overlaps the copper box
+		r.ttl:SetPoint("LEFT", r.price, "LEFT",
+			(r.price.effW or 118) + 6, 0)
 		r.mats = MkBtn(r, "buyer", 58, 13)
 		r.mats:SetPoint("LEFT", r.ttl, "RIGHT", 6, 0)
 		r.note = MkEdit(r, 140, "note…")

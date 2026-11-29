@@ -484,7 +484,9 @@ function WU.Build(f)
 	pop.gold = GM.Widgets.GoldEdit(pop, 110)
 	pop.gold:SetPoint("LEFT", pop.qty, "RIGHT", 6, 0)
 	pop.send = MkBtn(pop, "SEND", 56, 15)
-	pop.send:SetPoint("LEFT", pop.gold, "RIGHT", 8, 0)
+	-- GoldEdit paints wider than declared — anchor off effW
+	pop.send:SetPoint("LEFT", pop.gold, "LEFT",
+		(pop.gold.effW or 110) + 8, 0)
 	pop.hint = GM.MakeFontString(pop, GM.FONT, 9, "textDim")
 	pop.hint:SetPoint("TOPLEFT", 8, -46)
 	pop.hint:SetWidth(284)
