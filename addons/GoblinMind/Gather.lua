@@ -538,6 +538,9 @@ end
 -- db.target (targeted zone rows rebuild fresh every call).
 local dataV = 0
 local function Bump() dataV = dataV + 1 end
+-- repaint drivers poll this: an unchanged version means the last
+-- paint is still true and the whole rebuild can be skipped
+function G.DataV() return dataV end
 
 -- ms clock for solver budgets — debugprofilestop where present
 local PerfNow = debugprofilestop

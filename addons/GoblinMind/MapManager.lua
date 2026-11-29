@@ -173,6 +173,13 @@ end
 function MM.Draw.cluster(view, c, st)
 	G = G or GM.Gather
 	local S = GM.Widgets.MapStyle.A
+	local x, y, pinned = view:rim(c.x, c.y)
+	-- off-canvas clusters draw nothing: no icon, badge, or hot, and
+	-- the per-node depletion/target scan below never runs. Views
+	-- that rim-pin clamp x,y inside their own cull first, so pins
+	-- still reach the draw
+	local sz = view:iconSz(c.n)
+	if view:cull(x, y, sz / 2 + 12) then return end
 	local dimAll, tHit = true, nil
 	for _, nd in ipairs(c.nodes) do
 		if not G.NodeDepleted(nd, st.mapID) then dimAll = false end
@@ -182,7 +189,6 @@ function MM.Draw.cluster(view, c, st)
 		end
 	end
 	local match = not st.tid or tHit
-	local x, y, pinned = view:rim(c.x, c.y)
 	local a = min(dimAll and S.depleted or S.full,
 		match and S.full or S.nonMatch) * (st.oa or 1)
 		* view:fade(x, y)
@@ -196,7 +202,6 @@ function MM.Draw.cluster(view, c, st)
 			best = st.tid
 		end
 	end
-	local sz = view:iconSz(c.n)
 	if not match then
 		sz = min(sz, GM.Widgets.MapStyle.SHRINK_CAP)
 	end
@@ -349,20 +354,31 @@ function MM.Paint(view, ctx, stream)
 			end
 		end
 	end
+	-- zone draw with a pre-cull: an off-canvas camp needs no state
+	-- resolve at all — zoneSt runs ZoneCat/ZoneTargets/ZoneIconID
+	-- per zone, and Draw.zone would bail only after paying for all
+	-- of it. Tag groups still emit a culled member's line off the
+	-- first visible member's anchor, so nothing is lost on screen
+	local function drawZone(zn)
+		local ax, ay = view:proj(zn)
+		if not ax or view:cull(ax, ay,
+			view:rPx(GM.GatherMap.DispR(zn))) then return end
+		local ok, st = pcall(function()
+			if ctx.zoneSt then return ctx.zoneSt(zn) end
+			return {}
+		end)
+		-- nil st = the surface's own filter dropped this object
+		if ok and st then
+			pcall(MM.Draw.zone, view, zn, st, tags)
+		end
+	end
 	local zrest
 	for i, zn in ipairs(zlist) do
 		if zcap and i > zcap then
 			zrest = zrest or {}
 			zrest[#zrest + 1] = zn
 		else
-			local ok, st = pcall(function()
-				if ctx.zoneSt then return ctx.zoneSt(zn) end
-				return {}
-			end)
-			-- nil st = the surface's own filter dropped this object
-			if ok and st then
-				pcall(MM.Draw.zone, view, zn, st, tags)
-			end
+			drawZone(zn)
 		end
 	end
 
@@ -402,13 +418,7 @@ function MM.Paint(view, ctx, stream)
 			if zrest and zrest[zi] then
 				local zn = zrest[zi]
 				zi = zi + 1
-				local ok, st = pcall(function()
-					if ctx.zoneSt then return ctx.zoneSt(zn) end
-					return {}
-				end)
-				if ok and st then
-					pcall(MM.Draw.zone, view, zn, st, tags)
-				end
+				drawZone(zn)
 				n = n - 5
 			elseif crest and crest[ci] then
 				local c = crest[ci]

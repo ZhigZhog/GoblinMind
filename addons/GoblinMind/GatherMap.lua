@@ -1510,7 +1510,20 @@ mf:SetScript("OnUpdate", function(_, dt)
 	mf.acc = mf.acc + dt
 	if mf.acc >= 1 then
 		mf.acc = 0
-		M.Refresh()
+		-- full repaints on data changes or while a route runs;
+		-- depletion timers flip silently, so an idle map still gets
+		-- a slow cadence for respawns instead of rebuilding every
+		-- second whether anything moved or not
+		local G = GM.Gather
+		local dv = G.DataV and G.DataV() or 0
+		local rt = G.Route and G.Route()
+		mf.idle = (mf.idle or 0) + 1
+		if dv ~= mf.lastDV or (rt and rt.route)
+			or mf.idle >= 10 then
+			mf.idle = 0
+			mf.lastDV = dv
+			M.Refresh()
+		end
 	end
 end)
 
