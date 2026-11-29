@@ -248,6 +248,35 @@ local function writRows()
 	for _, w in ipairs(v.out) do out[#out + 1] = w end
 	for _, w in ipairs(v.mailOut or {}) do out[#out + 1] = w end
 	for _, w in ipairs(v.mailIn or {}) do out[#out + 1] = w end
+	-- my open board orders: the storefront has no consolidated
+	-- "my postings" surface — MY WRITS is it. Orders paint with a
+	-- board party cell and a CANCEL action.
+	local me = W.MyUUID()
+	for _, b in ipairs(GM.Orders and GM.Orders.Boards() or {}) do
+		for _, o in ipairs(
+				(GM.Orders and GM.Orders.Orders(b)) or {}) do
+			if o.posterUUID == me
+					and (o.qtyFilled or 0) < (o.qtyTotal or 0) then
+				out[#out + 1] = {
+					_order = true, _side = "out",
+					id = o.id, board = b, itemID = o.itemID,
+					ref = "i:" .. tostring(o.itemID),
+					name = ((GM.ItemNameOr
+						and GM.ItemNameOr(o.itemID))
+						or ("item " .. tostring(o.itemID)))
+						.. " x" .. (o.qtyFilled or 0)
+						.. "/" .. (o.qtyTotal or 0),
+					qty = o.qtyTotal, filled = o.qtyFilled or 0,
+					offer = o.pricePerUnit, mats = o.mats,
+					state = "open",
+					t = o.t or o.created,
+					updated = o.t or o.created,
+					expires = o.expires,
+					_pendOp = o._pendOp, _live = o._live,
+				}
+			end
+		end
+	end
 	table.sort(out, function(a, b)
 		return (a.updated or a.t or 0) > (b.updated or b.t or 0)
 	end)
@@ -263,6 +292,10 @@ local STATE_KEY = {
 
 local function partyName(w, me)
 	local NC = GM.NameColored or function(n) return n end
+	if w._order then
+		return "you " .. GM.CC("textDim") .. "→|r "
+			.. (w.board or "?") .. " board"
+	end
 	if w._side == "inb" then
 		return NC(w.fromChar or w.sender or "?")
 			.. GM.CC("textDim") .. " → you|r"
@@ -275,6 +308,9 @@ end
 -- label pairs; the click handlers live in writRowPaint where the
 -- row's edit boxes are reachable.
 local function writActions(w, me)
+	if w._order then
+		return (w.state == "open") and { "CANCEL" } or {}
+	end
 	if w._mail then
 		-- letter-channeled eStore: seller confirms (accept/quote/
 		-- decline), buyer confirms a quote or declines, seller
@@ -620,10 +656,12 @@ local function layoutRow(r, mode, ind)
 	for _, k in ipairs({ "icon", "name", "prof",
 		"price", "who", "act", "act2" }) do
 		local w, x = r[k], pos[k]
-		w:ClearAllPoints()
 		if not x then
+			-- hide only: act2 anchors to act, not the row —
+			-- clearing its points orphaned the MAIL button
 			w:Hide()
 		else
+			w:ClearAllPoints()
 			w:Show()
 			if x < 0 then w:SetPoint("RIGHT", x, 0)
 			else w:SetPoint("LEFT", x, 0) end
@@ -1154,6 +1192,17 @@ local function detailRowPaint(r, w, me)
 end
 
 function WU.Act(w, lbl)
+	if w._order then
+		if lbl == "CANCEL" then
+			GM.Orders.Cancel(w.board, w.id, nil)
+			if GM.Orders.ReserveRelease then
+				GM.Orders.ReserveRelease(w.id)
+			end
+			ui.wMsg:SetText("cancel staged (flush to apply)")
+			WU.Paint("writs")
+		end
+		return
+	end
 	local board = w.board or ui.board
 	local function msg(t) ui.wMsg:SetText(t) end
 	-- detail rows are pooled — a repainted slot carries another

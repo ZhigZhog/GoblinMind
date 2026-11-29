@@ -328,10 +328,8 @@ local function Build()
 		-- effW or the next field overlaps the copper box
 		r.ttl:SetPoint("LEFT", r.price, "LEFT",
 			(r.price.effW or 118) + 6, 0)
-		r.mats = MkBtn(r, "buyer", 58, 13)
-		r.mats:SetPoint("LEFT", r.ttl, "RIGHT", 6, 0)
 		r.note = MkEdit(r, 140, "note…")
-		r.note:SetPoint("LEFT", r.mats, "RIGHT", 6, 0)
+		r.note:SetPoint("LEFT", r.ttl, "RIGHT", 6, 0)
 		r.sug = MkBtn(r, "SUGGEST", 60, 13)
 		r.sug:SetPoint("LEFT", r.note, "RIGHT", 6, 0)
 		r.b = {}
@@ -1097,7 +1095,6 @@ local function DetRow(r, e, vm)
 		r.qty:SetText(t.qty and tostring(t.qty) or "")
 		r.price:SetCopper(t.price)
 		r.ttl:SetText(t.ttl and tostring(t.ttl) or "")
-		r.mats.text:SetText(t.mats or "buyer")
 		r.note:SetText(t.note or "")
 	end
 	local function dirtyIfListed()
@@ -1129,15 +1126,6 @@ local function DetRow(r, e, vm)
 			end
 		end
 	end
-	r.mats:SetShown(not live)
-	r.mats:SetScript("OnClick", function()
-		local nx = { buyer = "crafter", crafter = "prepaid",
-			prepaid = "buyer" }
-		local v = nx[r.mats.text:GetText()] or "buyer"
-		r.mats.text:SetText(v)
-		W.SetTerms(ref, "mats", v)
-		dirtyIfListed()
-	end)
 	r.note:SetScript("OnEnterPressed", function(s)
 		local v = s:GetText()
 		W.SetTerms(ref, "note", v ~= "" and v or nil)
@@ -1201,7 +1189,7 @@ local function DetRow(r, e, vm)
 			local _, p = fields()
 			W.SetIntent(ref, "craft", {
 				price = p > 0 and p or nil,
-				mats = r.mats.text:GetText(),
+				mats = t.mats,
 				note = r.note:GetText() ~= "" and r.note:GetText() or nil })
 			ui.postMsg:SetText("craft listed — POST to go live")
 			OU.Refresh()
@@ -1236,7 +1224,7 @@ local function BatchRow(r, e, vm)
 		r.ttl:SetText("")
 	end
 	r.qty:Show(); r.ttl:Show()
-	r.price:Hide(); r.mats:Hide(); r.note:Hide(); r.sug:Hide()
+	r.price:Hide(); r.note:Hide(); r.sug:Hide()
 	local function shared()
 		return math.max(1, math.floor(tonumber(r.qty:GetText()) or 1)),
 			(tonumber(r.ttl:GetText()) or 24) * 3600
