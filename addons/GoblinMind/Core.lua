@@ -1987,13 +1987,20 @@ function GM.MapCont(mapID)
 end
 
 -- heal a record's c to the canonical continent of its own map
--- frame. Cheap no-op once healed (MapCont rides the shared rect
--- cache); records without a map keep whatever they carried
+-- frame. Cheap no-op once healed: a weak set remembers the map a
+-- record was healed under so the pairwise proximity scans
+-- (CoalesceZones' ZonesNear -> DistYd) don't re-resolve MapCont
+-- per pair — only per record. Records without a map keep whatever
+-- they carried
+local healedCont = setmetatable({}, { __mode = 'k' })
 function GM.HealCont(rec)
 	local m = rec and rec.map
-	if not m then return end
+	if not m or healedCont[rec] == m then return end
 	local hc = GM.MapCont(m)
-	if hc ~= nil and rec.c ~= hc then rec.c = hc end
+	if hc ~= nil then
+		rec.c = hc
+		healedCont[rec] = m
+	end
 end
 
 -- map coords on mapID -> world yards (north,west). Returns
