@@ -37,7 +37,10 @@ local layerSrc
 function M.Layers()
 	if layerSrc ~= GM.Gather then
 		M.LAYERS = { "route" }
-		M.LABEL = { route = "ROUTE" }
+		-- the literal GM.L call doubles as the extractor's
+		-- registration site — a bare "ROUTE" in the table warns
+		-- "unregistered L key" when the menu localizes it
+		M.LABEL = { route = (GM.L or function(s) return s end)("ROUTE") }
 		for _, k in ipairs(GM.Gather and GM.Gather.KINDS or {}) do
 			M.LAYERS[#M.LAYERS + 1] = k
 			M.LABEL[k] = GM.Gather.KindLabel(k)
