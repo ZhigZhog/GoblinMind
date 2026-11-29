@@ -529,6 +529,15 @@ function WU.Build(f)
 	pop.hint:SetWordWrap(false)
 	pop.hint:SetJustifyH("LEFT")
 	pop:Hide()
+	-- click-outside dismissal: a full-pane catcher under the pop
+	-- swallows clicks that aren't on the pop itself
+	local catch = CreateFrame("Button", nil, sp)
+	catch:SetAllPoints(sp)
+	catch:SetFrameLevel(sp:GetFrameLevel() + 9)
+	catch:SetScript("OnClick", function() pop:Hide() end)
+	catch:Hide()
+	pop:HookScript("OnShow", function() catch:Show() end)
+	pop:HookScript("OnHide", function() catch:Hide() end)
 
 	-- ===== MY WRITS pane =====
 	local wp = TitledPanel(f, "MY WRITS", 10, -76, 700, 458)
