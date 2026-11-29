@@ -139,9 +139,9 @@ GM = {
 }
 -- MVC refactor moved the scheduler to GM.Time — same queue, same impl
 GM.Time = { After = GM.After }
-_EVERY = {}      -- GM.Time.Every registrations: {sec, fn}
-GM.Time.Every = function(sec, fn)
-	_EVERY[#_EVERY + 1] = { sec = sec, fn = fn }
+_EVERY = {}      -- GM.Time.Every registrations: {key, sec, fn}
+GM.Time.Every = function(key, sec, fn)
+	_EVERY[#_EVERY + 1] = { key = key, sec = sec, fn = fn }
 end
 function run_every()
 	for _, e in ipairs(_EVERY) do e.fn() end

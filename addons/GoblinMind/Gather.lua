@@ -600,7 +600,7 @@ local function FlushNodeShare()
 	end
 	if recs[1] then GM.Mesh.Send("G", recs) end
 end
-GM.Time.Every(SHARE_SEC, FlushNodeShare)
+GM.Time.Every("gatherNodeShare", SHARE_SEC, FlushNodeShare)
 
 -- wire record -> MergeNode: semicolon fields, same map ids (same
 -- client build), world coords carried so cross-map dedup and the
