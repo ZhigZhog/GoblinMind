@@ -390,7 +390,8 @@ local function Refresh(lite, vm)
 	-- the world scope was the load-everything path — it's gone from
 	-- the picker, and the default is wherever the player stands.
 	-- continent scope still works (the dropdown's column headers)
-	if not ui.zoneFilter and not ui.contFilter then
+	if not ui.zoneFilter and not ui.contFilter
+		and not ui.zoneAll then
 		local m = RecordMap(GM.Gather.CurrentMap() or PaneMap())
 		ui.zoneFilter, ui.mapSel = m, m
 	end
@@ -564,7 +565,14 @@ end
 local function SetZoneFilter(m)
 	ui.zoneFilter = RecordMap(m)
 	ui.contFilter = nil
-	if m then ui.mapSel = ui.zoneFilter end
+	-- an explicit world pick must survive the current-zone default
+	ui.zoneAll = not m
+	if m then
+		ui.mapSel = ui.zoneFilter
+	elseif ui.zoneAll then
+		-- the world scope draws the world map, not a stale zone
+		ui.mapSel = 947
+	end
 	ui.scroll = 0
 	Refresh()
 end
@@ -574,6 +582,7 @@ end
 local function SetContFilter(cid, label)
 	ui.contFilter = { id = cid, label = label }
 	ui.zoneFilter = nil
+	ui.zoneAll = nil
 	ui.mapSel = cid -- the pane gets the whole continent
 	ui.scroll = 0
 	Refresh()
@@ -731,6 +740,10 @@ local function OpenZoneMenu(btn)
 			end or nil)
 			b:Show()
 		end
+		-- "Azeroth" spans the whole menu: the world = every zone
+		Row(2, -2, width - 4, "Azeroth",
+			not ui.zoneFilter and not ui.contFilter,
+			function() SetZoneFilter(nil) end)
 		-- continent headers are clickable — selecting one scopes
 		-- the rows to the whole continent — then paged entries
 		for ci, col in ipairs(cols) do
