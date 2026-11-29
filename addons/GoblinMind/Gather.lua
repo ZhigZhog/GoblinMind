@@ -280,7 +280,12 @@ local function PosNow()
 		local okM, mapID = pcall(C_Map.GetBestMapForUnit, "player")
 		if okM and mapID then
 			p.map = mapID
-			local x, y = GM.MapPos(c, n, w, mapID)
+			-- UnitPosition's 4th is the INSTANCE id on Forever,
+			-- not the continent — the map API reports the true
+			-- one. Records would otherwise store c=1 on EK and
+			-- read as foreign to every c-gate downstream
+			p.c = GM.MapCont(mapID) or p.c
+			local x, y = GM.MapPos(p.c, n, w, mapID)
 			if x and x >= 0 and x <= 1
 				and y >= 0 and y <= 1 then
 				p.x, p.y = x, y
@@ -294,6 +299,13 @@ end
 -- distance scaled by a zone-size fallback (honest approximation —
 -- terrain detours aren't modeled)
 local function DistYd(a, b)
+	-- c must mean "the continent GetWorldPosFromMapPos reports for
+	-- the record's own map" — UnitPosition's 4th return is the
+	-- instance id on Forever and disagrees; records carrying it
+	-- read as foreign everywhere. The map field is authoritative
+	-- for the record's space — heal it on read
+	GM.HealCont(a)
+	GM.HealCont(b)
 	if a.n and b.n and a.c == b.c then
 		local dn, dw = a.n - b.n, a.w - b.w
 		return sqrt(dn * dn + dw * dw)
@@ -399,6 +411,11 @@ end
 -- names the winning ship leg ("Ratchet boat"), nil for pure walk.
 function G.TravelSec(from, to, speed)
 	if not (from and from.c and to and to.c) then return nil end
+	-- endpoint c gates the dock sets — heal record positions to
+	-- their maps' true continent or a stale instance id hides
+	-- every same-continent dock
+	GM.HealCont(from)
+	GM.HealCont(to)
 	speed = speed or G.SPEEDS[db.speedIx or 2].yps
 	local fac = PlayerFac()
 	local direct = DistYd(from, to)
@@ -986,6 +1003,9 @@ local function MergeZone(p, kind, items, mob, mobMoney, fam)
 	local mobGrp = mob and MobGroup(mob)
 	for _, zl in pairs(db.zones) do
 		for _, zn in ipairs(zl) do
+			-- the record's map names its true space — heals stale
+			-- c written from UnitPosition's instance id
+			GM.HealCont(zn)
 			if zn.kind == kind and zn.c == p.c then
 				local dm = ZoneMergeDist(zn, p, fam, mobGrp)
 				if dm and (not bestD or dm < bestD) then
@@ -1881,6 +1901,7 @@ function SolveNow(map, kind, ms)
 				-- get nil distance -> unlinked components, so mixed
 				-- records can never corrupt a shared loop
 				if nd.n or (nd.x and nd.y) then
+					GM.HealCont(nd)
 					pts[#pts + 1] = nd
 					evs[#evs + 1] = NodeEV(nd)
 				end

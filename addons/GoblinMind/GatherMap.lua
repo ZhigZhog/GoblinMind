@@ -208,6 +208,7 @@ end
 -- 1500yd-per-map-width assumption
 local function UnitsPerYard(mapID, p)
 	if p and p.n and p.w then
+		GM.HealCont(p)
 		local ax, ay = GM.MapPos(p.c or 0, p.n, p.w, mapID)
 		local bx, by = GM.MapPos(p.c or 0, p.n + 100, p.w, mapID)
 		if ax and bx then
@@ -283,6 +284,9 @@ local function MapXY(p, mapID)
 	-- canvas), which leaves stored x,y in a stale frame that draws
 	-- the record on the WRONG zone — the "all zones but the
 	-- selected one" inverse. n,w reproject every time and heal x,y.
+	-- c gets the same heal: UnitPosition's 4th is Forever's
+	-- instance id, not the continent the projection gates on
+	GM.HealCont(p)
 	if p.n and p.w then
 		local pc = projCache[p]
 		if pc and pc.m == mapID and pc.n == p.n
@@ -788,10 +792,11 @@ end
 -- every record map inside it, medal-ranked by best gpm. The
 -- world-map overlay and the window pane draw the same marks
 local function MarkAccum(e, m, p)
+	GM.HealCont(p)
 	if p.n and p.w then
 		e.sn, e.sw, e.n = (e.sn or 0) + p.n,
 			(e.sw or 0) + p.w, (e.n or 0) + 1
-		if not e.c and p.c and p.c ~= 0 then e.c = p.c end
+		if e.c == nil and p.c ~= nil then e.c = p.c end
 	elseif p.x and p.y and not e.xy then
 		e.xy = { m = m, x = p.x, y = p.y }
 	end

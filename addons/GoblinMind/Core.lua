@@ -1970,6 +1970,32 @@ function GM.MapPos(worldID, n, w, mapID)
 	if ok and okV and x then return x, y end
 end
 
+-- the canonical continent id of a map's world space: what
+-- GetWorldPosFromMapPos reports for the pinned transform. This is
+-- THE meaning of a record's c — records captured via UnitPosition
+-- carry its 4th return instead, which is Forever's INSTANCE id
+-- (always 1 on the main world), not the continent. Half the DB
+-- mislabels Eastern Kingdoms records as continent 1 that way and
+-- every c-gate then drops them as foreign
+function GM.MapCont(mapID)
+	if not mapID then return end
+	if mapRectCache[mapID] == nil then
+		GM.MapPos(0, 0, 0, mapID) -- pin the transform; we want its c
+	end
+	local r = mapRectCache[mapID]
+	return r and r.c
+end
+
+-- heal a record's c to the canonical continent of its own map
+-- frame. Cheap no-op once healed (MapCont rides the shared rect
+-- cache); records without a map keep whatever they carried
+function GM.HealCont(rec)
+	local m = rec and rec.map
+	if not m then return end
+	local hc = GM.MapCont(m)
+	if hc ~= nil and rec.c ~= hc then rec.c = hc end
+end
+
 -- map coords on mapID -> world yards (north,west). Returns
 -- n,w,worldID or nil (the id is third so n,w callers are
 -- unaffected — world-marks need it to re-project cross-map)

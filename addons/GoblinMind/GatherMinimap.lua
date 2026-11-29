@@ -238,7 +238,11 @@ local function Player()
 		if okM then mapID = m end
 	end
 	if not mapID then return nil end
-	return n, w, c, mapID
+	-- UnitPosition's 4th is the instance id, not the continent —
+	-- the map API reports the same id the record gates compare
+	-- against (Forever returns 1 everywhere for it, making every
+	-- record with an API-written c=0 look foreign)
+	return n, w, (GM.MapCont and GM.MapCont(mapID)) or c, mapID
 end
 
 
@@ -330,7 +334,10 @@ function mmView:proj(rec)
 	-- continent guard: foreign-continent records carry that
 	-- continent's yard space -- without this a Kalimdor camp
 	-- ghost-renders on the EK radar at whatever position the
-	-- overlapping ranges land, sliding with the player
+	-- overlapping ranges land, sliding with the player. The
+	-- record's map names its true space — heal c first so stale
+	-- instance-id tags don't read as foreign
+	GM.HealCont(rec)
 	if (rec.c or V.c) ~= V.c then return end
 	local u, v = uv(ww, nn)
 	return V.hw + u * V.hw, V.hh + v * V.hh
@@ -355,6 +362,7 @@ function mmView:ptsRel(zn)
 			pn, pw = GM.WorldPos(pk.map, pk.x, pk.y)
 			if pn and pw then pk.n, pk.w = pn, pw end
 		end
+		if pn and pw then GM.HealCont(pk) end
 		if pn and pw and (pk.c or V.c) == V.c then
 			pts[#pts + 1] = { x = (znW - pw) * kx,
 				y = (znN - pn) * ky }
