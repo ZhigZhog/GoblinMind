@@ -503,7 +503,7 @@ local function Refresh(lite, vm)
 		and ui.contFilter.label or ui.zoneFilter
 		and GM.Gather.ZoneName(ui.zoneFilter) or "all"))
 	ui.filterBtn.text:SetText("FILTER: " .. (ui.kindFilter
-		and string.lower(KindLabel(ui.kindFilter)) or "top"))
+		and string.lower(KindLabel(ui.kindFilter)) or "all"))
 	if GM.GatherMinimap then
 		local n, total = GM.GatherMinimap.Count()
 		ui.mmBtn.text:SetText("MINIMAP: " .. n .. "/" .. total)
@@ -771,7 +771,7 @@ local function OpenZoneMenu(btn)
 end
 
 local function FilterEntries()
-	local e = { { label = "everything",
+	local e = { { label = "ALL",
 		checked = not ui.kindFilter,
 		cb = function()
 			ui.kindFilter = nil ui.scroll = 0 Refresh()
