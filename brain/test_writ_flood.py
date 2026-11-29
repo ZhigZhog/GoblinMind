@@ -64,8 +64,14 @@ class Flood:
         # so the flood exercises lifecycle/state paths at volume.
         # The cap/dedup/verb gates stay fully live.
         S.gs.ORDER_RATE = 10 ** 9
-        print('NOTE: ORDER_RATE lifted for volume (shipped=60/10m)',
-              flush=True)
+        # entity caps get exercised early in the run (429 'cap'
+        # rows in the histogram), then lifted — at 1M uses they'd
+        # otherwise gate ~2/3 of all ops and starve lifecycle
+        # coverage. Bounded at 500/install so pulls stay sane.
+        S.gs.ORDER_OPEN_CAP = 500      # shipped: 20
+        S.gs.WRIT_OPEN_CAP = 500       # shipped: 24
+        print('NOTE: ORDER_RATE + entity caps lifted for volume '
+              '(shipped 60/10m, 20 orders, 24 writs)', flush=True)
         # keep-alive transport: urllib opens a fresh TCP conn per op
         # — at flood rate that exhausts Windows ephemeral ports
         # (WinError 10048). The sim server runs HTTP/1.1 +
@@ -193,17 +199,19 @@ class Flood:
         self.mark('roster', bool(rid))
         return rid
 
-    # -- action generators (each stage_* = one or more uses) ----
-    def a_order_post(self, c):
+    # -- action generators (targets come from the per-round view
+    #    snapshot — one Lua view read per client per round; stale
+    #    picks become natural server-rejection coverage) ----------
+    def a_order_post(self, c, view):
         rid = c.OR().Post('main', self.rng.choice(list(ITEMS)),
                           self.rng.randrange(1, 50),
                           self.rng.randrange(10, 90000),
                           self.rng.choice([600, 3600, 86400]))
         self.mark('order_post', bool(rid))
 
-    def a_claim(self, c):
+    def a_claim(self, c, view):
         cu = c.state().get('install_uuid')
-        rows = [o for o in c.orders('main')
+        rows = [o for o in view['orders']
                 if o.get('state') == 'open'
                 and not o.get('_pendOp')
                 and o.get('posterUUID') != cu
@@ -217,13 +225,13 @@ class Flood:
                                1, max(1, int(o['remaining']) + 1)))
         self.mark('claim', bool(rid))
 
-    def a_commit_verb(self, c):
+    def a_commit_verb(self, c, view):
         # poster-side verbs need a commit on a client's own order;
-        # release is crafter-side. Read the client's own view.
+        # release is crafter-side.
         cu = c.state().get('install_uuid')
         targets = []
-        for o in c.orders('main'):
-            for cm in self.order_commits(c, o['id']):
+        for o in view['orders']:
+            for cm in view['commits'].get(o['id'], []):
                 targets.append((o, cm))
         if not targets:
             self.mark('commit', False)
@@ -256,9 +264,9 @@ class Flood:
                 fn = lambda: c.OR().Reject('main', oid, cid)
         self.mark('commit_' + v, bool(fn()))
 
-    def a_order_cancel(self, c):
+    def a_order_cancel(self, c, view):
         cu = c.state().get('install_uuid')
-        rows = [o for o in c.orders('main')
+        rows = [o for o in view['orders']
                 if o.get('state') == 'open'
                 and o.get('posterUUID') == cu]
         if not rows:
@@ -268,7 +276,7 @@ class Flood:
         rid = c.OR().Cancel('main', o['id'], None)
         self.mark('order_cancel', bool(rid))
 
-    def a_roster(self, c):
+    def a_roster(self, c, view):
         if self.rng.random() < 0.5:
             self.publish_roster(c)
         else:
@@ -280,7 +288,7 @@ class Flood:
                                     50, 90000)}))
             self.mark('intent', True)
 
-    def a_writ_request(self, c):
+    def a_writ_request(self, c, view):
         cu = c.state().get('install_uuid')
         pool = [u for u in self.roster_uuids if u and u != cu]
         if not pool:
@@ -304,10 +312,10 @@ class Flood:
                                     ['trade', 'cod', 'meet'])}))
         self.mark('wpost', bool(wid))
 
-    def a_writ_verb(self, c):
+    def a_writ_verb(self, c, view):
         # act on the client's own visible writs — inb = crafter
         # side ('to'), out = customer side ('from')
-        rows = [r for r in c.writs()
+        rows = [r for r in view['writs']
                 if r.get('state') in WRIT_LIVE and r.get('id')]
         if not rows:
             self.mark('wverb', False)
@@ -340,7 +348,7 @@ class Flood:
                         c.lua.table_from(f) if f else None)
         self.mark(v, bool(rid))
 
-    def a_mail_writ(self, c):
+    def a_mail_writ(self, c, view):
         cu = c.state().get('install_uuid')
         pool = [x for x in self.clients
                 if x.state().get('install_uuid') != cu]
@@ -356,7 +364,7 @@ class Flood:
             c.W().MailWithdraw({'id': wid})
             self.mark('mail_withdraw', True)
 
-    def a_noise(self, c):
+    def a_noise(self, c, view):
         roll = self.rng.random()
         if roll < 0.4:
             c.reload()                      # mid-flight reload
@@ -380,23 +388,23 @@ class Flood:
             else:
                 self.mark('noise_resurrect', False)
 
-    def order_commits(self, c, oid):
-        """commit rows off a client's order view (emitted shape)."""
-        out = []
+    def all_commits(self, c):
+        """{oid: [commit rows]} off a client's order view — one
+        Lua walk per round (the accessor's orders() dicts don't
+        carry the nested commits table)."""
+        out = {}
         os_ = c.OR().Orders('main')
         for i in range(1, len(os_) + 1):
             o = os_[i]
-            if o.id == oid:
-                cms = o.commits
-                if cms:
-                    for j in range(1, len(cms) + 1):
-                        cm = cms[j]
-                        if cm.state in ('active', 'accepted', None):
-                            out.append(
-                                {'id': cm.id,
-                                 'units': cm.units,
-                                 'crafter': cm.crafterUUID
-                                 or cm.crafter_uuid})
+            cms = o.commits
+            if cms:
+                rows = [{'id': cms[j].id, 'units': cms[j].units,
+                         'crafterUUID': cms[j].crafterUUID}
+                        for j in range(1, len(cms) + 1)
+                        if cms[j].state in ('active', 'accepted',
+                                            None)]
+                if rows:
+                    out[o.id] = rows
         return out
 
     # -- invariants ---------------------------------------------
@@ -484,28 +492,35 @@ class Flood:
         while self.uses < target:
             self.rounds += 1
             dirty = set()
+            # one view snapshot per client per round — staging reads
+            # this cache; drift = organic stale-target coverage
+            views = {c: {'orders': c.orders('main'),
+                         'writs': c.writs(),
+                         'commits': self.all_commits(c)}
+                     for c in self.clients}
             for _ in range(burst):
                 c = self.rng.choice(self.clients)
+                v = views[c]
                 r = self.rng.random()
                 self.uses += 1
                 if r < 0.18:
-                    self.a_order_post(c)
+                    self.a_order_post(c, v)
                 elif r < 0.28:
-                    self.a_claim(c)
+                    self.a_claim(c, v)
                 elif r < 0.40:
-                    self.a_commit_verb(c)
+                    self.a_commit_verb(c, v)
                 elif r < 0.43:
-                    self.a_order_cancel(c)
+                    self.a_order_cancel(c, v)
                 elif r < 0.47:
-                    self.a_roster(c)
+                    self.a_roster(c, v)
                 elif r < 0.69:
-                    self.a_writ_request(c)
+                    self.a_writ_request(c, v)
                 elif r < 0.91:
-                    self.a_writ_verb(c)
+                    self.a_writ_verb(c, v)
                 elif r < 0.95:
-                    self.a_mail_writ(c)
+                    self.a_mail_writ(c, v)
                 else:
-                    self.a_noise(c)
+                    self.a_noise(c, v)
                 dirty.add(c)
             self.w.pump(4)
             for c in dirty:
