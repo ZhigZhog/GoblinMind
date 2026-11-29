@@ -224,7 +224,8 @@ class Client:
             out.append({k: o[k] for k in
                         ('id', 'itemID', 'qtyTotal', 'remaining',
                          'pricePerUnit', 'state', '_pendOp',
-                         'poster', 'expires') if o[k] is not None})
+                         'poster', 'posterUUID', 'expires')
+                if o[k] is not None})
         return out
 
     _WRIT_KEYS = ('id', 'board', 'state', 'name', 'ref', 'itemID',

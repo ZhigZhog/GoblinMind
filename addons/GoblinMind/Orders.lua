@@ -801,9 +801,12 @@ end
 
 -- stage a verb into GM.db.orderQueue; returns the rid (which the
 -- server also uses as the op nonce → orderResults key)
+local opSeq = 0
 function OR.Stage(fields)
 	fields.v = fields.v or "post"
-	local rid = string.format("ord-%d-%d", time(), math.random(100, 999))
+	opSeq = opSeq + 1
+	local rid = string.format("ord-%d-%d-%d", time(),
+		math.random(100, 999), opSeq)
 	GM.db.orderQueue = GM.db.orderQueue or {}
 	GM.db.orderQueue[#GM.db.orderQueue + 1] =
 		rid .. "|" .. hexenc(OpJSON(fields))

@@ -350,8 +350,11 @@ end
 
 -- ============ staged ops ============
 
+local opSeq = 0
 function W.Stage(fields)
-	local rid = string.format("wrt-%d-%d", time(), math.random(100, 999))
+	opSeq = opSeq + 1
+	local rid = string.format("wrt-%d-%d-%d", time(),
+		math.random(100, 999), opSeq)
 	GM.db.writQueue = GM.db.writQueue or {}
 	GM.db.writQueue[#GM.db.writQueue + 1] =
 		rid .. "|" .. hexenc(OpJSON(fields))
@@ -1056,6 +1059,7 @@ function W.Op(verb, board, fields, evFields)
 	fields.v = verb
 	fields.b = fields.b or board
 	board = fields.b
+	if not board then return nil end
 	local remote = board and GM.Orders and GM.Orders.IsRemote
 		and GM.Orders.IsRemote(board)
 	local creds
