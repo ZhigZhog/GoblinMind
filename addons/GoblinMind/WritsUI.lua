@@ -870,12 +870,13 @@ local function ShopsPaint(vm)
 			local ic = offerIcon(o)
 			if ic then r.icon:SetTexture(ic) r.icon:Show()
 			else r.icon:Hide() end
-			-- terms ride the name cell: prepaid | ·buyer (you supply
-			-- mats) | ·crafter (provided, priced in). Unset policy
-			-- defaults to buyer — the writ contract's own default.
+			-- terms ride the name cell: the mats: tag is the
+			-- supply policy (buyer brings mats | crafter provides,
+			-- priced in | prepaid mails ahead) — spelled out so it
+			-- can't read as a role badge
 			local nm = o.name or o.ref or "?"
 			if not o._yell and not o._folder then
-				nm = nm .. GM.CC("textDim") .. " ·"
+				nm = nm .. GM.CC("textDim") .. " ·mats:"
 					.. (o.mats or "buyer") .. "|r"
 			end
 			r.name:SetText(nm)
