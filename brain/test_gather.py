@@ -43,9 +43,15 @@ local function Region()
 	function r:SetVertexColor(...) self._col = { ... } end
 	function r:SetRotation(a) self._rot = a end
 	function r:SetMaskTexture(m) self._mask = m end
-	function r:SetText(s) self._text = s end
+	function r:SetText(s)
+		self._text = s
+		_DRAWLOG = _DRAWLOG or {}
+		local p = self._pts and self._pts[#self._pts]
+		_DRAWLOG[#_DRAWLOG + 1] = { s, p and p[4], p and p[5] }
+	end
 	function r:GetText() return self._text end
 	function r:SetTextColor() end
+	function r:SetAlpha(a) self._a = a end
 	function r:SetJustifyH() end
 	function r:SetWordWrap() end
 	function r:SetMaxLines() end
@@ -1677,6 +1683,60 @@ rapt2 = [z for z in zl78.values() if z.mobs and (
 check('species-word kill merged into name-only camp', len(rapt2) == 1)
 if len(rapt2) == 1:
     check('elder raptor counted in merged camp', rapt2[0].kills == 8)
+
+print('== world-map tags: same-spot kinds stack into a column ==')
+# a cloth camp and a hunt camp at the same spot stay separate
+# records (kind gate) — but their glance labels must not draw on
+# top of each other: one column, 11px line pitch
+lua.execute(r'''
+	WorldMapFrame.GetMapID = function() return 5555 end
+	-- other test zones also project onto 5555; the stacked pair is
+	-- picked out by kill-count text below
+	GoblinMindGather.zones[5555] = {
+		{ n = 1500, w = 1900, c = 0, kind = "cloth",
+		  kills = 9, r = 80 },
+		{ n = 1500, w = 1900, c = 0, kind = "hunt",
+		  kills = 4, r = 60 },
+	}
+	_DRAWLOG = {}
+	GM.GatherMap.Refresh()
+''')
+tags = [d for d in g._DRAWLOG.values() if '/m' in str(d[1])]
+mine = [d for d in tags if '9k' in str(d[1]) or '4k' in str(d[1])]
+check('same-spot kinds emit both lines', len(mine) == 2)
+if len(mine) == 2:
+    xs = sorted(float(d[2]) for d in mine)
+    ys = sorted(-float(d[3]) for d in mine)
+    check('stacked tags share the anchor x', abs(xs[1] - xs[0]) < 0.5)
+    check('stacked lines at 11px pitch', abs(ys[1] - ys[0] - 11) < 0.5)
+# without clustering the pair would sit at the SAME point (their
+# anchors are identical); no two drawn tags may overdraw a point
+groups = {}
+for d in tags:
+    key = (round(float(d[2])), round(-float(d[3])))
+    groups.setdefault(key, []).append(d)
+check('no two tags overdraw the same point',
+      all(len(v) == 1 for v in groups.values()))
+
+# a distant camp keeps its own unclustered tag — (-1200,-1000)
+# projects to ~(200,250) on the canvas, clear of every occupied x
+lua.execute(r'''
+	GoblinMindGather.zones[5555][3] = {
+		n = -1200, w = -1000, c = 0, kind = "hunt", kills = 6, r = 40 }
+	_DRAWLOG = {}
+	GM.GatherMap.Refresh()
+''')
+tags = [d for d in g._DRAWLOG.values() if '/m' in str(d[1])]
+far = [d for d in tags if '6k' in str(d[1])]
+check('far camp draws its own tag', len(far) == 1)
+if len(far) == 1:
+    mine2 = [d for d in tags if '9k' in str(d[1]) or '4k' in str(d[1])]
+    check('pair still stacked after far camp', len(mine2) == 2)
+    if len(mine2) == 2:
+        fx = float(far[0][2])
+        xs2 = sorted(float(d[2]) for d in mine2)
+        check('far tag sits outside the pair column',
+              min(abs(fx - xs2[0]), abs(fx - xs2[1])) > 0.5)
 
 print()
 fails = [n for n, ok in CHECKS if not ok]

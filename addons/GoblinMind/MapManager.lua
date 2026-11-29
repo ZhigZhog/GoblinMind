@@ -43,6 +43,12 @@ function MM.View(id) return MM.Views[id] end
 local min, max, sqrt, floor = math.min, math.max,
 	math.sqrt, math.floor
 local cos, sin = math.cos, math.sin
+local abs, tremove = math.abs, table.remove
+
+-- tag clustering: glance labels are wide (~140px) one-liners —
+-- same-spot camps of different kinds share a stacked column
+-- instead of overdrawing each other
+local TAG_BOX_W, TAG_BOX_H, TAG_LINE_H = 140, 26, 11
 
 local G -- GM.Gather, resolved lazily (file order)
 
@@ -88,11 +94,36 @@ end
 
 MM.Draw = {}
 
+-- group label: same-spot camps of different kinds each carry a
+-- glance tag — drawn naively they overdraw into mush. Paint
+-- clusters their anchors into one column; the first member to
+-- draw emits every member's line stacked (member st re-resolves
+-- so a filtered-out kind drops its own line). tags = { byZone,
+-- st = ctx.zoneSt }; nil tags = unclustered paint
+local function ZoneTag(view, tags, zn, st, x, y)
+	local grp = tags and tags.byZone[zn]
+	if not grp then
+		view.L:tag(x, y, st.tag, st.iconA)
+		return
+	end
+	if grp.drawn then return end
+	local i = 0
+	for _, m in ipairs(grp.zns) do
+		local ok, mst = pcall(tags.st, m)
+		if ok and mst and mst.tag then
+			view.L:tag(x, y + i * TAG_LINE_H, mst.tag,
+				mst.iconA or st.iconA)
+			i = i + 1
+		end
+	end
+	if i > 0 then grp.drawn = true end
+end
+
 -- hunt zone: fitted outline blob + centered farm icon, tag and
 -- hover tip where the surface supports them. st = { col, fillA,
 -- ringA, ringPx, sel, iconID, iconA, iconSz, tag, tagDY, tip,
 -- mapID }
-function MM.Draw.zone(view, zn, st)
+function MM.Draw.zone(view, zn, st, tags)
 	local ax, ay = view:proj(zn)
 	if not ax then return end
 	local Z = GM.GatherMap
@@ -126,11 +157,11 @@ function MM.Draw.zone(view, zn, st)
 				GM.GatherMap.ZoneTip(zn, st.mapID))
 		end
 		if view.feats.tag and st.tag then
-			view.L:tag(cx, cy + (st.tagDY or sz / 2 + 8),
-				st.tag, st.iconA)
+			ZoneTag(view, tags, zn, st,
+				cx, cy + (st.tagDY or sz / 2 + 8))
 		end
 	elseif view.feats.tag and st.tag then
-		view.L:tag(cx, cy + (st.tagDY or 14), st.tag, st.iconA)
+		ZoneTag(view, tags, zn, st, cx, cy + (st.tagDY or 14))
 	end
 	return cx, cy
 end
@@ -276,6 +307,48 @@ function MM.Paint(view, ctx, stream)
 		end)
 		zlist = srt
 	end
+	-- cluster tag anchors in screen space: camps of different kinds
+	-- at one spot draw one stacked column, not an overlapping pile.
+	-- Biggest zone leads; members inside the label's text box join.
+	-- Covers ALL zones (streamed members trigger their group late)
+	local tags
+	if view.feats.tag and ctx.zoneSt and #zlist > 1 then
+		local pts = {}
+		for _, zn in ipairs(zlist) do
+			local x, y = view:proj(zn)
+			if x then
+				pts[#pts + 1] = { zn = zn, x = x, y = y }
+			end
+		end
+		table.sort(pts, function(a, b)
+			return (a.zn.r or 0) > (b.zn.r or 0)
+		end)
+		tags = { byZone = setmetatable({}, { __mode = "k" }),
+			st = ctx.zoneSt }
+		local groups = {}
+		for _, p in ipairs(pts) do
+			local g
+			for _, cand in ipairs(groups) do
+				if abs(p.x - cand.x) <= TAG_BOX_W
+					and abs(p.y - cand.y) <= TAG_BOX_H then
+					g = cand break
+				end
+			end
+			if not g then
+				g = { x = p.x, y = p.y, zns = {} }
+				groups[#groups + 1] = g
+			end
+			g.zns[#g.zns + 1] = p.zn
+			tags.byZone[p.zn] = g
+		end
+		-- singletons fall back to the plain one-tag path
+		for i = #groups, 1, -1 do
+			if #groups[i].zns < 2 then
+				tags.byZone[groups[i].zns[1]] = nil
+				tremove(groups, i)
+			end
+		end
+	end
 	local zrest
 	for i, zn in ipairs(zlist) do
 		if zcap and i > zcap then
@@ -288,7 +361,7 @@ function MM.Paint(view, ctx, stream)
 			end)
 			-- nil st = the surface's own filter dropped this object
 			if ok and st then
-				pcall(MM.Draw.zone, view, zn, st)
+				pcall(MM.Draw.zone, view, zn, st, tags)
 			end
 		end
 	end
@@ -334,7 +407,7 @@ function MM.Paint(view, ctx, stream)
 					return {}
 				end)
 				if ok and st then
-					pcall(MM.Draw.zone, view, zn, st)
+					pcall(MM.Draw.zone, view, zn, st, tags)
 				end
 				n = n - 5
 			elseif crest and crest[ci] then
