@@ -104,6 +104,31 @@ local function PaneMap()
 	for k in pairs(GoblinMindGather.zones or {}) do return k end
 end
 
+-- Forever reports the player under variant mapIDs whose frame can
+-- span the whole continent — filtering to it hides every row (the
+-- records live under the indexed map) and the pane draws the
+-- continent tileset for want of an index entry. When the DB stores
+-- records under a same-named map, prefer THAT: rows match and the
+-- pane draws the zone's own art. An index hit wins over an
+-- arbitrary same-name key
+local function RecordMap(m)
+	if not m then return m end
+	local nm = GM.Gather.ZoneName(m)
+	local TI = MapWiseAPI and MapWiseAPI.TerrainIndex
+	local idx = TI and TI.maps
+	local db = GoblinMindGather or {}
+	local pick
+	local function scan(list)
+		for k in pairs(list or {}) do
+			if k ~= m and GM.Gather.ZoneName(k) == nm then
+				if idx and idx[k] then return k end
+				pick = pick or k
+			end
+		end
+	end
+	return scan(db.nodes) or scan(db.zones) or pick or m
+end
+
 -- per-zone summary marks for the continent/world view:
 -- camps + solvable routes rolled up to the zone slot on the
 -- display map (one mark per zone — Forever stores a single
@@ -366,8 +391,8 @@ local function Refresh(lite, vm)
 	-- the picker, and the default is wherever the player stands.
 	-- continent scope still works (the dropdown's column headers)
 	if not ui.zoneFilter and not ui.contFilter then
-		local m = GM.Gather.CurrentMap() or PaneMap()
-		ui.zoneFilter, ui.mapSel = m, ui.mapSel or m
+		local m = RecordMap(GM.Gather.CurrentMap() or PaneMap())
+		ui.zoneFilter, ui.mapSel = m, m
 	end
 	vm = vm or Data()
 	local tid, rows = vm.tid, vm.rows
@@ -537,9 +562,9 @@ local function KnownMaps()
 end
 
 local function SetZoneFilter(m)
-	ui.zoneFilter = m
+	ui.zoneFilter = RecordMap(m)
 	ui.contFilter = nil
-	if m then ui.mapSel = m end
+	if m then ui.mapSel = ui.zoneFilter end
 	ui.scroll = 0
 	Refresh()
 end

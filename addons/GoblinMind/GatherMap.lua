@@ -943,6 +943,7 @@ local function TerrainTiles(mapID)
 	-- path): the tile frame must equal the map's 0..1 space or
 	-- node/zone overlays won't sit on the terrain they belong to
 	local wid = ({ Azeroth = 0, Kalimdor = 1, ["2991"] = 2991 })[set]
+	local cornerB
 	if C_Map and C_Map.GetWorldPosFromMapPos and CreateVector2D then
 		local ok0, w0, v0 = pcall(C_Map.GetWorldPosFromMapPos,
 			mapID, CreateVector2D(0, 0))
@@ -952,8 +953,15 @@ local function TerrainTiles(mapID)
 			and (not wid or w0 == wid)
 			and v0 and v1 and v0.x and v1.x
 			and v0.x ~= v1.x and v0.y ~= v1.y then
-			b = { v0.y, v1.y, v0.x, v1.x }
+			cornerB = { v0.y, v1.y, v0.x, v1.x }
+			b = cornerB
 		end
+	end
+	-- an unindexed ZONE map whose corners didn't resolve would
+	-- draw the whole continent tileset under a zone title —
+	-- box-0 fallback is only honest on worldy displays
+	if not rel and not cornerB and not M.IsWorldy(mapID) then
+		return nil
 	end
 	-- their BuildTerrain math: world->tile grid, clipped to 0..1
 	local cell = 1600 / 3
