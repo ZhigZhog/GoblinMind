@@ -362,6 +362,13 @@ end
 
 local function Refresh(lite, vm)
 	if not ui or not ui:IsShown() then return end
+	-- the world scope was the load-everything path — it's gone from
+	-- the picker, and the default is wherever the player stands.
+	-- continent scope still works (the dropdown's column headers)
+	if not ui.zoneFilter and not ui.contFilter then
+		local m = GM.Gather.CurrentMap() or PaneMap()
+		ui.zoneFilter, ui.mapSel = m, ui.mapSel or m
+	end
 	vm = vm or Data()
 	local tid, rows = vm.tid, vm.rows
 	local exIdx, exLines, extra = vm.exIdx, vm.exLines, vm.extra
@@ -699,10 +706,6 @@ local function OpenZoneMenu(btn)
 			end or nil)
 			b:Show()
 		end
-		-- "Azeroth" spans the whole menu: the world = every zone
-		Row(2, -2, width - 4, "Azeroth",
-			not ui.zoneFilter and not ui.contFilter,
-			function() SetZoneFilter(nil) end)
 		-- continent headers are clickable — selecting one scopes
 		-- the rows to the whole continent — then paged entries
 		for ci, col in ipairs(cols) do
@@ -873,7 +876,7 @@ local function Toggle()
 			"Current zone",
 			"Scope the list and the map pane to the zone you're standing in.",
 		})
-		ui.zoneBtn = Btn(ui, 150, "ZONE: all", function(s)
+		ui.zoneBtn = Btn(ui, 150, "ZONE:", function(s)
 			OpenZoneMenu(s)
 		end)
 		ui.zoneBtn:SetPoint("LEFT", ui.current, "RIGHT", 6, 0)
