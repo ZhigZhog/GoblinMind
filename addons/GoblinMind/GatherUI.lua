@@ -257,6 +257,23 @@ local function RowKeep(r)
 	return true
 end
 
+-- RowKeep's map test as a whitelist — Leaderboard only computes
+-- rows (and only enqueues solves) for maps that can display
+local function ScopeMaps()
+	if ui.zoneFilter then return { [ui.zoneFilter] = true } end
+	if not ui.contFilter then return nil end
+	local s = { [ui.contFilter.id] = true }
+	for src in pairs({ GoblinMindGather.nodes,
+		GoblinMindGather.zones }) do
+		for m in pairs(src) do
+			if ContLabel(MapContinent(m)) == ui.contFilter.label then
+				s[m] = true
+			end
+		end
+	end
+	return s
+end
+
 -- the expansion tree: typed lines — {h=text} headers per mob +
 -- the camp total, and {item=rowRec, dim} for each observed drop.
 -- Item lines render as W.ItemRow frames (icon, rarity name,
@@ -316,7 +333,7 @@ local function Data()
 		-- only when the drop isn't mob-attributed (records older
 		-- than mob tracking have no hunt:<mob> yield)
 		local tn = TargetName(tid)
-		for _, r in ipairs(GM.Gather.Leaderboard()) do
+		for _, r in ipairs(GM.Gather.Leaderboard(ScopeMaps())) do
 			local keep
 			if not r.area then
 				keep = GM.Gather.RowTargets(r, tid)
@@ -334,7 +351,7 @@ local function Data()
 			return (a.gpm or 0) > (b.gpm or 0)
 		end)
 	else
-		for _, r in ipairs(GM.Gather.Leaderboard()) do
+		for _, r in ipairs(GM.Gather.Leaderboard(ScopeMaps())) do
 			if RowKeep(r) then rows[#rows + 1] = r end
 		end
 	end
@@ -436,13 +453,15 @@ local function Refresh(lite, vm)
 			ui.tree:Fill(exLines, exIdx * 20)
 		end
 	end
-	local all = GM.Gather.Leaderboard()
+	local all = GM.Gather.Leaderboard(ScopeMaps())
 	ui._all = all
-	local filtered = ui.zoneFilter or ui.kindFilter
+	-- the scope IS the dataset now — only a kind filter can
+	-- still reduce the count, so "N of M shown" stays honest
 	local countTxt = tid
 		and (#rows .. " producers of " .. TargetName(tid)
 			.. "  (" .. #all .. " hidden)")
-		or (filtered and (#rows .. " of " .. #all .. " shown"))
+		or (ui.kindFilter and #rows ~= #all
+			and (#rows .. " of " .. #all .. " shown"))
 		or (#rows > 0 and (#rows .. " farms")
 			or "no data yet — gather nodes or farm mobs to seed")
 	if #rows == 0 and not tid then

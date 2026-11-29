@@ -2244,10 +2244,17 @@ end
 -- zone-merge pass is O(camps²) — run it once per data version,
 -- not once per leaderboard rebuild
 local coalV
-function G.Leaderboard()
+function G.Leaderboard(scope)
+	-- scope: optional set of allowed mapIDs — the UI passes the
+	-- zone/continent filter so solve enqueues and camp rows only
+	-- cost the maps that can display. World callers (map marks)
+	-- omit it and get the old everything
 	if coalV ~= dataV then
 		CoalesceZones()
 		coalV = dataV
+	end
+	local function inScope(map)
+		return not scope or scope[map]
 	end
 	local rows = {}
 	-- node kinds from the registry: cached hits render now,
@@ -2258,6 +2265,7 @@ function G.Leaderboard()
 	local pos = PosNow()
 	local seenSig = {}
 	for map in pairs(db.nodes or {}) do
+		if inScope(map) then
 		for kind in pairs(G.NODE_KINDS) do
 			local r = SolveCached(map, kind)
 			if r and not (r.sig and seenSig[r.sig]) then
@@ -2283,8 +2291,10 @@ function G.Leaderboard()
 				tinsert(rows, r)
 			end
 		end
+		end
 	end
 	for map, list in pairs(db.zones or {}) do
+		if inScope(map) then
 		for _, zn in ipairs(list) do
 			local rate = ZoneRate(zn)
 			local ev = ZoneEV(zn)
@@ -2326,6 +2336,7 @@ function G.Leaderboard()
 					or zn.kills < 15 and "fair"
 					or zn.kills < 50 and "good" or "high",
 			})
+		end
 		end
 	end
 	table.sort(rows, function(a, b) return a.gpm > b.gpm end)
