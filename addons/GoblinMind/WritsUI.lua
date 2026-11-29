@@ -800,8 +800,8 @@ local function ShopsPaint(vm)
 			local p = profs[i]
 			if p then
 				b:Show()
-				b.text:SetText(p:sub(1, 8))
-				b:SetWidth(10 + math.min(#p, 8) * 7)
+				b.text:SetText(p)
+				b:SetWidth(10 + #p * 7)
 				-- fontstring caps at w-8 from construction — resize
 				-- it too or the 2px box clips the label to nothing
 				b.text:SetWidth(b:GetWidth() - 8)
