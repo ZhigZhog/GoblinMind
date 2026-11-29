@@ -1748,6 +1748,125 @@ if len(far) == 1:
         check('far tag sits outside the pair column',
               min(abs(fx - xs2[0]), abs(fx - xs2[1])) > 0.5)
 
+print('== live-packmate window: creature source is a kill ==')
+# the mob-named-node bug: looting corpse A while live mob B stands
+# targeted — B's name rides the window, srcDead stays false, and
+# an unverdicted junk window must still land as a hunt kill, not a
+# chest/node
+lua.execute('_POS.map = 1419')
+lua.execute(r'''
+	UnitIsDeadOrGhost = function(u) return false end
+	UnitName = function(u)
+		return u == "target" and "Live Packmate" or nil
+	end
+	UnitCreatureType = function(u) return "Beast" end
+	UnitCanAttack = function() return true end
+	_POS.n, _POS.w = 3000, 3000
+	SetLoot({ { name = "Odd Trinket", qty = 1,
+	          link = "|Hitem:999970::::::::|h[Odd Trinket]|h" } })
+	_NOW.t = _NOW.t + 30
+''')
+ev('LOOT_OPENED')
+zns = []
+for m, zl in g.GoblinMindGather.zones.items():
+    for z in zl.values():
+        if z.mobs and z.mobs['Live Packmate']:
+            zns.append(z)
+check('live-packmate window recorded a kill', len(zns) == 1
+      and zns[0].kills >= 1)
+nds = [nd for m, nl in g.GoblinMindGather.nodes.items()
+       for nd in nl.values() if nd.n == 3000]
+check('packmate window minted no node/chest', len(nds) == 0)
+
+# a confirmed corpse whose items all classify (elemental dropping
+# real ore) still loses the verdict — corpse loot, not a vein
+lua.execute(r'''
+	UnitIsDeadOrGhost = function(u) return u == "mouseover" end
+	UnitName = function(u)
+		return u == "mouseover" and "Stone Elemental" or nil
+	end
+	_POS.n, _POS.w = 3100, 3100
+	SetLoot({ { name = "Copper Ore", qty = 2,
+	          link = "|Hitem:2770::::::::|h[Copper Ore]|h" } })
+	_NOW.t = _NOW.t + 30
+''')
+ev('LOOT_OPENED')
+zns = []
+for m, zl in g.GoblinMindGather.zones.items():
+    for z in zl.values():
+        if z.mobs and z.mobs['Stone Elemental']:
+            zns.append(z)
+check('elemental corpse counted as kill', len(zns) == 1)
+nds = [nd for m, nl in g.GoblinMindGather.nodes.items()
+       for nd in nl.values() if nd.n == 3100]
+check('corpse loot minted no mine node', len(nds) == 0)
+
+# a verdict-firing window beside a live target still records the
+# node — but never names it after the creature
+lua.execute(r'''
+	UnitIsDeadOrGhost = function(u) return false end
+	UnitName = function(u)
+		return u == "target" and "Live Packmate" or nil
+	end
+	_POS.n, _POS.w = 3200, 3200
+	SetLoot({ { name = "Copper Ore", qty = 2,
+	          link = "|Hitem:2770::::::::|h[Copper Ore]|h" } })
+	_NOW.t = _NOW.t + 30
+''')
+ev('LOOT_OPENED')
+nds = [nd for m, nl in g.GoblinMindGather.nodes.items()
+       for nd in nl.values() if nd.n == 3200]
+check('verdict window near live target still makes a node',
+      len(nds) == 1 and nds[0].kind == 'mine')
+check('node not named after the live mob',
+      nds[0].name != 'Live Packmate')
+
+lua.execute(r'''
+	UnitIsDeadOrGhost = nil
+	UnitName = function(u) return _NAME end
+	UnitCreatureType = nil
+	UnitCanAttack = nil
+''')
+
+
+print('== GatherLite import: junk loot teaches no family ==')
+# GatherLite loot lists hold whatever sat beside the node — mob
+# drops, food. Only a table that PROVES the family (contains an
+# already-known family item) may teach unknowns
+lua.execute(r'''
+	local CAT2 = { [765]="herb", [2447]="herb", [2770]="ore",
+		[2772]="ore", [2838]="ore", [774]="ore", [3858]="ore",
+		[2318]="leather", [5784]="leather", [5785]="leather",
+		[2589]="cloth", [12184]="flesh" }
+	GM.Gathering.ItemCat = function(id)
+		local sv = GoblinMindGather.itemCats
+		return (sv and sv[id]) or CAT2[id]
+	end
+	GoblinMindGather.itemCats = nil
+	GatherLiteSettings = { global = { nodes = {
+		mining = {
+			{ type="mining", mapID=1419, posX=0.11, posY=0.11,
+			  object=1731,
+			  loot={ { name="Junk", count=1,
+			    link="|Hitem:999990::::::::|h[Junk]|h" } } },
+			{ type="mining", mapID=1419, posX=0.55, posY=0.55,
+			  object=1731,
+			  loot={ { name="Copper Ore", count=1,
+			    link="|Hitem:2770::::::::|h[Copper Ore]|h" },
+			  { name="Slag Chip", count=1,
+			    link="|Hitem:999991::::::::|h[Slag Chip]|h" } } },
+		},
+	} } }
+	GatherLite.GetNodes = function(self) return {} end
+''')
+st = G.ImportGatherLite()
+check('junk import still lands nodes', st.new >= 2)
+cats = g.GoblinMindGather.itemCats
+check('junk-only table taught no family',
+      cats is None or 999990 not in cats)
+check('proven table taught the unknown',
+      cats is not None and cats[999991] == 'ore')
+
 print()
 fails = [n for n, ok in CHECKS if not ok]
 if fails:

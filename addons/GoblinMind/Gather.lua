@@ -37,10 +37,43 @@ end
 -- position, so a "node" was a group centroid a route can't
 -- actually gather at. Bump = reset only the spatial records;
 -- zones/yields/journal keep (kills were never group-merged).
-local NODE_V = 2
-if (db.nodeV or 0) < NODE_V then
+local NODE_V = 3
+if (db.nodeV or 0) < 2 then
 	db.nodes, db.resp = {}, {}
+end
+if (db.nodeV or 0) < 3 and db.nodes then
+	-- v3: corpse windows looted while a live packmate stood
+	-- targeted minted nodes named after the mob ("Redridge Basher"
+	-- herb). A live-recorded node whose name isn't a real node
+	-- type is one of those — cull; registry names and src="gl"
+	-- imports keep
+	local reg = GM.Gathering and GM.Gathering.nodes
+	if reg then
+		for _, list in pairs(db.nodes) do
+			for i = #list, 1, -1 do
+				local nd = list[i]
+				if nd.src ~= "gl" and nd.name
+					and not reg[nd.name] then
+					tremove(list, i)
+				end
+			end
+		end
+	end
 	db.nodeV = NODE_V
+end
+
+-- learned item families recorded before the import/window proof
+-- rules let GatherLite junk loot teach mob drops as "ore"/"herb" —
+-- a corpse window of Blood Shards then verdicted as a mining tap.
+-- Wipe once; genuine customs relearn off proven windows
+local CAT_V = 1
+if (db.catV or 0) < CAT_V then
+	if GM.Gathering and GM.Gathering.ClearLearned then
+		GM.Gathering.ClearLearned()
+	else
+		db.itemCats = nil
+	end
+	db.catV = CAT_V
 end
 
 -- fish nodes recorded before the school/open-water split can't be
@@ -1527,15 +1560,25 @@ local function GLImportOne(e, kind)
 	if items then
 		UpdateYield(YieldRec(nd.name or kind), items)
 		-- GatherLite tags the node type — an unmapped custom id
-		-- riding a mining node IS ore; learn it once here. The
-		-- family is the kind's registered item family
+		-- riding a mining node IS ore; learn it once here. But the
+		-- table must PROVE the family first: GatherLite loot lists
+		-- also hold whatever junk sat beside the node (mob drops,
+		-- apples) — teaching those "ore"/"herb" turns later corpse
+		-- windows into gather verdicts. No already-known family
+		-- item in the table = don't teach the unknowns
 		local def = G.KindDefs[kind]
 		local fam = def and def.cats and def.cats[1] or kind
-		if GM.Gathering.LearnCat then
-			local IC = GM.Gathering.ItemCat
+		local IC = GM.Gathering and GM.Gathering.ItemCat
+		if GM.Gathering.LearnCat and IC then
+			local proof
 			for id in pairs(items) do
-				if not (IC and IC(id)) then
-					GM.Gathering.LearnCat(id, fam)
+				if IC(id) == fam then proof = true break end
+			end
+			if proof then
+				for id in pairs(items) do
+					if not IC(id) then
+						GM.Gathering.LearnCat(id, fam)
+					end
 				end
 			end
 		end
@@ -2993,7 +3036,7 @@ end
 -- loot.
 local lastKill -- { t, mob } — anchors the skin-tail check
 local SKIN_TAIL_S = 4
-local function WindowKind(items, mob)
+local function WindowKind(items, mob, corpse)
 	local IC = GM.Gathering and GM.Gathering.ItemCat
 	if not (IC and items) then return nil end
 	local cat, unknown
@@ -3007,6 +3050,12 @@ local function WindowKind(items, mob)
 			-- Bauxite has no family entry
 			local kd = CAT_KIND[c] and G.KindDefs[CAT_KIND[c]]
 			if not kd or kd.corpse then return nil end
+			-- a confirmed corpse's window is kill loot — only a
+			-- tailKill family (leather trailing a fresh kill) may
+			-- classify it. Junk mob drops learned as ore/herb must
+			-- not mint a node off a body; an elemental corpse that
+			-- drops real stone is still a kill
+			if corpse and not kd.tailKill then return nil end
 			if cat and c ~= cat then return nil end
 			cat = c
 		else
@@ -3122,30 +3171,39 @@ local function OnLoot()
 	-- classic-era belts for the same check
 	local srcName = winName
 	local srcFam
+	-- "killable" per the client's belts — only an explicit
+	-- can't-attack/is-friendly disqualifies; a nil or absent API
+	-- can't disprove the corpse was killable. Applied to the
+	-- name-match too: a friendly critter's name on the window must
+	-- not turn a box tap into a hunt kill
+	local function SrcAtk(u)
+		if UnitCanAttack then
+			local okA, a = pcall(UnitCanAttack, "player", u)
+			if okA and a == false then return false end
+		end
+		if UnitIsFriend then
+			local okF, fr = pcall(UnitIsFriend, "player", u)
+			if okF and fr then return false end
+		end
+		if UnitReaction then
+			local okR, rx = pcall(UnitReaction, "player", u)
+			if okR and rx and rx >= 5 then return false end
+		end
+		return true
+	end
 	local deadFn = UnitIsDeadOrGhost or UnitIsDead
 	local srcDead = srcName ~= nil
+	-- deadFn-CONFIRMED corpse: the WindowKind veto's gate. Without
+	-- a dead API every named window falls back to srcDead=true,
+	-- which must not veto verdicts or no unarmed gather could
+	-- ever classify on that client
+	local srcCorpse
 	if deadFn then
 		srcDead, srcName = false, nil
 		for _, u in ipairs({ "target", "mouseover" }) do
 			local okD, dead = pcall(deadFn, u)
-			-- only an explicit "can't attack"/"is friendly"
-			-- disqualifies — a nil or absent API can't disprove the
-			-- corpse was killable
-			local atk = true
-			if UnitCanAttack then
-				local okA, a = pcall(UnitCanAttack, "player", u)
-				if okA and a == false then atk = false end
-			end
-			if atk and UnitIsFriend then
-				local okF, fr = pcall(UnitIsFriend, "player", u)
-				if okF and fr then atk = false end
-			end
-			if atk and UnitReaction then
-				local okR, rx = pcall(UnitReaction, "player", u)
-				if okR and rx and rx >= 5 then atk = false end
-			end
-			if okD and dead and atk then
-				srcDead = true
+			if okD and dead and SrcAtk(u) then
+				srcDead, srcCorpse = true, true
 				if UnitCreatureType then
 					local okC, ft = pcall(UnitCreatureType, u)
 					if okC and ft then srcFam = ft end
@@ -3157,11 +3215,15 @@ local function OnLoot()
 		if not srcName then srcName = winName end
 	end
 	-- a skinnable corpse doesn't always flag dead — name-match the
-	-- still-targeted body so skin kills carry a family too
+	-- still-targeted body so skin kills carry a family too. This
+	-- also catches the live-packmate window: looting corpse A
+	-- while B stands targeted puts B's name on the window —
+	-- srcDead stays false but the source is provably a creature,
+	-- which the catch-all treats as a kill, never a node
 	if not srcFam and srcName and UnitCreatureType then
 		for _, u in ipairs({ "target", "mouseover" }) do
 			local okN, nm = pcall(UnitName, u)
-			if okN and nm == srcName then
+			if okN and nm == srcName and SrcAtk(u) then
 				local okC, ft = pcall(UnitCreatureType, u)
 				if okC and ft then srcFam = ft end
 				break
@@ -3176,7 +3238,7 @@ local function OnLoot()
 	-- the corpse window won the race, so the arm is dropped.
 	-- skin keeps its arm — a skinnable's own window legitimately
 	-- holds flesh/cloth loot
-	local wkind = WindowKind(items, srcName)
+	local wkind = WindowKind(items, srcName, srcCorpse)
 	local armValid = arm and t <= arm.until_ and true or false
 	local gKind
 	if armValid then
@@ -3211,10 +3273,14 @@ local function OnLoot()
 			-- name the node: contents first (ore+stone IS the
 			-- vein type), then the window target — trusted when a
 			-- cast armed this loot or no corpse could be
-			-- impersonating the node
+			-- impersonating the node. A creature-typed source
+			-- name never names a node — looting corpse A while
+			-- live mob B stands targeted would otherwise mint a
+			-- "Redridge Basher" herb
 			local nm = (gKind == "chest" and "Chest")
 				or NodeNameFor(items)
-				or ((armValid or not srcDead) and winName)
+				or ((armValid or not srcDead) and not srcFam
+					and winName)
 			local nd
 			if gKind == "fish" then
 				-- school vs open water: a catch near a KNOWN pool
@@ -3274,7 +3340,11 @@ local function OnLoot()
 	-- modeled. An EMPTY window still counts when the source is a
 	-- confirmed corpse: a kill with no drops is a failed farm and
 	-- must dilute the mean, or per-kill EV only ever sees winners.
-	if srcDead then
+	-- srcFam covers the live-packmate window — the corpse's
+	-- packmate standing targeted makes srcDead false, but a
+	-- creature-typed source name on an unverdicted window is a
+	-- kill, never a chest
+	if srcDead or srcFam then
 		local pos = PosNow()
 		if pos then
 			-- coins in the window count too — money is farm value
