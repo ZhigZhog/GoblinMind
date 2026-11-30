@@ -2091,6 +2091,110 @@ check('heal kept the ore', yv[2770] == 6)
 hv = lua.eval('GoblinMindGather.yields["hunt:Murloc"].items')
 check('hunt yields untouched', hv[4536] == 3)
 
+print('== radar view: reach-cull draws reaching blobs, rim-pins far ==')
+lua.execute(r'''
+	GM.Gather.pinFlash = nil
+	local R = {
+		id = "radar-test",
+		feats = { click = true, rim = true },
+		fit = setmetatable({}, { __mode = "k" }),
+		hw = 60, hh = 60,
+		drawn = {}, clicks = {},
+	}
+	_RADAR = R
+	R.L = {
+		icon = function(_, x, y, sz, tex)
+			R.drawn[#R.drawn + 1] = { k = "icon", x = x,
+				y = y, sz = sz, tex = tex }
+		end,
+		blob = function(_, poly, cx, cy)
+			R.drawn[#R.drawn + 1] = { k = "blob",
+				cx = cx, cy = cy }
+		end,
+		disc = function(_, x, y)
+			R.drawn[#R.drawn + 1] = { k = "disc", x = x, y = y }
+		end,
+		hot = function() end,
+	}
+	function R:proj(rec) return rec._px, rec._py end
+	function R:ptsRel(zn)
+		local pts = {}
+		for _, pk in ipairs(zn.pockets or {}) do
+			if pk._px then
+				pts[#pts + 1] = { x = pk._px - zn._px,
+					y = pk._py - zn._py }
+			end
+		end
+		return pts
+	end
+	function R:rPx(yd) return yd end
+	function R:cull(x, y, slack)
+		local dx, dy = x - self.hw, y - self.hh
+		return dx * dx + dy * dy
+			> (self.hw * 0.9 + (slack or 0)) ^ 2
+	end
+	function R:rim(x, y)
+		local dx, dy = x - self.hw, y - self.hh
+		local d2 = dx * dx + dy * dy
+		local lim = self.hw * 0.9
+		if d2 <= lim * lim then return x, y end
+		local s = lim * 0.96 / math.sqrt(d2)
+		return self.hw + dx * s, self.hh + dy * s, true
+	end
+	function R:fade() return 1 end
+	function R:Click(x, y, fn)
+		self.clicks[#self.clicks + 1] =
+			{ x = x, y = y, fn = fn }
+	end
+	function R:clusters() return {} end
+	function R:iconSz() return 10 end
+
+	-- zIn: anchor inside the disc — normal blob
+	-- zReach: anchor past the rim but pockets reaching in —
+	--   reach-slack (not DispR's 220 cap) keeps the blob
+	-- zFar: anchor + extent both beyond reach — rim-pin
+	local zIn = { _px = 60, _py = 60, name = "In",
+		map = 1419, kills = 5, r = 60, kind = "hunt",
+		pockets = { { _px = 80, _py = 60 },
+			{ _px = 40, _py = 60 }, { _px = 60, _py = 80 } } }
+	local zReach = { _px = 140, _py = 60, name = "Reach",
+		map = 1419, kills = 5, r = 60, kind = "hunt",
+		pockets = { { _px = 110, _py = 40 },
+			{ _px = 110, _py = 80 }, { _px = 150, _py = 40 },
+			{ _px = 150, _py = 80 } } }
+	local zFar = { _px = 500, _py = 60, name = "Far",
+		map = 1419, kills = 5, r = 60, kind = "hunt",
+		pockets = { { _px = 480, _py = 60 },
+			{ _px = 500, _py = 80 }, { _px = 520, _py = 60 } } }
+	GM.MapMgr.Paint(R, {
+		mapID = 1419,
+		zones = { zIn, zReach, zFar },
+		nodes = {},
+		zoneSt = function(zn) return {
+			col = { 0.9, 0.7, 0.2 }, iconID = 2772,
+			iconSz = 12, iconA = 1, fillA = 0.2,
+			ringA = 0.9, ringPx = 3, mapID = 1419,
+			tip = false,
+		} end,
+		oa = { z = 1, n = 1, i = 1 },
+	})
+''')
+rd = list(lua.table_from(lua.eval('_RADAR.drawn')).values())
+blobs = [e for e in rd if e['k'] == 'blob']
+check('in-range camp draws blob', any(
+	abs(e['cx'] - 60) < 2 for e in blobs))
+check('off-rim camp with reaching pockets still draws',
+	any(e['cx'] > 54 for e in blobs))
+icons = [e for e in rd if e['k'] == 'icon']
+check('far camp rim-pins its icon',
+	any(e['x'] > 105 and e['sz'] < 12 for e in icons))
+check('far camp never drew a blob', not any(
+	e['cx'] > 300 for e in blobs))
+cks = list(lua.table_from(lua.eval('_RADAR.clicks')).values())
+check('rim-pinned camp still shares', len(cks) >= 1
+	and any(abs(c['x'] - i['x']) < 1 and c['fn'] is not None
+		for c in cks for i in icons if i['sz'] < 12))
+
 print()
 fails = [n for n, ok in CHECKS if not ok]
 if fails:

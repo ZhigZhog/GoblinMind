@@ -314,7 +314,7 @@ end
 -- TOPLEFT px, circle clip/rim/fade where flat views pass through
 local mmView = {
 	id = "minimap",
-	feats = { click = true },
+	feats = { click = true, rim = true },
 	fit = zoneFit,
 	L = {},
 	-- click hits: the radar draws plain textures (no Buttons), so
