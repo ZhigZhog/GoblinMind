@@ -1151,10 +1151,18 @@ local function Toggle()
 				if btn == "RightButton"
 					or (btn == "LeftButton" and IsShiftKeyDown
 						and IsShiftKeyDown()) then
+					-- the client carries worldmap links natively —
+					-- a route links its entry stop, which any
+					-- client (GM or not) can click to a pin
 					local caps
 					if r.stops then
-						caps = GM.Gather.RouteLink(r.map, r.kind,
-							r.zoneName or "route")
+						local m, x, y = GM.Gather.LinkPos(
+							r.map, r.stops[1])
+						if m then
+							caps = GM.Gather.NavLink(m, x, y,
+								(r.zoneName or "route")
+									.. " " .. (r.kind or ""))
+						end
 					elseif r.zone then
 						local m, x, y = GM.Gather.LinkPos(
 							r.map, r.zone)

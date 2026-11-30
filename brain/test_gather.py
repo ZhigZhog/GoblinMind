@@ -1912,40 +1912,22 @@ sent = [r for b in lua.eval('_SENT').values() for r in b.recs.values()
         if b.kind == 'L']
 check('moving re-sends', len(sent) >= 1)
 
-print('== goblin: nav links ==')
+print('== worldmap: nav links ==')
+# the client's own map-pin type — x,y ride 0..1 as 0..10000
 caps = lua.eval('GM.Gather.NavLink(1434, 0.413, 0.622, "Sawtooth Camp")')
 check('way capsule shape',
-      caps == '|Hgoblin:way:1434:0.413:0.622:Sawtooth Camp'
-              '|h[Sawtooth Camp]|h')
-caps = lua.eval('GM.Gather.RouteLink(1434, "herb", "STV loop")')
-check('route capsule shape',
-      caps == '|Hgoblin:route:1434:herb:STV loop|h[STV loop]|h')
+      caps == '|cffffff00|Hworldmap:1434:4130:6220'
+              '|h[Sawtooth Camp]|h|r')
 # labels can't break the capsule
 caps = lua.eval('GM.Gather.NavLink(1, 0.1, 0.2, "a|b[c]")')
-check('link-safe label', caps == '|Hgoblin:way:1:0.100:0.200:abc'
-                               '|h[abc]|h')
-# a way click plants the waypoint
+check('link-safe label',
+      caps == '|cffffff00|Hworldmap:1:1000:2000|h[abc]|h|r')
+# a worldmap click layers our NavTo on Blizzard's pin
 lua.execute('_WP = nil; GM.Gather.LinkIn('
-            '"goblin:way:1434:0.413:0.622:Sawtooth Camp")')
+            '"worldmap:1434:4130:6220")')
 wp = lua.eval('_WP')
-check('way link navigates', wp is not None
+check('worldmap link navigates', wp is not None
       and wp.map == 1434 and abs(wp.x - 0.413) < 0.001)
-# a route click starts the receiver's own solve for map+kind
-lua.execute('''
-	_OLB, _OSR = GM.Gather.Leaderboard, GM.Gather.StartRoute
-	_RUN = nil
-	GM.Gather.StartRoute = function(r) _RUN = r end
-	GM.Gather.Leaderboard = function() return {
-		{ map = 1419, kind = "mine",
-		  stops = { { n = 1, w = 1 } } } } end
-	GM.Gather.LinkIn("goblin:route:1419:mine:Copper loop")
-''')
-check('route link starts own solve', lua.eval('_RUN') is not None)
-lua.execute('_RUN = nil;'
-            'GM.Gather.LinkIn("goblin:route:1419:herb:Nope loop")')
-check('wrong-kind link does not run', lua.eval('_RUN') is None)
-lua.execute('GM.Gather.Leaderboard, GM.Gather.StartRoute'
-            ' = _OLB, _OSR')
 # LinkPos: stored x,y wins; n,w projects otherwise
 m, x, y = lua.execute('''
 	local m, x, y = GM.Gather.LinkPos(1419,

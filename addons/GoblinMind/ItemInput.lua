@@ -181,9 +181,11 @@ if SetItemRef then
 		-- this session to the previous link's poster.
 		local kind = link and (link:match("|H(%a+):")
 			or link:match("^(%a+):"))
-		-- our nav links — Gather owns the payload grammar
-		-- (way:/route:) and the waypoint/route verbs
-		if kind == "goblin" and GM.Gather and GM.Gather.LinkIn then
+		-- worldmap links already place a pin through Blizzard's
+		-- handler; layer our NavTo so the marker + super-track
+		-- land on clicks too (ours or anyone else's map links)
+		if kind == "worldmap"
+				and GM.Gather and GM.Gather.LinkIn then
 			GM.Gather.LinkIn(link)
 			return
 		end

@@ -2806,25 +2806,23 @@ function G.PointAt(p)
 end
 
 -- ======================== chat nav links ========================
--- |Hgoblin:way:<map>:<x>:<y>:<label>|h and
--- |Hgoblin:route:<map>:<kind>:<label>|h — MapWise/TomTom-style
--- share links another GoblinMind user clicks to waypoint/route.
--- Route links resolve against the receiver's OWN solved rows —
--- the same loop, their data
+-- |cffffff00|Hworldmap:<map>:<x>:<y>|h — the client's own map-pin
+-- link type (the capsule C_Map.GetUserWaypointHyperlink builds;
+-- x,y travel 0..1 as 0..10000). Blizzard's handler places the pin
+-- for ANY client, our SetItemRef hook layers NavTo on top for
+-- GoblinMind's marker — one link, both audiences. A custom
+-- |Hgoblin:..|h type can't travel chat at all: SendChatMessage
+-- rejects unknown escape codes before it leaves the box
 local function LinkLabel(s)
 	return (s or "?"):gsub("[|%[%]]", "")
 end
 
 function G.NavLink(map, x, y, label)
 	label = LinkLabel(label)
-	return format("|Hgoblin:way:%d:%.3f:%.3f:%s|h[%s]|h",
-		map or 0, x or 0, y or 0, label, label)
-end
-
-function G.RouteLink(map, kind, label)
-	label = LinkLabel(label)
-	return format("|Hgoblin:route:%d:%s:%s|h[%s]|h",
-		map or 0, kind or "?", label, label)
+	return format("|cffffff00|Hworldmap:%d:%d:%d|h[%s]|h|r",
+		map or 0,
+		floor((x or 0) * 10000 + .5),
+		floor((y or 0) * 10000 + .5), label)
 end
 
 -- where a row's link points: stored map coords, else project the
@@ -2852,38 +2850,23 @@ function G.ShareLink(caps)
 	return nil
 end
 
--- SetItemRef entry — the link arrives as the BARE payload
--- ("goblin:way:1434:0.413:0.622:Sawtooth camp"), not the capsule
+-- SetItemRef entry — rides the client's OWN worldmap links:
+-- Blizzard places the pin (hooksecurefunc already ran it), we
+-- layer NavTo so the marker + super-track land too. Payload is
+-- "worldmap:<map>:<x*10000>:<y*10000>"
 function G.LinkIn(payload)
-	local op, rest
+	local m, x, y
 	if payload then
-		op, rest = payload:match("^goblin:(%a+):(.*)$")
+		m, x, y = payload:match(
+			"^worldmap:(%d+):(%d+):(%d+)")
 	end
-	if op == "way" then
-		local m, x, y, label = rest:match(
-			"^(%d+):([%d.]+):([%d.]+):(.*)$")
-		m, x, y = tonumber(m), tonumber(x), tonumber(y)
-		if not (m and x and y) then return end
-		local ok, err = G.NavTo(m, x, y)
-		GM.Print(ok and (GM.CC("accent") .. "waypoint: "
-				.. label .. "|r")
-			or (GM.CC("textDim") .. "waypoint: "
-				.. tostring(err) .. "|r"))
-	elseif op == "route" then
-		local m, kind, label = rest:match("^(%d+):(%a+):(.*)$")
-		m = tonumber(m)
-		if not (m and kind) then return end
-		-- scope the lookup to the linked map — the click
-		-- shouldn't enqueue the whole DB's solves
-		for _, r in ipairs(G.Leaderboard({ [m] = true })) do
-			if r.map == m and r.kind == kind and r.stops then
-				G.StartRoute(r)
-				return
-			end
-		end
-		GM.Print(GM.CC("textDim") .. "no " .. kind .. " route on "
-			.. (G.ZoneName(m) or tostring(m))
-			.. " in your records — BUILD first|r")
+	m, x, y = tonumber(m), tonumber(x), tonumber(y)
+	if not (m and x and y) then return end
+	local ok, err = G.NavTo(m, x / 10000, y / 10000)
+	if not ok and err ~= nav.lastErr then
+		nav.lastErr = err
+		GM.Print(GM.CC("textDim") .. "waypoint: "
+			.. tostring(err) .. "|r")
 	end
 end
 
