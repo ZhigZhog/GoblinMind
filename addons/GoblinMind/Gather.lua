@@ -195,6 +195,42 @@ G.RegisterKind{ id = "chest", label = "CHEST",
 	castIds = { 3365, 5108, 22810, 22811 },
 	castNames = { "opening" } }
 
+-- imported GatherLite loot lists seeded whole co-loot tables into
+-- node yields — a Copper Vein's Shiny Red Apple at "0%". Named
+-- yields and bare gather-kind keys keep only family items +
+-- non-foreign unknowns; hunt/skin/chest keys legitimately hold
+-- co-loot and stay untouched
+function G.HealYields()
+	local reg = GM.Gathering and GM.Gathering.nodes
+	local IC = GM.Gathering and GM.Gathering.ItemCat
+	local vetoed = GM.Gathering and GM.Gathering.ItemVetoed
+	for key, y in pairs(db.yields or {}) do
+		-- fam for a bare kind key is its own family; a node name
+		-- resolves through the registry table's first item
+		local fam
+		local def = G.KindDefs[key]
+		if def and def.cats and def.cats[1] then
+			fam = def.cats[1]
+		elseif reg and reg[key] and reg[key][1] then
+			fam = IC and IC(reg[key][1].id)
+		end
+		if fam and y.items then
+			for id in pairs(y.items) do
+				local c = IC and IC(id)
+				if (c and c ~= fam) or (not c and vetoed
+						and vetoed(id)) then
+					y.items[id] = nil
+				end
+			end
+		end
+	end
+end
+local YIELD_V = 1
+if (db.yieldV or 0) < YIELD_V and db.yields then
+	G.HealYields()
+	db.yieldV = YIELD_V
+end
+
 
 -- hunt = the mob-farm kind — no cast; every non-gather loot window
 -- is a kill event. Meat, cloth, greens, quest drops: all yield data
@@ -1635,24 +1671,33 @@ local function GLImportOne(e, kind)
 		end
 	end
 	if items then
-		UpdateYield(YieldRec(nd.name or kind), items)
-		-- GatherLite tags the node type — an unmapped custom id
-		-- riding a mining node IS ore; learn it once here. But the
-		-- table must PROVE the family first: GatherLite loot lists
-		-- also hold whatever junk sat beside the node (mob drops,
-		-- apples) — teaching those "ore"/"herb" turns later corpse
-		-- windows into gather verdicts. No already-known family
-		-- item in the table = don't teach the unknowns
+		-- GatherLite loot lists hold whatever sat beside the node
+		-- (a mob's apple isn't vein loot): seed + learn only what
+		-- the table itself PROVES — known family members, plus
+		-- unknowns that aren't provably foreign, and only when a
+		-- family item vouches for the list. A loot list with no
+		-- family item is co-located junk: seeds nothing, teaches
+		-- nothing
 		local def = G.KindDefs[kind]
 		local fam = def and def.cats and def.cats[1] or kind
 		local IC = GM.Gathering and GM.Gathering.ItemCat
-		if GM.Gathering.LearnCat and IC then
-			local proof
-			for id in pairs(items) do
-				if IC(id) == fam then proof = true break end
+		local vetoed = GM.Gathering and GM.Gathering.ItemVetoed
+		local seed, proof
+		if IC then
+			for id, q in pairs(items) do
+				local c = IC(id)
+				if c == fam or (not c and not (vetoed
+						and vetoed(id))) then
+					seed = seed or {}
+					seed[id] = q
+					if c == fam then proof = true end
+				end
 			end
-			if proof then
-				for id in pairs(items) do
+		end
+		if seed and proof then
+			UpdateYield(YieldRec(nd.name or kind), seed)
+			if GM.Gathering.LearnCat then
+				for id in pairs(seed) do
 					if not IC(id) then
 						GM.Gathering.LearnCat(id, fam)
 					end

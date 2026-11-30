@@ -167,6 +167,19 @@ GM.Gathering.LearnCat = function(id, cat)
 	GoblinMindGather.itemCats[id] = cat
 	_CAT[id] = cat
 end
+-- mirrors the real veto: unclassified items whose item class
+-- proves they aren't node loot
+local _VETO = { Consumable = true, Food = true,
+	["Food & Drink"] = true, Junk = true,
+	Miscellaneous = true, Weapon = true, Armor = true }
+GM.Gathering.ItemVetoed = function(id)
+	if GM.Gathering.ItemCat(id) then return false end
+	local ok, cls, sub = pcall(function()
+		local _, _, _, _, _, a, b = GetItemInfo(id)
+		return a, b
+	end)
+	return ok and (_VETO[cls] or _VETO[sub]) or false
+end
 ''')
 
 # map-projection helpers: the harness skips Core.lua, so pull the
@@ -2026,6 +2039,57 @@ lua.execute('_NOW.t = _NOW.t + 10')
 ev('LOOT_OPENED')
 recs = lua.eval('_LOOTREC')
 check('identical new corpse still counts', len(recs) == 4)
+
+print('== import seed: foreign co-loot stays out ==')
+lua.execute(r'''
+	-- the apple's item class proves it isn't node loot
+	local _GII = GetItemInfo
+	GetItemInfo = function(id)
+		if id == 4536 then
+			return "Shiny Red Apple",
+				"|Hitem:4536::::::::|h[Apple]|h",
+				0, 1, 1, "Consumable", "Food & Drink"
+		end
+		return _GII and _GII(id)
+	end
+	GoblinMindGather.yields = {}
+	GatherLiteSettings = { global = { nodes = {
+		mining = {
+			{ type="mining", mapID=1419, posX=0.22, posY=0.22,
+			  object=1731,
+			  loot={ { name="Copper Ore", count=2,
+			    link="|Hitem:2770::::::::|h[Copper Ore]|h" },
+			  { name="Apple", count=1,
+			    link="|Hitem:4536::::::::|h[Apple]|h" } } },
+		},
+	} } }
+''')
+st = G.ImportGatherLite()
+y = g.GoblinMindGather.yields['Copper Vein']
+check('family item seeded', y is not None
+      and y['items'][2770] == 2)
+check('apple kept out of the yield', y['items'][4536] is None)
+cats = g.GoblinMindGather.itemCats
+check('apple not taught as ore', cats is None or 4536 not in cats)
+
+# the heal purges already-poisoned yields — apple + cloth are
+# foreign to an ore yield; hunt yields keep their co-loot
+lua.execute(r'''
+	-- registry lookup for named yields (Gathering.lua NODES)
+	GM.Gathering.nodes = { ["Copper Vein"] = { { id = 2770 } } }
+	GoblinMindGather.yields = {
+		["Copper Vein"] = { cnt = 3,
+			items = { [2770] = 6, [4536] = 1, [2589] = 1 } },
+		["hunt:Murloc"] = { cnt = 5, items = { [4536] = 3 } },
+	}
+	GM.Gather.HealYields()
+''')
+yv = lua.eval('GoblinMindGather.yields["Copper Vein"].items')
+check('heal dropped the apple', yv[4536] is None)
+check('heal dropped foreign family', yv[2589] is None)
+check('heal kept the ore', yv[2770] == 6)
+hv = lua.eval('GoblinMindGather.yields["hunt:Murloc"].items')
+check('hunt yields untouched', hv[4536] == 3)
 
 print()
 fails = [n for n, ok in CHECKS if not ok]
