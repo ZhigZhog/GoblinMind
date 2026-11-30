@@ -3209,10 +3209,48 @@ local function LootItems()
 	local w = GM.Drops and GM.Drops.ReadWindow
 		and GM.Drops.ReadWindow()
 	if not w then return nil end
-	return w.items, w.firstID
+	return w.items, w.firstID, w.locked
 end
 
 local lastLootSig, lastLootT
+-- roll-pending parks: locked slots aren't receipt — they park
+-- until a later fire shows them unlocked, so a won roll counts
+-- ONCE at resolve, not at window-open + resolve (the ×2 bug).
+-- TTL-bounded so a dead park can't merge a fresh corpse's
+-- identical drop into a stale roll window
+local pendRoll           -- { [id] = parkTime }
+local ROLL_TTL = 90      -- parked rolls die with the roll window
+
+-- the ONE ledger insertion path for loot (PinAdd's shape): every
+-- receipt write flows through LootLedger. resolve=true means this
+-- fire is the roll resolving — only parked items record; the
+-- window's other items already counted when it opened
+local function LootLedger(items, locked, resolve)
+	if not (GM.Ledger and GM.Ledger.Record) then return end
+	local t = GetTime()
+	for id, q in pairs(items) do
+		if locked and locked[id] then
+			pendRoll = pendRoll or {}
+			pendRoll[id] = pendRoll[id] or t
+		elseif resolve then
+			if pendRoll and pendRoll[id] then
+				pendRoll[id] = nil
+				Journal("rollwin", { i = id })
+				GM.Ledger.Record("loot",
+					{ itemID = id, qty = q })
+			end
+			-- unparked items in a resolve re-fire: recorded at
+			-- window-open — the double-write was the ×2
+		else
+			if pendRoll and pendRoll[id] then
+				-- the roll resolved without a witness fire — this
+				-- normal record covers it
+				pendRoll[id] = nil
+			end
+			GM.Ledger.Record("loot", { itemID = id, qty = q })
+		end
+	end
+end
 
 -- ======================== loot journal ========================
 -- rolling forensic record of every loot window and what we did
@@ -3333,7 +3371,7 @@ end
 
 local function OnLoot()
 	if not (GetNumLootItems and GetLootSlotInfo) then return end
-	local items, first = LootItems()
+	local items, first, locked = LootItems()
 	if not items then
 		-- an open window with zero item slots = money-only or
 		-- truly empty — still a kill event for hunt zones
@@ -3349,16 +3387,26 @@ local function OnLoot()
 		Journal("dup", { sig = sig })
 		return
 	end
+	-- same-sig fire past the instant pair with a live park = the
+	-- roll resolving on THIS window — the parked item marks the
+	-- episode; a fresh corpse with identical loot has no park and
+	-- records normally
+	local resolve
+	if lastLootSig == sig and pendRoll then
+		for id, pt in pairs(pendRoll) do
+			if t - pt > ROLL_TTL then pendRoll[id] = nil end
+		end
+		if not next(pendRoll) then pendRoll = nil end
+		resolve = pendRoll ~= nil
+		if resolve then Journal("rollfire", { sig = sig }) end
+	end
 	lastLootSig, lastLootT = sig, t
 
 	-- ledger: everything that enters bags passes through — loot rows
 	-- carry provenance with zero cost basis (a later sale reads as
-	-- pure profit, which is what found value IS)
-	if GM.Ledger and GM.Ledger.Record then
-		for id, q in pairs(items) do
-			GM.Ledger.Record("loot", { itemID = id, qty = q })
-		end
-	end
+	-- pure profit, which is what found value IS). ONE insertion
+	-- path — roll-pending slots park until they resolve
+	LootLedger(items, locked, resolve)
 
 	-- the window's own target — node objects can report names on
 	-- some clients; the corpse scan below may reassign srcName to

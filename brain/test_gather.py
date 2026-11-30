@@ -110,7 +110,8 @@ function SetLoot(rows) _LOOT = rows end
 function GetNumLootItems() return #_LOOT end
 function GetLootSlotInfo(i)
 	local r = _LOOT[i]
-	return nil, r.name, r.qty
+	-- pos 6 = locked (roll-pending); pos 7 = isQuest
+	return nil, r.name, r.qty, nil, nil, r.locked, nil
 end
 function GetLootSlotLink(i)
 	return _LOOT[i].link
@@ -1978,6 +1979,53 @@ lua.execute('''
 caps = lua.eval('_INS')
 check('mark share emits capsule', caps is not None
       and '|Hworldmap:1434:' in caps)
+
+print('== roll-pending loot: one ledger path, counts once ==')
+lua.execute(r'''
+	GM.Ledger = { Record = function(k, e)
+		_LOOTREC[#_LOOTREC + 1] = { k = k, id = e.itemID,
+			q = e.qty }
+	end }
+	_LOOTREC = {}
+	SetLoot({
+		{ name = "Crate", qty = 1, locked = true,
+		  link = "|Hitem:9999::::::::|h[Waylaid Crate]|h" },
+		{ name = "Eye", qty = 1,
+		  link = "|Hitem:730::::::::|h[Murloc Eye]|h" },
+	})
+''')
+# window opens with the crate still locked under a roll — only
+# the unlocked item is receipt; the crate parks
+ev('LOOT_OPENED')
+recs = lua.eval('_LOOTREC')
+check('locked slot parks at open', len(recs) == 1
+      and recs[1].id == 730)
+# the roll resolves 5s later — the window re-fires with the
+# crate unlocked: parked item records, the window's other items
+# must NOT record a second time
+lua.execute(r'''
+	_NOW.t = _NOW.t + 5
+	SetLoot({
+		{ name = "Crate", qty = 1,
+		  link = "|Hitem:9999::::::::|h[Waylaid Crate]|h" },
+		{ name = "Eye", qty = 1,
+		  link = "|Hitem:730::::::::|h[Murloc Eye]|h" },
+	})
+''')
+ev('LOOT_READY')
+recs = lua.eval('_LOOTREC')
+check('resolve records the parked item once', len(recs) == 2
+      and recs[2].id == 9999 and recs[2].q == 1)
+# and nothing else doubled
+eyes = [recs[i] for i in range(1, len(recs) + 1)
+        if recs[i].id == 730]
+check('unparked items not double-counted', len(eyes) == 1)
+# a FRESH corpse dropping the identical pair is a new window —
+# no live park, records normally
+lua.execute('_NOW.t = _NOW.t + 10')
+ev('LOOT_OPENED')
+recs = lua.eval('_LOOTREC')
+check('identical new corpse still counts', len(recs) == 4)
 
 print()
 fails = [n for n, ok in CHECKS if not ok]
