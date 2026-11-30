@@ -2850,9 +2850,65 @@ function G.ShareLink(caps)
 	return nil
 end
 
+-- ======================== shared pins ========================
+-- every worldmap link click funnels through PinAdd — the ONE
+-- add path: inside the merge radius it stamps the existing pin,
+-- outside it creates. Personal bookmarks drawn on every surface;
+-- never mesh-shared
+local PIN_CAP = 60          -- per-map bound; oldest drop first
+local PIN_YD = 25           -- same-spot merge radius
+G.pinFlash = nil            -- { map, n, w, c, t } — draw pulse
+
+function G.PinAdd(map, x, y, src)
+	if not (map and x and y) then return nil end
+	db.pins = db.pins or {}
+	local list = db.pins[map] or {}
+	db.pins[map] = list
+	local n, w, c = GM.WorldPos(map, x, y)
+	local here = { map = map, n = n, w = w,
+		c = c or (GM.MapCont and GM.MapCont(map)) }
+	for _, p in ipairs(list) do
+		local d = DistYd(p, here)
+		if d and d <= PIN_YD then
+			p.last = time()
+			Bump()
+			return p, false
+		end
+	end
+	if #list >= PIN_CAP then tremove(list, 1) end
+	local p = { map = map, x = x, y = y, n = n, w = w,
+		c = here.c, last = time(), src = src }
+	list[#list + 1] = p
+	Bump()
+	return p, true
+end
+
+-- every pin across every map — the surfaces' ctx list
+function G.PinList()
+	local out = {}
+	for _, list in pairs(db.pins or {}) do
+		for _, p in ipairs(list) do out[#out + 1] = p end
+	end
+	return out
+end
+
+-- shift/right-click a mark: capsule-link its position into chat —
+-- the same gesture the leaderboard rows use
+function G.ShareSpot(map, rec, name)
+	local m, x, y = G.LinkPos(map, rec)
+	if not m then
+		GM.Print(GM.CC("textDim") .. "no position to link|r")
+		return
+	end
+	return G.ShareLink(G.NavLink(m, x, y,
+		name or (rec and rec.name) or "spot"))
+end
+
 -- SetItemRef entry — rides the client's OWN worldmap links:
 -- Blizzard places the pin (hooksecurefunc already ran it), we
--- layer NavTo so the marker + super-track land too. Payload is
+-- layer NavTo so the marker + super-track land too, then funnel
+-- the spot through PinAdd so a linked point you don't have
+-- becomes a pulsing mark on your own maps. Payload is
 -- "worldmap:<map>:<x*10000>:<y*10000>"
 function G.LinkIn(payload)
 	local m, x, y
@@ -2862,12 +2918,22 @@ function G.LinkIn(payload)
 	end
 	m, x, y = tonumber(m), tonumber(x), tonumber(y)
 	if not (m and x and y) then return end
-	local ok, err = G.NavTo(m, x / 10000, y / 10000)
+	x, y = x / 10000, y / 10000
+	local ok, err = G.NavTo(m, x, y)
 	if not ok and err ~= nav.lastErr then
 		nav.lastErr = err
 		GM.Print(GM.CC("textDim") .. "waypoint: "
 			.. tostring(err) .. "|r")
 	end
+	local pin, isNew = G.PinAdd(m, x, y, "link")
+	if pin then
+		G.pinFlash = { map = m, n = pin.n, w = pin.w,
+			c = pin.c, t = GetTime() }
+		if isNew then
+			GM.Print(GM.CC("accent") .. "map pin learned|r")
+		end
+	end
+	if GM.GatherMap then GM.GatherMap.Refresh() end
 end
 
 -- /goblin navdebug — dump the entire navigation chain: which

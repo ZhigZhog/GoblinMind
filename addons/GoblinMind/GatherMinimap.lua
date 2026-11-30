@@ -314,11 +314,20 @@ end
 -- TOPLEFT px, circle clip/rim/fade where flat views pass through
 local mmView = {
 	id = "minimap",
-	feats = {},
+	feats = { click = true },
 	fit = zoneFit,
 	L = {},
+	-- click hits: the radar draws plain textures (no Buttons), so
+	-- Draw.* records tappable spots here and the Minimap's own
+	-- OnMouseDown hit-tests them — the shift/right share gesture
+	_hits = {},
 }
 local mL = mmView.L
+
+function mmView:Click(x, y, fn)
+	if not fn then return end
+	self._hits[#self._hits + 1] = { x = x, y = y, fn = fn }
+end
 
 function mmView:proj(rec)
 	local nn, ww = rec.n, rec.w
@@ -555,11 +564,13 @@ local function Update()
 		and mmSet.route ~= false
 		and { stops = rt.stops, a = SA.route * oaN }
 
+	wipe(mmView._hits)
 	GM.MapMgr.Paint(mmView, {
 		mapID = mapID,
 		zones = zones,
 		nodes = oaN > 0 and G.NodeList(mapID) or nil,
 		route = route,
+		pins = G.PinList and G.PinList(),
 		oa = { n = oaN },
 		zoneSt = function(zn)
 			local zc = G.ZoneCat(zn)
@@ -655,3 +666,28 @@ tick:SetScript("OnUpdate", function(_, dt)
 	acc = 0
 	Update()
 end)
+
+-- share gesture on radar marks: the world map's hot regions are
+-- real Buttons, but the radar draws plain textures — so the hit
+-- test lives here against the _hits list Draw.* just painted
+-- (host px space = Minimap TOPLEFT). Shift-left or right-click
+-- nearest mark within 18px fires its share fn
+if Minimap and Minimap.HookScript then
+	Minimap:HookScript("OnMouseDown", function(_, btn)
+		if not (btn == "RightButton" or (IsShiftKeyDown
+			and IsShiftKeyDown())) then return end
+		local hits = mmView._hits
+		if not hits[1] then return end
+		local scale = Minimap:GetEffectiveScale() or 1
+		local cx, cy = GetCursorPosition()
+		cx, cy = cx / scale, cy / scale
+		local px = cx - (Minimap:GetLeft() or 0)
+		local py = (Minimap:GetTop() or 0) - cy
+		local best, bd
+		for _, h in ipairs(hits) do
+			local d = (h.x - px) ^ 2 + (h.y - py) ^ 2
+			if not bd or d < bd then bd, best = d, h end
+		end
+		if best and bd <= 18 * 18 then best.fn() end
+	end)
+end

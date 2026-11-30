@@ -94,6 +94,18 @@ end
 
 MM.Draw = {}
 
+-- shift-click share: one closure factory every mark kind uses —
+-- the record carries its own map where the schema stores it
+-- (zones/pins); older node rows lack it, and the display map is
+-- the right fallback (NodeList is keyed by own map)
+local function ShareFn(rec, name, fbMap)
+	if not (GM.Gather and GM.Gather.ShareSpot
+		and rec) then return nil end
+	return function()
+		GM.Gather.ShareSpot(rec.map or fbMap, rec, name)
+	end
+end
+
 -- group label: same-spot camps of different kinds each carry a
 -- glance tag — drawn naively they overdraw into mush. Paint
 -- clusters their anchors into one column; the first member to
@@ -154,7 +166,9 @@ function MM.Draw.zone(view, zn, st, tags)
 			col[1], col[2], col[3], st.iconA or 1)
 		if view.feats.hot and st.tip ~= false then
 			view.L:hot(cx, cy, sz + 6, sz + 6,
-				GM.GatherMap.ZoneTip(zn, st.mapID))
+				GM.GatherMap.ZoneTip(zn, st.mapID),
+				ShareFn(zn, GM.Gather.ZoneMobs
+					and GM.Gather.ZoneMobs(zn), st.mapID))
 		end
 		if view.feats.tag and st.tag then
 			ZoneTag(view, tags, zn, st,
@@ -162,6 +176,10 @@ function MM.Draw.zone(view, zn, st, tags)
 		end
 	elseif view.feats.tag and st.tag then
 		ZoneTag(view, tags, zn, st, cx, cy + (st.tagDY or 14))
+	end
+	if view.feats.click then
+		view:Click(cx, cy, ShareFn(zn, GM.Gather.ZoneMobs
+			and GM.Gather.ZoneMobs(zn), st.mapID))
 	end
 	return cx, cy
 end
@@ -214,8 +232,52 @@ function MM.Draw.cluster(view, c, st)
 	end
 	if view.feats.hot and st.tip ~= false then
 		view.L:hot(x, y, sz + 6, sz + 6,
-			GM.GatherMap.ClusterTip(c, st.mapID))
+			GM.GatherMap.ClusterTip(c, st.mapID),
+			ShareFn(rep, rep.name, st.mapID))
 	end
+	if view.feats.click then
+		view:Click(x, y, ShareFn(rep, rep.name, st.mapID))
+	end
+end
+
+-- shared-spot pin: gold ring + center dot — the mark a clicked
+-- worldmap link leaves on your own maps. st = { oa }
+function MM.Draw.pin(view, p, st)
+	local x, y = view:proj(p)
+	if not x then return end
+	x, y = view:rim(x, y)
+	if view:cull(x, y, 8) then return end
+	local a = (st.oa or 1) * view:fade(x, y)
+	view.L:disc(x, y, 7, 1, .82, .1, .55 * a)
+	view.L:disc(x, y, 2.5, 1, .82, .1, a)
+	if view.feats.hot then
+		view.L:hot(x, y, 18, 18, function(tip)
+			tip:AddLine("shared spot")
+			tip:AddLine("shift-click: link it", .8, .8, .8)
+			tip:Show()
+		end, ShareFn(p, "shared spot"))
+	end
+	if view.feats.click then
+		view:Click(x, y, ShareFn(p, "shared spot"))
+	end
+end
+
+-- learn pulse: the just-pinned spot rings bright for a few
+-- seconds so a clicked link visibly lands — a second ring read
+-- over the pin itself. fl = { map, n, w, c, t }
+function MM.Draw.flash(view, fl)
+	if not (fl and GetTime
+		and (GetTime() - (fl.t or 0)) < 5) then return end
+	local rec = { map = fl.map, n = fl.n, w = fl.w,
+		c = fl.c }
+	local x, y = view:proj(rec)
+	if not x or view:cull(x, y, 20) then return end
+	local p = GetTime() - fl.t
+	-- expanding ring, alpha decaying over the window
+	local r = 8 + 26 * min(1, p / 5)
+	local a = 0.9 * (1 - p / 5)
+	view.L:disc(x, y, r, 1, .82, .1, a)
+	view.L:disc(x, y, r - 3, 1, .82, .1, a)
 end
 
 -- route loop: one chord per leg through the view's route
@@ -279,6 +341,7 @@ end
 --   tid          target itemID for producer dimming | nil
 --   filter       category filter for the zone path | nil
 --   oa           { z=.., n=.., i=.. } opacity channels
+--   pins         shared-spot pin list | nil
 --   zoneSt(zn)   -> st for Draw.zone (sel/match/tag state)
 -- }
 
@@ -299,6 +362,10 @@ function MM.Paint(view, ctx, stream)
 		for _, m in ipairs(ctx.marks) do
 			pcall(MM.Draw.mark, view, m, {})
 		end
+		for _, p in ipairs(ctx.pins or {}) do
+			pcall(MM.Draw.pin, view, p, { oa = oa.n or 1 })
+		end
+		MM.Draw.flash(view, GM.Gather and GM.Gather.pinFlash)
 		return
 	end
 
@@ -382,6 +449,12 @@ function MM.Paint(view, ctx, stream)
 		end
 	end
 
+	-- shared-spot pins sit above camps but under node clusters —
+	-- they mark intent, not data
+	for _, p in ipairs(ctx.pins or {}) do
+		pcall(MM.Draw.pin, view, p, { oa = oa.n or 1 })
+	end
+
 	local cst = { tid = ctx.tid, mapID = ctx.mapID,
 		oa = oa.n or 1 }
 	local cls = view:clusters(ctx.nodes or {})
@@ -406,6 +479,10 @@ function MM.Paint(view, ctx, stream)
 		ctx.route.oa = oa.n or 1
 		MM.Draw.route(view, ctx.route, ctx.route)
 	end
+
+	-- the learn pulse rides on top of everything — a clicked
+	-- link's spot rings bright for a few seconds
+	MM.Draw.flash(view, GM.Gather and GM.Gather.pinFlash)
 
 	if not (zrest or crest) then return end
 	local zi, ci = 1, 1

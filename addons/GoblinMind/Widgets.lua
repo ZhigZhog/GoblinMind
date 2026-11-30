@@ -683,8 +683,12 @@ function W.MapLayer(host)
 			elseif kind == "hot" then
 				-- invisible mouse catcher — textures can't take
 				-- scripts, so hover regions are real Buttons that
-				-- ask their _tipFn to fill GameTooltip on enter
+				-- ask their _tipFn to fill GameTooltip on enter.
+				-- _clickFn (set by L:hot) fires on shift-left or
+				-- right-click — the share gesture
 				t = CreateFrame("Button", nil, host)
+				t:RegisterForClicks("LeftButtonUp",
+					"RightButtonUp")
 				t:SetScript("OnEnter", function(s)
 					if not s._tipFn then return end
 					GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
@@ -693,6 +697,13 @@ function W.MapLayer(host)
 				end)
 				t:SetScript("OnLeave", function()
 					GameTooltip:Hide()
+				end)
+				t:SetScript("OnClick", function(s, btn)
+					if not s._clickFn then return end
+					if btn == "RightButton" or (IsShiftKeyDown
+						and IsShiftKeyDown()) then
+						s._clickFn()
+					end
 				end)
 			else -- icon
 				t = host:CreateTexture(nil, "OVERLAY", nil, 6)
@@ -793,12 +804,13 @@ function W.MapLayer(host)
 	-- invisible hover region: fn(GameTooltip) fills and shows it
 	-- on enter. Kept tight to its object so the map's own pins
 	-- and drags keep working everywhere else
-	function L:hot(x, y, w, h, fn)
+	function L:hot(x, y, w, h, fn, clickFn)
 		if not fn then return end
 		local b = put("hot")
 		b:SetSize(w or 16, h or 16)
 		b:SetPoint("CENTER", self.host, "TOPLEFT", x, -y)
 		b._tipFn = fn
+		b._clickFn = clickFn
 	end
 
 	-- Stellaris-style blob: the border is a FILLED band, not a

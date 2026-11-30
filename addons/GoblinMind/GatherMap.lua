@@ -710,6 +710,7 @@ function M.Refresh()
 		nodes = nodes,
 		route = route,
 		marks = marks,
+		pins = G.PinList and G.PinList(),
 		tid = tid,
 		oa = { n = oaN },
 		zoneSt = function(zn)
@@ -1492,6 +1493,7 @@ function M.CreatePane(parent, w)
 			nodes = worldy and nil or nodes,
 			route = worldy and nil or rt,
 			marks = worldy and marks or nil,
+			pins = G.PinList and G.PinList(),
 			tid = tid,
 			zoneSt = function(zn)
 				local zc = G.ZoneCat(zn)

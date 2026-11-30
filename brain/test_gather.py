@@ -70,6 +70,7 @@ function CreateFrame(kind, name, parent)
 	f._pts, f._w, f._h = {}, 0, 0
 	f._shown = true
 	function f:SetScript(k, fn) self._scripts[k] = fn end
+	function f:RegisterForClicks(...) self._clicks = {...} end
 	return f
 end
 
@@ -1941,6 +1942,42 @@ lua.execute('''
 check('share inserts into chat box',
       lua.eval('GM.Gather.ShareLink("x") == true')
       and lua.eval('_INS') == 'x')
+
+print('== shared pins: link clicks land on your maps ==')
+# every click funnels through PinAdd — create or merge
+lua.execute('GoblinMindGather.pins = nil; '
+            'GM.Gather.pinFlash = nil; '
+            'GM.Gather.LinkIn("worldmap:1434:3500:7000")')
+pins = lua.eval('GoblinMindGather.pins[1434]')
+check('link click pins the spot',
+      pins is not None and len(pins) == 1
+      and abs(pins[1].x - 0.35) < 0.001)
+# the flash marks the just-learned spot for the draw pulse
+fl = lua.eval('GM.Gather.pinFlash')
+check('pin flash set on click',
+      fl is not None and fl.map == 1434
+      and fl.n == pins[1].n and fl.w == pins[1].w)
+# re-clicking the same spot merges — no duplicate pin
+lua.execute('GM.Gather.LinkIn("worldmap:1434:3501:7001")')
+pins = lua.eval('GoblinMindGather.pins[1434]')
+check('same-spot click merges', len(pins) == 1)
+# a far click creates a second pin on the same map
+lua.execute('GM.Gather.LinkIn("worldmap:1434:9000:2000")')
+pins = lua.eval('GoblinMindGather.pins[1434]')
+check('far spot makes a new pin', len(pins) == 2)
+# PinList flattens across maps for the surfaces' ctx
+lua.execute('GM.Gather.PinAdd(1419, 0.5, 0.5, "link")')
+check('PinList spans maps',
+      lua.eval('#GM.Gather.PinList() == 3'))
+# shift-click share on a mark emits the same capsule
+lua.execute('_INS = nil')
+lua.execute('''
+	local p = GoblinMindGather.pins[1434][1]
+	GM.Gather.ShareSpot(p.map, p, "spot")
+''')
+caps = lua.eval('_INS')
+check('mark share emits capsule', caps is not None
+      and '|Hworldmap:1434:' in caps)
 
 print()
 fails = [n for n, ok in CHECKS if not ok]
