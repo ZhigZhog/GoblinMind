@@ -785,3 +785,11 @@ function G.LearnCat(id, cat)
 	sv.itemCats[id] = cat
 	catCache[id] = cat
 end
+
+-- wipe every learned family (SV + runtime mirror) — static CAT_ID
+-- entries re-resolve on next read, so the whole cache can go
+function G.ClearLearned()
+	local sv = GoblinMindGather
+	if sv then sv.itemCats = nil end
+	for id in pairs(catCache) do catCache[id] = nil end
+end

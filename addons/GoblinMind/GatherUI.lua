@@ -44,12 +44,19 @@ local function RowText(r)
 	if r.mob then
 		-- mob row (target search): name · zone · kills · drop %
 		-- · target EV/kill — "the mobs that drop that item"
+		local crowd = r.zone and GM.Gather.CrowdNear
+			and GM.Gather.CrowdNear(r.map, r.zone.n, r.zone.w,
+				400) or 0
+		local here = crowd > 0
+			and (GM.CC("textDim") .. "  ·  " .. crowd
+				.. (crowd == 1 and " goblin" or " goblins") .. "|r")
+			or ""
 		return format(
-			"%s%-5s|r  %s — %s  ·  %d kills  ·  %s %.0f%%  ·  ev %s/kill",
+			"%s%-5s|r  %s — %s  ·  %d kills  ·  %s %.0f%%  ·  ev %s/kill%s",
 			col, "MOB", r.mobName, r.zoneName or "?",
 			r.kills or 0, r.targetName or "?",
 			(r.chance or 0) * 100,
-			GM.MoneyShort(floor((r.evLoop or 0))))
+			GM.MoneyShort(floor((r.evLoop or 0))), here)
 	end
 	if r.area then
 		-- zone row: kind · kills · spawns · sec/kill · EV/kill
@@ -63,20 +70,53 @@ local function RowText(r)
 		local mobs = r.zone and GM.Gather.ZoneMobs(r.zone)
 		local where = mobs and (mobs .. " — " .. r.zoneName)
 			or r.zoneName
+		-- mesh presence — peers standing in the camp's extent are
+		-- who you're racing for spawns
+		local crowd = r.zone and GM.Gather.CrowdNear
+			and GM.Gather.CrowdNear(r.map, r.zone.n, r.zone.w,
+				math.max(400, (r.zone.r or 0) + 200)) or 0
+		local here = crowd > 0
+			and (GM.CC("textDim") .. "  ·  " .. crowd
+				.. (crowd == 1 and " goblin" or " goblins") .. "|r")
+			or ""
 		return format(
-			"%s%-5s|r  %s  ·  %d kills  ·  %d spawns  ·  %ss/kill  ·  ev %s/kill%s",
+			"%s%-5s|r  %s  ·  %d kills  ·  %d spawns  ·  %ss/kill  ·  ev %s/kill%s%s",
 			col, KindLabel(r.kind), where,
 			r.kills or 0, r.spawns or 0,
 			format("%.0f", r.lapSec),
-			GM.MoneyShort(floor((r.evLoop or 0))), raw)
+			GM.MoneyShort(floor((r.evLoop or 0))), raw, here)
 	end
 	-- route row: kind · stops · lap time — the GPM column
 	-- already carries the money readout, so a second /lap for
-	-- lap EV just reads as a duplicated lap time
-	return format("%s%-5s|r  %s  ·  %d stops  ·  %s/lap",
+	-- lap EV just reads as a duplicated lap time. Border-chained
+	-- loops name their zones; far loops wear their travel cost
+	local extra = {}
+	if r.maps and #r.maps > 1 then
+		local zs = {}
+		for _, m in ipairs(r.maps) do
+			zs[#zs + 1] = GM.Gather.ZoneName(m) or tostring(m)
+		end
+		extra[#extra + 1] = table.concat(zs, "+")
+	end
+	if r.travelSec and r.travelSec > 90 then
+		extra[#extra + 1] = "+"
+			.. GM.Gather.SecondsText(r.travelSec)
+			.. (r.travelVia and (" via " .. r.travelVia) or "")
+	end
+	-- mesh presence on the loop's first stop — a crowded circuit
+	-- reads before you ride out to it
+	local st = r.stops and r.stops[1]
+	local crowd = st and GM.Gather.CrowdNear
+		and GM.Gather.CrowdNear(r.map, st.n, st.w, 800) or 0
+	if crowd > 0 then
+		extra[#extra + 1] = crowd
+			.. (crowd == 1 and " goblin" or " goblins")
+	end
+	return format("%s%-5s|r  %s  ·  %d stops  ·  %s/lap%s",
 		col, KindLabel(r.kind), r.zoneName,
 		r.stops and #r.stops or 0,
-		GM.Gather.SecondsText(r.lapObs or r.lapSec))
+		GM.Gather.SecondsText(r.lapObs or r.lapSec),
+		extra[1] and ("  ·  " .. table.concat(extra, " · ")) or "")
 end
 
 -- the pane shows the selected row's map; default = wherever the
@@ -87,6 +127,31 @@ local function PaneMap()
 	if m then return m end
 	for k in pairs(GoblinMindGather.nodes or {}) do return k end
 	for k in pairs(GoblinMindGather.zones or {}) do return k end
+end
+
+-- Forever reports the player under variant mapIDs whose frame can
+-- span the whole continent — filtering to it hides every row (the
+-- records live under the indexed map) and the pane draws the
+-- continent tileset for want of an index entry. When the DB stores
+-- records under a same-named map, prefer THAT: rows match and the
+-- pane draws the zone's own art. An index hit wins over an
+-- arbitrary same-name key
+local function RecordMap(m)
+	if not m then return m end
+	local nm = GM.Gather.ZoneName(m)
+	local TI = MapWiseAPI and MapWiseAPI.TerrainIndex
+	local idx = TI and TI.maps
+	local db = GoblinMindGather or {}
+	local pick
+	local function scan(list)
+		for k in pairs(list or {}) do
+			if k ~= m and GM.Gather.ZoneName(k) == nm then
+				if idx and idx[k] then return k end
+				pick = pick or k
+			end
+		end
+	end
+	return scan(db.nodes) or scan(db.zones) or pick or m
 end
 
 -- per-zone summary marks for the continent/world view:
@@ -217,6 +282,23 @@ local function RowKeep(r)
 	return true
 end
 
+-- RowKeep's map test as a whitelist — Leaderboard only computes
+-- rows (and only enqueues solves) for maps that can display
+local function ScopeMaps()
+	if ui.zoneFilter then return { [ui.zoneFilter] = true } end
+	if not ui.contFilter then return nil end
+	local s = { [ui.contFilter.id] = true }
+	for _, src in pairs({ GoblinMindGather.nodes,
+		GoblinMindGather.zones }) do
+		for m in pairs(src) do
+			if ContLabel(MapContinent(m)) == ui.contFilter.label then
+				s[m] = true
+			end
+		end
+	end
+	return s
+end
+
 -- the expansion tree: typed lines — {h=text} headers per mob +
 -- the camp total, and {item=rowRec, dim} for each observed drop.
 -- Item lines render as W.ItemRow frames (icon, rarity name,
@@ -276,7 +358,7 @@ local function Data()
 		-- only when the drop isn't mob-attributed (records older
 		-- than mob tracking have no hunt:<mob> yield)
 		local tn = TargetName(tid)
-		for _, r in ipairs(GM.Gather.Leaderboard()) do
+		for _, r in ipairs(GM.Gather.Leaderboard(ScopeMaps())) do
 			local keep
 			if not r.area then
 				keep = GM.Gather.RowTargets(r, tid)
@@ -294,7 +376,7 @@ local function Data()
 			return (a.gpm or 0) > (b.gpm or 0)
 		end)
 	else
-		for _, r in ipairs(GM.Gather.Leaderboard()) do
+		for _, r in ipairs(GM.Gather.Leaderboard(ScopeMaps())) do
 			if RowKeep(r) then rows[#rows + 1] = r end
 		end
 	end
@@ -317,6 +399,13 @@ end
 
 local function Refresh(lite, vm)
 	if not ui or not ui:IsShown() then return end
+	-- the world scope was the load-everything path — it's gone from
+	-- the picker, and the default is wherever the player stands.
+	-- continent scope still works (the dropdown's column headers)
+	if not ui.zoneFilter and not ui.contFilter then
+		local m = RecordMap(GM.Gather.CurrentMap() or PaneMap())
+		ui.zoneFilter, ui.mapSel = m, m
+	end
 	vm = vm or Data()
 	local tid, rows = vm.tid, vm.rows
 	local exIdx, exLines, extra = vm.exIdx, vm.exLines, vm.extra
@@ -389,13 +478,15 @@ local function Refresh(lite, vm)
 			ui.tree:Fill(exLines, exIdx * 20)
 		end
 	end
-	local all = GM.Gather.Leaderboard()
+	local all = GM.Gather.Leaderboard(ScopeMaps())
 	ui._all = all
-	local filtered = ui.zoneFilter or ui.kindFilter
+	-- the scope IS the dataset now — only a kind filter can
+	-- still reduce the count, so "N of M shown" stays honest
 	local countTxt = tid
 		and (#rows .. " producers of " .. TargetName(tid)
 			.. "  (" .. #all .. " hidden)")
-		or (filtered and (#rows .. " of " .. #all .. " shown"))
+		or (ui.kindFilter and #rows ~= #all
+			and (#rows .. " of " .. #all .. " shown"))
 		or (#rows > 0 and (#rows .. " farms")
 			or "no data yet — gather nodes or farm mobs to seed")
 	if #rows == 0 and not tid then
@@ -485,9 +576,9 @@ local function KnownMaps()
 end
 
 local function SetZoneFilter(m)
-	ui.zoneFilter = m
+	ui.zoneFilter = RecordMap(m)
 	ui.contFilter = nil
-	if m then ui.mapSel = m end
+	if m then ui.mapSel = ui.zoneFilter end
 	ui.scroll = 0
 	Refresh()
 end
@@ -654,10 +745,6 @@ local function OpenZoneMenu(btn)
 			end or nil)
 			b:Show()
 		end
-		-- "Azeroth" spans the whole menu: the world = every zone
-		Row(2, -2, width - 4, "Azeroth",
-			not ui.zoneFilter and not ui.contFilter,
-			function() SetZoneFilter(nil) end)
 		-- continent headers are clickable — selecting one scopes
 		-- the rows to the whole continent — then paged entries
 		for ci, col in ipairs(cols) do
@@ -709,7 +796,7 @@ local function OpenZoneMenu(btn)
 end
 
 local function FilterEntries()
-	local e = { { label = "everything",
+	local e = { { label = "ALL",
 		checked = not ui.kindFilter,
 		cb = function()
 			ui.kindFilter = nil ui.scroll = 0 Refresh()
@@ -828,7 +915,7 @@ local function Toggle()
 			"Current zone",
 			"Scope the list and the map pane to the zone you're standing in.",
 		})
-		ui.zoneBtn = Btn(ui, 150, "ZONE: all", function(s)
+		ui.zoneBtn = Btn(ui, 150, "ZONE:", function(s)
 			OpenZoneMenu(s)
 		end)
 		ui.zoneBtn:SetPoint("LEFT", ui.current, "RIGHT", 6, 0)
@@ -1035,6 +1122,7 @@ local function Toggle()
 		ui.rowFs, ui.gpmFs, ui.rowBtn = {}, {}, {}
 		for i = 1, ROWS do
 			local rb = CreateFrame("Button", nil, ui.inner)
+			rb:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 			rb:SetPoint("TOPLEFT", 0, -(i - 1) * 20)
 			rb:SetSize(560, 19)
 			-- zebra striping — SniperUI's list convention; the
@@ -1054,9 +1142,42 @@ local function Toggle()
 			fs:SetPoint("RIGHT", gpm, "LEFT", -8, 0)
 			fs:SetJustifyH("LEFT")
 			fs:SetWordWrap(false)
-			rb:SetScript("OnClick", function(s)
+			rb:SetScript("OnClick", function(s, btn)
 				local r = s._row
 				if not r then return end
+				-- share: right-click (or shift-left) links the spot
+				-- into chat — a |Hgoblin:..|h capsule another
+				-- GoblinMind user clicks to waypoint/route
+				if btn == "RightButton"
+					or (btn == "LeftButton" and IsShiftKeyDown
+						and IsShiftKeyDown()) then
+					-- the client carries worldmap links natively —
+					-- a route links its entry stop, which any
+					-- client (GM or not) can click to a pin
+					local caps
+					if r.stops then
+						local m, x, y = GM.Gather.LinkPos(
+							r.map, r.stops[1])
+						if m then
+							caps = GM.Gather.NavLink(m, x, y,
+								(r.zoneName or "route")
+									.. " " .. (r.kind or ""))
+						end
+					elseif r.zone then
+						local m, x, y = GM.Gather.LinkPos(
+							r.map, r.zone)
+						if m then
+							caps = GM.Gather.NavLink(m, x, y,
+								(r.mobName and (r.mobName .. " — ")
+									or "")
+								.. (r.zoneName or "camp"))
+						end
+					end
+					if caps then GM.Gather.ShareLink(caps)
+					else GM.Print(GM.CC("textDim")
+						.. "no position to link|r") end
+					return
+				end
 				-- routes: double-click = run/stop, single = inspect.
 				-- click used to do both — expanding a route's tree
 				-- committed you to the run
@@ -1279,6 +1400,65 @@ end
 
 function UI.IsShown()
 	return ui and ui:IsShown()
+end
+
+-- ============ first-load warm ============
+-- login-time prewarm so the first open reads instant: Toggle()
+-- builds the ~200-widget frame and runs one full paint (mapRect
+-- projections, clusters, zone polys, art-tile SetTextures, the
+-- first Leaderboard — coalesce + row build + solve enqueues);
+-- ui:Hide() lands in the SAME tick so nothing ever renders. The
+-- Warm steps then stream the remaining cold data (projection
+-- rects for off-screen maps, item names/icons for every recorded
+-- drop) under the pump's per-tick ms budget.
+function UI.Prewarm()
+	if not ui then
+		Toggle()
+		if ui then ui:Hide() end
+	end
+	-- projection rect per recorded map — 3 corner API calls each;
+	-- first SetData reuses the cache instead of paying it live
+	local ml = {}
+	for m in pairs(GoblinMindGather.nodes or {}) do ml[m] = true end
+	for m in pairs(GoblinMindGather.zones or {}) do ml[m] = true end
+	local maps, mi = {}, 0
+	for m in pairs(ml) do maps[#maps + 1] = m end
+	GM.Time.Warm(function()
+		mi = mi + 1
+		local m = maps[mi]
+		if not m then return end
+		GM.MapPos(0, 0, 0, m)
+		return maps[mi + 1] and true
+	end)
+	-- item data: one name+icon touch per recorded drop — misses pin
+	-- in the shared caches, answerable ids land in GM.names/icons,
+	-- unstreamed ones queue a load whose bursts repaint subscribers
+	local ids, seen = {}, {}
+	local function harvest(items)
+		for id in pairs(items or {}) do
+			if not seen[id] then
+				seen[id] = true
+				ids[#ids + 1] = id
+			end
+		end
+	end
+	for _, y in pairs(GoblinMindGather.yields or {}) do
+		harvest(y.items)
+	end
+	for _, list in pairs(GoblinMindGather.zones or {}) do
+		for _, zn in ipairs(list) do harvest(zn.items) end
+	end
+	local ii = 0
+	GM.Time.Warm(function()
+		for _ = 1, 40 do
+			ii = ii + 1
+			local id = ids[ii]
+			if not id then return end
+			GM.ItemName(id)
+			GM.ItemIcon(id)
+		end
+		return ids[ii + 1] and true
+	end)
 end
 
 GM.View.Register("gather", {

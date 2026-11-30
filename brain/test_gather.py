@@ -43,9 +43,15 @@ local function Region()
 	function r:SetVertexColor(...) self._col = { ... } end
 	function r:SetRotation(a) self._rot = a end
 	function r:SetMaskTexture(m) self._mask = m end
-	function r:SetText(s) self._text = s end
+	function r:SetText(s)
+		self._text = s
+		_DRAWLOG = _DRAWLOG or {}
+		local p = self._pts and self._pts[#self._pts]
+		_DRAWLOG[#_DRAWLOG + 1] = { s, p and p[4], p and p[5] }
+	end
 	function r:GetText() return self._text end
 	function r:SetTextColor() end
+	function r:SetAlpha(a) self._a = a end
 	function r:SetJustifyH() end
 	function r:SetWordWrap() end
 	function r:SetMaxLines() end
@@ -64,6 +70,7 @@ function CreateFrame(kind, name, parent)
 	f._pts, f._w, f._h = {}, 0, 0
 	f._shown = true
 	function f:SetScript(k, fn) self._scripts[k] = fn end
+	function f:RegisterForClicks(...) self._clicks = {...} end
 	return f
 end
 
@@ -113,6 +120,23 @@ end
 -- item unless overridden
 PRICES = {}
 GM.Price = function(_, id) return PRICES[id] or 10000 end
+-- farm EV reads the pricing spine (Pricing.lua isn't loaded) —
+-- mirrors its contract: grays sell at vendor price only, others
+-- floor at the vendor sell price under the market quote
+GM.FarmValue = function(id)
+	local e = ITEM_DB[id] or {}
+	local sell = e.sell
+	if sell and sell > 50000 then sell = nil end
+	if e.quality == 0 then return sell end
+	local a = GM.Price("dbminbuyout", id)
+	local b = GM.Price("dbmarket", id)
+	local best
+	if a and b then best = math.min(a, b)
+	elseif a then best = math.min(a, 500000)
+	else best = b end
+	if sell and sell > (best or 0) then return sell end
+	return best or sell
+end
 GM.MoneyShort = function(c) return tostring(math.floor(c / 10000)) .. "g" end
 GM.ItemName = function(id)
 	local e = ITEM_DB[id] or {}
@@ -179,9 +203,20 @@ function GetItemIcon(id) return 40000 + id end
 GM.ItemIcon = function(id) return id and GetItemIcon(id) end
 ''')
 
+# load Drops.lua first — Gather's LootItems delegates the window
+# decode to GM.Drops.ReadWindow (the shared loot parser)
+src = open('addons/GoblinMind/Drops.lua', encoding='utf-8').read()
+chunk = g.load(src, '@Drops.lua')
+chunk('GoblinMind', g.GM)
+
 # load Gather.lua with the addon vararg contract
 src = open('addons/GoblinMind/Gather.lua', encoding='utf-8').read()
 chunk = g.load(src, '@Gather.lua')
+chunk('GoblinMind', g.GM)
+
+# MapManager owns the object-draw pipeline GatherMap paints through
+src = open('addons/GoblinMind/MapManager.lua', encoding='utf-8').read()
+chunk = g.load(src, '@MapManager.lua')
 chunk('GoblinMind', g.GM)
 
 # GatherMap for the window-pane checks
@@ -1177,6 +1212,772 @@ if r:
     check('shift-clear deletes the saved record',
           g.GoblinMindGather.saved['1420:mine'] is None)
 
+
+print('== transport graph: walk + ship legs ==')
+# same-continent = straight walk, no via
+t0, via0 = lua.execute('''
+	return GM.Gather.TravelSec(
+		{ c = 0, n = 0, w = 0 }, { c = 0, n = 1000, w = 0 }, 10)
+''')
+check('walk leg = dist/speed', abs(t0 - 100) < 1 and via0 is None)
+
+# Ratchet dock -> Booty Bay dock: ~0 walk each side, so the total
+# is boarding wait + ride time, via names the arrival port
+t1, via1 = lua.execute('''
+	return GM.Gather.TravelSec(
+		{ c = 1, n = -1005.6, w = -3841.6 },
+		{ c = 0, n = -14277.7, w = 582.9 })
+''')
+check('boat beats impossible walk', t1 is not None
+      and abs(t1 - (175.4 + 106.8)) < 5)
+check('via names the ship leg', via1 == 'Booty Bay boat')
+
+# faction gate: Horde can't ride Alliance ships — Menethil ->
+# Theramore must detour onto neutral/Horde links, never the
+# direct 270s Alliance boat
+t_all = lua.execute('''
+	return GM.Gather.TravelSec(
+		{ c = 0, n = -3905.2, w = -585.8 },
+		{ c = 1, n = -4016.4, w = -4740.6 })
+''')
+t_all = t_all[0]
+lua.execute('UnitFactionGroup = function() return "Horde" end')
+t_h, via_h = lua.execute('''
+	return GM.Gather.TravelSec(
+		{ c = 0, n = -3905.2, w = -585.8 },
+		{ c = 1, n = -4016.4, w = -4740.6 })
+''')
+check('alliance ship is direct', t_all < 300)
+check('horde detours off A-gated docks', t_h > 1500
+      and via_h != 'Theramore boat')
+lua.execute('UnitFactionGroup = nil')
+
+print('== solver: border-chain pooling across maps ==')
+# a pocket straddling a zone border: 3 nodes on 7301, 2 on 7302
+# inside LINK_YD of them -> one component, one loop with stops on
+# both maps. The detached 7303 pocket (same continent, far away)
+# holds no query-map node -> never enters the candidate set.
+lua.execute('''
+	GoblinMindGather.nodes[7301] = {
+		{ map=7301, n=50000, w=50000, c=0, kind='mine',
+			name='Pool Vein', hits=1 },
+		{ map=7301, n=50040, w=50000, c=0, kind='mine',
+			name='Pool Vein', hits=1 },
+		{ map=7301, n=50040, w=50040, c=0, kind='mine',
+			name='Pool Vein', hits=1 },
+	}
+	GoblinMindGather.nodes[7302] = {
+		{ map=7302, n=50100, w=50000, c=0, kind='mine',
+			name='Pool Vein', hits=1 },
+		{ map=7302, n=50140, w=50040, c=0, kind='mine',
+			name='Pool Vein', hits=1 },
+	}
+	GoblinMindGather.nodes[7303] = {
+		{ map=7303, n=60000, w=60000, c=0, kind='mine',
+			name='Pool Vein', hits=1 },
+		{ map=7303, n=60040, w=60000, c=0, kind='mine',
+			name='Pool Vein', hits=1 },
+		{ map=7303, n=60040, w=60040, c=0, kind='mine',
+			name='Pool Vein', hits=1 },
+	}
+	GoblinMindGather.yields['Pool Vein'] =
+		{ items = { [9999] = 100 }, cnt = 1 }
+	GoblinMindGather.resp[7301] = { mine = 3600 }
+	GoblinMindGather.resp[7302] = { mine = 3600 }
+''')
+rp = G.SolveRoute(7301, 'mine')
+check('pooled route solved', rp is not None)
+if rp:
+    pmaps = set(rp.maps.values())
+    check('loop chained across the border', pmaps == {7301, 7302})
+    check('foreign pocket stayed out',
+          all(s.map != 7303 for s in rp.stops.values()))
+    check('route carries sig + maps', rp.sig is not None)
+# the same component solved from the neighboring map's row
+rp2 = G.SolveRoute(7302, 'mine')
+check('solves anchored from either map',
+      rp2 is not None and set(rp2.maps.values()) == {7301, 7302})
+
+print('== mesh node sharing: one hop, dedup merge ==')
+# a wire rec from a peer lands through MeshNodeIn -> merge through
+# the same dedup a live gather uses, flagged remote so it never
+# re-shares
+lua.execute('GM.Gather.sharedRx = 0')
+nd = lua.execute('''
+	return GM.Gather.MeshNodeIn(
+		{ "7411", "0.40", "0.50", "70000", "70000",
+		  "0", "mine", "Far Vein" }, "peer-1")
+''')
+check('remote node merged', nd is not None
+      and len(g.GoblinMindGather.nodes[7411]) == 1)
+check('remote flag blocks re-share', nd.remote == True)
+check('sharedRx counted', g.GM.Gather.sharedRx == 1)
+lua.execute('''
+	GM.Gather.MeshNodeIn(
+		{ "7411", "0.40", "0.50", "70003", "70002",
+		  "0", "mine", "Far Vein" }, "peer-2")
+''')
+check('same spawn dedups (still 1)',
+      len(g.GoblinMindGather.nodes[7411]) == 1)
+
+# wire round-trip: a LOCAL record queues a share; the flush emits
+# "map;x;y;n;w;c;kind;name" recs a peer can feed straight back
+lua.execute('''
+	_SENT = {}
+	GM.Mesh = GM.Mesh or {}
+	GM.Mesh.Send = function(kind, recs)
+		_SENT[#_SENT + 1] = { kind = kind, recs = recs }
+	end
+	-- drain whatever earlier records queued
+	for i = 1, 40 do run_every() end
+	_SENT = {}
+	_POS.map, _POS.c = 7413, 0
+	_POS.n, _POS.w = 1800, 1800   -- inside the stub's +/-2000 map square
+	_NAME = "Mesh Vein"
+''')
+ev('UNIT_SPELLCAST_SUCCEEDED', 'player', 'm1', 2383)
+lua.execute('''SetLoot({ { name = "Copper Ore", qty = 2,
+	link = "|Hitem:2770::::::::|h[Copper Ore]|h" } })''')
+ev('LOOT_OPENED')
+check('local record on share map',
+      g.GoblinMindGather.nodes[7413] is not None
+      and len(g.GoblinMindGather.nodes[7413]) == 1)
+for _ in range(40):
+    lua.execute('run_every()')
+sent = lua.eval('_SENT')
+recs = [r for batch in sent.values() for r in batch.recs.values()
+        if batch.kind == 'G']
+check('share flush emitted G recs', len(recs) > 0)
+wire7413 = [r for r in recs if r.startswith('7413;')]
+check('local node hit the wire', len(wire7413) == 1)
+if wire7413:
+    f = wire7413[0].split(';')
+    check('wire shape map;x;y;n;w;c;kind;name',
+          len(f) == 8 and f[5] == '0' and f[6] == 'mine')
+    # feed our own wire rec back -> dedup merge, no second node
+    lua.execute('GM.Gather.MeshNodeIn(...)',
+                wire7413[0].split(';'), 'peer-9')
+    check('self-echo dedups',
+          len(g.GoblinMindGather.nodes[7413]) == 1)
+# and a REMOTE record never goes back out: feed a fresh map, flush
+# hard, assert no wire rec for it
+lua.execute('''
+	GM.Gather.MeshNodeIn(
+		{ "7412", "0.10", "0.10", "72000", "72000",
+		  "0", "mine", "Quiet Vein" }, "peer-3")
+	_SENT = {}
+	for i = 1, 40 do run_every() end
+''')
+sent = lua.eval('_SENT')
+recs2 = [r for batch in sent.values() for r in batch.recs.values()
+         if batch.kind == 'G']
+check('remote records travel one hop only',
+      all(not r.startswith('7412;') for r in recs2))
+
+print('== zone coalesce: containment + shared-pocket tiers ==')
+# two camps recorded 200yd apart, but the smaller disc sits inside
+# the bigger one's recorded footprint -> same camp, fold
+lua.execute('''
+	GoblinMindGather.zones[7305] = {
+		{ map=7305, n=80000, w=80000, c=0, kind='cloth',
+			kills=10, cnt=10, r=300, items={ [14047]=10 } },
+		{ map=7305, n=80200, w=80000, c=0, kind='cloth',
+			kills=5, cnt=5, r=60, items={ [14047]=5 } },
+	}
+	-- shared spawn pocket across far-apart centroids -> same mob
+	-- recorded under two camps, fold
+	GoblinMindGather.zones[7306] = {
+		{ map=7306, n=81000, w=81000, c=0, kind='cloth',
+			kills=4, cnt=4, r=40,
+			pockets={ { map=7306, n=81000, w=81000, c=0 } },
+			items={ [14047]=4 } },
+		{ map=7306, n=81700, w=81000, c=0, kind='cloth',
+			kills=3, cnt=3, r=40,
+			pockets={ { map=7306, n=81020, w=81000, c=0 } },
+			items={ [14047]=3 } },
+	}
+''')
+G.Leaderboard()  # CoalesceZones rides the leaderboard pass
+z5 = g.GoblinMindGather.zones[7305]
+check('contained camps folded', len(z5) == 1
+      and z5[1].kills == 15)
+z6 = g.GoblinMindGather.zones[7306]
+check('shared-pocket camps folded', len(z6) == 1
+      and z6[1].kills == 7)
+
+print('== first-paint stream: capped sync + deferred detail ==')
+# 150 nodes spaced 90yd apart on a fresh map -> ~150 clusters,
+# over the 100-cluster sync cap -> the rest must stream in
+lua.execute('''
+	local nl = {}
+	for i = 1, 150 do
+		nl[i] = { map = 7601,
+			n = -1200 + (i % 12) * 90,
+			w = -1200 + math.floor(i / 12) * 180,
+			c = 0, kind = 'mine', name = 'Stream Vein',
+			hits = 1 }
+	end
+	GoblinMindGather.nodes[7601] = nl
+''')
+pane2 = g.CreateFrame('Frame')
+p2 = M.CreatePane(pane2, 400)
+p2.SetData(p2, 7601, None)
+def icons(p):
+    return sum(1 for e in p.live.values() if e[1] == 'icon')
+i0 = icons(p2)
+# 100-cluster sync cap + a few foreign zones reprojecting in —
+# the point is the sync set is bounded well under the 150 total
+check('sync pass capped the clusters', 0 < i0 < 140)
+check('pending stream returned',
+      callable(getattr(p2, '_pendingPaint', None)))
+# drain the stream
+guard = 0
+while getattr(p2, '_pendingPaint', None) and guard < 60:
+    p2._pendingPaint(30)
+    guard += 1
+i1 = icons(p2)
+check('stream filled the rest', i1 > i0)
+check('stream drained to nil', getattr(p2, '_pendingPaint', None) is None)
+# a fresh SetData mid-stream kills the stale continuation
+p2.SetData(p2, 7601, None)
+stale = getattr(p2, '_pendingPaint', None)
+if stale:
+    p2.SetData(p2, 7601, None)   # bump gen again
+    check('stale stream dies on repaint', stale(30) is None)
+    check('gen drop self-clears',
+          getattr(p2, '_pendingPaint', None) is None
+          or getattr(p2, '_pendingPaint')(30) is not None)
+
+
+print('== barren camp cull + reseed gate ==')
+# a named mob that drops nothing, killed past EMPTY_KILLS, gets its
+# ghost camp culled by the sweep — and the proven-barren yield rec
+# keeps it from seeding a fresh camp elsewhere
+lua.execute('_POS.n, _POS.w = 1750, 1750')
+for i in range(12):
+    lua.execute('_NOW.t = _NOW.t + 20; _NAME = "Husk Rat"; SetLoot({})')
+    ev('LOOT_OPENED')
+yhr = g.GoblinMindGather.yields['hunt:Husk Rat']
+check('barren mob yield counted kills', yhr is not None and yhr['cnt'] >= 12)
+check('barren mob dropped nothing', not dict(yhr['items']))
+G.Leaderboard()   # dataV changed -> CoalesceZones + cull sweep
+found = False
+for m, zl in g.GoblinMindGather.zones.items():
+    for z in zl.values():
+        if z.mobs and z.mobs['Husk Rat']:
+            found = True
+check('barren camp culled by sweep', not found)
+# a fresh empty kill far away: merge fails -> create branch -> gate
+lua.execute('_POS.n, _POS.w = 1990, 1990; _NOW.t = _NOW.t + 20; '
+            '_NAME = "Husk Rat"; SetLoot({})')
+ev('LOOT_OPENED')
+found = False
+for m, zl in g.GoblinMindGather.zones.items():
+    for z in zl.values():
+        if z.mobs and z.mobs['Husk Rat']:
+            found = True
+check('proven-barren mob cannot reseed camp', not found)
+# but a kill that DID drop outranks the barren history — real loot
+# means the mob is not barren no matter what the past said
+lua.execute('_POS.n, _POS.w = 1900, 1900; _NOW.t = _NOW.t + 20')
+lua.execute('''
+_NAME = "Husk Rat"
+SetLoot({ { name = "Tender Wolf Meat", qty = 1,
+            link = "|Hitem:12208::::::::|h[Tender Wolf Meat]|h" } })
+''')
+ev('LOOT_OPENED')
+found = False
+for m, zl in g.GoblinMindGather.zones.items():
+    for z in zl.values():
+        if z.mobs and z.mobs['Husk Rat']:
+            found = True
+check('real drop still seeds a camp', found)
+# and a money-only camp is NOT culled — coin is real yield even
+# though it draws no item icons
+lua.execute('_POS.n, _POS.w = 900, 1900')
+lua.execute('GetLootMoney = function() return 500 end')
+for i in range(12):
+    lua.execute('_NOW.t = _NOW.t + 20; _NAME = "Coin Pouch"; SetLoot({})')
+    ev('LOOT_OPENED')
+lua.execute('GetLootMoney = nil')
+G.Leaderboard()
+found = False
+for m, zl in g.GoblinMindGather.zones.items():
+    for z in zl.values():
+        if z.mobs and z.mobs['Coin Pouch']:
+            found = True
+check('coin-only camp survives cull', found)
+
+
+print('== family merge: shared creature type widens reach ==')
+# a camp's kills record the corpse's creature family — a same-family
+# kill 250yd out (past the 150yd raw reach) joins the camp instead
+# of splitting off a sibling
+lua.execute('_POS.map = 7413')
+lua.execute('UnitCreatureType = function(u) return "Humanoid" end')
+lua.execute('_POS.n, _POS.w = 1200, 1200')
+lua.execute('''
+_NAME = "Murkgill Hunter"
+SetLoot({ { name = "Thick Murloc Scale", qty = 1,
+            link = "|Hitem:5785::::::::|h[Thick Murloc Scale]|h" } })
+''')
+ev('LOOT_OPENED')
+lua.execute('_POS.n, _POS.w = 1200, 950; _NOW.t = _NOW.t + 300')
+lua.execute('''
+_NAME = "Murkgill Warrior"
+SetLoot({ { name = "Thick Murloc Scale", qty = 1,
+            link = "|Hitem:5785::::::::|h[Thick Murloc Scale]|h" } })
+''')
+ev('LOOT_OPENED')
+zns = []
+for m, zl in g.GoblinMindGather.zones.items():
+    for z in zl.values():
+        if z.mobs and (z.mobs['Murkgill Hunter'] or z.mobs['Murkgill Warrior']):
+            zns.append(z)
+check('same-family kill merged at extended reach', len(zns) == 1)
+zn = zns[0]
+check('zone recorded the family', zn.fams is not None and zn.fams['Humanoid'] == 2)
+check('both mob names tracked', zn.kills == 2)
+
+# a different family at the same 250yd does NOT merge — the
+# creature-type evidence is what grants the wider reach
+lua.execute('UnitCreatureType = function(u) return "Beast" end')
+lua.execute('_POS.n, _POS.w = 1200, 700; _NOW.t = _NOW.t + 300')
+lua.execute('''
+_NAME = "Snapjaw Crocolisk"
+SetLoot({ { name = "Crocolisk Meat", qty = 1,
+            link = "|Hitem:2924::::::::|h[Crocolisk Meat]|h" } })
+''')
+ev('LOOT_OPENED')
+croc = 0
+for m, zl in g.GoblinMindGather.zones.items():
+    for z in zl.values():
+        if z.mobs and z.mobs['Snapjaw Crocolisk']:
+            croc += 1
+check('different-family kill seeds own camp', croc == 1)
+check('murloc camp did not absorb beast kill', zn.kills == 2)
+
+# the sweep tier: two same-family camps recorded 250yd apart fold
+# in CoalesceZones; a different-family pair at the same distance
+# stays split
+lua.execute('''
+do
+	local zl = GoblinMindGather.zones[7601] or {}
+	GoblinMindGather.zones[7601] = zl
+	zl[#zl + 1] = { map = 7601, n = 4800, w = 4800, c = 0, kind = "hunt",
+		kills = 5, items = { [5785] = 4 }, cnt = 5, vTot = 100,
+		pockets = {}, r = 60,
+		fams = { Humanoid = 5 }, mobs = { ["Murloc A"] = 5 } }
+	zl[#zl + 1] = { map = 7601, n = 4800, w = 5050, c = 0, kind = "hunt",
+		kills = 3, items = { [5785] = 2 }, cnt = 3, vTot = 50,
+		pockets = {}, r = 60,
+		fams = { Humanoid = 3 }, mobs = { ["Murloc B"] = 3 } }
+	zl[#zl + 1] = { map = 7601, n = 4400, w = 4800, c = 0, kind = "hunt",
+		kills = 4, items = { [2924] = 3 }, cnt = 4, vTot = 60,
+		pockets = {}, r = 60,
+		fams = { Beast = 4 }, mobs = { ["Raptor X"] = 4 } }
+	zl[#zl + 1] = { map = 7601, n = 4400, w = 5050, c = 0, kind = "hunt",
+		kills = 4, items = { [2924] = 3 }, cnt = 4, vTot = 60,
+		pockets = {}, r = 60,
+		fams = { Elemental = 4 }, mobs = { ["Golem Y"] = 4 } }
+end
+''')
+# a recorded event bumps dataV so the sweep re-runs
+lua.execute('_POS.n, _POS.w = 1200, 1200; _NOW.t = _NOW.t + 30')
+lua.execute('_NAME = "Murkgill Hunter"; SetLoot({})')
+ev('LOOT_OPENED')
+G.Leaderboard()
+zl76 = g.GoblinMindGather.zones[7601]
+murl = [z for z in zl76.values() if z.mobs and (z.mobs['Murloc A'] or z.mobs['Murloc B'])]
+check('same-family camps coalesced at 250yd', len(murl) == 1)
+if len(murl) == 1:
+    z = murl[0]
+    check('fold summed family counts',
+          z.fams is not None and z.fams['Humanoid'] == 8)
+    check('fold summed kills', z.kills == 8)
+beasts = [z for z in zl76.values() if z.mobs and (z.mobs['Raptor X'] or z.mobs['Golem Y'])]
+check('different-family camps stay split', len(beasts) == 2)
+lua.execute('UnitCreatureType = nil')
+
+print('== legacy merge: mob-name species word covers old camps ==')
+# camps recorded before fams existed carry mobs only — the species
+# word ("Murkgill" from "Murkgill Hunter") is the same evidence in
+# older clothing. Two name-only camps 250yd apart coalesce
+lua.execute('''
+do
+	local zl = GoblinMindGather.zones[7701] or {}
+	GoblinMindGather.zones[7701] = zl
+	zl[#zl + 1] = { map = 7701, n = 5000, w = 5000, c = 0, kind = "hunt",
+		kills = 6, items = { [5785] = 4 }, cnt = 6, vTot = 120,
+		pockets = {}, r = 60,
+		mobs = { ["Murkgill Hunter"] = 4, ["Murkgill Warrior"] = 2 } }
+	zl[#zl + 1] = { map = 7701, n = 5000, w = 5250, c = 0, kind = "hunt",
+		kills = 3, items = { [5785] = 2 }, cnt = 3, vTot = 60,
+		pockets = {}, r = 60,
+		mobs = { ["Murkgill Forager"] = 3 } }
+	-- different species at the same distance stays split
+	zl[#zl + 1] = { map = 7701, n = 5400, w = 5000, c = 0, kind = "hunt",
+		kills = 4, items = { [2924] = 2 }, cnt = 4, vTot = 50,
+		pockets = {}, r = 60,
+		mobs = { ["Snapjaw Crocolisk"] = 4 } }
+end
+''')
+lua.execute('_POS.n, _POS.w = 1200, 1200; _NOW.t = _NOW.t + 30')
+lua.execute('_NAME = "Murkgill Hunter"; SetLoot({})')
+ev('LOOT_OPENED')
+G.Leaderboard()
+zl77 = g.GoblinMindGather.zones[7701]
+murl = [z for z in zl77.values() if z.mobs and (
+    (z.mobs or {})['Murkgill Hunter'] or (z.mobs or {})['Murkgill Forager'])]
+check('name-only camps coalesced by species word', len(murl) == 1)
+if len(murl) == 1:
+    check('fold combined old-camp kills', murl[0].kills == 9)
+croc = [z for z in zl77.values() if z.mobs and (z.mobs or {})['Snapjaw Crocolisk']]
+check('different-species name-only camp stays split', len(croc) == 1)
+
+# generic adjectives strip: "Young Raptor" and "Rabid Raptor" are
+# the same farm; "Young Raptor" and "Young Panther" are not —
+# "Young" alone must NOT merge
+lua.execute('''
+do
+	local zl = GoblinMindGather.zones[7702] or {}
+	GoblinMindGather.zones[7702] = zl
+	zl[#zl + 1] = { map = 7702, n = 6000, w = 6000, c = 0, kind = "hunt",
+		kills = 5, items = { [2924] = 3 }, cnt = 5, vTot = 80,
+		pockets = {}, r = 60,
+		mobs = { ["Young Raptor"] = 5 } }
+	zl[#zl + 1] = { map = 7702, n = 6000, w = 6250, c = 0, kind = "hunt",
+		kills = 2, items = { [2924] = 1 }, cnt = 2, vTot = 30,
+		pockets = {}, r = 60,
+		mobs = { ["Rabid Raptor"] = 2 } }
+	zl[#zl + 1] = { map = 7702, n = 6400, w = 6000, c = 0, kind = "hunt",
+		kills = 4, items = { [2924] = 2 }, cnt = 4, vTot = 60,
+		pockets = {}, r = 60,
+		mobs = { ["Young Panther"] = 4 } }
+end
+''')
+lua.execute('_POS.n, _POS.w = 1200, 1200; _NOW.t = _NOW.t + 30')
+lua.execute('_NAME = "Murkgill Hunter"; SetLoot({})')
+ev('LOOT_OPENED')
+G.Leaderboard()
+zl78 = g.GoblinMindGather.zones[7702]
+rapt = [z for z in zl78.values() if z.mobs and (
+    (z.mobs or {})['Young Raptor'] or (z.mobs or {})['Rabid Raptor'])]
+check('adjective-stripped species merged', len(rapt) == 1)
+panth = [z for z in zl78.values() if z.mobs and (z.mobs or {})['Young Panther']]
+check('shared adjective "Young" did not merge species', len(panth) == 1)
+
+# the kill-side half: a live kill of a species-word match joins a
+# name-only camp at family reach (no fams on either side needed).
+# ~195yd from either survivor endpoint — beyond the 150 raw reach
+lua.execute('_POS.n, _POS.w = 6150, 6125; _NOW.t = _NOW.t + 300')
+lua.execute('UnitCreatureType = nil')
+lua.execute('''
+_NAME = "Elder Raptor"
+SetLoot({ { name = "Crocolisk Meat", qty = 1,
+            link = "|Hitem:2924::::::::|h[Crocolisk Meat]|h" } })
+''')
+ev('LOOT_OPENED')
+rapt2 = [z for z in zl78.values() if z.mobs and (
+    (z.mobs or {})['Young Raptor'] or (z.mobs or {})['Rabid Raptor']
+    or (z.mobs or {})['Elder Raptor'])]
+check('species-word kill merged into name-only camp', len(rapt2) == 1)
+if len(rapt2) == 1:
+    check('elder raptor counted in merged camp', rapt2[0].kills == 8)
+
+print('== world-map tags: same-spot kinds stack into a column ==')
+# a cloth camp and a hunt camp at the same spot stay separate
+# records (kind gate) — but their glance labels must not draw on
+# top of each other: one column, 11px line pitch
+lua.execute(r'''
+	WorldMapFrame.GetMapID = function() return 5555 end
+	-- other test zones also project onto 5555; the stacked pair is
+	-- picked out by kill-count text below
+	GoblinMindGather.zones[5555] = {
+		{ n = 1500, w = 1900, c = 0, kind = "cloth",
+		  kills = 9, r = 80 },
+		{ n = 1500, w = 1900, c = 0, kind = "hunt",
+		  kills = 4, r = 60 },
+	}
+	_DRAWLOG = {}
+	GM.GatherMap.Refresh()
+''')
+tags = [d for d in g._DRAWLOG.values() if '/m' in str(d[1])]
+mine = [d for d in tags if '9k' in str(d[1]) or '4k' in str(d[1])]
+check('same-spot kinds emit both lines', len(mine) == 2)
+if len(mine) == 2:
+    ax = float(mine[0][2])
+    stack = [d for d in tags
+             if abs(float(d[2]) - ax) < 0.5]
+    xs = sorted(float(d[2]) for d in mine)
+    ys = sorted(-float(d[3]) for d in stack)
+    check('stacked tags share the anchor x', abs(xs[1] - xs[0]) < 0.5)
+    check('stacked lines at 11px pitch',
+          all(abs(ys[i + 1] - ys[i] - 11) < 0.5
+              for i in range(len(ys) - 1)))
+# without clustering the pair would sit at the SAME point (their
+# anchors are identical); no two drawn tags may overdraw a point
+groups = {}
+for d in tags:
+    key = (round(float(d[2])), round(-float(d[3])))
+    groups.setdefault(key, []).append(d)
+check('no two tags overdraw the same point',
+      all(len(v) == 1 for v in groups.values()))
+
+# a distant camp keeps its own unclustered tag — (-1200,-1000)
+# projects to ~(200,250) on the canvas, clear of every occupied x
+lua.execute(r'''
+	GoblinMindGather.zones[5555][3] = {
+		n = -1200, w = -1000, c = 0, kind = "hunt", kills = 6, r = 40 }
+	_DRAWLOG = {}
+	GM.GatherMap.Refresh()
+	-- the world map streams its first paint now — the sim has no
+	-- OnUpdate pump, so drain the continuation by hand (same as
+	-- the pane tests)
+	local wv = GM.MapMgr.Views.world
+	while wv._pendingPaint do wv._pendingPaint(999) end
+''')
+tags = [d for d in g._DRAWLOG.values() if '/m' in str(d[1])]
+far = [d for d in tags if '6k' in str(d[1])]
+check('far camp draws its own tag', len(far) == 1)
+if len(far) == 1:
+    mine2 = [d for d in tags if '9k' in str(d[1]) or '4k' in str(d[1])]
+    check('pair still stacked after far camp', len(mine2) == 2)
+    if len(mine2) == 2:
+        fx = float(far[0][2])
+        xs2 = sorted(float(d[2]) for d in mine2)
+        check('far tag sits outside the pair column',
+              min(abs(fx - xs2[0]), abs(fx - xs2[1])) > 0.5)
+
+print('== live-packmate window: creature source is a kill ==')
+# the mob-named-node bug: looting corpse A while live mob B stands
+# targeted — B's name rides the window, srcDead stays false, and
+# an unverdicted junk window must still land as a hunt kill, not a
+# chest/node
+lua.execute('_POS.map = 1419')
+lua.execute(r'''
+	UnitIsDeadOrGhost = function(u) return false end
+	UnitName = function(u)
+		return u == "target" and "Live Packmate" or nil
+	end
+	UnitCreatureType = function(u) return "Beast" end
+	UnitCanAttack = function() return true end
+	_POS.n, _POS.w = 3000, 3000
+	SetLoot({ { name = "Odd Trinket", qty = 1,
+	          link = "|Hitem:999970::::::::|h[Odd Trinket]|h" } })
+	_NOW.t = _NOW.t + 30
+''')
+ev('LOOT_OPENED')
+zns = []
+for m, zl in g.GoblinMindGather.zones.items():
+    for z in zl.values():
+        if z.mobs and z.mobs['Live Packmate']:
+            zns.append(z)
+check('live-packmate window recorded a kill', len(zns) == 1
+      and zns[0].kills >= 1)
+nds = [nd for m, nl in g.GoblinMindGather.nodes.items()
+       for nd in nl.values() if nd.n == 3000]
+check('packmate window minted no node/chest', len(nds) == 0)
+
+# a confirmed corpse whose items all classify (elemental dropping
+# real ore) still loses the verdict — corpse loot, not a vein
+lua.execute(r'''
+	UnitIsDeadOrGhost = function(u) return u == "mouseover" end
+	UnitName = function(u)
+		return u == "mouseover" and "Stone Elemental" or nil
+	end
+	_POS.n, _POS.w = 3100, 3100
+	SetLoot({ { name = "Copper Ore", qty = 2,
+	          link = "|Hitem:2770::::::::|h[Copper Ore]|h" } })
+	_NOW.t = _NOW.t + 30
+''')
+ev('LOOT_OPENED')
+zns = []
+for m, zl in g.GoblinMindGather.zones.items():
+    for z in zl.values():
+        if z.mobs and z.mobs['Stone Elemental']:
+            zns.append(z)
+check('elemental corpse counted as kill', len(zns) == 1)
+nds = [nd for m, nl in g.GoblinMindGather.nodes.items()
+       for nd in nl.values() if nd.n == 3100]
+check('corpse loot minted no mine node', len(nds) == 0)
+
+# a verdict-firing window beside a live target still records the
+# node — but never names it after the creature
+lua.execute(r'''
+	UnitIsDeadOrGhost = function(u) return false end
+	UnitName = function(u)
+		return u == "target" and "Live Packmate" or nil
+	end
+	_POS.n, _POS.w = 3200, 3200
+	SetLoot({ { name = "Copper Ore", qty = 2,
+	          link = "|Hitem:2770::::::::|h[Copper Ore]|h" } })
+	_NOW.t = _NOW.t + 30
+''')
+ev('LOOT_OPENED')
+nds = [nd for m, nl in g.GoblinMindGather.nodes.items()
+       for nd in nl.values() if nd.n == 3200]
+check('verdict window near live target still makes a node',
+      len(nds) == 1 and nds[0].kind == 'mine')
+check('node not named after the live mob',
+      nds[0].name != 'Live Packmate')
+
+lua.execute(r'''
+	UnitIsDeadOrGhost = nil
+	UnitName = function(u) return _NAME end
+	UnitCreatureType = nil
+	UnitCanAttack = nil
+''')
+
+
+print('== GatherLite import: junk loot teaches no family ==')
+# GatherLite loot lists hold whatever sat beside the node — mob
+# drops, food. Only a table that PROVES the family (contains an
+# already-known family item) may teach unknowns
+lua.execute(r'''
+	local CAT2 = { [765]="herb", [2447]="herb", [2770]="ore",
+		[2772]="ore", [2838]="ore", [774]="ore", [3858]="ore",
+		[2318]="leather", [5784]="leather", [5785]="leather",
+		[2589]="cloth", [12184]="flesh" }
+	GM.Gathering.ItemCat = function(id)
+		local sv = GoblinMindGather.itemCats
+		return (sv and sv[id]) or CAT2[id]
+	end
+	GoblinMindGather.itemCats = nil
+	GatherLiteSettings = { global = { nodes = {
+		mining = {
+			{ type="mining", mapID=1419, posX=0.11, posY=0.11,
+			  object=1731,
+			  loot={ { name="Junk", count=1,
+			    link="|Hitem:999990::::::::|h[Junk]|h" } } },
+			{ type="mining", mapID=1419, posX=0.55, posY=0.55,
+			  object=1731,
+			  loot={ { name="Copper Ore", count=1,
+			    link="|Hitem:2770::::::::|h[Copper Ore]|h" },
+			  { name="Slag Chip", count=1,
+			    link="|Hitem:999991::::::::|h[Slag Chip]|h" } } },
+		},
+	} } }
+	GatherLite.GetNodes = function(self) return {} end
+''')
+st = G.ImportGatherLite()
+check('junk import still lands nodes', st.new >= 2)
+cats = g.GoblinMindGather.itemCats
+check('junk-only table taught no family',
+      cats is None or 999990 not in cats)
+check('proven table taught the unknown',
+      cats is not None and cats[999991] == 'ore')
+
+print('== mesh presence: crowd reads off heartbeats ==')
+# peers heartbeat map+n+w; CrowdNear counts who stands within the
+# spot's radius, TTL'd so gone peers stop counting
+lua.execute('''
+	GM.Gather.MeshPresenceIn({ "1419", "1500", "1500" }, "peer-near")
+	GM.Gather.MeshPresenceIn({ "1419", "9000", "9000" }, "peer-far")
+''')
+check('near peer crowds the spot',
+      G.CrowdNear(1419, 1520, 1520, 400) == 1)
+check('wide radius catches both',
+      G.CrowdNear(1419, 1520, 1520, 11000) == 2)
+check('peer count', G.PeerCount() == 2)
+# a same-coords peer on a foreign continent can't false-positive —
+# MapCont on the SENDER's map proves the frame
+lua.execute('''
+	_OMC = GM.MapCont
+	GM.MapCont = function(m) return m == 9999 and 1 or 0 end
+	GM.Gather.MeshPresenceIn({ "9999", "1500", "1500" }, "peer-far-2")
+''')
+check('foreign-continent peer excluded',
+      G.CrowdNear(1419, 1520, 1520, 400) == 1)
+lua.execute('GM.MapCont = _OMC')
+lua.execute('_NOW.t = _NOW.t + 400')
+check('stale presence expires', G.PeerCount() == 0)
+
+# the heartbeat itself: moved -> wire, still -> suppressed
+lua.execute(r'''
+	_SENT = {}
+	_POS.map, _POS.n, _POS.w = 1419, 2000, 2000
+	for i = 1, 4 do run_every() end
+''')
+sent = [r for b in lua.eval('_SENT').values() for r in b.recs.values()
+        if b.kind == 'L']
+check('presence heartbeat hit the wire', len(sent) >= 1
+      and sent[0] == '1419;2000;2000')
+lua.execute('_SENT = {}; for i = 1, 4 do run_every() end')
+sent = [r for b in lua.eval('_SENT').values() for r in b.recs.values()
+        if b.kind == 'L']
+check('still position suppresses re-send', len(sent) == 0)
+lua.execute('_POS.n, _POS.w = 2000, 2600; _SENT = {};'
+            'for i = 1, 4 do run_every() end')
+sent = [r for b in lua.eval('_SENT').values() for r in b.recs.values()
+        if b.kind == 'L']
+check('moving re-sends', len(sent) >= 1)
+
+print('== worldmap: nav links ==')
+# the client's own map-pin type — x,y ride 0..1 as 0..10000
+caps = lua.eval('GM.Gather.NavLink(1434, 0.413, 0.622, "Sawtooth Camp")')
+check('way capsule shape',
+      caps == '|cffffff00|Hworldmap:1434:4130:6220'
+              '|h[Sawtooth Camp]|h|r')
+# labels can't break the capsule
+caps = lua.eval('GM.Gather.NavLink(1, 0.1, 0.2, "a|b[c]")')
+check('link-safe label',
+      caps == '|cffffff00|Hworldmap:1:1000:2000|h[abc]|h|r')
+# a worldmap click layers our NavTo on Blizzard's pin
+lua.execute('_WP = nil; GM.Gather.LinkIn('
+            '"worldmap:1434:4130:6220")')
+wp = lua.eval('_WP')
+check('worldmap link navigates', wp is not None
+      and wp.map == 1434 and abs(wp.x - 0.413) < 0.001)
+# LinkPos: stored x,y wins; n,w projects otherwise
+m, x, y = lua.execute('''
+	local m, x, y = GM.Gather.LinkPos(1419,
+		{ x = 0.3, y = 0.4 })
+	return m, x, y
+''')
+check('LinkPos stored coords', m == 1419 and x == 0.3 and y == 0.4)
+lua.execute('''
+	ChatEdit_InsertLink = function(s) _INS = s return true end
+''')
+check('share inserts into chat box',
+      lua.eval('GM.Gather.ShareLink("x") == true')
+      and lua.eval('_INS') == 'x')
+
+print('== shared pins: link clicks land on your maps ==')
+# every click funnels through PinAdd — create or merge
+lua.execute('GoblinMindGather.pins = nil; '
+            'GM.Gather.pinFlash = nil; '
+            'GM.Gather.LinkIn("worldmap:1434:3500:7000")')
+pins = lua.eval('GoblinMindGather.pins[1434]')
+check('link click pins the spot',
+      pins is not None and len(pins) == 1
+      and abs(pins[1].x - 0.35) < 0.001)
+# the flash marks the just-learned spot for the draw pulse
+fl = lua.eval('GM.Gather.pinFlash')
+check('pin flash set on click',
+      fl is not None and fl.map == 1434
+      and fl.n == pins[1].n and fl.w == pins[1].w)
+# re-clicking the same spot merges — no duplicate pin
+lua.execute('GM.Gather.LinkIn("worldmap:1434:3501:7001")')
+pins = lua.eval('GoblinMindGather.pins[1434]')
+check('same-spot click merges', len(pins) == 1)
+# a far click creates a second pin on the same map
+lua.execute('GM.Gather.LinkIn("worldmap:1434:9000:2000")')
+pins = lua.eval('GoblinMindGather.pins[1434]')
+check('far spot makes a new pin', len(pins) == 2)
+# PinList flattens across maps for the surfaces' ctx
+lua.execute('GM.Gather.PinAdd(1419, 0.5, 0.5, "link")')
+check('PinList spans maps',
+      lua.eval('#GM.Gather.PinList() == 3'))
+# shift-click share on a mark emits the same capsule
+lua.execute('_INS = nil')
+lua.execute('''
+	local p = GoblinMindGather.pins[1434][1]
+	GM.Gather.ShareSpot(p.map, p, "spot")
+''')
+caps = lua.eval('_INS')
+check('mark share emits capsule', caps is not None
+      and '|Hworldmap:1434:' in caps)
 
 print()
 fails = [n for n, ok in CHECKS if not ok]

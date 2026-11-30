@@ -50,6 +50,66 @@ local INT_COL = { off = "textDim", buy = "secondary",
 
 local function ItemRef(id) return "i:" .. (tonumber(id) or id) end
 
+-- browse row pool grows to fit the pane — MkBrowseRow is called
+-- by Build (warm pool) and by paint (BrowseWant beyond the warm
+-- size); click behavior differs per ui.view at paint time
+local function MkBrowseRow(i)
+	local r = CreateFrame("Button", nil, ui.listP)
+	r:SetSize(684, 15)
+	r:SetPoint("TOPLEFT", 8, -40 - (i - 1) * 15)
+	r.icon = r:CreateTexture(nil, "ARTWORK")
+	r.icon:SetSize(13, 13)
+	r.icon:SetPoint("LEFT", 0, 0)
+	r.name = GM.MakeFontString(r, GM.FONT, 10, "text")
+	r.name:SetPoint("LEFT", 18, 0)
+	r.name:SetWidth(330)
+	r.name:SetWordWrap(false)
+	r.name:SetJustifyH("LEFT")
+	r.price = GM.MakeFontString(r, GM.FONT, 10, "textDim")
+	r.price:SetPoint("LEFT", 356, 0)
+	r.price:SetWidth(110)
+	r.price:SetJustifyH("LEFT")
+	r.idfs = GM.MakeFontString(r, GM.FONT, 9, "textDim")
+	r.idfs:SetPoint("RIGHT", -4, 0)
+	r:SetScript("OnEnter", function(s)
+		if not s.itemID then return end
+		GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
+		if GameTooltip.SetItemByID then
+			GameTooltip:SetItemByID(s.itemID)
+		else
+			GameTooltip:SetHyperlink("item:" .. s.itemID)
+		end
+		GameTooltip:Show()
+	end)
+	r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	r:SetScript("OnClick", function(s)
+		if not s.itemID then return end
+		if IsModifiedClick() then
+			GM.Ops.Click(s.itemID)
+			return
+		end
+		if ui.view == "search" then
+			ui.searchItem = s.itemID
+			OR.SearchItem(s.itemID)
+			ui.browseScroll = 0
+			OU.Refresh()
+			return
+		end
+		local _, link = GetItemInfo and GetItemInfo(s.itemID)
+		GM.PlanQueue.SetItem(s.itemID, link)
+		OU.SetItem(s.itemID)
+	end)
+	ui.browseRows[i] = r
+	return r
+end
+
+-- how many browse rows fit the pane right now (15px rows under a
+-- 40px header — the pool grows to this on demand in paint)
+local function BrowseWant()
+	return math.max(6, math.floor(
+		((ui.listP:GetHeight() or 368) - 44) / 15))
+end
+
 local function Build()
 	if ui then return end
 	ui = {}   -- fold[sec] batch[sec] open=ref scroll/arm
@@ -202,55 +262,7 @@ local function Build()
 	end)
 	ui.searchBack:Hide()
 	ui.browseRows = {}
-	for i = 1, BROWSEROWS do
-		local r = CreateFrame("Button", nil, list)
-		r:SetSize(684, 15)
-		r:SetPoint("TOPLEFT", 8, -40 - (i - 1) * 15)
-		r.icon = r:CreateTexture(nil, "ARTWORK")
-		r.icon:SetSize(13, 13)
-		r.icon:SetPoint("LEFT", 0, 0)
-		r.name = GM.MakeFontString(r, GM.FONT, 10, "text")
-		r.name:SetPoint("LEFT", 18, 0)
-		r.name:SetWidth(330)
-		r.name:SetWordWrap(false)
-		r.name:SetJustifyH("LEFT")
-		r.price = GM.MakeFontString(r, GM.FONT, 10, "textDim")
-		r.price:SetPoint("LEFT", 356, 0)
-		r.price:SetWidth(110)
-		r.price:SetJustifyH("LEFT")
-		r.idfs = GM.MakeFontString(r, GM.FONT, 9, "textDim")
-		r.idfs:SetPoint("RIGHT", -4, 0)
-		r:SetScript("OnEnter", function(s)
-			if not s.itemID then return end
-			GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
-			if GameTooltip.SetItemByID then
-				GameTooltip:SetItemByID(s.itemID)
-			else
-				GameTooltip:SetHyperlink("item:" .. s.itemID)
-			end
-			GameTooltip:Show()
-		end)
-		r:SetScript("OnLeave", function() GameTooltip:Hide() end)
-		r:SetScript("OnClick", function(s)
-			if not s.itemID then return end
-			if IsModifiedClick() then
-				GM.Ops.Click(s.itemID)
-				return
-			end
-			if ui.view == "search" then
-				ui.searchItem = s.itemID
-				OR.SearchItem(s.itemID)
-				ui.browseScroll = 0
-				OU.Refresh()
-				return
-			end
-			local _, link = GetItemInfo and GetItemInfo(s.itemID)
-			GM.PlanQueue.SetItem(s.itemID, link)
-			OU.SetItem(s.itemID)
-		end)
-		r:Hide()
-		ui.browseRows[i] = r
-	end
+	for i = 1, BROWSEROWS do MkBrowseRow(i):Hide() end
 
 	-- shared 15px row pool: every spine row type paints onto the
 	-- same element set (fold/icon/name/intent/status/claim for
@@ -328,7 +340,7 @@ local function Build()
 		-- effW or the next field overlaps the copper box
 		r.ttl:SetPoint("LEFT", r.price, "LEFT",
 			(r.price.effW or 118) + 6, 0)
-		r.mats = MkBtn(r, "mats:buyer", 62, 13)
+		r.mats = MkBtn(r, "mats:buyer", 88, 13, true)
 		r.mats:SetPoint("LEFT", r.ttl, "RIGHT", 6, 0)
 		r.note = MkEdit(r, 140, "note…")
 		r.note:SetPoint("LEFT", r.mats, "RIGHT", 6, 0)
@@ -456,6 +468,9 @@ function OU.SetItem(itemID)
 		or "no market data for this item")
 end
 
+local PostItem   -- fwd: defined with the term helpers below,
+                 -- OU.Post + the intent badges call it
+
 -- POST is the single "go live" button (D13): a dropped item posts
 -- its buy order from the row's stored terms (suggest → market
 -- fallback, blocks unpriced), and a dirty roster publishes the
@@ -516,7 +531,7 @@ local function ItemPpu(id, ref, qty)
 	return ppu
 end
 
-local function PostItem(id, mats, qty, ppu, ttl)
+PostItem = function(id, mats, qty, ppu, ttl)
 	local ref = ItemRef(id)
 	local t = W.Terms(ref)
 	qty = qty or math.max(1, math.floor(tonumber(t.qty) or 1))
@@ -1399,8 +1414,8 @@ local function BrowsePaint()
 	ui.listP.title:SetText("FIND ITEM — " .. (q == ""
 		and (#idx .. " items")
 		or (#hits .. (more > 0 and "+" .. more or "") .. " match")))
-	for i = 1, BROWSEROWS do
-		local r = ui.browseRows[i]
+	for i = 1, BrowseWant() do
+		local r = ui.browseRows[i] or MkBrowseRow(i)
 		local e = hits[i + (ui.browseScroll or 0)]
 		if e then
 			r.itemID = e.id
@@ -1445,8 +1460,8 @@ local function SearchPaint()
 		ui.listP.title:SetText("SEARCH — pick an item"
 			.. (#hits > 0 and (" · " .. #hits .. " match") or ""))
 		ui.listP.count:SetText("")
-		for i = 1, BROWSEROWS do
-			local r = ui.browseRows[i]
+		for i = 1, BrowseWant() do
+			local r = ui.browseRows[i] or MkBrowseRow(i)
 			local e = hits[i + (ui.browseScroll or 0)]
 			if e then
 				r.itemID = e.id
@@ -1466,7 +1481,7 @@ local function SearchPaint()
 		return
 	end
 	-- results state
-	for i = 1, BROWSEROWS do ui.browseRows[i]:Hide() end
+	for i = 1, #ui.browseRows do ui.browseRows[i]:Hide() end
 	local rows, _, age = OR.SearchRows()
 	local name = GM.ItemNameOr(ui.searchItem)
 	ui.listP.title:SetText(("SEARCH — %s · %d listings · %ds")
@@ -1669,7 +1684,7 @@ function OU.Refresh(vm)
 		for i = 1, DET_MAX do ui.det[i]:Hide() end
 		SearchPaint()
 	else
-		for i = 1, BROWSEROWS do ui.browseRows[i]:Hide() end
+		for i = 1, #ui.browseRows do ui.browseRows[i]:Hide() end
 		SpinePaint(vm)
 	end
 end

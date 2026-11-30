@@ -1322,6 +1322,30 @@ function PQ.SkipStep()
 	end
 	if plan and PQ.stepIndex <= #plan.steps then
 		PQ.stepIndex = PQ.stepIndex + 1
+		-- a skipped buy can strand the collect leg: it waits on mail
+		-- that only exists if goods were bought earlier, sit in the
+		-- inbox already, or a later buy will still send them. With
+		-- none of those it's a dead step — hop to the post leg
+		local cur = plan.steps[PQ.stepIndex]
+		if cur and cur.kind == "mailcollect" then
+			local id = cur.itemID
+			local waiting = ((GM.Inventory and GM.Inventory.Count
+				and GM.Inventory.Count(id) or {}).mail or 0) > 0
+			local pend = PQ.pendingBuy and PQ.pendingBuy[id]
+			if pend and not waiting then
+				-- same rebase as the plan build: delivered units fold
+				-- into BagCount and stop counting as transit
+				waiting = math.max(0, pend.qty
+					- math.max(0, GM.BagCount(id) - pend.base)) > 0
+			end
+			for i = PQ.stepIndex + 1, #plan.steps do
+				if waiting then break end
+				if plan.steps[i].kind == "buy" then waiting = true end
+			end
+			if not waiting then
+				PQ.stepIndex = PQ.stepIndex + 1
+			end
+		end
 	end
 	PQ.Refresh()
 end

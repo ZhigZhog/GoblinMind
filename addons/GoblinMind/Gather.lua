@@ -37,10 +37,43 @@ end
 -- position, so a "node" was a group centroid a route can't
 -- actually gather at. Bump = reset only the spatial records;
 -- zones/yields/journal keep (kills were never group-merged).
-local NODE_V = 2
-if (db.nodeV or 0) < NODE_V then
+local NODE_V = 3
+if (db.nodeV or 0) < 2 then
 	db.nodes, db.resp = {}, {}
+end
+if (db.nodeV or 0) < 3 and db.nodes then
+	-- v3: corpse windows looted while a live packmate stood
+	-- targeted minted nodes named after the mob ("Redridge Basher"
+	-- herb). A live-recorded node whose name isn't a real node
+	-- type is one of those — cull; registry names and src="gl"
+	-- imports keep
+	local reg = GM.Gathering and GM.Gathering.nodes
+	if reg then
+		for _, list in pairs(db.nodes) do
+			for i = #list, 1, -1 do
+				local nd = list[i]
+				if nd.src ~= "gl" and nd.name
+					and not reg[nd.name] then
+					tremove(list, i)
+				end
+			end
+		end
+	end
 	db.nodeV = NODE_V
+end
+
+-- learned item families recorded before the import/window proof
+-- rules let GatherLite junk loot teach mob drops as "ore"/"herb" —
+-- a corpse window of Blood Shards then verdicted as a mining tap.
+-- Wipe once; genuine customs relearn off proven windows
+local CAT_V = 1
+if (db.catV or 0) < CAT_V then
+	if GM.Gathering and GM.Gathering.ClearLearned then
+		GM.Gathering.ClearLearned()
+	else
+		db.itemCats = nil
+	end
+	db.catV = CAT_V
 end
 
 -- fish nodes recorded before the school/open-water split can't be
@@ -198,6 +231,49 @@ local NODE_MERGE_YD = 14    -- one record ≈ one spawn point: routes
                             -- centroids (gather range ≈10yd, so one
                             -- physical node still folds approaches)
 local ZONE_MERGE_YD = 150   -- kills this close join one farm zone
+local FAMILY_MERGE_YD = 300 -- same creature family doubles the reach
+local CAMP_R_MAX = 500      -- a camp's claimed radius, hard bound —
+                            -- r rides the merge gates below, so an
+                            -- uncapped fold snowballs a continent-
+                            -- wide disc (the 40km r collapse)
+local CAMP_YD_MAX = 800     -- absolute camp extent: kills/folds
+                            -- this far from the centroid are a
+                            -- different farm, whatever the pocket
+                            -- chain says
+
+-- size/age/disposition adjectives carry no species signal — strip
+-- them so "Young Raptor" and "Rabid Raptor" group as raptors while
+-- "Murkgill Hunter"/"Murkgill Warrior" group as murkgills
+local GENERIC_MOB_WORD = {
+	Young = true, Elder = true, Aged = true, Old = true,
+	Greater = true, Lesser = true, Giant = true, Feral = true,
+	Ferocious = true, Rabid = true, Mature = true, Hulking = true,
+	Enraged = true, Crazed = true, Sickly = true, Starving = true,
+	Savage = true, Dire = true, Mangy = true, Scrawny = true,
+	Wretched = true, Monstrous = true, Corrupted = true,
+	Black = true, Bleak = true, Dread = true,
+}
+local function MobGroup(name)
+	for w in name:gmatch("%S+") do
+		if not GENERIC_MOB_WORD[w] then return w end
+	end
+	return name:match("^(%S+)")
+end
+
+-- a zone's merge-identity keys: recorded creature families (new
+-- kills) plus species words from its mob names (every camp ever
+-- recorded — old data merges under the same rule)
+local function FamKeys(zn)
+	local k
+	for f in pairs(zn.fams or {}) do
+		k = k or {}; k[f] = true
+	end
+	for mob in pairs(zn.mobs or {}) do
+		local g = MobGroup(mob)
+		if g then k = k or {}; k[g] = true end
+	end
+	return k
+end
 local LINK_YD = 250         -- route-solver component link distance
 local DEFAULT_YPU = 1500    -- yards per normalized map unit (fallback)
 local SOLVE_PTS_MAX = 350   -- past this the O(n^2) solver passes
@@ -217,6 +293,7 @@ local MOB_RESPAWN_PRIOR = 180 -- classic open-world respawn guess
 local RESPAWN_OBS_MIN = 45  -- rekill gaps under this carry no info
 local KILL_RATE_PRIOR = 3   -- kills/min before a zone has data
 local COALESCE_S = 4        -- loot windows this close = one kill
+local EMPTY_KILLS = 10      -- kills with zero yield = barren camp
 
 -- transport modes (yards/sec) — the GPM model's travel cost;
 -- db.speedIx picks which the solver assumes
@@ -244,7 +321,12 @@ local function PosNow()
 		local okM, mapID = pcall(C_Map.GetBestMapForUnit, "player")
 		if okM and mapID then
 			p.map = mapID
-			local x, y = GM.MapPos(c, n, w, mapID)
+			-- UnitPosition's 4th is the INSTANCE id on Forever,
+			-- not the continent — the map API reports the true
+			-- one. Records would otherwise store c=1 on EK and
+			-- read as foreign to every c-gate downstream
+			p.c = GM.MapCont(mapID) or p.c
+			local x, y = GM.MapPos(p.c, n, w, mapID)
 			if x and x >= 0 and x <= 1
 				and y >= 0 and y <= 1 then
 				p.x, p.y = x, y
@@ -258,6 +340,13 @@ end
 -- distance scaled by a zone-size fallback (honest approximation —
 -- terrain detours aren't modeled)
 local function DistYd(a, b)
+	-- c must mean "the continent GetWorldPosFromMapPos reports for
+	-- the record's own map" — UnitPosition's 4th return is the
+	-- instance id on Forever and disagrees; records carrying it
+	-- read as foreign everywhere. The map field is authoritative
+	-- for the record's space — heal it on read
+	GM.HealCont(a)
+	GM.HealCont(b)
 	if a.n and b.n and a.c == b.c then
 		local dn, dw = a.n - b.n, a.w - b.w
 		return sqrt(dn * dn + dw * dw)
@@ -266,6 +355,195 @@ local function DistYd(a, b)
 		local dx, dy = a.x - b.x, a.y - b.y
 		return sqrt(dx * dx + dy * dy) * DEFAULT_YPU
 	end
+end
+
+-- ======================== transport graph ========================
+-- boats/zeppelins/tram as dock-stop edges for travel-to-loop
+-- costing. Baked from MapWise's RouteData (Nauticus-sourced
+-- timings); when MapWise is installed its own live copy wins so
+-- client-side route edits carry through. Conventions:
+--   stops[i] = { c=continent, n,w=world yards, port=name, f=fac }
+--   f: "A"|"H"|"AH" faction gate; ship.w = avg boarding wait;
+--   ship.s[i] = ride secs stop[i] -> stop[i+1] (wraps)
+local SHIPS = {
+	{ k = "boat", w = 175.4, s = { 106.8, 124.0 },
+	  stops = { { c = 1, n = -1005.6, w = -3841.6, port = "Ratchet", f = "AH" },
+	            { c = 0, n = -14277.7, w = 582.9, port = "Booty Bay", f = "AH" } } },
+	{ k = "zeppelin", w = 151.7, s = { 105.2, 78.3 },
+	  stops = { { c = 0, n = -12464, w = 231.6, port = "Grom'gol", f = "H" },
+	            { c = 1, n = 1360.9, w = -4631.3, port = "Orgrimmar", f = "H" } } },
+	{ k = "boat", w = 164.7, s = { 104.0, 105.3 },
+	  stops = { { c = 0, n = -3905.2, w = -585.8, port = "Menethil", f = "A" },
+	            { c = 1, n = -4016.4, w = -4740.6, port = "Theramore", f = "A" } } },
+	{ k = "boat", w = 158.1, s = { 104.5, 91.8 },
+	  stops = { { c = 1, n = 8532, w = 1023.7, port = "Rut'theran", f = "A" },
+	            { c = 1, n = 6594.4, w = 759.8, port = "Auberdine", f = "A" } } },
+	{ k = "zeppelin", w = 167.6, s = { 119.3, 96.0 },
+	  stops = { { c = 0, n = -12406.9, w = 211.8, port = "Grom'gol", f = "H" },
+	            { c = 0, n = 2062.6, w = 235.3, port = "Undercity", f = "H" } } },
+	{ k = "zeppelin", w = 178.1, s = { 131.1, 105.1 },
+	  stops = { { c = 1, n = 1318.1, w = -4658, port = "Orgrimmar", f = "H" },
+	            { c = 0, n = 2062.4, w = 293, port = "Undercity", f = "H" } } },
+	{ k = "boat", w = 158.5, s = { 59.9, 137.2 },
+	  stops = { { c = 1, n = -4197.3, w = 3286.6, port = "Feathermoon Isle", f = "A" },
+	            { c = 1, n = -4347.8, w = 2444.4, port = "Feathermoon", f = "AH" } } },
+	{ k = "boat", w = 243.1, s = { 142.3, 83.5, 81.2 },
+	  stops = { { c = 0, n = -3709.5, w = -575.1, port = "Menethil", f = "A" },
+	            { c = 0, n = -1102.6, w = -554.7, port = "Southshore", f = "A" },
+	            { c = 1, n = 6406.2, w = 823.1, port = "Auberdine", f = "A" } } },
+	{ k = "boat", w = 135.7, s = { 78.0, 73.4 },
+	  stops = { { c = 1, n = -6932.6, w = -4950.8, port = "Steamwheedle", f = "AH" },
+	            { c = 0, n = -8232.3, w = -5800.8, port = "Powderfuse", f = "AH" } } },
+	{ k = "boat", w = 123.3, s = { 68.9, 58.0 },
+	  stops = { { c = 1, n = 6548.3, w = 942.2, port = "Auberdine", f = "A" },
+	            { c = 0, n = -8654.5, w = 1344.4, port = "Stormwind", f = "AH" } } },
+	{ k = "zeppelin", w = 173.5, s = { 152.8, 104.6 },
+	  stops = { { c = 2991, n = 1953.5, w = 1011.3, port = "Zephras Isle", f = "H" },
+	            { c = 1, n = -795.1, w = 362.9, port = "Skywatch, Mulgore", f = "H" } } },
+	{ k = "zeppelin", w = 176.5, s = { 124.8, 109.0 },
+	  stops = { { c = 2991, n = 1850.5, w = 565.7, port = "Zephras Isle", f = "A" },
+	            { c = 0, n = 546.4, w = 420.5, port = "Dalaran", f = "A" } } },
+}
+-- Deeprun Tram: single same-continent shortcut edge
+local TRAM = { w = 71.7, s = 58.6, port = "Deeprun Tram",
+	a = { c = 0, n = -8346.5, w = 514.0, port = "Stormwind" },
+	b = { c = 0, n = -4840.3, w = -1330.5, port = "Ironforge" } }
+
+local shipRows
+local function ShipRows()
+	if shipRows then return shipRows end
+	shipRows = SHIPS
+	-- MapWise installed: ride its own ship table (same data, fresher
+	-- for client patches); shape {x,y} -> our {n,w}
+	local ok, data = pcall(function()
+		return MapWiseAPI and MapWiseAPI.RoutePlanner
+			and MapWiseAPI.RoutePlanner:Data()
+	end)
+	if ok and type(data) == "table" and type(data.ships) == "table"
+		and #data.ships > 0 then
+		local rows = {}
+		for _, sh in ipairs(data.ships) do
+			if type(sh.stops) == "table" and #sh.stops > 1 then
+				local r = { k = sh.k or "boat", w = sh.w or 120,
+					s = {}, stops = {} }
+				for i, st in ipairs(sh.stops) do
+					r.stops[i] = { c = st.c, n = st.x, w = st.y,
+						port = st.n, f = st.f or "AH" }
+					r.s[i] = (sh.s and sh.s[i]) or 90
+				end
+				rows[#rows + 1] = r
+			end
+		end
+		if #rows > 0 then shipRows = rows end
+	end
+	return shipRows
+end
+
+local function PlayerFac()
+	local ok, f = pcall(UnitFactionGroup, "player")
+	if ok and f == "Horde" then return "H" end
+	return "A"
+end
+
+-- seconds (+ via label) from world pos `from` to world pos `to`:
+-- same-continent = straight walk; otherwise the cheapest
+-- walk->dock->ride->dock->walk path over the ship graph. The dock
+-- graph is a dozen nodes — a flat Dijkstra costs nothing. via
+-- names the winning ship leg ("Ratchet boat"), nil for pure walk.
+function G.TravelSec(from, to, speed)
+	if not (from and from.c and to and to.c) then return nil end
+	-- endpoint c gates the dock sets — heal record positions to
+	-- their maps' true continent or a stale instance id hides
+	-- every same-continent dock
+	GM.HealCont(from)
+	GM.HealCont(to)
+	speed = speed or G.SPEEDS[db.speedIx or 2].yps
+	local fac = PlayerFac()
+	local direct = DistYd(from, to)
+	local best, via = (direct and direct / speed) or math.huge
+
+	-- flatten eligible docks into node list { ship, stopIx, c,n,w }
+	local nodes, edges = {}, {}
+	local function nid(ship, i) return ship * 100 + i end
+	for si, sh in ipairs(ShipRows()) do
+		for i, st in ipairs(sh.stops) do
+			if st.f == "AH" or st.f == fac then
+				nodes[nid(si, i)] = st
+			end
+		end
+		-- consecutive-stop legs, both directions; boarding wait is
+		-- charged on the walk->dock edge below
+		for i = 1, #sh.stops do
+			local j = i % #sh.stops + 1
+			local ride = (sh.s and sh.s[i]) or 90
+			local a, b = nid(si, i), nid(si, j)
+			if nodes[a] and nodes[b] then
+				edges[#edges + 1] = { a, b, ride, sh }
+				edges[#edges + 1] = { b, a, ride, sh }
+			end
+		end
+	end
+	-- tram: one bidirectional same-continent edge
+	if TRAM then
+		local ta, tb = 999001, 999002
+		nodes[ta], nodes[tb] = TRAM.a, TRAM.b
+		edges[#edges + 1] = { ta, tb, TRAM.s, TRAM }
+		edges[#edges + 1] = { tb, ta, TRAM.s, TRAM }
+	end
+
+	-- seed: walk to every same-continent dock (wait charged here)
+	local dist, fromShip = {}, {}
+	for id, st in pairs(nodes) do
+		if st.c == from.c then
+			local d = DistYd(from, st)
+			if d then
+				local ship = floor(id / 100)
+				local wait = ship == 9990 and TRAM.w
+					or (ShipRows()[ship] and ShipRows()[ship].w) or 90
+				dist[id] = d / speed + wait
+				fromShip[id] = ship
+			end
+		end
+	end
+
+	-- relax ship legs; then close on walk-out to the target
+	local done = {}
+	for _ = 1, 40 do
+		local u, du
+		for id, d in pairs(dist) do
+			if not done[id] and (not du or d < du) then
+				u, du = id, d
+			end
+		end
+		if not u then break end
+		done[u] = true
+		for _, e in ipairs(edges) do
+			if e[1] == u and nodes[e[2]] then
+				local nd = du + e[3]
+				if not dist[e[2]] or nd < dist[e[2]] then
+					dist[e[2]] = nd
+					fromShip[e[2]] = fromShip[u]
+				end
+			end
+		end
+	end
+	for id, d in pairs(dist) do
+		local st = nodes[id]
+		if st.c == to.c then
+			local walk = DistYd(st, to)
+			if walk and d + walk / speed < best then
+				best = d + walk / speed
+				local ship = fromShip[id]
+				local sh = ship == 9990 and TRAM or ShipRows()[ship]
+				if sh then
+					local a = nodes[id]
+					via = (a and a.port or "?") .. " " .. (sh.k or "tram")
+				end
+			end
+		end
+	end
+	if best == math.huge then return nil end
+	return best, via
 end
 
 -- ======================== records ========================
@@ -318,6 +596,9 @@ end
 -- db.target (targeted zone rows rebuild fresh every call).
 local dataV = 0
 local function Bump() dataV = dataV + 1 end
+-- repaint drivers poll this: an unchanged version means the last
+-- paint is still true and the whole rebuild can be skipped
+function G.DataV() return dataV end
 
 -- ms clock for solver budgets — debugprofilestop where present
 local PerfNow = debugprofilestop
@@ -340,6 +621,9 @@ local function MergeNode(p, kind, name, opt)
 				end
 				nd.hits = (nd.hits or 0) + 1
 				if stamp then nd.last = now end
+				-- a local gather confirming a remote record makes
+				-- it our observation too -> shareable again
+				nd.remote = (opt and opt.remote) or nil
 				if name then nd.name = name end
 				Bump()
 				return nd
@@ -354,11 +638,169 @@ local function MergeNode(p, kind, name, opt)
 		map = p.map, x = p.x, y = p.y,
 		n = p.n, w = p.w, z = p.z, c = p.c,
 		kind = kind, name = name, hits = 1,
+		src = opt and opt.src,
+		remote = (opt and opt.remote) or nil,
 	}
 	if stamp then nd.last = now end
 	tinsert(list, nd)
 	Bump()
+	-- mesh sharing: live-observed NEW spawn points queue for the
+	-- trickle broadcast. Remote records (opt.remote) and imports
+	-- (stamp=false — GatherLite history isn't our observation to
+	-- republish) never re-share, so records travel exactly one hop
+	if stamp and not (opt and opt.remote) then
+		G.QueueNodeShare(nd)
+	end
 	return nd
+end
+
+-- ======================== mesh node sharing ========================
+-- trickle broadcast: locally-observed spawn points pack onto the
+-- market bus ("G" kind) a few records at a time; receivers merge
+-- through the same 14yd dedup a live gather uses. One hop only —
+-- a shared node never re-shares, so propagation is honest
+-- fan-out, not an echo storm.
+local shareQ = {}
+local SHARE_MAX = 8        -- records per send batch
+local SHARE_QCAP = 200     -- queue bound; oldest drop first
+local SHARE_SEC = 30       -- flush cadence
+local REMOTE_CAP = 3000    -- remote records per map — bound on
+                          -- what a flooding peer can write into us
+G.sharedRx = 0
+
+function G.QueueNodeShare(nd)
+	if not (nd and nd.map and nd.x and nd.y and nd.kind) then
+		return
+	end
+	if #shareQ >= SHARE_QCAP then tremove(shareQ, 1) end
+	shareQ[#shareQ + 1] = nd
+end
+
+local function NodeWire(nd)
+	local nm = (nd.name or ""):gsub("[;,|]", "")
+	return format("%d;%.4f;%.4f;%.1f;%.1f;%d;%s;%s",
+		nd.map, nd.x or 0, nd.y or 0,
+		nd.n or 0, nd.w or 0, nd.c or 0, nd.kind or "", nm)
+end
+
+local function FlushNodeShare()
+	if #shareQ == 0 then return end
+	if not (GM.Mesh and GM.Mesh.Send) then
+		wipe(shareQ)
+		return
+	end
+	local recs = {}
+	for _ = 1, SHARE_MAX do
+		local nd = tremove(shareQ, 1)
+		if not nd then break end
+		recs[#recs + 1] = NodeWire(nd)
+	end
+	if recs[1] then GM.Mesh.Send("G", recs) end
+end
+GM.Time.Every("gatherNodeShare", SHARE_SEC, FlushNodeShare)
+
+-- wire record -> MergeNode: semicolon fields, same map ids (same
+-- client build), world coords carried so cross-map dedup and the
+-- continent pool see the shared frame. stamp=false: remote
+-- spawns don't touch our respawn learning or depletion dims.
+-- opt.remote: never re-share (one hop).
+function G.MeshNodeIn(f, sender)
+	local map = tonumber(f[1])
+	local kind = f[7]
+	if not (map and kind and G.KindDefs[kind]) then return end
+	local n, w = tonumber(f[4]), tonumber(f[5])
+	if n == 0 then n = nil end
+	if w == 0 then w = nil end
+	local p = { map = map,
+		x = tonumber(f[2]), y = tonumber(f[3]),
+		n = n, w = w, c = tonumber(f[6]) }
+	-- the cap bounds INSERTS — a peer confirming a spawn we
+	-- already know merges free even past it
+	if #((db.nodes or {})[map] or {}) >= REMOTE_CAP
+		and not MergeNode(p, kind, nil, { mergeOnly = true }) then
+		return
+	end
+	local nd = MergeNode(p, kind, f[8] ~= "" and f[8] or nil,
+		{ stamp = false, remote = true, src = sender })
+	if nd then G.sharedRx = G.sharedRx + 1 end
+	return nd
+end
+
+-- ======================== presence / traffic ========================
+-- every install heartbeats map + world position on the market bus;
+-- receivers keep sender -> {map,n,w,t} under a TTL and the
+-- leaderboard reads "N goblins farming this spot" off it — traffic
+-- data to steer away from crowded zones. Coarse world yards only,
+-- one hop, nothing persisted
+local peers = {}
+local PRES_TTL = 300      -- a heartbeat this fresh = live presence
+local PRES_TICK = 30      -- timer cadence
+local PRES_KEEP = 120     -- max silence before a refresh send
+local PRES_MOVE = 150     -- yards moved that sends early
+local presTx             -- { map, n, w, t } last sent
+
+local function PresenceTick()
+	if not (GM.Mesh and GM.Mesh.Send) then return end
+	local p = PosNow()
+	if not (p and p.map and p.n and p.w) then return end
+	local t = time()
+	local mv = presTx and presTx.map == p.map
+		and ((p.n - presTx.n)^2 + (p.w - presTx.w)^2) ^ .5
+	if presTx and mv and mv < PRES_MOVE
+		and t - presTx.t < PRES_KEEP then
+		return
+	end
+	presTx = { map = p.map, n = p.n, w = p.w, t = t }
+	GM.Mesh.Send("L", {
+		format("%d;%.0f;%.0f", p.map, p.n, p.w) })
+end
+GM.Time.Every("gatherPresence", PRES_TICK, PresenceTick)
+
+function G.MeshPresenceIn(f, sender)
+	local map = tonumber(f[1])
+	local n, w = tonumber(f[2]), tonumber(f[3])
+	if not (map and n and w and sender and sender ~= "") then
+		return
+	end
+	peers[sender] = { map = map, n = n, w = w, t = time() }
+end
+
+local function PeersLive(now)
+	now = now or time()
+	local out, stale = {}
+	for s, p in pairs(peers) do
+		if now - (p.t or 0) <= PRES_TTL then
+			out[#out + 1] = p
+		else
+			stale = stale or {}
+			stale[#stale + 1] = s
+		end
+	end
+	if stale then for _, s in ipairs(stale) do peers[s] = nil end end
+	return out
+end
+
+-- live installs heard on the bus — the "how many goblins" count
+function G.PeerCount()
+	return #PeersLive()
+end
+
+-- "is anyone farming THIS spot": live peers within yd of a world
+-- point. Continent is PROVEN through MapCont on the sender's own
+-- map — a Kalimdor peer can't trip an Eastern Kingdoms count on
+-- coincidental world coords
+function G.CrowdNear(map, n, w, yd)
+	if not (n and w and yd) then return 0 end
+	local want = GM.MapCont and GM.MapCont(map)
+	local cnt, y2 = 0, yd * yd
+	for _, p in ipairs(PeersLive()) do
+		local pc = GM.MapCont and GM.MapCont(p.map)
+		if (not want or not pc or pc == want)
+			and (p.n - n)^2 + (p.w - w)^2 <= y2 then
+			cnt = cnt + 1
+		end
+	end
+	return cnt
 end
 
 -- running total of qty per item + event count, on whatever table
@@ -410,6 +852,8 @@ local function MergePocket(zn, p)
 		if d and d <= (bd or POCKET_YD) then best, bd = pk, d end
 	end
 	if not best then
+		local cd = DistYd(zn, p)
+		if cd and cd > CAMP_YD_MAX then return end
 		-- the pocket's x,y frame is the KILL's map, not the
 		-- zone's — cross-map merging mislabels it otherwise
 		best = { map = p.map or zn.map,
@@ -454,33 +898,77 @@ end
 -- a kill joins a zone when it lands within merge range of the
 -- centroid OR any recorded pocket — a sprawling camp (a murloc
 -- beach, a raptor ridge) accumulates pockets in a chain instead
--- of splitting into two "camps" at an arbitrary centroid radius
-local function ZoneMergeable(zn, p)
-	local d = DistYd(zn, p)
+-- of splitting into two "camps" at an arbitrary centroid radius.
+-- Returns the qualifying distance so the caller feeds the
+-- NEAREST candidate, not the first in pair order.
+local function ZoneMergeDist(zn, p, fam, mobGrp)
 	-- fixed reach only — gating on zn.r snowballs: every absorbed
 	-- kill extends r, which extends the next merge's reach, until
 	-- one "camp" swallows half the zone (the giant Witherbark disc)
-	if d and d <= ZONE_MERGE_YD then
-		return true
+	-- reach doubles for a kill of a family the camp already hunts:
+	-- a murloc village sprawls past 150yd, and the shared creature
+	-- type is evidence the two spots ARE the same farm. The kill's
+	-- species word ("Murkgill" from "Murkgill Hunter") counts too —
+	-- camps recorded before fams existed still name their mobs
+	local reach = ZONE_MERGE_YD
+	if fam or mobGrp then
+		local fk = FamKeys(zn)
+		if fk and ((fam and fk[fam]) or (mobGrp and fk[mobGrp])) then
+			reach = FAMILY_MERGE_YD
+		end
 	end
+	local bd
+	local d = DistYd(zn, p)
+	-- the kill landed outside the camp's own extent — a pocket
+	-- may reach it, but pockets only extend a camp out to the
+	-- boundary, never past it
+	if d and d > CAMP_YD_MAX then return nil end
+	if d and d <= reach then bd = d end
 	for _, pk in ipairs(zn.pockets or {}) do
 		local pd = DistYd(pk, p)
-		if pd and pd <= ZONE_MERGE_YD then return true end
+		local pc = DistYd(zn, pk)
+		if pd and pd <= reach and pc and pc <= CAMP_YD_MAX
+			and (not bd or pd < bd) then bd = pd end
 	end
-	return false
+	return bd
 end
 
 -- do two zones' farm areas interpenetrate? used by the coalesce
--- pass that heals splits already recorded under centroid merging
+-- pass that heals splits already recorded under centroid merging.
+-- Three evidence tiers: raw proximity (the original gate), a
+-- shared spawn point (pockets ~a spawn apart ARE the same mob
+-- recorded under two camps), and near-containment — the smaller
+-- disc sitting inside the bigger one's recorded footprint is the
+-- "same camp split at the border" signature. Containment can't
+-- chain outward the way a raw rA+rB overlap would: it only
+-- absorbs what fits inside evidence already gathered — r only
+-- ever grew where a kill actually landed.
 local function ZonesNear(a, b)
 	local d = DistYd(a, b)
 	if d and d <= ZONE_MERGE_YD then return true end
+	if d then
+		local lo = min(a.r or 0, b.r or 0)
+		local hi = min(max(a.r or 0, b.r or 0), CAMP_R_MAX)
+		if d + lo <= hi then return true end
+	end
 	for _, pk in ipairs(a.pockets or {}) do
 		local pd = DistYd(pk, b)
 		if pd and pd <= ZONE_MERGE_YD then return true end
 		for _, qk in ipairs(b.pockets or {}) do
 			local dd = DistYd(pk, qk)
-			if dd and dd <= ZONE_MERGE_YD then return true end
+			if dd and dd <= POCKET_YD * 1.5 then return true end
+		end
+	end
+	-- shared creature family widens the net: two Murkgill camps a
+	-- field apart are the same murloc village. FamKeys covers both
+	-- eras — fams on new records, species words from mob names on
+	-- camps recorded before families existed
+	if d and d <= FAMILY_MERGE_YD then
+		local ka, kb = FamKeys(a), FamKeys(b)
+		if ka and kb then
+			for f in pairs(ka) do
+				if kb[f] then return true end
+			end
 		end
 	end
 	return false
@@ -496,11 +984,15 @@ local function FoldZone(dst, src)
 	dst.vTot = (dst.vTot or 0) + (src.vTot or 0)
 	dst.lastGT = max(dst.lastGT or 0, src.lastGT or 0)
 	dst.resp = min(dst.resp or 9e9, src.resp or 9e9)
-	dst.r = floor(max(dst.r or 0, src.r or 0,
-		(DistYd(dst, src) or 0) + (src.r or 0)))
+	dst.r = min(floor(max(dst.r or 0, src.r or 0,
+		(DistYd(dst, src) or 0) + (src.r or 0))), CAMP_R_MAX)
 	for mob, k in pairs(src.mobs or {}) do
 		dst.mobs = dst.mobs or {}
 		dst.mobs[mob] = (dst.mobs[mob] or 0) + k
+	end
+	for f, k in pairs(src.fams or {}) do
+		dst.fams = dst.fams or {}
+		dst.fams[f] = (dst.fams[f] or 0) + k
 	end
 	for t, q in pairs(src.subs or {}) do
 		dst.subs = dst.subs or {}
@@ -548,6 +1040,20 @@ local function CoalesceZones()
 			flat[#flat + 1] = zn
 		end
 	end
+	-- heal records the avalanche already stretched: r clamps to
+	-- the bound, pockets outside the extent stop counting (they
+	-- belonged to camps that should never have folded — spawn
+	-- geometry was the wrong thing to keep)
+	for _, zn in ipairs(flat) do
+		if (zn.r or 0) > CAMP_R_MAX then zn.r = CAMP_R_MAX end
+		for i = #(zn.pockets or {}), 1, -1 do
+			local pk = zn.pockets[i]
+			local pd = DistYd(zn, pk)
+			if pd and pd > CAMP_YD_MAX then
+				tremove(zn.pockets, i)
+			end
+		end
+	end
 	local again = true
 	while again do
 		again = false
@@ -571,6 +1077,21 @@ local function CoalesceZones()
 				end
 			end
 			if again then break end
+		end
+	end
+	-- barren camps self-cull: enough kills with no item drops AND
+	-- no coin (vTot carries both at event time) leave a ghost blob
+	-- on the map. Under the threshold a camp is still allowed to be
+	-- unlucky — drop rolls are stochastic, ten misses is evidence
+	for _, list in pairs(db.zones) do
+		for i = #list, 1, -1 do
+			local zn = list[i]
+			if (zn.kills or 0) >= EMPTY_KILLS
+				and not (zn.items and next(zn.items))
+				and (zn.vTot or 0) == 0 then
+				tremove(list, i)
+				Bump()
+			end
 		end
 	end
 end
@@ -606,7 +1127,7 @@ function G.ZonePlace(zn)
 	return best or zn.area
 end
 
-local function MergeZone(p, kind, items, mob, mobMoney)
+local function MergeZone(p, kind, items, mob, mobMoney, fam)
 	local list = ZoneList(p.map)
 	if not list then return nil end
 	local now = GetTime()
@@ -614,45 +1135,80 @@ local function MergeZone(p, kind, items, mob, mobMoney)
 	-- spot to different mapIDs (a Riverglades beach reporting as
 	-- Tanaris), so merge candidates come from EVERY map's list —
 	-- the shared continent world frame is what makes distance real
+	-- nearest mergeable zone wins — boundary kills feeding the
+	-- first zone in pair order is how sibling camps starve each
+	-- other into permanent splits
+	local bestZ, bestD
+	local mobGrp = mob and MobGroup(mob)
 	for _, zl in pairs(db.zones) do
 		for _, zn in ipairs(zl) do
-		if zn.kind == kind and zn.c == p.c
-			and ZoneMergeable(zn, p) then
-			-- one kill fires SEVERAL loot windows (the item window,
-			-- the money tail, a re-open while the corpse is still
-			-- targeted). Fold a burst into the last event — same or
-			-- unresolvable mob within COALESCE_S is that kill's
-			-- tail, not a new kill. A DIFFERENT named mob this fast
-			-- is a real second kill.
-			local last = zn.hist and zn.hist[#zn.hist]
-			if last and (now - last.t) <= COALESCE_S
-				and (not mob or not zn.lastMob or mob == zn.lastMob) then
-				UpdateYield(zn, items, true)
-				ZoneEventFold(zn, now, items, mobMoney)
-				MergePocket(zn, p)
-				return zn, true
+			-- the record's map names its true space — heals stale
+			-- c written from UnitPosition's instance id
+			GM.HealCont(zn)
+			if zn.kind == kind and zn.c == p.c then
+				local dm = ZoneMergeDist(zn, p, fam, mobGrp)
+				if dm and (not bestD or dm < bestD) then
+					bestZ, bestD = zn, dm
+				end
 			end
-			-- kills < ACTIVE_GAP apart = one farming session —
-			-- the zone's rate is kills per active second, so
-			-- breaks don't dilute it
-			if zn.lastGT and now - zn.lastGT < ACTIVE_GAP then
-				zn.activeT = (zn.activeT or 0) + (now - zn.lastGT)
-			end
-			zn.lastGT = now
-			zn.kills = (zn.kills or 0) + 1
-			if mob then
-				zn.mobs = zn.mobs or {}
-				zn.mobs[mob] = (zn.mobs[mob] or 0) + 1
-				zn.lastMob = mob
-			end
-			UpdateYield(zn, items)
-			ZoneEvent(zn, now, items, mobMoney)
-			MergePocket(zn, p)
-			NoteSub(zn)
-			local d = DistYd(zn, p)
-			if d and d > (zn.r or 0) then zn.r = floor(d + 25) end
-			return zn
 		end
+	end
+	local zn = bestZ
+	if zn then
+		-- one kill fires SEVERAL loot windows (the item window,
+		-- the money tail, a re-open while the corpse is still
+		-- targeted). Fold a burst into the last event — same or
+		-- unresolvable mob within COALESCE_S is that kill's
+		-- tail, not a new kill. A DIFFERENT named mob this fast
+		-- is a real second kill.
+		local last = zn.hist and zn.hist[#zn.hist]
+		if last and (now - last.t) <= COALESCE_S
+			and (not mob or not zn.lastMob or mob == zn.lastMob) then
+			UpdateYield(zn, items, true)
+			ZoneEventFold(zn, now, items, mobMoney)
+			MergePocket(zn, p)
+			return zn, true
+		end
+		-- kills < ACTIVE_GAP apart = one farming session —
+		-- the zone's rate is kills per active second, so
+		-- breaks don't dilute it
+		if zn.lastGT and now - zn.lastGT < ACTIVE_GAP then
+			zn.activeT = (zn.activeT or 0) + (now - zn.lastGT)
+		end
+		zn.lastGT = now
+		zn.kills = (zn.kills or 0) + 1
+		if mob then
+			zn.mobs = zn.mobs or {}
+			zn.mobs[mob] = (zn.mobs[mob] or 0) + 1
+			zn.lastMob = mob
+		end
+		if fam then
+			zn.fams = zn.fams or {}
+			zn.fams[fam] = (zn.fams[fam] or 0) + 1
+		end
+		UpdateYield(zn, items)
+		ZoneEvent(zn, now, items, mobMoney)
+		MergePocket(zn, p)
+		NoteSub(zn)
+		local d = DistYd(zn, p)
+		if d and d > (zn.r or 0) then
+			zn.r = min(floor(d + 25), CAMP_R_MAX)
+		end
+		return zn
+	end
+	-- a proven-barren spawn can't seed a new camp: the per-mob
+	-- yield rec counts its looted kills — past the threshold with a
+	-- still-empty drop table, this mob produces nothing worth a map
+	-- blob. Mergeable existing camps still absorb the kill (it
+	-- happened there), and a kill that produced ANYTHING — items
+	-- now, coin now — outranks a barren history
+	if mob and (kind == "hunt" or kind == "skin")
+		and not (items and next(items))
+		and not (mobMoney and mobMoney > 0) then
+		local y = db.yields and db.yields[kind .. ":" .. mob]
+		if y and (y.cnt or 0) >= EMPTY_KILLS
+			and not (y.items and next(y.items)) then
+			return nil
 		end
 	end
 	local zn = {
@@ -671,6 +1227,7 @@ local function MergeZone(p, kind, items, mob, mobMoney)
 		end)(),
 	}
 	if mob then zn.mobs = { [mob] = 1 } zn.lastMob = mob end
+	if fam then zn.fams = { [fam] = 1 } end
 	UpdateYield(zn, items)
 	ZoneEvent(zn, now, items, mobMoney)
 	MergePocket(zn, p)
@@ -1080,15 +1637,25 @@ local function GLImportOne(e, kind)
 	if items then
 		UpdateYield(YieldRec(nd.name or kind), items)
 		-- GatherLite tags the node type — an unmapped custom id
-		-- riding a mining node IS ore; learn it once here. The
-		-- family is the kind's registered item family
+		-- riding a mining node IS ore; learn it once here. But the
+		-- table must PROVE the family first: GatherLite loot lists
+		-- also hold whatever junk sat beside the node (mob drops,
+		-- apples) — teaching those "ore"/"herb" turns later corpse
+		-- windows into gather verdicts. No already-known family
+		-- item in the table = don't teach the unknowns
 		local def = G.KindDefs[kind]
 		local fam = def and def.cats and def.cats[1] or kind
-		if GM.Gathering.LearnCat then
-			local IC = GM.Gathering.ItemCat
+		local IC = GM.Gathering and GM.Gathering.ItemCat
+		if GM.Gathering.LearnCat and IC then
+			local proof
 			for id in pairs(items) do
-				if not (IC and IC(id)) then
-					GM.Gathering.LearnCat(id, fam)
+				if IC(id) == fam then proof = true break end
+			end
+			if proof then
+				for id in pairs(items) do
+					if not IC(id) then
+						GM.Gathering.LearnCat(id, fam)
+					end
 				end
 			end
 		end
@@ -1463,22 +2030,52 @@ end
 function SolveNow(map, kind, ms)
 	local list = NodeList(map)
 	if not list then return nil end
+	-- continent-wide pool, query-map anchored: the query map's own
+	-- nodes pin the continent, then every same-continent map's
+	-- kind-matching nodes join so pockets straddling a zone border
+	-- chain into one loop. Components containing no query-map node
+	-- can never seed or join — foreign-zone pockets don't teleport
+	-- in (adjacent chains, not continental merges).
 	local pts, evs = {}, {}
-	for _, nd in ipairs(list) do
-		if nd.kind == kind then
-			-- x,y-only records (older imports) backfill real world
-			-- yards once — persists on the record, so the solver,
-			-- minimap, and live-merge dedup all see the same frame
-			if not nd.n and nd.x and nd.y then
-				local n, w, c = GM.WorldPos(map, nd.x, nd.y)
-				if n then nd.n, nd.w, nd.c = n, w, c end
+	local function Collect(m2)
+		for _, nd in ipairs(NodeList(m2) or {}) do
+			if nd.kind == kind then
+				-- x,y-only records (older imports) backfill real
+				-- world yards once — persists on the record, so the
+				-- solver, minimap, and live-merge dedup all see the
+				-- same frame
+				if not nd.n and nd.x and nd.y then
+					local n, w, c = GM.WorldPos(m2, nd.x, nd.y)
+					if n then nd.n, nd.w, nd.c = n, w, c end
+				end
+				-- either coordinate frame routes: cross-frame pairs
+				-- get nil distance -> unlinked components, so mixed
+				-- records can never corrupt a shared loop
+				if nd.n or (nd.x and nd.y) then
+					GM.HealCont(nd)
+					pts[#pts + 1] = nd
+					evs[#evs + 1] = NodeEV(nd)
+				end
 			end
-			-- either coordinate frame routes: cross-frame pairs
-			-- get nil distance -> unlinked components, so mixed
-			-- records can never corrupt a shared loop
-			if nd.n or (nd.x and nd.y) then
-				pts[#pts + 1] = nd
-				evs[#evs + 1] = NodeEV(nd)
+		end
+	end
+	Collect(map)
+	local cont
+	for _, nd in ipairs(pts) do
+		if nd.c then cont = nd.c break end
+	end
+	if cont then
+		for m2 in pairs(db.nodes) do
+			if m2 ~= map then Collect(m2) end
+		end
+		-- other-continent records can't chain (nil dist) but would
+		-- still burn pool + sparsify budget — drop them; unprojected
+		-- x,y-only records on foreign maps drop the same way
+		for i = #pts, 1, -1 do
+			local nd = pts[i]
+			if nd.map ~= map and nd.c ~= cont then
+				tremove(pts, i)
+				tremove(evs, i)
 			end
 		end
 	end
@@ -1487,19 +2084,22 @@ function SolveNow(map, kind, ms)
 		-- standstill kinds (fishing): the farm IS one spot —
 		-- no loop to solve; the best single record is the row,
 		-- gpm = spot EV over the cast cadence
-		if not (def and def.spot) or #pts == 0 then return nil end
-		local bi
-		for i = 1, #pts do
-			if not bi or evs[i] > evs[bi] then bi = i end
+		local home
+		for i, nd in ipairs(pts) do
+			if nd.map == map
+				and (not home or evs[i] > evs[home]) then
+				home = i
+			end
 		end
+		if not (def and def.spot) or not home then return nil end
 		local cyc = def.cycleSec or GATHER_SEC
 		return {
-			stops = { pts[bi] },
+			stops = { pts[home] },
 			kind = kind, map = map,
 			speed = G.SPEEDS[db.speedIx or 2].yps,
 			respawn = G.RespawnSec(map, kind),
-			gpm = evs[bi] * 60 / cyc * G.ContF(),
-			lapSec = cyc, yards = 0, evLoop = evs[bi],
+			gpm = evs[home] * 60 / cyc * G.ContF(),
+			lapSec = cyc, yards = 0, evLoop = evs[home],
 			spot = true,
 		}
 	end
@@ -1522,13 +2122,25 @@ function SolveNow(map, kind, ms)
 		deadline = PerfNow() + (ms or 200),
 	}
 
-	-- candidate sets: every component alone, greedy merges while
-	-- union GPM improves, and the whole zone. Sub-pockets can win
-	-- outright — that's the point of the saturation model.
+	-- candidate sets: every query-map-touching component alone,
+	-- greedy merges while union GPM improves, and their union.
+	-- Sub-pockets can win outright — that's the point of the
+	-- saturation model. Foreign components (no node on the queried
+	-- map) never enter — a cross-border pocket arrives INSIDE a
+	-- component already when records chain the border.
 	local comps = Components(pts)
-	table.sort(comps, function(a, b) return #a > #b end)
-	local best, merged
+	local acomps = {}
 	for _, c in ipairs(comps) do
+		for _, i in ipairs(c) do
+			if pts[i].map == map then
+				acomps[#acomps + 1] = c
+				break
+			end
+		end
+	end
+	table.sort(acomps, function(a, b) return #a > #b end)
+	local best, merged
+	for _, c in ipairs(acomps) do
 		if PerfNow() > ctx.deadline then break end
 		local r = BuildLoop(c, pts, evs, ctx)
 		if r and (not best or r.gpm > best.gpm) then
@@ -1538,7 +2150,7 @@ function SolveNow(map, kind, ms)
 	if merged then
 		local inM = {}
 		for _, i in ipairs(merged) do inM[i] = true end
-		for _, c in ipairs(comps) do
+		for _, c in ipairs(acomps) do
 			if c ~= merged then
 				local union = {}
 				for i in pairs(inM) do tinsert(union, i) end
@@ -1551,9 +2163,11 @@ function SolveNow(map, kind, ms)
 			end
 		end
 	end
-	if PerfNow() <= ctx.deadline then
+	if PerfNow() <= ctx.deadline and #acomps > 1 then
 		local all = {}
-		for i = 1, #pts do tinsert(all, i) end
+		for _, c in ipairs(acomps) do
+			for _, i in ipairs(c) do tinsert(all, i) end
+		end
 		local r = BuildLoop(all, pts, evs, ctx)
 		if r and (not best or r.gpm > best.gpm) then best = r end
 	end
@@ -1568,6 +2182,20 @@ function SolveNow(map, kind, ms)
 	best.map = map
 	best.speed = ctx.speed
 	best.respawn = ctx.respawn
+	-- multi-zone attribution: the set of maps the loop touches
+	-- (border chains) + a set signature so the leaderboard can drop
+	-- the same loop solved from a neighboring zone's row
+	local seen = {}
+	best.maps = {}
+	for _, st in ipairs(best.stops) do
+		local m = st.map or map
+		if not seen[m] then
+			seen[m] = true
+			best.maps[#best.maps + 1] = m
+		end
+	end
+	best.sig = tostring(best.stops[1]) .. ":" .. #best.stops
+		.. ":" .. tostring(best.stops[#best.stops])
 	-- contention derates every route the same — ordering unaffected
 	best.gpm = best.gpm * G.ContF()
 	return best
@@ -1788,24 +2416,57 @@ end
 -- zone-merge pass is O(camps²) — run it once per data version,
 -- not once per leaderboard rebuild
 local coalV
-function G.Leaderboard()
+function G.Leaderboard(scope)
+	-- scope: optional set of allowed mapIDs — the UI passes the
+	-- zone/continent filter so solve enqueues and camp rows only
+	-- cost the maps that can display. World callers (map marks)
+	-- omit it and get the old everything
 	if coalV ~= dataV then
 		CoalesceZones()
 		coalV = dataV
 	end
+	local function inScope(map)
+		return not scope or scope[map]
+	end
 	local rows = {}
 	-- node kinds from the registry: cached hits render now,
-	-- misses stream in via the solve pump (OnRouteSolved)
+	-- misses stream in via the solve pump (OnRouteSolved). A
+	-- border-chained loop solves identically from each zone it
+	-- touches — sig dedup keeps one row, anchored to whichever
+	-- zone landed it first
+	local pos = PosNow()
+	local seenSig = {}
 	for map in pairs(db.nodes or {}) do
+		if inScope(map) then
 		for kind in pairs(G.NODE_KINDS) do
 			local r = SolveCached(map, kind)
-			if r then
+			if r and not (r.sig and seenSig[r.sig]) then
+				if r.sig then seenSig[r.sig] = true end
 				r.zoneName = G.ZoneName(map)
+				-- reach cost to the loop's nearest stop — a richer
+				-- but farther circuit now wears its travel honestly
+				-- (NearestStop is declared further down; the pick is
+				-- three lines, inlined rather than forward-declared)
+				if pos and pos.c and r.stops then
+					local st, bd
+					for _, s in ipairs(r.stops) do
+						local d = DistYd(pos, s)
+						if d and (not bd or d < bd) then
+							bd, st = d, s
+						end
+					end
+					if st and st.c then
+						r.travelSec, r.travelVia =
+							G.TravelSec(pos, st)
+					end
+				end
 				tinsert(rows, r)
 			end
 		end
+		end
 	end
 	for map, list in pairs(db.zones or {}) do
+		if inScope(map) then
 		for _, zn in ipairs(list) do
 			local rate = ZoneRate(zn)
 			local ev = ZoneEV(zn)
@@ -1847,6 +2508,7 @@ function G.Leaderboard()
 					or zn.kills < 15 and "fair"
 					or zn.kills < 50 and "good" or "high",
 			})
+		end
 		end
 	end
 	table.sort(rows, function(a, b) return a.gpm > b.gpm end)
@@ -2141,6 +2803,137 @@ function G.PointAt(p)
 		return nil
 	end
 	return nil
+end
+
+-- ======================== chat nav links ========================
+-- |cffffff00|Hworldmap:<map>:<x>:<y>|h — the client's own map-pin
+-- link type (the capsule C_Map.GetUserWaypointHyperlink builds;
+-- x,y travel 0..1 as 0..10000). Blizzard's handler places the pin
+-- for ANY client, our SetItemRef hook layers NavTo on top for
+-- GoblinMind's marker — one link, both audiences. A custom
+-- |Hgoblin:..|h type can't travel chat at all: SendChatMessage
+-- rejects unknown escape codes before it leaves the box
+local function LinkLabel(s)
+	return (s or "?"):gsub("[|%[%]]", "")
+end
+
+function G.NavLink(map, x, y, label)
+	label = LinkLabel(label)
+	return format("|cffffff00|Hworldmap:%d:%d:%d|h[%s]|h|r",
+		map or 0,
+		floor((x or 0) * 10000 + .5),
+		floor((y or 0) * 10000 + .5), label)
+end
+
+-- where a row's link points: stored map coords, else project the
+-- record's world yards back onto its own map
+function G.LinkPos(map, rec)
+	if not (map and rec) then return nil end
+	if rec.x and rec.y then return map, rec.x, rec.y end
+	if rec.n and rec.w and GM.MapPos then
+		local c = GM.MapCont and GM.MapCont(map) or rec.c or 0
+		local x, y = GM.MapPos(c, rec.n, rec.w, map)
+		if x then return map, x, y end
+	end
+	return nil
+end
+
+-- paste a capsule into the chat box; with no box open, print it
+-- so the link is still one click away
+function G.ShareLink(caps)
+	if ChatEdit_InsertLink and ChatEdit_InsertLink(caps) then
+		return true
+	end
+	if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
+		DEFAULT_CHAT_FRAME:AddMessage(caps)
+	end
+	return nil
+end
+
+-- ======================== shared pins ========================
+-- every worldmap link click funnels through PinAdd — the ONE
+-- add path: inside the merge radius it stamps the existing pin,
+-- outside it creates. Personal bookmarks drawn on every surface;
+-- never mesh-shared
+local PIN_CAP = 60          -- per-map bound; oldest drop first
+local PIN_YD = 25           -- same-spot merge radius
+G.pinFlash = nil            -- { map, n, w, c, t } — draw pulse
+
+function G.PinAdd(map, x, y, src)
+	if not (map and x and y) then return nil end
+	db.pins = db.pins or {}
+	local list = db.pins[map] or {}
+	db.pins[map] = list
+	local n, w, c = GM.WorldPos(map, x, y)
+	local here = { map = map, n = n, w = w,
+		c = c or (GM.MapCont and GM.MapCont(map)) }
+	for _, p in ipairs(list) do
+		local d = DistYd(p, here)
+		if d and d <= PIN_YD then
+			p.last = time()
+			Bump()
+			return p, false
+		end
+	end
+	if #list >= PIN_CAP then tremove(list, 1) end
+	local p = { map = map, x = x, y = y, n = n, w = w,
+		c = here.c, last = time(), src = src }
+	list[#list + 1] = p
+	Bump()
+	return p, true
+end
+
+-- every pin across every map — the surfaces' ctx list
+function G.PinList()
+	local out = {}
+	for _, list in pairs(db.pins or {}) do
+		for _, p in ipairs(list) do out[#out + 1] = p end
+	end
+	return out
+end
+
+-- shift/right-click a mark: capsule-link its position into chat —
+-- the same gesture the leaderboard rows use
+function G.ShareSpot(map, rec, name)
+	local m, x, y = G.LinkPos(map, rec)
+	if not m then
+		GM.Print(GM.CC("textDim") .. "no position to link|r")
+		return
+	end
+	return G.ShareLink(G.NavLink(m, x, y,
+		name or (rec and rec.name) or "spot"))
+end
+
+-- SetItemRef entry — rides the client's OWN worldmap links:
+-- Blizzard places the pin (hooksecurefunc already ran it), we
+-- layer NavTo so the marker + super-track land too, then funnel
+-- the spot through PinAdd so a linked point you don't have
+-- becomes a pulsing mark on your own maps. Payload is
+-- "worldmap:<map>:<x*10000>:<y*10000>"
+function G.LinkIn(payload)
+	local m, x, y
+	if payload then
+		m, x, y = payload:match(
+			"^worldmap:(%d+):(%d+):(%d+)")
+	end
+	m, x, y = tonumber(m), tonumber(x), tonumber(y)
+	if not (m and x and y) then return end
+	x, y = x / 10000, y / 10000
+	local ok, err = G.NavTo(m, x, y)
+	if not ok and err ~= nav.lastErr then
+		nav.lastErr = err
+		GM.Print(GM.CC("textDim") .. "waypoint: "
+			.. tostring(err) .. "|r")
+	end
+	local pin, isNew = G.PinAdd(m, x, y, "link")
+	if pin then
+		G.pinFlash = { map = m, n = pin.n, w = pin.w,
+			c = pin.c, t = GetTime() }
+		if isNew then
+			GM.Print(GM.CC("accent") .. "map pin learned|r")
+		end
+	end
+	if GM.GatherMap then GM.GatherMap.Refresh() end
 end
 
 -- /goblin navdebug — dump the entire navigation chain: which
@@ -2451,7 +3244,7 @@ end
 -- loot.
 local lastKill -- { t, mob } — anchors the skin-tail check
 local SKIN_TAIL_S = 4
-local function WindowKind(items, mob)
+local function WindowKind(items, mob, corpse)
 	local IC = GM.Gathering and GM.Gathering.ItemCat
 	if not (IC and items) then return nil end
 	local cat, unknown
@@ -2465,6 +3258,12 @@ local function WindowKind(items, mob)
 			-- Bauxite has no family entry
 			local kd = CAT_KIND[c] and G.KindDefs[CAT_KIND[c]]
 			if not kd or kd.corpse then return nil end
+			-- a confirmed corpse's window is kill loot — only a
+			-- tailKill family (leather trailing a fresh kill) may
+			-- classify it. Junk mob drops learned as ore/herb must
+			-- not mint a node off a body; an elemental corpse that
+			-- drops real stone is still a kill
+			if corpse and not kd.tailKill then return nil end
 			if cat and c ~= cat then return nil end
 			cat = c
 		else
@@ -2579,35 +3378,65 @@ local function OnLoot()
 	-- 1.12-API clients; UnitIsFriend/UnitReaction are the
 	-- classic-era belts for the same check
 	local srcName = winName
+	local srcFam
+	-- "killable" per the client's belts — only an explicit
+	-- can't-attack/is-friendly disqualifies; a nil or absent API
+	-- can't disprove the corpse was killable. Applied to the
+	-- name-match too: a friendly critter's name on the window must
+	-- not turn a box tap into a hunt kill
+	local function SrcAtk(u)
+		if UnitCanAttack then
+			local okA, a = pcall(UnitCanAttack, "player", u)
+			if okA and a == false then return false end
+		end
+		if UnitIsFriend then
+			local okF, fr = pcall(UnitIsFriend, "player", u)
+			if okF and fr then return false end
+		end
+		if UnitReaction then
+			local okR, rx = pcall(UnitReaction, "player", u)
+			if okR and rx and rx >= 5 then return false end
+		end
+		return true
+	end
 	local deadFn = UnitIsDeadOrGhost or UnitIsDead
 	local srcDead = srcName ~= nil
+	-- deadFn-CONFIRMED corpse: the WindowKind veto's gate. Without
+	-- a dead API every named window falls back to srcDead=true,
+	-- which must not veto verdicts or no unarmed gather could
+	-- ever classify on that client
+	local srcCorpse
 	if deadFn then
 		srcDead, srcName = false, nil
 		for _, u in ipairs({ "target", "mouseover" }) do
 			local okD, dead = pcall(deadFn, u)
-			-- only an explicit "can't attack"/"is friendly"
-			-- disqualifies — a nil or absent API can't disprove the
-			-- corpse was killable
-			local atk = true
-			if UnitCanAttack then
-				local okA, a = pcall(UnitCanAttack, "player", u)
-				if okA and a == false then atk = false end
-			end
-			if atk and UnitIsFriend then
-				local okF, fr = pcall(UnitIsFriend, "player", u)
-				if okF and fr then atk = false end
-			end
-			if atk and UnitReaction then
-				local okR, rx = pcall(UnitReaction, "player", u)
-				if okR and rx and rx >= 5 then atk = false end
-			end
-			if okD and dead and atk then
-				srcDead = true
+			if okD and dead and SrcAtk(u) then
+				srcDead, srcCorpse = true, true
+				if UnitCreatureType then
+					local okC, ft = pcall(UnitCreatureType, u)
+					if okC and ft then srcFam = ft end
+				end
 				local nm = UnitName and UnitName(u)
 				if nm then srcName = nm break end
 			end
 		end
 		if not srcName then srcName = winName end
+	end
+	-- a skinnable corpse doesn't always flag dead — name-match the
+	-- still-targeted body so skin kills carry a family too. This
+	-- also catches the live-packmate window: looting corpse A
+	-- while B stands targeted puts B's name on the window —
+	-- srcDead stays false but the source is provably a creature,
+	-- which the catch-all treats as a kill, never a node
+	if not srcFam and srcName and UnitCreatureType then
+		for _, u in ipairs({ "target", "mouseover" }) do
+			local okN, nm = pcall(UnitName, u)
+			if okN and nm == srcName and SrcAtk(u) then
+				local okC, ft = pcall(UnitCreatureType, u)
+				if okC and ft then srcFam = ft end
+				break
+			end
+		end
 	end
 
 	-- disposition: an armed cast wins; the item verdict overrides
@@ -2617,7 +3446,7 @@ local function OnLoot()
 	-- the corpse window won the race, so the arm is dropped.
 	-- skin keeps its arm — a skinnable's own window legitimately
 	-- holds flesh/cloth loot
-	local wkind = WindowKind(items, srcName)
+	local wkind = WindowKind(items, srcName, srcCorpse)
 	local armValid = arm and t <= arm.until_ and true or false
 	local gKind
 	if armValid then
@@ -2652,10 +3481,14 @@ local function OnLoot()
 			-- name the node: contents first (ore+stone IS the
 			-- vein type), then the window target — trusted when a
 			-- cast armed this loot or no corpse could be
-			-- impersonating the node
+			-- impersonating the node. A creature-typed source
+			-- name never names a node — looting corpse A while
+			-- live mob B stands targeted would otherwise mint a
+			-- "Redridge Basher" herb
 			local nm = (gKind == "chest" and "Chest")
 				or NodeNameFor(items)
-				or ((armValid or not srcDead) and winName)
+				or ((armValid or not srcDead) and not srcFam
+					and winName)
 			local nd
 			if gKind == "fish" then
 				-- school vs open water: a catch near a KNOWN pool
@@ -2695,7 +3528,7 @@ local function OnLoot()
 			-- reading the purse, not the window
 			local rawM = (GetLootMoney and GetLootMoney()) or 0
 			local money = min(rawM, 50000)
-			local zn, tail = MergeZone(pos, "skin", items, srcName, money)
+			local zn, tail = MergeZone(pos, "skin", items, srcName, money, srcFam)
 			UpdateYield(YieldRec("skin"), items, tail)
 			if srcName then
 				UpdateYield(YieldRec("skin:" .. srcName), items, tail)
@@ -2715,14 +3548,18 @@ local function OnLoot()
 	-- modeled. An EMPTY window still counts when the source is a
 	-- confirmed corpse: a kill with no drops is a failed farm and
 	-- must dilute the mean, or per-kill EV only ever sees winners.
-	if srcDead then
+	-- srcFam covers the live-packmate window — the corpse's
+	-- packmate standing targeted makes srcDead false, but a
+	-- creature-typed source name on an unverdicted window is a
+	-- kill, never a chest
+	if srcDead or srcFam then
 		local pos = PosNow()
 		if pos then
 			-- coins in the window count too — money is farm value
 			-- (LoneBit tracks it per mob); capped like the skin path
 			local rawM = (GetLootMoney and GetLootMoney()) or 0
 			local money = min(rawM, 50000)
-			local zn, tail = MergeZone(pos, "hunt", items, srcName, money)
+			local zn, tail = MergeZone(pos, "hunt", items, srcName, money, srcFam)
 			-- every hunt event re-anchors the skin-tail window:
 			-- leather looting this corpse in the next seconds is
 			-- its skin, not a second kill

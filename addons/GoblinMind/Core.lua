@@ -46,6 +46,9 @@ GM.frame:SetScript("OnEvent", function(_, event, arg1)
 		-- and paying that at first AH open reads as a multi-second
 		-- stall. Build hides the frame — visibility follows the AH.
 		if GM.PlanQueue and GM.PlanQueue.Prewarm then pcall(GM.PlanQueue.Prewarm) end
+		-- gather window rides the same contract — build + first
+		-- paint at login, streaming warm chunked over idle ticks
+		if GM.GatherUI and GM.GatherUI.Prewarm then pcall(GM.GatherUI.Prewarm) end
 		-- a first-load dead font (FONT_MED blanks until /reload) gets a
 		-- second shot after Prewarm once the client is fully up
 		if GM.FixupFonts then GM.Time.After(1, GM.FixupFonts) end
@@ -1965,6 +1968,39 @@ function GM.MapPos(worldID, n, w, mapID)
 		if p and p.x and p.y then return p.x, p.y end
 	end)
 	if ok and okV and x then return x, y end
+end
+
+-- the canonical continent id of a map's world space: what
+-- GetWorldPosFromMapPos reports for the pinned transform. This is
+-- THE meaning of a record's c — records captured via UnitPosition
+-- carry its 4th return instead, which is Forever's INSTANCE id
+-- (always 1 on the main world), not the continent. Half the DB
+-- mislabels Eastern Kingdoms records as continent 1 that way and
+-- every c-gate then drops them as foreign
+function GM.MapCont(mapID)
+	if not mapID then return end
+	if mapRectCache[mapID] == nil then
+		GM.MapPos(0, 0, 0, mapID) -- pin the transform; we want its c
+	end
+	local r = mapRectCache[mapID]
+	return r and r.c
+end
+
+-- heal a record's c to the canonical continent of its own map
+-- frame. Cheap no-op once healed: a weak set remembers the map a
+-- record was healed under so the pairwise proximity scans
+-- (CoalesceZones' ZonesNear -> DistYd) don't re-resolve MapCont
+-- per pair — only per record. Records without a map keep whatever
+-- they carried
+local healedCont = setmetatable({}, { __mode = 'k' })
+function GM.HealCont(rec)
+	local m = rec and rec.map
+	if not m or healedCont[rec] == m then return end
+	local hc = GM.MapCont(m)
+	if hc ~= nil then
+		rec.c = hc
+		healedCont[rec] = m
+	end
 end
 
 -- map coords on mapID -> world yards (north,west). Returns

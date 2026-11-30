@@ -130,10 +130,15 @@ Primary data = the in-house book feed below.
   event frames.
   - **`GM.Time`** (Time.lua, loads right after Libs/Theme): the
     singleton clock + scheduler. `Now/Since/Age/Fresh/After/
-    Every/Stop/Debounce/Coalesced/Throttle`. Every timed wait,
-    debounce, repeat timer, and staleness check goes through it
-    — no bare `C_Timer` calls in new code. `GM.After` survives
-    as a delegating alias for console muscle memory.
+    Every/Stop/Debounce/Coalesced/Throttle/Warm/WarmDepth`. Every
+    timed wait, debounce, repeat timer, and staleness check goes
+    through it — no bare `C_Timer` calls in new code. `GM.After`
+    survives as a delegating alias for console muscle memory.
+    `T.Warm(stepFn)` = the first-load prewarm queue — step fns
+    drain under a 12ms/tick OnUpdate budget; return truthy while
+    a chunked task has work left. Views register login-time
+    Prewarm()s (build hidden + stream item/map data) through it —
+    see GatherUI.Prewarm for the pattern.
   - **`GM.View`** (ViewMgr.lua): the singleton view registry /
     window manager. Every window calls `GM.View.Register(key,
     {Show, Hide, Toggle, Refresh, IsShown, class})` at file end.

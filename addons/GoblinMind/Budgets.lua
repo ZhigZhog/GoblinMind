@@ -618,6 +618,8 @@ end
 -- chart's 7D window always has something to zoom into
 local MIN_SAMPLE_GAP = 60
 local HIST_CAP = 12000
+-- armed once the login window is over — see the gate in Sample
+local acctHistArmed = false
 function B.Sample()
 	StampChar()
 	-- every budget mutation funnels here — coalesce a repaint of the
@@ -632,6 +634,12 @@ function B.Sample()
 		end)
 	end
 	local t = time()
+	-- account hists stay unwritten until the load window settles —
+	-- the wealth series learned this first (enum-flap era): a sample
+	-- fired while the session's state is still arriving writes a
+	-- transient value as a permanent dip. Counters still mutate
+	-- during the window; the first armed sample lands whole
+	if acctHistArmed then
 	for _, a in ipairs(DB()) do
 		a.hist = a.hist or {}
 		local h = a.hist
@@ -650,6 +658,7 @@ function B.Sample()
 				inc = a.income or 0, out = a.spent or 0 }
 			if #h > HIST_CAP then tremove(h, 1) end
 		end
+	end
 	end
 	local f = GM.db.budgetFree
 	if not f then f = {} GM.db.budgetFree = f end
@@ -790,9 +799,38 @@ local function RepairWealthHist()
 	end
 end
 
+-- same flap signature on the per-account lines: a login-window
+-- sample writes a transiently-wrong v (the envelope fields behind
+-- Balance haven't settled) while income/spent stay flat — real
+-- budget events always move at least one snapshotted counter, so a
+-- v-only excursion whose neighbors agree with each other on every
+-- field cannot be a real balance move
+local function RepairAcctHist()
+	for _, a in ipairs(DB()) do
+		local h = a.hist
+		if h and #h >= 3 then
+			local i = 2
+			while i < #h do
+				local p, n1, n2 = h[i], h[i - 1], h[i + 1]
+				if n1.v == n2.v
+					and (n1.inc or 0) == (n2.inc or 0)
+					and (n1.out or 0) == (n2.out or 0)
+					and (p.v ~= n1.v
+						or (p.inc or 0) ~= (n1.inc or 0)
+						or (p.out or 0) ~= (n1.out or 0)) then
+					tremove(h, i)
+				else
+					i = i + 1
+				end
+			end
+		end
+	end
+end
+
 function B.Init()
 	DB()
 	RepairWealthHist()
+	RepairAcctHist()
 	GM.db.acctColorMode = nil -- replaced by per-char ch.col
 	local me = GM.CharKey()
 	local myName = (GM.OwnName and GM.OwnName())
@@ -834,6 +872,9 @@ function B.Init()
 		GM.Time.After(300, tick)
 	end
 	GM.Time.After(300, tick)
+	-- account hists arm after the load window: anything Sample sees
+	-- before this is transient session state, not a balance move
+	GM.Time.After(30, function() acctHistArmed = true end)
 end
 
 -- display helper: "5g" for budgets, "30%" for saves

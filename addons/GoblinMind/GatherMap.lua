@@ -15,6 +15,27 @@ local floor, sqrt, cos, sin = math.floor, math.sqrt,
 	math.cos, math.sin
 local format = string.format
 
+-- first-paint budget, universal across the map surfaces: the sync
+-- pass draws art + the biggest objects inside one frame, the rest
+-- streams in via the surface's OnUpdate. The pane declared its own
+-- pair near its draw (PANE_FIRST/PANE_STREAM_TICK); these are the
+-- world map's — fullscreen surface, slightly larger caps
+local WORLD_FIRST = { zones = 10, clusters = 120 }
+local WORLD_STREAM_TICK = 40
+
+-- painted-cluster density bound: spawn specks merge in screen-px
+-- space until the surviving groups fit the icon budget. Specks
+-- closer than CLUSTER_PX overlap their own art anyway — merging
+-- loses nothing (the badge still reports how many spawns the
+-- group covers) but bounds the per-paint object count on dense
+-- zones regardless of how many records the DB holds
+local CLUSTER_PX = 14
+local CLUSTER_PX_MAX = 46
+local PANE_CL_CAP = 260
+local WORLD_CL_CAP = 480
+
+local worldView -- forward decl: the host's OnUpdate drain reads it
+
 -- canvas lookup: modern frames expose GetCanvas() (the frame
 -- MapWise attaches its terrain layer to); older keep a
 -- ScrollContainer.Child; last resort the frame itself. Pins
@@ -47,6 +68,13 @@ local function Host(canvas)
 		host = CreateFrame("Frame", nil, canvas)
 		host:SetAllPoints(canvas)
 		host:EnableMouse(false)
+		-- first-paint stream drain: a capped Paint hands back a
+		-- continuation; OnUpdate only ticks while the map shows,
+		-- so a closed map never burns frames finishing its draw
+		host:SetScript("OnUpdate", function()
+			local p = worldView and worldView._pendingPaint
+			if p then p(WORLD_STREAM_TICK) end
+		end)
 	end
 	-- +6 over the canvas on a bare client. MapWise re-levels its
 	-- layers dynamically (terrain view, Reveal fog, explored-tile
@@ -101,6 +129,7 @@ end
 local worldML
 local function Reclaim()
 	if worldML then worldML:clear() end
+	if worldView then worldView._pendingPaint = nil end
 end
 local function Layer(draw)
 	if not worldML or worldML.host ~= draw then
@@ -179,6 +208,7 @@ end
 -- 1500yd-per-map-width assumption
 local function UnitsPerYard(mapID, p)
 	if p and p.n and p.w then
+		GM.HealCont(p)
 		local ax, ay = GM.MapPos(p.c or 0, p.n, p.w, mapID)
 		local bx, by = GM.MapPos(p.c or 0, p.n + 100, p.w, mapID)
 		if ax and bx then
@@ -254,6 +284,9 @@ local function MapXY(p, mapID)
 	-- canvas), which leaves stored x,y in a stale frame that draws
 	-- the record on the WRONG zone — the "all zones but the
 	-- selected one" inverse. n,w reproject every time and heal x,y.
+	-- c gets the same heal: UnitPosition's 4th is Forever's
+	-- instance id, not the continent the projection gates on
+	GM.HealCont(p)
 	if p.n and p.w then
 		local pc = projCache[p]
 		if pc and pc.m == mapID and pc.n == p.n
@@ -311,6 +344,37 @@ end
 -- shared proximity merge — GatherMinimap clusters in world-yard
 -- space with the same routine instead of a second merge
 M.Cluster = Cluster
+
+-- flat-surface node clustering with a density bound: project each
+-- record once (re-clustering rounds never re-resolve the map
+-- frame), then merge in screen-px space — same routine, pixel
+-- yardstick. A group count over cap coarsens the radius a step at
+-- a time: hundreds of overlapping specks become fewer, larger
+-- badges with no records dropped. Returns raw node records +
+-- canvas-px centroids, same contract the yard-space version had
+local function FlatClusters(view, nodes, cap)
+	local pts = {}
+	for _, nd in ipairs(nodes) do
+		local x, y = MapXY(nd, view.mapID)
+		if M.OnFrame(x, y) then
+			pts[#pts + 1] = { nd = nd,
+				x = x * view.w, y = y * view.h }
+		end
+	end
+	local thresh, cls = CLUSTER_PX, nil
+	for _ = 1, 4 do
+		cls = Cluster(pts, function(p) return p.x, p.y end, thresh)
+		if #cls <= cap or thresh >= CLUSTER_PX_MAX then break end
+		thresh = thresh * 1.5
+	end
+	local out = {}
+	for _, c in ipairs(cls) do
+		local raw = {}
+		for i, p in ipairs(c.nodes) do raw[i] = p.nd end
+		out[#out + 1] = { nodes = raw, n = c.n, x = c.x, y = c.y }
+	end
+	return out
+end
 -- same story for the camp fit: the minimap draws the identical
 -- blob in its own pixel space, so it consumes the support-fn fit
 -- and the pad/floor/cap constants rather than re-deriving them
@@ -483,11 +547,12 @@ end
 -- ====================== view: world map ======================
 -- the manager's adapter for the WorldMapFrame overlay: fractions
 -- -> canvas px, pools through worldML, tags + hover enabled
-local worldView = {
+worldView = {
 	id = "world",
 	feats = { tag = true, hot = true },
 	fit = setmetatable({}, { __mode = "k" }),
 }
+GM.MapMgr.RegisterView("world", worldView)
 function worldView:proj(rec)
 	local x, y = MapXY(rec, self.mapID)
 	if not x then return end
@@ -522,18 +587,27 @@ function worldView:routeSeg(x1, y1, x2, y2, a)
 end
 function worldView:routeStop() end -- flat views draw the loop only
 function worldView:clusters(nodes)
-	local ref = nodes[1]
-	local upy = UnitsPerYard(self.mapID, ref)
-	local function frac(nd)
-		local x, y = MapXY(nd, self.mapID)
-		if M.OnFrame(x, y) then return x, y end
+	return FlatClusters(self, nodes, WORLD_CL_CAP)
+end
+
+-- record maps whose records can land a mark on this display —
+-- MapUnder rolls each record mapID up to its display ancestor
+-- (memoized). The world-map equivalent of the pane's ScopeMaps:
+-- the Leaderboard call below shouldn't enqueue solves or build
+-- rows for maps whose rows could never draw here. m == display
+-- has no slot (ZoneMarks skips it the same way), so it's out too
+local function MarkScope(display)
+	local s
+	for _, src in pairs({ GoblinMindGather.nodes or {},
+		GoblinMindGather.zones or {} }) do
+		for m in pairs(src) do
+			if M.MapUnder(m, display) then
+				s = s or {}
+				s[m] = true
+			end
+		end
 	end
-	local out = {}
-	for _, c in ipairs(Cluster(nodes, frac, 70 * upy)) do
-		out[#out + 1] = { nodes = c.nodes, n = c.n,
-			x = c.x * self.w, y = c.y * self.h }
-	end
-	return out
+	return s
 end
 
 function M.Refresh()
@@ -562,32 +636,51 @@ function M.Refresh()
 	worldView.w, worldView.h = w, h
 	worldView.L = L
 	worldView.fitScale = w * 4096 + h
+	-- a newer paint kills any in-flight stream: the stale
+	-- continuation would draw the old pass's objects into a pool
+	-- L:clear() just emptied
+	worldView._paintGen = (worldView._paintGen or 0) + 1
+	worldView._pendingPaint = nil
 
 	-- continent/world view: one mark per zone SLOT replaces the
 	-- camps entirely (record mapIDs roll up under their display
 	-- ancestor — Forever stores one place under several IDs)
 	local marks
 	if M.IsWorldy(map) then
-		marks = M.ZoneMarks(map,
-			G.Leaderboard and G.Leaderboard() or {})
+		-- {} not nil on an empty scope: a display with nothing
+		-- under it must NOT fall back to the everything build
+		marks = M.ZoneMarks(map, G.Leaderboard
+			and G.Leaderboard(MarkScope(map) or {}) or {})
 	end
 
 	-- every record landing on the displayed map, whatever mapID
-	-- the client stored it under (custom zones, Riverglades, ...)
+	-- the client stored it under (custom zones, Riverglades, ...).
+	-- Skip whole lists provably on another continent — proj would
+	-- reject each record through the worldID check anyway, but
+	-- only after paying a transform apiece
 	local zones, nodes
 	if not marks then
 		zones, nodes = {}, {}
-		for _, zl in pairs(GoblinMindGather.zones or {}) do
-			for _, zn in ipairs(zl) do
-				if worldView:proj(zn) then
-					zones[#zones + 1] = zn
+		local dispCont = GM.MapCont and GM.MapCont(map)
+		local function sameSpace(m)
+			local cm = GM.MapCont and GM.MapCont(m)
+			return not (dispCont and cm and cm ~= dispCont)
+		end
+		for m, zl in pairs(GoblinMindGather.zones or {}) do
+			if sameSpace(m) then
+				for _, zn in ipairs(zl) do
+					if worldView:proj(zn) then
+						zones[#zones + 1] = zn
+					end
 				end
 			end
 		end
-		for _, list in pairs(GoblinMindGather.nodes or {}) do
-			for _, nd in ipairs(list) do
-				if worldView:proj(nd) then
-					nodes[#nodes + 1] = nd
+		for m, list in pairs(GoblinMindGather.nodes or {}) do
+			if sameSpace(m) then
+				for _, nd in ipairs(list) do
+					if worldView:proj(nd) then
+						nodes[#nodes + 1] = nd
+					end
 				end
 			end
 		end
@@ -607,12 +700,17 @@ function M.Refresh()
 
 	local mapName = G.ZoneName and G.ZoneName(map)
 	local tid = G.TargetID and G.TargetID()
-	GM.MapMgr.Paint(worldView, {
+	local gen = worldView._paintGen
+	-- first-paint budget: the fullscreen map gets art + the biggest
+	-- objects inside one frame; the stream continuation (host
+	-- OnUpdate, WORLD_STREAM_TICK units/tick) fills the rest
+	local step = GM.MapMgr.Paint(worldView, {
 		mapID = map,
 		zones = zones,
 		nodes = nodes,
 		route = route,
 		marks = marks,
+		pins = G.PinList and G.PinList(),
 		tid = tid,
 		oa = { n = oaN },
 		zoneSt = function(zn)
@@ -630,10 +728,28 @@ function M.Refresh()
 				mapID = map,
 			}
 		end,
-	})
+	}, WORLD_FIRST)
+	-- the pending slot self-clears: drained stream and stale
+	-- generation both end the continuation without the driver
+	-- needing to nil it back
+	worldView._pendingPaint = step and function(n)
+		if worldView._paintGen ~= gen then return end
+		if not step(n) then
+			worldView._pendingPaint = nil
+			return
+		end
+		return true
+	end
 end
 
 -- ======================== window pane ========================
+-- first-paint budget — the sync pass draws art + the biggest
+-- objects inside one frame; the rest streams in via pane OnUpdate
+-- (zones cost ~40 regions each where a cluster icon is 1-3, so a
+-- zone counts 5 units toward the tick budget)
+local PANE_FIRST = { zones = 8, clusters = 100 }
+local PANE_STREAM_TICK = 30
+
 -- self-contained zone map for the GATHER window: map-art tiles when
 -- the client exposes them (dark fill otherwise), hunt-zone discs
 -- with a centered drop icon, node spawn icons clustered by proximity
@@ -711,10 +827,11 @@ end
 -- every record map inside it, medal-ranked by best gpm. The
 -- world-map overlay and the window pane draw the same marks
 local function MarkAccum(e, m, p)
+	GM.HealCont(p)
 	if p.n and p.w then
 		e.sn, e.sw, e.n = (e.sn or 0) + p.n,
 			(e.sw or 0) + p.w, (e.n or 0) + 1
-		if not e.c and p.c and p.c ~= 0 then e.c = p.c end
+		if e.c == nil and p.c ~= nil then e.c = p.c end
 	elseif p.x and p.y and not e.xy then
 		e.xy = { m = m, x = p.x, y = p.y }
 	end
@@ -830,14 +947,7 @@ function paneView:routeSeg(x1, y1, x2, y2, a)
 end
 function paneView:routeStop() end
 function paneView:clusters(nodes)
-	local out = {}
-	for _, c in ipairs(Cluster(nodes,
-			function(nd) return MapXY(nd, self.mapID) end,
-			70 * self.upy)) do
-		out[#out + 1] = { nodes = c.nodes, n = c.n,
-			x = c.x * self.w, y = c.y * self.h }
-	end
-	return out
+	return FlatClusters(self, nodes, PANE_CL_CAP)
 end
 
 local function TerrainTiles(mapID)
@@ -873,6 +983,7 @@ local function TerrainTiles(mapID)
 	-- path): the tile frame must equal the map's 0..1 space or
 	-- node/zone overlays won't sit on the terrain they belong to
 	local wid = ({ Azeroth = 0, Kalimdor = 1, ["2991"] = 2991 })[set]
+	local cornerB
 	if C_Map and C_Map.GetWorldPosFromMapPos and CreateVector2D then
 		local ok0, w0, v0 = pcall(C_Map.GetWorldPosFromMapPos,
 			mapID, CreateVector2D(0, 0))
@@ -882,8 +993,15 @@ local function TerrainTiles(mapID)
 			and (not wid or w0 == wid)
 			and v0 and v1 and v0.x and v1.x
 			and v0.x ~= v1.x and v0.y ~= v1.y then
-			b = { v0.y, v1.y, v0.x, v1.x }
+			cornerB = { v0.y, v1.y, v0.x, v1.x }
+			b = cornerB
 		end
+	end
+	-- an unindexed ZONE map whose corners didn't resolve would
+	-- draw the whole continent tileset under a zone title —
+	-- box-0 fallback is only honest on worldy displays
+	if not rel and not cornerB and not M.IsWorldy(mapID) then
+		return nil
 	end
 	-- their BuildTerrain math: world->tile grid, clipped to 0..1
 	local cell = 1600 / 3
@@ -956,6 +1074,11 @@ function M.CreatePane(parent, w)
 	-- onto the same rect
 	local function draw(self, mapID, route, sel, filter, marks)
 		clear()
+		-- invalidate any in-flight stream: a stale continuation
+		-- would draw the previous paint's objects into the pool we
+		-- just cleared. Fresh gen + drop, whatever path we take
+		self._paintGen = (self._paintGen or 0) + 1
+		self._pendingPaint = nil
 		local G = GM.Gather
 		local w = self:GetWidth()
 		if not (mapID and w and w > 0) then return end
@@ -1358,12 +1481,19 @@ function M.CreatePane(parent, w)
 		paneView.mapID, paneView.w, paneView.h = mapID, w, h
 		paneView.L, paneView.upy = L, upy
 		paneView.fitScale = w * 4096 + h
-		GM.MapMgr.Paint(paneView, {
+		local gen = self._paintGen
+		-- first-paint budget: the window opens with art + top
+		-- objects inside one frame; the stream continuation (pane
+		-- OnUpdate, PANE_STREAM_TICK units/tick) fills the rest.
+		-- gen guard drops a stale continuation when a newer
+		-- SetData cleared the pool mid-stream
+		local step = GM.MapMgr.Paint(paneView, {
 			mapID = mapID,
 			zones = worldy and nil or zones,
 			nodes = worldy and nil or nodes,
 			route = worldy and nil or rt,
 			marks = worldy and marks or nil,
+			pins = G.PinList and G.PinList(),
 			tid = tid,
 			zoneSt = function(zn)
 				local zc = G.ZoneCat(zn)
@@ -1389,7 +1519,18 @@ function M.CreatePane(parent, w)
 					mapID = mapID,
 				}
 			end,
-		})
+		}, PANE_FIRST)
+		-- the pending slot self-clears: drained stream and stale
+		-- generation both end the continuation without the driver
+		-- needing to nil it back
+		self._pendingPaint = step and function(n)
+			if self._paintGen ~= gen then return end
+			if not step(n) then
+				self._pendingPaint = nil
+				return
+			end
+			return true
+		end
 	end
 
 	-- the draw is wrapped: a mid-draw error used to leave
@@ -1399,7 +1540,8 @@ function M.CreatePane(parent, w)
 	-- the host can surface it instead of failing silently
 	function pane:SetData(mapID, route, sel, filter, marks)
 		self._mapID, self._route, self._sel, self._filter,
-			self._marks = mapID, route, sel, filter, marks
+			self._marks =
+				mapID, route, sel, filter, marks
 		if self._drawing then return end
 		self._drawing = true
 		local ok, err = xpcall(draw, function(e)
@@ -1420,6 +1562,15 @@ function M.CreatePane(parent, w)
 		end
 	end)
 
+	-- first-paint stream: continuation from the capped Paint —
+	-- OnUpdate only ticks while the pane is shown, so a hidden
+	-- pane never burns frames finishing a draw nobody sees
+	pane:SetScript("OnUpdate", function(self)
+		if self._pendingPaint then
+			self._pendingPaint(PANE_STREAM_TICK)
+		end
+	end)
+
 	return pane
 end
 
@@ -1433,7 +1584,20 @@ mf:SetScript("OnUpdate", function(_, dt)
 	mf.acc = mf.acc + dt
 	if mf.acc >= 1 then
 		mf.acc = 0
-		M.Refresh()
+		-- full repaints on data changes or while a route runs;
+		-- depletion timers flip silently, so an idle map still gets
+		-- a slow cadence for respawns instead of rebuilding every
+		-- second whether anything moved or not
+		local G = GM.Gather
+		local dv = G.DataV and G.DataV() or 0
+		local rt = G.Route and G.Route()
+		mf.idle = (mf.idle or 0) + 1
+		if dv ~= mf.lastDV or (rt and rt.route)
+			or mf.idle >= 10 then
+			mf.idle = 0
+			mf.lastDV = dv
+			M.Refresh()
+		end
 	end
 end)
 
