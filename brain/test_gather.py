@@ -1867,6 +1867,99 @@ check('junk-only table taught no family',
 check('proven table taught the unknown',
       cats is not None and cats[999991] == 'ore')
 
+print('== mesh presence: crowd reads off heartbeats ==')
+# peers heartbeat map+n+w; CrowdNear counts who stands within the
+# spot's radius, TTL'd so gone peers stop counting
+lua.execute('''
+	GM.Gather.MeshPresenceIn({ "1419", "1500", "1500" }, "peer-near")
+	GM.Gather.MeshPresenceIn({ "1419", "9000", "9000" }, "peer-far")
+''')
+check('near peer crowds the spot',
+      G.CrowdNear(1419, 1520, 1520, 400) == 1)
+check('wide radius catches both',
+      G.CrowdNear(1419, 1520, 1520, 11000) == 2)
+check('peer count', G.PeerCount() == 2)
+# a same-coords peer on a foreign continent can't false-positive —
+# MapCont on the SENDER's map proves the frame
+lua.execute('''
+	_OMC = GM.MapCont
+	GM.MapCont = function(m) return m == 9999 and 1 or 0 end
+	GM.Gather.MeshPresenceIn({ "9999", "1500", "1500" }, "peer-far-2")
+''')
+check('foreign-continent peer excluded',
+      G.CrowdNear(1419, 1520, 1520, 400) == 1)
+lua.execute('GM.MapCont = _OMC')
+lua.execute('_NOW.t = _NOW.t + 400')
+check('stale presence expires', G.PeerCount() == 0)
+
+# the heartbeat itself: moved -> wire, still -> suppressed
+lua.execute(r'''
+	_SENT = {}
+	_POS.map, _POS.n, _POS.w = 1419, 2000, 2000
+	for i = 1, 4 do run_every() end
+''')
+sent = [r for b in lua.eval('_SENT').values() for r in b.recs.values()
+        if b.kind == 'L']
+check('presence heartbeat hit the wire', len(sent) >= 1
+      and sent[0] == '1419;2000;2000')
+lua.execute('_SENT = {}; for i = 1, 4 do run_every() end')
+sent = [r for b in lua.eval('_SENT').values() for r in b.recs.values()
+        if b.kind == 'L']
+check('still position suppresses re-send', len(sent) == 0)
+lua.execute('_POS.n, _POS.w = 2000, 2600; _SENT = {};'
+            'for i = 1, 4 do run_every() end')
+sent = [r for b in lua.eval('_SENT').values() for r in b.recs.values()
+        if b.kind == 'L']
+check('moving re-sends', len(sent) >= 1)
+
+print('== goblin: nav links ==')
+caps = lua.eval('GM.Gather.NavLink(1434, 0.413, 0.622, "Sawtooth Camp")')
+check('way capsule shape',
+      caps == '|Hgoblin:way:1434:0.413:0.622:Sawtooth Camp'
+              '|h[Sawtooth Camp]|h')
+caps = lua.eval('GM.Gather.RouteLink(1434, "herb", "STV loop")')
+check('route capsule shape',
+      caps == '|Hgoblin:route:1434:herb:STV loop|h[STV loop]|h')
+# labels can't break the capsule
+caps = lua.eval('GM.Gather.NavLink(1, 0.1, 0.2, "a|b[c]")')
+check('link-safe label', caps == '|Hgoblin:way:1:0.100:0.200:abc'
+                               '|h[abc]|h')
+# a way click plants the waypoint
+lua.execute('_WP = nil; GM.Gather.LinkIn('
+            '"goblin:way:1434:0.413:0.622:Sawtooth Camp")')
+wp = lua.eval('_WP')
+check('way link navigates', wp is not None
+      and wp.map == 1434 and abs(wp.x - 0.413) < 0.001)
+# a route click starts the receiver's own solve for map+kind
+lua.execute('''
+	_OLB, _OSR = GM.Gather.Leaderboard, GM.Gather.StartRoute
+	_RUN = nil
+	GM.Gather.StartRoute = function(r) _RUN = r end
+	GM.Gather.Leaderboard = function() return {
+		{ map = 1419, kind = "mine",
+		  stops = { { n = 1, w = 1 } } } } end
+	GM.Gather.LinkIn("goblin:route:1419:mine:Copper loop")
+''')
+check('route link starts own solve', lua.eval('_RUN') is not None)
+lua.execute('_RUN = nil;'
+            'GM.Gather.LinkIn("goblin:route:1419:herb:Nope loop")')
+check('wrong-kind link does not run', lua.eval('_RUN') is None)
+lua.execute('GM.Gather.Leaderboard, GM.Gather.StartRoute'
+            ' = _OLB, _OSR')
+# LinkPos: stored x,y wins; n,w projects otherwise
+m, x, y = lua.execute('''
+	local m, x, y = GM.Gather.LinkPos(1419,
+		{ x = 0.3, y = 0.4 })
+	return m, x, y
+''')
+check('LinkPos stored coords', m == 1419 and x == 0.3 and y == 0.4)
+lua.execute('''
+	ChatEdit_InsertLink = function(s) _INS = s return true end
+''')
+check('share inserts into chat box',
+      lua.eval('GM.Gather.ShareLink("x") == true')
+      and lua.eval('_INS') == 'x')
+
 print()
 fails = [n for n, ok in CHECKS if not ok]
 if fails:

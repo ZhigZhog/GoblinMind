@@ -181,6 +181,12 @@ if SetItemRef then
 		-- this session to the previous link's poster.
 		local kind = link and (link:match("|H(%a+):")
 			or link:match("^(%a+):"))
+		-- our nav links — Gather owns the payload grammar
+		-- (way:/route:) and the waypoint/route verbs
+		if kind == "goblin" and GM.Gather and GM.Gather.LinkIn then
+			GM.Gather.LinkIn(link)
+			return
+		end
 		if kind == "trade" or kind == "enchant" then
 			local who = tradeOwner(link)
 			GM.LinkFrom = who and { char = who, t = time(),

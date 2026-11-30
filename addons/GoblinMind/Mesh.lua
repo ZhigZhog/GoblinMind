@@ -442,6 +442,17 @@ local KINDS = {
 			end
 		end
 	end,
+	-- presence heartbeats — who farms where; Gather owns the peer
+	-- table + the crowd reads off it
+	L = function(_, _, body, sender)
+		if GM.Gather and GM.Gather.MeshPresenceIn then
+			for rec in (body or ""):gmatch("[^,]+") do
+				local f = {}
+				for s in rec:gmatch("[^;]*") do f[#f + 1] = s end
+				GM.Gather.MeshPresenceIn(f, sender)
+			end
+		end
+	end,
 }
 
 -- snapshot stream rows (W/w/Z) — batched comma-joined; ingest only

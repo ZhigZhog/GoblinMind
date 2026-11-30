@@ -726,6 +726,83 @@ function G.MeshNodeIn(f, sender)
 	return nd
 end
 
+-- ======================== presence / traffic ========================
+-- every install heartbeats map + world position on the market bus;
+-- receivers keep sender -> {map,n,w,t} under a TTL and the
+-- leaderboard reads "N goblins farming this spot" off it — traffic
+-- data to steer away from crowded zones. Coarse world yards only,
+-- one hop, nothing persisted
+local peers = {}
+local PRES_TTL = 300      -- a heartbeat this fresh = live presence
+local PRES_TICK = 30      -- timer cadence
+local PRES_KEEP = 120     -- max silence before a refresh send
+local PRES_MOVE = 150     -- yards moved that sends early
+local presTx             -- { map, n, w, t } last sent
+
+local function PresenceTick()
+	if not (GM.Mesh and GM.Mesh.Send) then return end
+	local p = PosNow()
+	if not (p and p.map and p.n and p.w) then return end
+	local t = time()
+	local mv = presTx and presTx.map == p.map
+		and ((p.n - presTx.n)^2 + (p.w - presTx.w)^2) ^ .5
+	if presTx and mv and mv < PRES_MOVE
+		and t - presTx.t < PRES_KEEP then
+		return
+	end
+	presTx = { map = p.map, n = p.n, w = p.w, t = t }
+	GM.Mesh.Send("L", {
+		format("%d;%.0f;%.0f", p.map, p.n, p.w) })
+end
+GM.Time.Every("gatherPresence", PRES_TICK, PresenceTick)
+
+function G.MeshPresenceIn(f, sender)
+	local map = tonumber(f[1])
+	local n, w = tonumber(f[2]), tonumber(f[3])
+	if not (map and n and w and sender and sender ~= "") then
+		return
+	end
+	peers[sender] = { map = map, n = n, w = w, t = time() }
+end
+
+local function PeersLive(now)
+	now = now or time()
+	local out, stale = {}
+	for s, p in pairs(peers) do
+		if now - (p.t or 0) <= PRES_TTL then
+			out[#out + 1] = p
+		else
+			stale = stale or {}
+			stale[#stale + 1] = s
+		end
+	end
+	if stale then for _, s in ipairs(stale) do peers[s] = nil end end
+	return out
+end
+
+-- live installs heard on the bus — the "how many goblins" count
+function G.PeerCount()
+	return #PeersLive()
+end
+
+-- "is anyone farming THIS spot": live peers within yd of a world
+-- point. Continent is PROVEN through MapCont on the sender's own
+-- map — a Kalimdor peer can't trip an Eastern Kingdoms count on
+-- coincidental world coords
+function G.CrowdNear(map, n, w, yd)
+	if not (n and w and yd) then return 0 end
+	local want = GM.MapCont and GM.MapCont(map)
+	local cnt, y2 = 0, yd * yd
+	for _, p in ipairs(PeersLive()) do
+		local pc = GM.MapCont and GM.MapCont(p.map)
+		if (not want or not pc or pc == want)
+			and (p.n - n)^2 + (p.w - w)^2 <= y2 then
+			cnt = cnt + 1
+		end
+	end
+	return cnt
+end
+
 -- running total of qty per item + event count, on whatever table
 -- gets .items/.cnt (yield record or zone record). The counter is
 -- `cnt`, NOT `n` — `n` is already the north-coord field on every
@@ -2726,6 +2803,88 @@ function G.PointAt(p)
 		return nil
 	end
 	return nil
+end
+
+-- ======================== chat nav links ========================
+-- |Hgoblin:way:<map>:<x>:<y>:<label>|h and
+-- |Hgoblin:route:<map>:<kind>:<label>|h — MapWise/TomTom-style
+-- share links another GoblinMind user clicks to waypoint/route.
+-- Route links resolve against the receiver's OWN solved rows —
+-- the same loop, their data
+local function LinkLabel(s)
+	return (s or "?"):gsub("[|%[%]]", "")
+end
+
+function G.NavLink(map, x, y, label)
+	label = LinkLabel(label)
+	return format("|Hgoblin:way:%d:%.3f:%.3f:%s|h[%s]|h",
+		map or 0, x or 0, y or 0, label, label)
+end
+
+function G.RouteLink(map, kind, label)
+	label = LinkLabel(label)
+	return format("|Hgoblin:route:%d:%s:%s|h[%s]|h",
+		map or 0, kind or "?", label, label)
+end
+
+-- where a row's link points: stored map coords, else project the
+-- record's world yards back onto its own map
+function G.LinkPos(map, rec)
+	if not (map and rec) then return nil end
+	if rec.x and rec.y then return map, rec.x, rec.y end
+	if rec.n and rec.w and GM.MapPos then
+		local c = GM.MapCont and GM.MapCont(map) or rec.c or 0
+		local x, y = GM.MapPos(c, rec.n, rec.w, map)
+		if x then return map, x, y end
+	end
+	return nil
+end
+
+-- paste a capsule into the chat box; with no box open, print it
+-- so the link is still one click away
+function G.ShareLink(caps)
+	if ChatEdit_InsertLink and ChatEdit_InsertLink(caps) then
+		return true
+	end
+	if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
+		DEFAULT_CHAT_FRAME:AddMessage(caps)
+	end
+	return nil
+end
+
+-- SetItemRef entry — the link arrives as the BARE payload
+-- ("goblin:way:1434:0.413:0.622:Sawtooth camp"), not the capsule
+function G.LinkIn(payload)
+	local op, rest
+	if payload then
+		op, rest = payload:match("^goblin:(%a+):(.*)$")
+	end
+	if op == "way" then
+		local m, x, y, label = rest:match(
+			"^(%d+):([%d.]+):([%d.]+):(.*)$")
+		m, x, y = tonumber(m), tonumber(x), tonumber(y)
+		if not (m and x and y) then return end
+		local ok, err = G.NavTo(m, x, y)
+		GM.Print(ok and (GM.CC("accent") .. "waypoint: "
+				.. label .. "|r")
+			or (GM.CC("textDim") .. "waypoint: "
+				.. tostring(err) .. "|r"))
+	elseif op == "route" then
+		local m, kind, label = rest:match("^(%d+):(%a+):(.*)$")
+		m = tonumber(m)
+		if not (m and kind) then return end
+		-- scope the lookup to the linked map — the click
+		-- shouldn't enqueue the whole DB's solves
+		for _, r in ipairs(G.Leaderboard({ [m] = true })) do
+			if r.map == m and r.kind == kind and r.stops then
+				G.StartRoute(r)
+				return
+			end
+		end
+		GM.Print(GM.CC("textDim") .. "no " .. kind .. " route on "
+			.. (G.ZoneName(m) or tostring(m))
+			.. " in your records — BUILD first|r")
+	end
 end
 
 -- /goblin navdebug — dump the entire navigation chain: which

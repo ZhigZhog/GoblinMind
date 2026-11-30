@@ -44,12 +44,19 @@ local function RowText(r)
 	if r.mob then
 		-- mob row (target search): name · zone · kills · drop %
 		-- · target EV/kill — "the mobs that drop that item"
+		local crowd = r.zone and GM.Gather.CrowdNear
+			and GM.Gather.CrowdNear(r.map, r.zone.n, r.zone.w,
+				400) or 0
+		local here = crowd > 0
+			and (GM.CC("textDim") .. "  ·  " .. crowd
+				.. (crowd == 1 and " goblin" or " goblins") .. "|r")
+			or ""
 		return format(
-			"%s%-5s|r  %s — %s  ·  %d kills  ·  %s %.0f%%  ·  ev %s/kill",
+			"%s%-5s|r  %s — %s  ·  %d kills  ·  %s %.0f%%  ·  ev %s/kill%s",
 			col, "MOB", r.mobName, r.zoneName or "?",
 			r.kills or 0, r.targetName or "?",
 			(r.chance or 0) * 100,
-			GM.MoneyShort(floor((r.evLoop or 0))))
+			GM.MoneyShort(floor((r.evLoop or 0))), here)
 	end
 	if r.area then
 		-- zone row: kind · kills · spawns · sec/kill · EV/kill
@@ -63,12 +70,21 @@ local function RowText(r)
 		local mobs = r.zone and GM.Gather.ZoneMobs(r.zone)
 		local where = mobs and (mobs .. " — " .. r.zoneName)
 			or r.zoneName
+		-- mesh presence — peers standing in the camp's extent are
+		-- who you're racing for spawns
+		local crowd = r.zone and GM.Gather.CrowdNear
+			and GM.Gather.CrowdNear(r.map, r.zone.n, r.zone.w,
+				math.max(400, (r.zone.r or 0) + 200)) or 0
+		local here = crowd > 0
+			and (GM.CC("textDim") .. "  ·  " .. crowd
+				.. (crowd == 1 and " goblin" or " goblins") .. "|r")
+			or ""
 		return format(
-			"%s%-5s|r  %s  ·  %d kills  ·  %d spawns  ·  %ss/kill  ·  ev %s/kill%s",
+			"%s%-5s|r  %s  ·  %d kills  ·  %d spawns  ·  %ss/kill  ·  ev %s/kill%s%s",
 			col, KindLabel(r.kind), where,
 			r.kills or 0, r.spawns or 0,
 			format("%.0f", r.lapSec),
-			GM.MoneyShort(floor((r.evLoop or 0))), raw)
+			GM.MoneyShort(floor((r.evLoop or 0))), raw, here)
 	end
 	-- route row: kind · stops · lap time — the GPM column
 	-- already carries the money readout, so a second /lap for
@@ -86,6 +102,15 @@ local function RowText(r)
 		extra[#extra + 1] = "+"
 			.. GM.Gather.SecondsText(r.travelSec)
 			.. (r.travelVia and (" via " .. r.travelVia) or "")
+	end
+	-- mesh presence on the loop's first stop — a crowded circuit
+	-- reads before you ride out to it
+	local st = r.stops and r.stops[1]
+	local crowd = st and GM.Gather.CrowdNear
+		and GM.Gather.CrowdNear(r.map, st.n, st.w, 800) or 0
+	if crowd > 0 then
+		extra[#extra + 1] = crowd
+			.. (crowd == 1 and " goblin" or " goblins")
 	end
 	return format("%s%-5s|r  %s  ·  %d stops  ·  %s/lap%s",
 		col, KindLabel(r.kind), r.zoneName,
@@ -1097,6 +1122,7 @@ local function Toggle()
 		ui.rowFs, ui.gpmFs, ui.rowBtn = {}, {}, {}
 		for i = 1, ROWS do
 			local rb = CreateFrame("Button", nil, ui.inner)
+			rb:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 			rb:SetPoint("TOPLEFT", 0, -(i - 1) * 20)
 			rb:SetSize(560, 19)
 			-- zebra striping — SniperUI's list convention; the
@@ -1116,9 +1142,34 @@ local function Toggle()
 			fs:SetPoint("RIGHT", gpm, "LEFT", -8, 0)
 			fs:SetJustifyH("LEFT")
 			fs:SetWordWrap(false)
-			rb:SetScript("OnClick", function(s)
+			rb:SetScript("OnClick", function(s, btn)
 				local r = s._row
 				if not r then return end
+				-- share: right-click (or shift-left) links the spot
+				-- into chat — a |Hgoblin:..|h capsule another
+				-- GoblinMind user clicks to waypoint/route
+				if btn == "RightButton"
+					or (btn == "LeftButton" and IsShiftKeyDown
+						and IsShiftKeyDown()) then
+					local caps
+					if r.stops then
+						caps = GM.Gather.RouteLink(r.map, r.kind,
+							r.zoneName or "route")
+					elseif r.zone then
+						local m, x, y = GM.Gather.LinkPos(
+							r.map, r.zone)
+						if m then
+							caps = GM.Gather.NavLink(m, x, y,
+								(r.mobName and (r.mobName .. " — ")
+									or "")
+								.. (r.zoneName or "camp"))
+						end
+					end
+					if caps then GM.Gather.ShareLink(caps)
+					else GM.Print(GM.CC("textDim")
+						.. "no position to link|r") end
+					return
+				end
 				-- routes: double-click = run/stop, single = inspect.
 				-- click used to do both — expanding a route's tree
 				-- committed you to the run
