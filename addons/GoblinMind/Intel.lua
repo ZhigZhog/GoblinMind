@@ -270,7 +270,7 @@ local function Analyze(rows, _, yieldIfNeeded)
 	for _, r in ipairs(rows) do
 		checkpoint()
 		local k = r.bk or r.id
-		if k then
+		if k and not r.bidOnly then
 			local l = byItem[k]
 			if not l then l = {} byItem[k] = l end
 			l[#l + 1] = r

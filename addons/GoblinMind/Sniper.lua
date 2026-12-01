@@ -22,6 +22,8 @@ local function ActionCost(h)
 	local bid = (live.bid and live.bid > 0 and live.bid + 1)
 		or live.minBid
 		or (h.bid and h.bid > 0 and h.bid + 1)
+		or h.minBid
+	if h.bidOnly then return bid or math.huge end
 	local lot = live.total or ((h.unit or math.huge) * (h.qty or 1))
 	return math.min(bid or math.huge, lot or math.huge)
 end
@@ -32,7 +34,7 @@ function N.PassFilters(h)
 	-- biddable = the listing has a bid path: live data confirmed an
 	-- auctionID, or the snapshot carried a bid field at all
 	if f.bid and not ((h.live and h.live.id) or h.bid ~= nil
-			or (h.live and h.live.minBid)) then
+			or h.minBid or (h.live and h.live.minBid)) then
 		return false
 	end
 	if f.gold then
@@ -120,6 +122,7 @@ function N.Collect(rows, _, checkpoint)
 			hits[#hits + 1] = {
 				itemID = r.id, bk = r.bk, qty = r.qty, unit = r.unit,
 				key = r.key, bid = r.bid, tl = r.tl, tlex = r.tlex, link = r.link,
+				bidOnly = r.bidOnly, minBid = r.minBid,
 				cap = cap, pct = m and m > 0 and (r.unit / m * 100) or nil,
 				name = (type(nm) == "string" and nm ~= "" and nm) or GM.LinkName(r.link),
 				hit = true,
