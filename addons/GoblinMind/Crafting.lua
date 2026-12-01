@@ -1007,8 +1007,11 @@ function C.MatPrice(itemID)
 	local vb = GM.Price("vendorbuy", itemID)
 	local fc = GM.Drops and GM.Drops.FarmCost
 		and GM.Drops.FarmCost(itemID)
-	local best
-	for _, p in ipairs({ ah, vb, fc }) do
+	-- any route may be nil: walk all three slots, not ipairs, which
+	-- stops at the first missing quote
+	local routes, best = { ah, vb, fc }, nil
+	for i = 1, 3 do
+		local p = routes[i]
 		if p and p > 0 and (not best or p < best) then best = p end
 	end
 	return best or GM.VendorSellPrice(itemID)
