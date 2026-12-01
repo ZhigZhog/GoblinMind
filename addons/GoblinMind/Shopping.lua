@@ -322,6 +322,7 @@ end
 -- matching listing — the two clicks keep purchases hardware-driven.
 -- The row click fires this directly (no defer): PlaceBid is a
 -- protected call and a timer callback isn't a hardware event
+local stagedHit
 function S.BuyHit(h)
 	if h.done then return end
 	if not GM.AH.open then
@@ -370,6 +371,7 @@ function S.BuyHit(h)
 			-- the next click fires ConfirmCommoditiesPurchase
 			if r == "confirm" then
 				h.state = "staged"
+				stagedHit = h
 			else
 				h.done = true
 				h.state = nil
@@ -483,18 +485,16 @@ end
 -- flag the itemID — a repeat click then says so instead of staging
 -- another quote that can never land
 function S.QuoteDied(itemID, alive)
-	local hits = GM.Sniper and GM.Sniper.hits
-	if not hits then return end
-	for _, h in ipairs(hits) do
-		if h.state == "staged" and (not itemID or h.itemID == itemID) then
-			h.state = nil
-			-- the confirm click marked it bought before the server
-			-- answered — a refused purchase means put the row back
-			h.done = nil
-			-- alive = drifted quote, not a dead API — keep the buy
-			-- path open for the next click
-			if not alive then h.quoteDead = true end
-		end
+	local h = stagedHit
+	if h and h.state == "staged" and (not itemID or h.itemID == itemID) then
+		stagedHit = nil
+		h.state = nil
+		-- the confirm click marked it bought before the server
+		-- answered — a refused purchase means put the row back
+		h.done = nil
+		-- alive = drifted quote, not a dead API — keep the buy
+		-- path open for the next click
+		if not alive then h.quoteDead = true end
 	end
 end
 

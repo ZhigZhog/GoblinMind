@@ -136,7 +136,7 @@ local function Canonical(t)
     return "{" .. table.concat(parts, ",") .. "}"
 end
 
-function Result()
+function Result(compareHits)
     local nS, nM = 0, 0
     local flags = {}
     for i, r in ipairs(observed) do
@@ -154,7 +154,7 @@ function Result()
     local sniper = GM.Sniper
     return Canonical(GM.db.books), Canonical(GM.AH.tlEst), Canonical(flags),
         Canonical(GM.Intel.marks), Canonical(GoblinMindHistory),
-        Canonical({sniper.snapshot, sniper.hits, sniper.lastT}), Canonical(_WIRE)
+        Canonical({sniper.snapshot, compareHits and sniper.hits, sniper.lastT}), Canonical(_WIRE)
 end
 
 function Abort()
@@ -255,8 +255,9 @@ def prime(state, n):
     state._NOW.t += 1200
 
 
-def measure(runtime, scripts, n):
+def measure(runtime, scripts, n, sniper_soon):
     state = load(runtime, scripts)
+    state.GM.Sniper.filters.soon = sniper_soon
     prime(state, n)
     state.Start(n, True)
     work = []
@@ -268,7 +269,7 @@ def measure(runtime, scripts, n):
             work.append(elapsed)
             last = due + elapsed / 1000
     assert work, "scan did not reach finish"
-    return (max(work), sum(work), 1000 * (last - first)), state.Result()
+    return (max(work), sum(work), 1000 * (last - first)), state.Result(not sniper_soon)
 
 
 def check_generations(runtime, scripts):
@@ -346,12 +347,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", nargs="?", default="92c7929")
     parser.add_argument("--samples", type=int, default=3)
+    parser.add_argument("--sniper-soon", action="store_true",
+                        help="enable SOON and allow the retained Sniper hits to differ")
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
     before, after = sources(args.baseline), sources()
     print(f"Median of {args.samples} runs; real replicate finish through the last "
-          "Sniper/Mesh computation (not paced Mesh sends).")
+          f"Sniper/Mesh computation (not paced Mesh sends); SOON {'on' if args.sniper_soon else 'off'}.")
     print("| Runtime | Auctions | Longest callback before / after (ms) | "
           "Total callback time before / after (ms) | Paced completion before / after (ms)* |")
     print("| --- | ---: | ---: | ---: | ---: |")
@@ -361,7 +364,7 @@ def main():
             for sample in range(args.samples):
                 outputs = {}
                 for i in (sample % 2, 1 - sample % 2):
-                    timing, outputs[i] = measure(runtime, (before, after)[i], n)
+                    timing, outputs[i] = measure(runtime, (before, after)[i], n, args.sniper_soon)
                     times[i].append(timing)
                 for part, old, new in zip(
                     ("saved book", "expiry anchors", "consumer flags", "Intel marks",
@@ -373,8 +376,9 @@ def main():
             print(f"| {label} | {n:,} | {pairs} |", flush=True)
     print("* Simulated wall time: real callback durations on a 60 Hz timeline; "
           "zero-delay timers run at the next frame boundary.")
+    sniper_state = "Sniper snapshot/timestamp" if args.sniper_soon else "Sniper state"
     print("Identical saved book, expiry anchors, row flags, Intel marks/history, "
-          "Sniper state and Mesh wire messages in all six comparisons.")
+          f"{sniper_state} and Mesh wire messages in all six comparisons.")
     for label, runtime in (("Lua 5.1", lua51), ("LuaJIT 2.1", luajit21)):
         check_generations(runtime, after)
         print(f"{label}: matching sort tie order; AH close cancels an uncommitted finish; "

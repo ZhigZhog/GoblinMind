@@ -18,38 +18,42 @@ N.filters = { soon = true }
 -- cheapest actionable price for a hit: a +1c bid when the listing
 -- carries bid data, else the lot buyout
 local function ActionCost(h)
-	local live = h.live or {}
-	local bid = (live.bid and live.bid > 0 and live.bid + 1)
-		or live.minBid
+	local live = h.live
+	local bid = (live and ((live.bid and live.bid > 0 and live.bid + 1) or live.minBid))
 		or (h.bid and h.bid > 0 and h.bid + 1)
-	local lot = live.total or ((h.unit or math.huge) * (h.qty or 1))
+	local lot = (live and live.total) or ((h.unit or math.huge) * (h.qty or 1))
 	return math.min(bid or math.huge, lot or math.huge)
 end
 
-function N.PassFilters(h)
-	local f = N.filters
-	if not f then return true end
+local function PassFilters(h, bid, money, now)
 	-- biddable = the listing has a bid path: live data confirmed an
 	-- auctionID, or the snapshot carried a bid field at all
-	if f.bid and not ((h.live and h.live.id) or h.bid ~= nil
+	if bid and not ((h.live and h.live.id) or h.bid ~= nil
 			or (h.live and h.live.minBid)) then
 		return false
 	end
-	if f.gold then
-		local money = GetMoney and GetMoney() or 0
-		if ActionCost(h) > money then return false end
-	end
+	if money and ActionCost(h) > money then return false end
 	-- soon = expiring inside 2h. Estimates count (transition-pinned
 	-- or midpoint); a 0 tl means "field unpopulated" — not
 	-- "expires now" — and nil means no data (commodities) — both
 	-- can never be "expiring", so they hide.
-	if f.soon then
+	if now then
 		local tl = (h.live and h.live.tl and h.live.tl > 0 and h.live.tl)
-			or (h.tlex and h.tlex > GetTime() and (h.tlex - GetTime()))
+			or (h.tlex and h.tlex > now and (h.tlex - now))
 			or (h.tl and h.tl > 0 and h.tl)
 		if not tl or tl > 7200 then return false end
 	end
 	return true
+end
+
+local function FilterContext()
+	local f = N.filters
+	if not f then return end
+	return f.bid, f.gold and (GetMoney and GetMoney() or 0), f.soon and GetTime()
+end
+
+function N.PassFilters(h)
+	return PassFilters(h, FilterContext())
 end
 
 function N.PendingCount()
@@ -85,6 +89,61 @@ local function PriceCap(itemID, ops, bk)
 end
 
 local function ByDiscount(a, b) return (a.pct or 999) < (b.pct or 999) end
+
+-- Uncapped, deduplicated alerts in reverse book order so a filter
+-- change can re-rank them without fetching another snapshot.
+local candidates, filterVersion = {}, 0
+
+local function SelectHits(source, checkpoint)
+	local bid, money, now = FilterContext()
+	local filtering = bid or money or now
+	local eligible, filtered = {}, 0
+	for i = #source, 1, -1 do
+		local h = source[i]
+		if not h.done then
+			if not filtering or PassFilters(h, bid, money, now) then
+				eligible[#eligible + 1] = h
+			else
+				filtered = filtered + 1
+			end
+		end
+		if checkpoint then checkpoint() end
+	end
+	-- Visible hits can be dismissed while the sliced sort is in flight.
+	GM.AH.SortBookRows(eligible, ByDiscount, checkpoint, CAP + #N.hits)
+	local hits = {}
+	for _, h in ipairs(eligible) do
+		if not h.done then hits[#hits + 1] = h end
+		if #hits == CAP then break end
+	end
+	return hits, filtered
+end
+
+function N.SetFilter(key, enabled)
+	N.filters[key] = enabled
+	filterVersion = filterVersion + 1
+	local source, version = candidates, filterVersion
+	local checks, deadline = 0, 0
+	local worker = coroutine.create(function()
+		local hits, filtered = SelectHits(source, function()
+			checks = checks + 1
+			if checks == 32 then
+				checks = 0
+				if Now() >= deadline then coroutine.yield() end
+			end
+		end)
+		N.hits, N.filtered = hits, filtered
+		GM.View.Refresh("sniper")
+	end)
+	local function Slice()
+		if version ~= filterVersion or source ~= candidates then return end
+		deadline = Now() + 8
+		local ok, err = coroutine.resume(worker)
+		if not ok then error(err) end
+		if coroutine.status(worker) ~= "dead" then GM.Time.After(0, Slice) end
+	end
+	Slice()
+end
 
 function N.Collect(rows, _, checkpoint)
 	local now = {}
@@ -148,34 +207,29 @@ function N.Collect(rows, _, checkpoint)
 
 	-- Keep the last occurrence of each key, as in the original
 	-- backwards dedupe, without shifting a potentially large array.
-	local seen, candidates = {}, {}
+	local seen, nextCandidates = {}, {}
 	for i = #hits, 1, -1 do
 		local h = hits[i]
 		if not seen[h.key] then
 			seen[h.key] = true
-			candidates[#candidates + 1] = h
+			nextCandidates[#nextCandidates + 1] = h
 		end
 		if checkpoint then checkpoint() end
 	end
-	for i = #N.hits, 1, -1 do
-		local h = N.hits[i]
+	for _, h in ipairs(candidates) do
 		if not h.done and not seen[h.key] and (not previous or now[h.key]) then
 			seen[h.key] = true
-			candidates[#candidates + 1] = h
+			nextCandidates[#nextCandidates + 1] = h
 		end
-	end
-	for i = 1, math.floor(#candidates / 2) do
-		local j = #candidates - i + 1
-		candidates[i], candidates[j] = candidates[j], candidates[i]
 		if checkpoint then checkpoint() end
 	end
-	GM.AH.SortBookRows(candidates, ByDiscount, checkpoint, CAP + #N.hits)
-	hits = {}
-	for _, h in ipairs(candidates) do
-		if not h.done then hits[#hits + 1] = h end
-		if #hits == CAP then break end
-	end
-	N.hits, N.snapshot, N.lastT = hits, now, scanT
+	local version, filtered
+	repeat
+		version = filterVersion
+		hits, filtered = SelectHits(nextCandidates, checkpoint)
+	until version == filterVersion
+	candidates, N.hits, N.filtered = nextCandidates, hits, filtered
+	N.snapshot, N.lastT = now, scanT
 	GM.PlanQueue.Progress(nil)
 
 	local msg = previous
