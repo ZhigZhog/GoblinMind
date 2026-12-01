@@ -29,6 +29,7 @@ def run(runtime, sources):
     lua.execute(r"""
         SlashCmdList = {}
         function print() end
+        function IsEquippableItem() return false end
         local function Info(id)
             if id == 99 then return "Uncached" end
             if id == 2996 then
@@ -37,6 +38,9 @@ def run(runtime, sources):
             if id == 42 or id == 43 then
                 local equipLoc = id == 42 and "INVTYPE_WEAPON" or ""
                 return "Blade", "item:" .. id, 2, 34, nil, nil, nil, 1, equipLoc, nil, 0, 2
+            end
+            if id == 44 then
+                return "Recipe", "item:44", 2, 34, nil, nil, nil, 1, "", nil, 0, 9
             end
         end
         C_Item = {
@@ -88,6 +92,7 @@ def run(runtime, sources):
 
     check("DE equipLoc fallback (essence, chance)", essence(42), (11134, 75))
     check("DE classID fallback with dedicated ilvl", essence(43), (11174, 75))
+    check("green recipe has no DE drops", essence(44), None)
     check("DE expected value", d.DisenchantEV(42), 225)
     check("name-only item has no vendor/DE value", d.Value(99), None)
 

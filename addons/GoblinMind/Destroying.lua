@@ -71,7 +71,7 @@ function D.DisenchantDrops(itemID)
 		isWeapon = WEAPON_INV[invType] == true
 	elseif equipLoc and equipLoc ~= "" then
 		isWeapon = WEAPON_LOC[equipLoc] == true
-	elseif classID then
+	elseif classID == 2 or classID == 4 then
 		isWeapon = classID == 2
 	elseif _G.IsEquippableItem and IsEquippableItem(itemID) then
 		isWeapon = false
