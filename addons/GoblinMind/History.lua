@@ -1,12 +1,11 @@
 local _, GM = ...
 
 -- Price history — self-recorded market-value snapshots. TSM's AppData
--- exposes no per-item series, so we keep our own: one snapshot per
--- scope whenever at least MIN_GAP has passed (login + an hourly ticker).
+-- exposes no per-item series, so we keep our own: one global snapshot
+-- whenever at least MIN_GAP has passed (login + an hourly ticker).
 -- Each item stores a packed "t.p.s.n,…" string (supply + lots came
 -- with the market terminal; the parser tolerates old "t.p" points)
 -- so the SavedVariable stays small.
--- Legacy unscoped points have no market identity and are not read.
 
 GM.History = {}
 
@@ -15,7 +14,7 @@ local MAX_PTS = 56      -- per-item cap — 7d at the 3h minimum gap
 local MIN_GAP = 3 * 3600
 
 function GM.History.Init()
-	GoblinMindHistory = GoblinMindHistory or {}
+	GoblinMindHistory = GoblinMindHistory or { items = {}, lastT = 0 }
 	GM.History.db = GoblinMindHistory
 	GM.History.Snapshot()
 	GM.Time.After(3600, GM.History.Tick)
@@ -29,15 +28,10 @@ end
 function GM.History.Snapshot()
 	local db = GM.History.db
 	local now = time()
-	local scope = GM.Scope()
-	local market = db.realms and db.realms[scope]
-	if market and now - market.lastT < MIN_GAP then return end
+	if now - (db.lastT or 0) < MIN_GAP then return end
 	local items = GM.EmittedItems()
 	if not items then return end
-	db.realms = db.realms or {}
-	market = market or { items = {} }
-	db.realms[scope] = market
-	market.lastT = now
+	db.lastT = now
 	local book = GM.AH and GM.AH.book
 	for id in pairs(items) do
 		local p = GM.Price("dbmarket", id)
@@ -45,8 +39,8 @@ function GM.History.Snapshot()
 			local b = book and book[id]
 			local tail = b and ("." .. (b.sup or 0) .. "." .. (b.n or 0))
 				or ""
-			local s = market.items[id]
-			market.items[id] = GM.History.Prune(
+			local s = db.items[id]
+			db.items[id] = GM.History.Prune(
 				(s and s .. "," or "") .. now .. "." .. floor(p) .. tail, now)
 		end
 	end
@@ -72,9 +66,7 @@ end
 -- { {t, p, s, n}, ... } ascending over the last maxAge seconds —
 -- s/n are nil on points written before the supply fields existed
 function GM.History.Points(itemID, maxAge)
-	local db = GM.History.db
-	local market = db and db.realms and db.realms[GM.Scope()]
-	local s = market and market.items[itemID]
+	local s = GM.History.db and GM.History.db.items[itemID]
 	if not s then return {} end
 	local cutoff = time() - (maxAge or MAX_AGE)
 	local out = {}

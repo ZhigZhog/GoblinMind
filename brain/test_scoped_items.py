@@ -12,9 +12,8 @@ STUB = Path("brain/sim/wow_stub.lua")
 
 SETUP = """
 SlashCmdList = {}
-_FACTION = "Alliance"
 function GetNormalizedRealmName() return "Current" end
-function UnitFactionGroup() return _FACTION end
+function UnitFactionGroup() return "Alliance" end
 function strsplit(delim, s)
     local out = {}
     for part in (s .. delim):gmatch("(.-)" .. delim) do
@@ -83,9 +82,9 @@ class ScopedItemsTests(unittest.TestCase):
                     self.assertEqual({row.id: row.grp for row in vm.catList.values()},
                                      expected_catalogue)
                 with self.subTest(surface="History"):
-                    points = {item: history.Points(item)[1] for item in (101, 102, 103, 104)}
-                    self.assertEqual({item: point.p for item, point in points.items()
-                                      if point is not None}, expected_history)
+                    self.assertEqual({item: history.Points(item)[1].p
+                                      for item in history.db["items"].keys()},
+                                     expected_history)
 
     def test_current_scope_wins_over_flat_mirror(self):
         self.check_views("", {102}, {102: None, 104: "Assigned"}, {102: 200, 104: 440})
@@ -101,41 +100,6 @@ class ScopedItemsTests(unittest.TestCase):
     def test_missing_scoped_items_fall_back_to_flat_mirror(self):
         self.check_views('GoblinMindDB.realms["Current-Alliance"].items = nil',
                          {101}, {101: None, 104: "Assigned"}, {101: 100, 104: 400})
-
-    def test_history_is_separate_across_scopes(self):
-        for runtime in (lua51, luajit21):
-            with self.subTest(runtime=runtime.__name__):
-                lua = make_session(runtime, """
-                    GoblinMindDB.realms["Current-Horde"].items = {
-                        [102] = { mkt = 220 }, [104] = { mkt = 490 },
-                    }
-                    GoblinMindHistory = { items = { [102] = time() .. ".999" } }
-                """)
-                prices = lua.execute("""
-                    local H = GM.History
-                    local function prices(id)
-                        local pts = {}
-                        for _, pt in ipairs(H.Points(id)) do
-                            pts[#pts + 1] = pt.p
-                        end
-                        return table.concat(pts, ",")
-                    end
-                    local allianceOnly, allianceShared = prices(102), prices(104)
-                    _FACTION = "Horde"
-                    _NOW.t = _NOW.t + 1
-                    H.Snapshot()
-                    local hordeOnly, hordeShared = prices(102), prices(104)
-                    _NOW.t = _NOW.t + 3 * 3600
-                    H.Snapshot()
-                    _FACTION = "Alliance"
-                    return {
-                        allianceOnly, allianceShared, hordeOnly, hordeShared,
-                        prices(102), prices(104), GoblinMindHistory.items[102],
-                    }
-                """)
-                self.assertEqual([prices[i] for i in range(1, 7)],
-                                 ["200", "440", "220", "490", "200", "440"])
-                self.assertTrue(prices[7].endswith(".999"))
 
     def test_export_skips_scoped_variant_keys(self):
         for runtime in (lua51, luajit21):
@@ -157,7 +121,6 @@ class ScopedItemsTests(unittest.TestCase):
                 self.assertEqual(groups.ExportString(), "i:102,group:Assigned,i:104,i:106")
                 for item, path in targets.items():
                     self.assertEqual(groups.GroupForItem(item), path)
-
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
