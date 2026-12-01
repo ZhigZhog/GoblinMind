@@ -61,8 +61,9 @@ function V.Register(key, def)
 		for _, ev in ipairs(def.events) do
 			V.On(key, ev, function()
 				if not def.IsShown or def.IsShown() then
-					V.Coalesced(key, function() Paint(def) end,
-						def.evDelay)
+					V.Coalesced(key, function()
+						if not def.IsShown or def.IsShown() then Paint(def) end
+					end, def.evDelay)
 				end
 			end)
 		end
