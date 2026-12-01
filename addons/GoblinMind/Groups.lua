@@ -745,10 +745,11 @@ end
 -- TSM-legacy group-list format — the same comma format TSM itself reads,
 -- so this string round-trips into both addons:
 --   i:2589,group:Tailoring`Bags,i:4238,group:Tailoring,i:2592
+-- Variant book keys are not item IDs in this format.
 function GM.Groups.ExportString()
 	local parts = {}
 	for id in GM.Groups.IterateItems("Base Group") do
-		parts[#parts + 1] = "i:" .. id
+		if type(id) == "number" then parts[#parts + 1] = "i:" .. id end
 	end
 	local ids = {}
 	for _, g in ipairs(GM.Groups.List()) do
@@ -756,7 +757,7 @@ function GM.Groups.ExportString()
 			parts[#parts + 1] = "group:" .. GmToTsmPath(g.path)
 			wipe(ids)
 			for id in GM.Groups.IterateItems(g.path) do
-				ids[#ids + 1] = id
+				if type(id) == "number" then ids[#ids + 1] = id end
 			end
 			sort(ids)
 			for _, id in ipairs(ids) do
