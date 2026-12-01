@@ -1704,8 +1704,8 @@ function W.AcctAdd(parent)
 			and tonumber(((amt:GetText() or ""):gsub("%%", "")))
 			or amt.GetCopper()
 		-- alloc may be 0 — an unfunded envelope is a valid account
-		local acct = alloc ~= nil
-			and GM.Budget.Add(n, addKind, alloc) or nil
+		local acct, reason
+		if alloc ~= nil then acct, reason = GM.Budget.Add(n, addKind, alloc) end
 		AcctRefresh()
 		if acct then
 			name:SetText("")
@@ -1716,6 +1716,8 @@ function W.AcctAdd(parent)
 				amt.ResetHint()
 			end
 			hint:SetText(LT("craft/ah/vendor: gold · save: %"))
+		elseif reason == "duplicate" then
+			hint:SetText(GM.CC("err") .. LT("account name already in use") .. "|r")
 		else
 			hint:SetText(GM.CC("err")
 				.. (addKind == "save" and "need a % (0-100)"

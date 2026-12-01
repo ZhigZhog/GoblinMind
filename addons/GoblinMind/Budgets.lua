@@ -79,7 +79,8 @@ end
 -- one can come back name-only — then reverse Blizzard's
 -- localized-name tables ("Hunter" -> "HUNTER")
 local function PlayerClassToken()
-	local cname, cls = UnitClass and UnitClass("player")
+	if not UnitClass then return nil end
+	local cname, cls = UnitClass("player")
 	if cls then return cls end
 	if not cname then return nil end
 	for _, src in ipairs{LOCALIZED_CLASS_NAMES_MALE,
@@ -288,8 +289,16 @@ end
 
 function B.List() return DB() end
 
+local function NameInUse(name, except)
+	for i, a in ipairs(DB()) do
+		if i ~= except and a.name == name then return true end
+	end
+	return false
+end
+
 function B.Add(name, kind, alloc)
 	if not (name and name ~= "" and B.KINDS[kind]) then return nil end
+	if NameInUse(name) then return nil, "duplicate" end
 	-- c: owning char — envelopes are per-char purses even though the
 	-- list is account-wide, so a spend can only draw its own char's
 	-- allocation
@@ -319,9 +328,7 @@ function B.Rename(i, name)
 	local a = DB()[i]
 	name = type(name) == "string" and strtrim(name) or ""
 	if not (a and name ~= "") then return nil end
-	for j, o in ipairs(DB()) do
-		if j ~= i and o.name == name then return nil end
-	end
+	if NameInUse(name, i) then return nil end
 	local old = a.name
 	local ledger = GM.Ledger
 	if old ~= name and IsSelf(a) and ledger and ledger.Accounts and ledger.Record then
