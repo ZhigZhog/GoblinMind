@@ -120,7 +120,12 @@ function V.Scan()
 	GM.PlanQueue.Show()
 end
 
-local function DoBuy(step)
+function V.BuyCount(itemID)
+	local count = C_Item and C_Item.GetItemCount or GetItemCount
+	return count and count(itemID) or GM.BagCount(itemID)
+end
+
+local function DoBuy(step, qty)
 	if not MerchantOpen() then return "bounce", "merchant closed" end
 	local idx = step.index
 	-- a captured index can drift if the merchant list reloaded since
@@ -139,8 +144,8 @@ local function DoBuy(step)
 	if not idx then return "bounce", "vendor doesn't stock it" end
 	-- MerchantBuy chunks past the stack cap — a raw call with
 	-- step.qty > max fails the whole purchase ("Internal Bag Error")
-	GM.MerchantBuy(idx, step.qty)
-	return true -- one purchase per click
+	GM.MerchantBuy(idx, qty)
+	return "submitted"
 end
 
 local function DoSell(step)
@@ -154,8 +159,8 @@ local function DoSell(step)
 	return (step.sold or 0) >= step.qty
 end
 
-function V.Execute(step)
-	if step.kind == "vendbuy" then return DoBuy(step) end
+function V.Execute(step, qty)
+	if step.kind == "vendbuy" then return DoBuy(step, qty or step.qty) end
 	if step.kind == "vendsell" then return DoSell(step) end
 end
 
