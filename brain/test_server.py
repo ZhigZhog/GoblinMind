@@ -20,6 +20,7 @@ import time
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import goblin_server as gs
@@ -158,6 +159,34 @@ def main():
         {'scope': S, 't': t3, 'items': {'7': item(50)}}, tok_a)
     c, b = req(base, '/v1/book?scope=' + S)
     check('newest upload wins again', b['items']['7']['mb'] == 50)
+
+    print('== upload during cold book merge ==')
+    race_scope = 'Race-Realm-X'
+    race_book = '/v1/book?scope=' + race_scope
+    c, _ = req(base, '/v1/upload',
+               {'scope': race_scope, 't': t1, 'items': {'7': item(100)}},
+               tok_a)
+    check('initial price 100 uploaded', c == 200, c)
+    merged_book = gs.merged_book
+    overlap = []
+
+    def merge_with_upload(conn, scope):
+        snapshot = merged_book(conn, scope)
+        if scope == race_scope and not overlap:
+            status, _ = req(base, '/v1/upload',
+                            {'scope': scope, 't': t2, 'items': {'7': item(200)}},
+                            tok_b)
+            overlap.append((snapshot['items']['7']['mb'], status))
+        return snapshot
+
+    with patch.object(gs, 'merged_book', merge_with_upload):
+        c, _ = req(base, race_book)
+    check('cold GET merged 100 and overlapped a successful upload of 200',
+          c == 200 and overlap == [(100, 200)], f'GET HTTP {c}, {overlap}')
+    c, b = req(base, race_book)
+    mb = b['items']['7']['mb']
+    check('GET after the overlapping merge returns 200',
+          c == 200 and mb == 200, f'GET HTTP {c}, price {mb}')
 
     print('== staleness cutoff + GC ==')
     c, r = req(base, '/v1/register', {'name': 'stale'})
