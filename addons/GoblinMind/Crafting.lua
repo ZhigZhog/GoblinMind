@@ -88,6 +88,39 @@ function C.Prof(recipeID)
 	return "?"
 end
 
+local function PackVarargs(...)
+	return { n = select("#", ...), ... }
+end
+
+local function JoinPack(t)
+	local parts = {}
+	for i = 1, t.n do parts[i] = tostring(t[i]) end
+	return table.concat(parts, ", ")
+end
+
+-- Known professions for THIS character. GetProfessions returns
+-- positional slots with nil in unlearned slots, so walking 1..n
+-- avoids ipairs stopping before secondary professions. Returns nil
+-- when the client API is absent (distinct from {} when none known).
+function C.MyProfs()
+	if not (GetProfessions and GetProfessionInfo) then return nil end
+	local raw = PackVarargs(GetProfessions())
+	local out = {}
+	for i = 1, raw.n do
+		local idx = raw[i]
+		if idx ~= nil then
+			local name, _, lvl, max, _, _, line = GetProfessionInfo(idx)
+			if type(name) == "string" and name ~= "" then
+				out[#out + 1] = {
+					idx = idx, name = name,
+					lvl = lvl, max = max, line = line,
+				}
+			end
+		end
+	end
+	return out
+end
+
 -- /goblin craftdebug — dump every profession API + category walks
 function C.Debug(matchName)
 	GM.dbgCap = {}
@@ -103,14 +136,16 @@ function C.Debug(matchName)
 		GM.Print("global GetProfessions: " .. tostring(GetProfessions))
 		GM.Print("global GetProfessionInfo: " .. tostring(GetProfessionInfo))
 		if GetProfessions then
-			local profs = { GetProfessions() }
-			GM.Print("  GetProfessions → " .. table.concat(
-				(function() local t = {} for i, v in ipairs(profs) do t[i] = tostring(v) end return t end)(), ", "))
-			for _, idx in ipairs(profs) do
-				local info = { GetProfessionInfo(idx) }
-				GM.Print("  GetProfessionInfo(" .. tostring(idx) .. ") → "
-					.. table.concat((function()
-						local t = {} for i, v in ipairs(info) do t[i] = tostring(v) end return t end)(), ", "))
+			local raw = PackVarargs(GetProfessions())
+			GM.Print("  GetProfessions → " .. JoinPack(raw))
+			if GetProfessionInfo then
+				for i = 1, raw.n do
+					local idx = raw[i]
+					if idx ~= nil then
+						GM.Print("  GetProfessionInfo(" .. tostring(idx) .. ") → "
+							.. JoinPack(PackVarargs(GetProfessionInfo(idx))))
+					end
+				end
 			end
 		end
 		if C_TradeSkillUI.GetBaseProfessionInfo then
@@ -490,17 +525,16 @@ end
 -- a char's own GetProfessions list is the ONLY source that can't
 -- lie about who knows what — recipe toon-stamps can (foreign-
 -- session scans wrote them). Recorded per char for attribution.
-local function RecordMyProfs()
-	if not (GetProfessions and GetProfessionInfo and GM.db) then return end
+local function RecordMyProfs(profs)
+	if not GM.db then return end
 	local me = GM.OwnName and GM.OwnName()
 	local key = me and GM.FirstName and GM.FirstName(me)
 	if not (key and key ~= "") then return end
+	profs = profs or C.MyProfs()
+	if not profs then return end
 	local set = {}
-	for _, idx in ipairs({ GetProfessions() }) do
-		local name = GetProfessionInfo(idx)
-		if type(name) == "string" and name ~= "" then
-			set[name:lower()] = true
-		end
+	for _, p in ipairs(profs) do
+		set[p.name:lower()] = true
 	end
 	if not next(set) then return end
 	GM.db.charProfs = GM.db.charProfs or {}
@@ -779,18 +813,18 @@ end
 -- in the normal TRADE_SKILL_SHOW path — C._pumping just suppresses
 -- the UI takeover so the window doesn't flash once per line.
 local function ProfPump()
-	if not (GetProfessions and GetProfessionInfo) then return end
-	RecordMyProfs()
+	local profs = C.MyProfs()
+	if not profs then return end
+	RecordMyProfs(profs)
 	local seen = {}
 	for id in pairs(GoblinMindCrafting.recipes) do
 		local p = C.Prof(id)
 		if p and p ~= "?" then seen[p] = true end
 	end
 	local missing = {}
-	for _, idx in ipairs({ GetProfessions() }) do
-		local name, _, lvl, _, _, _, line = GetProfessionInfo(idx)
-		if line and (lvl or 0) > 0 and name and not seen[name] then
-			tinsert(missing, line)
+	for _, p in ipairs(profs) do
+		if p.line and (p.lvl or 0) > 0 and not seen[p.name] then
+			tinsert(missing, p.line)
 		end
 	end
 	-- C_TradeSkillUI.OpenTradeSkill is hardware-gated on Forever —

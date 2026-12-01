@@ -725,13 +725,11 @@ end
 -- so an alt's tradeskills otherwise masquerade as local. nil when
 -- the client can't answer (Forever API gaps) → show all as local.
 local function MyProfs()
-	if not (GetProfessions and GetProfessionInfo) then return nil end
+	local profs = GM.Crafting and GM.Crafting.MyProfs and GM.Crafting.MyProfs()
+	if not profs then return nil end
 	local set = {}
-	for _, idx in ipairs({ GetProfessions() }) do
-		local name = GetProfessionInfo(idx)
-		if type(name) == "string" and name ~= "" then
-			set[name] = true
-		end
+	for _, p in ipairs(profs) do
+		set[p.name] = true
 	end
 	return set
 end
@@ -739,13 +737,11 @@ end
 -- skill levels for professions THIS character knows, keyed by the
 -- display name recipes are tagged with (GetProfessionInfo return 3/4)
 local function ProfLevels()
-	if not (GetProfessions and GetProfessionInfo) then return nil end
+	local profs = GM.Crafting and GM.Crafting.MyProfs and GM.Crafting.MyProfs()
+	if not profs then return nil end
 	local out = {}
-	for _, idx in ipairs({ GetProfessions() }) do
-		local name, _, lvl, max = GetProfessionInfo(idx)
-		if type(name) == "string" and name ~= "" then
-			out[name] = { lvl = lvl, max = max }
-		end
+	for _, p in ipairs(profs) do
+		out[p.name] = { lvl = p.lvl, max = p.max }
 	end
 	return out
 end
