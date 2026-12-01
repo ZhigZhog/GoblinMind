@@ -254,6 +254,8 @@ VENDOR_BUY_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'vendor_buy.json')
 RECIPE_SOURCES_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'recipe_sources.json')
+RECIPE_BANDS_PATH = os.path.join(os.path.dirname(
+    os.path.abspath(__file__)), 'recipe_bands.json')
 DROP_SOURCES_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'drop_sources.json')
 
@@ -267,6 +269,20 @@ def load_recipe_sources():
     try:
         with open(RECIPE_SOURCES_PATH, encoding='utf-8') as fh:
             return {int(k): v for k, v in json.load(fh).items()}
+    except (OSError, ValueError):
+        return {}
+
+
+def load_recipe_bands():
+    """skill-up band table — frozen artifact built by
+    import_vmangos_db.py from vmangos skill_line_ability data. Keys
+    are recipe spell ids; values {skill,req,min,max,auto} where the
+    vmangos stepped model derives color edges: orange <yellow=min,
+    green=(min+max)//2, gray=max>. Powers T.Bands in the addon."""
+    try:
+        with open(RECIPE_BANDS_PATH, encoding='utf-8') as fh:
+            return {int(k): v for k, v in json.load(fh).items()
+                    if isinstance(v, dict)}
     except (OSError, ValueError):
         return {}
 
@@ -441,6 +457,7 @@ def cmd_emit(path, out_path, realm=None):
         'items': flat.get('items', {}),
         'vendorBuy': load_vendor_buy(path),  # TSM VendorSell.Retail → id=cost
         'recipeSources': load_recipe_sources(),
+        'skillBands': load_recipe_bands(),
         'dropSources': load_drop_sources(),
     }
 
@@ -2112,6 +2129,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None):
             _sv_root(sv_arg, root), 'Interface', 'AddOns',
             'TradeSkillMaster_AppHelper', 'AppData.lua')),
         'recipeSources': load_recipe_sources(),
+        'skillBands': load_recipe_bands(),
         'dropSources': load_drop_sources(),
     }
     for out in out_paths:

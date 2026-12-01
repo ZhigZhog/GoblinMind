@@ -2281,6 +2281,23 @@ check('resync clears a dropped profession',
       g.GM.Trade.Skills.mining.craft.known is None
       and g.GM.Trade.Skills.blacksmithing.craft.known is True)
 
+print('== skillBands: emit-fed bands reach T.Bands ==')
+lua.execute(r'''
+	GoblinMindDB = {
+		skillBands = {
+			[2657] = { skill = 186, req = 1, min = 25, max = 70, auto = true },
+			[2331] = { skill = 171, req = 30, min = 65, max = 105, auto = false },
+		},
+	}
+''')
+b = g.GM.Trade.Bands(2657)
+check('T.Bands reads the emit table',
+      b is not None and b.skill == 186 and b['min'] == 25 and b.max == 70)
+check('auto flag survives the emit shape',
+      g.GM.Trade.Bands(2657).auto is True
+      and g.GM.Trade.Bands(2331).auto is False)
+check('unbanded spell stays nil', g.GM.Trade.Bands(99999) is None)
+
 print()
 fails = [n for n, ok in CHECKS if not ok]
 if fails:
