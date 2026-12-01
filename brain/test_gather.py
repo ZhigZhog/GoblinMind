@@ -4,8 +4,20 @@ the recording pipeline (cast->loot attribution), node/zone models,
 respawn learning, and the GPM route solver (incl. the small-pocket
 beats whole-zone case the respawn saturation model exists for)."""
 
+import argparse
+from importlib import import_module
+from pathlib import Path
+from statistics import median
+import subprocess
 import sys
-from lupa import LuaRuntime
+from time import perf_counter
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--runtime', choices=('lua51', 'luajit21'))
+parser.add_argument('--benchmark', metavar='BASE_REF',
+                    help='also time radar ticks against GatherMinimap.lua at this git ref')
+args = parser.parse_args(None if __name__ == '__main__' else [])
+LuaRuntime = import_module(f'lupa.{args.runtime}' if args.runtime else 'lupa').LuaRuntime
 
 sys.stdout.reconfigure(encoding='utf-8')
 
@@ -19,6 +31,16 @@ def check(name, cond):
 
 lua = LuaRuntime(unpack_returned_tuples=True)
 g = lua.globals()
+lua.execute('load = loadstring or load')
+if args.runtime == 'lua51':
+    # Stock 5.1 lacks the client-style xpcall argument forwarding.
+    lua.execute('''
+        local call = xpcall
+        function xpcall(fn, onerror, ...)
+            local args, n = {...}, select('#', ...)
+            return call(function() return fn(unpack(args, 1, n)) end, onerror)
+        end
+    ''')
 lua.execute(open('brain/sim/wow_stub.lua', encoding='utf-8').read())
 
 # ---- gather-specific stubs on top of the shared sim shim ----
@@ -40,6 +62,8 @@ local function Region()
 	function r:GetWidth() return self._w or 0 end
 	function r:GetHeight() return self._h or 0 end
 	function r:SetTexture(t) self._tex = t end
+	function r:SetDrawLayer() end
+	function r:SetFont() end
 	function r:SetVertexColor(...) self._col = { ... } end
 	function r:SetRotation(a) self._rot = a end
 	function r:SetMaskTexture(m) self._mask = m end
@@ -69,6 +93,8 @@ function CreateFrame(kind, name, parent)
 	end
 	f._pts, f._w, f._h = {}, 0, 0
 	f._shown = true
+	function f:SetFrameStrata() end
+	function f:SetFrameLevel() end
 	function f:SetScript(k, fn) self._scripts[k] = fn end
 	function f:RegisterForClicks(...) self._clicks = {...} end
 	return f
@@ -1978,6 +2004,172 @@ lua.execute('''
 caps = lua.eval('_INS')
 check('mark share emits capsule', caps is not None
       and '|Hworldmap:1434:' in caps)
+
+print('== minimap radar: cached world clusters ==')
+style = 'W.MapStyle = {' + wd.split('W.MapStyle = {', 1)[1].split(
+    '-- shrink/expand a polygon', 1)[0]
+lua.execute('local W = GM.Widgets\n' + style)
+lua.execute(r'''
+Minimap = CreateFrame("Frame", "Minimap")
+Minimap:SetSize(180, 180)
+function Minimap:IsVisible() return self:IsShown() end
+function Minimap:GetFrameStrata() return "MEDIUM" end
+function Minimap:GetFrameLevel() return 1 end
+function Minimap:GetZoom() return self.zoom end
+function Minimap:GetEffectiveScale() return 1 end
+function Minimap:GetLeft() return 0 end
+function Minimap:GetTop() return 180 end
+function GetCursorPosition() return Minimap.cursorX, Minimap.cursorY end
+function GetPlayerFacing() return _POS.facing end
+function GetCVar(k)
+	if k == "minimapZoom" then return tostring(Minimap.zoom) end
+	if k == "rotateMinimap" then return "1" end
+end
+Minimap.zoom, _POS.facing = 0, 0
+_POS.map, _POS.n, _POS.w = 99001, 960, 2000
+GoblinMindGather.zones, GoblinMindGather.pins, GoblinMindGather.mm = {}, {}, {}
+GM.Gather.pinFlash = nil
+
+function Radar(src)
+	load(src, "@GatherMinimap.lua")("GoblinMind", GM)
+	local tick = _FRAMES[#_FRAMES]._scripts.OnUpdate
+	return function() tick(nil, 0.12) end, Minimap._scripts.OnMouseDown
+end
+
+function RadarTrace(tick, click)
+	local paint, draw = GM.MapMgr.Paint, GM.MapMgr.Draw.cluster
+	local share = GM.Gather.ShareSpot
+	local trace, ids, alpha, picked = {}, {}
+	GM.Gather.ShareSpot = function(_, nd) picked = nd.name end
+	GM.MapMgr.Paint = function(view, ...)
+		local icon = view.L.icon
+		view.L.icon = function(self, x, y, sz, fid, r, g, b, a)
+			alpha = alpha or a
+			trace[#trace + 1] = ("icon:%.12g:%.12g:%.12g:%s:%.12g")
+				:format(x, y, sz, tostring(fid), a)
+			icon(self, x, y, sz, fid, r, g, b, a)
+		end
+		paint(view, ...)
+		view.L.icon = icon
+		for _, h in ipairs(view._hits) do
+			Minimap.cursorX, Minimap.cursorY = h.x, 180 - h.y
+			click(Minimap, "RightButton")
+			trace[#trace + 1] = ("hit:%.12g:%.12g:%s"):format(h.x, h.y, picked)
+		end
+	end
+	GM.MapMgr.Draw.cluster = function(view, c, st)
+		local names = {}
+		for i, nd in ipairs(c.nodes) do names[i] = nd.name end
+		ids[#ids + 1] = table.concat(names, "+")
+		draw(view, c, st)
+	end
+	tick()
+	GM.MapMgr.Paint, GM.MapMgr.Draw.cluster = paint, draw
+	GM.Gather.ShareSpot = share
+	return table.concat(ids, ","), table.concat(trace, "\n"), alpha
+end
+
+local cluster = GM.GatherMap.Cluster
+RadarMerges = 0
+GM.GatherMap.Cluster = function(...)
+	RadarMerges = RadarMerges + 1
+	return cluster(...)
+end
+function UncountRadarMerges() GM.GatherMap.Cluster = cluster end
+
+RadarNodes = GM.Gather.NodeList(_POS.map)
+RadarNodes[1] = { kind = "herb", name = "a", n = 1010, w = 2005 }
+RadarNodes[2] = { kind = "herb", name = "b", n = 1020, w = 2005 }
+RadarNodes[3] = { kind = "ore", name = "c", n = 1100, w = 2005 }
+RadarNodes[4] = { kind = "ore", name = "d", n = 1550, w = 2005 }
+RadarNodes[5] = { kind = "herb", name = "e", x = 0.99, y = 0.99 }
+''')
+radar_path = Path('addons/GoblinMind/GatherMinimap.lua')
+radar_src = radar_path.read_text(encoding='utf-8')
+radar_tick, radar_click = g.Radar(radar_src)
+fresh_tick, fresh_click = g.Radar(radar_src)
+
+
+def radar_check(label, change, merges, members):
+    lua.execute(change)
+    start = g.RadarMerges
+    actual = g.RadarTrace(radar_tick, radar_click)
+    check(f'{label}: expected world merge count', g.RadarMerges - start == merges)
+    lua.execute('GM.GatherMinimap.SetAlphaNode(0)')
+    fresh_tick()  # Evict the reference instance's clusters with an empty input.
+    lua.execute('GM.GatherMinimap.SetAlphaNode(1)')
+    expected = g.RadarTrace(fresh_tick, fresh_click)
+    check(f'{label}: same membership and painted hits as full rebuild',
+          actual == expected and actual[0] == members
+          and actual[1].count('hit:') == len(members.split(',')) * bool(members))
+    return actual
+
+
+start = radar_check('initial', '', 1, 'a+b,c')
+moved = radar_check('move into range', '_POS.n = 1200', 0, 'a+b,c,d')
+check('movement updates hit coordinates', moved[1] != start[1])
+rotated = radar_check('rotate', '_POS.facing = 1.2', 0, 'a+b,c,d')
+check('rotation updates hit coordinates', rotated[1] != moved[1])
+radar_check('zoom and cull', 'Minimap.zoom = 4', 0, 'a+b,c')
+radar_check('filter ore', 'GM.GatherMinimap.Set("ore", false)', 1, 'a+b')
+radar_check('edit world coordinate in place', 'RadarNodes[2].n = 1120', 1, 'a,b')
+radar_check('replace record at same count',
+            'RadarNodes[2] = {kind="herb", name="f", n=1020, w=2005}', 1, 'a+f')
+radar_check('edit map-only coordinates in place',
+            'RadarNodes[5].x, RadarNodes[5].y = 0.795, 0.995', 1, 'a+f,e')
+down = radar_check('deplete', 'RadarNodes[1].last = time(); RadarNodes[2].last = time()',
+                   0, 'a+f,e')
+up = radar_check('respawn', '_NOW.t = _NOW.t + 86400', 0, 'a+f,e')
+check('depletion alpha changes without rebuilding', 0 < down[2] < up[2])
+radar_check('map switch: empty', '_POS.map = 99002', 1, '')
+radar_check('map switch: return', '_POS.map = 99001', 1, 'a+f,e')
+radar_check('map projection unavailable',
+            'RadarNodes[5].x = 0.796; WorldPosForRadar = GM.WorldPos; GM.WorldPos = function() end',
+            1, 'a+f')
+radar_check('map projection still unavailable', '', 0, 'a+f')
+radar_check('map projection recovers', 'GM.WorldPos = WorldPosForRadar', 1, 'a+f,e')
+g.UncountRadarMerges()
+
+if args.benchmark:
+    baseline = subprocess.check_output(
+        ['git', 'show', f'{args.benchmark}:{radar_path.as_posix()}']
+    ).decode('utf-8')
+    before, _ = g.Radar(baseline)
+    after, _ = g.Radar(radar_src)
+    bench = lua.eval(r'''function(tick, ticks)
+        for i = 1, ticks do
+            _POS.n, _POS.w, _POS.facing = 1000 + i * 3, 2000 + i * 2, i / 30
+            tick()
+        end
+    end''')
+    print(f'== radar benchmark: {lua.lua_implementation}, median of 5 x 80 visible ticks ==')
+    print('| Nodes | Before (ms) | After (ms) | Before (ms/tick) | After (ms/tick) |')
+    print('| ---: | ---: | ---: | ---: | ---: |')
+    for count in (50, 5000):
+        lua.execute(r'''
+            local count = ...
+            wipe(RadarNodes)
+            GoblinMindGather.mm = {}
+            _POS.map, Minimap.zoom = 99001, 0
+            for i = 1, count do
+                RadarNodes[i] = {
+                    kind = i % 2 == 0 and "herb" or "ore",
+                    n = 250 + (i * 131 % 3000),
+                    w = 1250 + (i * 197 % 3000),
+                }
+            end
+        ''', count)
+        samples = {before: [], after: []}
+        for tick in samples:
+            bench(tick, 80)  # Warm geometry, pools and LuaJIT traces.
+        for sample in range(5):
+            for tick in ((before, after) if sample % 2 == 0 else (after, before)):
+                lua.execute('collectgarbage("collect")')
+                t0 = perf_counter()
+                bench(tick, 80)
+                samples[tick].append((perf_counter() - t0) * 1000)
+        old, new = median(samples[before]), median(samples[after])
+        print(f'| {count} | {old:.2f} | {new:.2f} | {old / 80:.3f} | {new / 80:.3f} |')
 
 print()
 fails = [n for n, ok in CHECKS if not ok]
