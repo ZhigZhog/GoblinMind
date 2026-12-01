@@ -1761,7 +1761,7 @@ def h_writs(conn, ctx):
     being public read data like the open boards."""
     now = ctx['now']
     finished = ('done', 'declined', 'cancelled', 'expired')
-    history_budget = 48
+    inbox_cap = 48
     install = ctx['install']
 
     def fetch(col):
@@ -1774,11 +1774,11 @@ def h_writs(conn, ctx):
             'ORDER BY updated DESC LIMIT ?) '
             f'SELECT * FROM writs WHERE {col}=? AND state NOT IN (?,?,?,?) '
             'UNION ALL SELECT * FROM history',
-            (install, *finished, now - 86400, history_budget,
+            (install, *finished, now - 86400, inbox_cap,
              install, *finished)).fetchall()
         rows = [_expire_writ(conn, r, now) for r in rows]
         rows.sort(key=lambda r: r[20], reverse=True)
-        slots = history_budget - sum(r[22] not in finished for r in rows)
+        slots = inbox_cap - sum(r[22] not in finished for r in rows)
         visible = []
         for row in rows:
             if row[22] in finished:
