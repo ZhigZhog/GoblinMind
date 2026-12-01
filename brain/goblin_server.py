@@ -550,20 +550,29 @@ _BOOK_CACHE_MAX = 64  # /v1/book is unauthenticated — cap cached
 
 
 def book_json(conn, scope):
-    """Reuse a serialized merged book until invalidated. An in-flight
-    merge can serve its own request, but not repopulate a cache that
-    was invalidated while it ran."""
+    """Reuse a serialized merged book until invalidated or its oldest
+    live upload ages past MERGE_MAX_AGE. An in-flight merge can serve
+    its own request, but not repopulate a cache that was invalidated
+    while it ran."""
+    now = time.time()
     with _BOOK_LOCK:
         hit = _BOOK_CACHE.get(scope)
         generation = _BOOK_GENERATION
     if hit is not None:
-        return hit
+        body, min_t = hit
+        if min_t is None or min_t > now - MERGE_MAX_AGE:
+            return body
+    row = conn.execute(
+        'SELECT MIN(t) FROM uploads WHERE scope=? AND t>?',
+        (scope, now - MERGE_MAX_AGE)).fetchone()
+    min_t = row[0] if row else None
     body = json.dumps(merged_book(conn, scope)).encode()
     with _BOOK_LOCK:
         if generation == _BOOK_GENERATION:
-            if len(_BOOK_CACHE) >= _BOOK_CACHE_MAX:
+            if (scope not in _BOOK_CACHE
+                    and len(_BOOK_CACHE) >= _BOOK_CACHE_MAX):
                 _BOOK_CACHE.pop(next(iter(_BOOK_CACHE)))  # oldest first
-            _BOOK_CACHE[scope] = body
+            _BOOK_CACHE[scope] = (body, min_t)
     return body
 
 
