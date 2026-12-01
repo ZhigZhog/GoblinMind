@@ -60,25 +60,44 @@ end
 
 MerchantFrame = CreateFrame("Frame")
 local sold = false
+ITEM_DB[101] = { quality = 0, sell = 25 }
+GM.Banking = {
+	BagSlots = function()
+		return sold and {} or { { bag = 0, slot = 1, itemID = 101, count = 5 } }
+	end,
+}
+GM.Ctx = function() return { name = "Stacked item" } end
+function UseContainerItem(bag, slot)
+	assert(bag == 0 and slot == 1)
+	sold = true
+end
 function GetNumBuybackItems() return sold and 1 or 0 end
 function GetBuybackItemLink() return "|Hitem:101|h[Stacked item]|h" end
 function GetBuybackItemInfo() return "Stacked item", nil, 125, 5 end
 
-return function()
+return function(useSellButton)
 	GM.Ledger.Init()
 	MerchantFrame:Show()
 	fire_event("MERCHANT_SHOW")
-	sold = true
+	if useSellButton then
+		pickPage("sell")
+		local button
+		for _, row in ipairs(_FRAMES) do
+			if row.tipID == 101 and row:IsShown() then button = row.act break end
+		end
+		assert(button, "SELL button was not painted")
+		button._scripts.OnClick(button, "LeftButton")
+	else
+		sold = true
+	end
 	fire_event("MERCHANT_UPDATE")
 	fire_event("BUYBACK_UPDATE")
 	pickPage("back")
 	local data = vendor.Data().rows[1]
 	local tx = GM.Ledger.db.transactions
-	local sale = assert(tx[1])
 	for _, row in ipairs(_FRAMES) do
 		if row.tip == "back" and row:IsShown() then
-			return #tx, sale.ty, sale.i, sale.q, sale.u, sale.je.ext,
-				data.qty, data.price, row.c1.value,
+			return tx, data.qty, data.price, row.c1.value,
 				(row.c2.value:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
 		end
 	end
@@ -88,7 +107,7 @@ end
 
 
 class BuybackStackTest(unittest.TestCase):
-    def test_stacked_sale(self):
+    def check_stacked_sale(self, source, use_sell_button):
         for label, runtime in (("Lua 5.1", lua51), ("LuaJIT", luajit21)):
             with self.subTest(runtime=label):
                 lua = runtime.LuaRuntime(unpack_returned_tuples=True)
@@ -100,9 +119,17 @@ class BuybackStackTest(unittest.TestCase):
                 for name in ("Ledger", "Vendoring", "VendoringUI"):
                     lua.execute((ADDON / f"{name}.lua").read_text(encoding="utf-8"),
                                 "GoblinMind", gm)
-                actual = run()
-                print(f"{label}: journal={actual[:6]}, buyback={actual[6:]}", flush=True)
-                self.assertEqual(actual, (1, "vendor", 101, 5, 25, 125, 5, 125, "×5", "1s 25c"))
+                tx, *buyback = run(use_sell_button)
+                journal = [(row.ty, row.i, row.q, row.u, row.je.ext) for row in tx.values()]
+                print(f"{label} {source}: journal={journal}, buyback={tuple(buyback)}", flush=True)
+                self.assertEqual((journal, buyback),
+                                 ([("vendor", 101, 5, 25, 125)], [5, 125, "×5", "1s 25c"]))
+
+    def test_stacked_native_sale(self):
+        self.check_stacked_sale("native sale", False)
+
+    def test_stacked_sell_button_sale(self):
+        self.check_stacked_sale("SELL button", True)
 
 
 if __name__ == "__main__":

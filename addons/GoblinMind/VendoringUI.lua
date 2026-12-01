@@ -625,12 +625,7 @@ function VU.Refresh(vm)
 						return
 					end
 					if MerchantOpen() and UseItem then
-						if pcall(UseItem, bag, slot) then
-							GM.Ledger.Record("vendor", { itemID = r.id,
-								qty = r.qty,
-								unit = r.qty and r.qty > 0
-									and math.floor(r.val / r.qty) or nil })
-						end
+						pcall(UseItem, bag, slot)
 						VU.Refresh()
 					end
 				end)
