@@ -99,8 +99,8 @@ end
 -- value-entries match a mode ("marketValue" == "withTrend")
 local OptTable -- forward decl (lives with TT.GetOption below)
 
-local function On(e)
-	local tbl, key = OptTable(e.key, e.module)
+local function On(e, o)
+	local tbl, key = OptTable(e.key, e.module, o)
 	if type(tbl) ~= "table" then return e.default == e.set end
 	local v = tbl[key]
 	if v == nil then
@@ -488,7 +488,7 @@ local function P_Purchase(t, id, stack)
 		t:AddTextLine("You bought ×" .. s.buyQ,
 			"avg " .. MoneyFmt(s.buyT / s.buyQ))
 		-- range is trader-level detail (R6) — Simple mode stays lean
-		if (not TT.CurrentPreset or TT.CurrentPreset() ~= "simple")
+		if not t.simple
 			and s.buyMin ~= math.huge and s.buyMin ~= s.buyMax then
 			t:AddTextLine("    range",
 				MoneyFmt(s.buyMin) .. " – " .. MoneyFmt(s.buyMax))
@@ -511,7 +511,7 @@ local function P_Sale(t, id, stack)
 		t:AddTextLine("You sold ×" .. s.sellQ,
 			"avg " .. MoneyFmt(s.sellT / s.sellQ))
 		-- range is trader-level detail (R6) — Simple mode stays lean
-		if (not TT.CurrentPreset or TT.CurrentPreset() ~= "simple")
+		if not t.simple
 			and s.sellMin ~= math.huge and s.sellMin ~= s.sellMax then
 			t:AddTextLine("    range",
 				MoneyFmt(s.sellMin) .. " – " .. MoneyFmt(s.sellMax))
@@ -607,7 +607,7 @@ local function CustomSourceEntry(name)
 		end }
 end
 
-local function Sections()
+local function BuildSections()
 	-- heading = tooltip section head (nil = straight under the title);
 	-- name = settings group label. label = the row's left-column text
 	-- (≤22 chars); gloss = settings hover text; settingLabel overrides
@@ -666,10 +666,7 @@ local function Sections()
 		default = true, label = "Sell to vendor",
 		gloss = "What an NPC merchant pays you for one.",
 		fn = P_VendorSell })
-	-- custom price sources get one entry each (all default off, like TSM)
-	for name in pairs((GoblinMindPrices and GoblinMindPrices.customSources) or {}) do
-		tinsert(general.entries, CustomSourceEntry(name))
-	end
+	local customAt = #general.entries + 1
 	tinsert(general.entries, { key = "inventoryTooltipFormat", set = "full",
 		default = "simple", label = "You own",
 		settingLabel = "How many you own",
@@ -828,7 +825,48 @@ local function Sections()
 					fn = P_SniperBelow },
 			},
 		},
-	}
+	}, customAt
+end
+
+local sections, generalEntries, customAt
+local customCount = 0
+local optionEntries, presetMaps
+
+local function SameCustomSources(sources, entries)
+	local n = 0
+	if sources then
+		for name in pairs(sources) do
+			if n == customCount or entries[customAt + n].custom ~= name then
+				return false
+			end
+			n = n + 1
+		end
+	end
+	return n == customCount
+end
+
+local function Sections()
+	if not sections then
+		sections, customAt = BuildSections()
+		generalEntries = sections[1].entries
+	end
+	local sources = GoblinMindPrices and GoblinMindPrices.customSources
+	local general = sections[1]
+	if not SameCustomSources(sources, general.entries) then
+		local entries = {}
+		for i = 1, customAt - 1 do entries[i] = generalEntries[i] end
+		customCount = 0
+		if sources then
+			for name in pairs(sources) do
+				tinsert(entries, CustomSourceEntry(name))
+				customCount = customCount + 1
+			end
+		end
+		for i = customAt, #generalEntries do tinsert(entries, generalEntries[i]) end
+		general.entries = entries
+		optionEntries, presetMaps = nil, nil
+	end
+	return sections
 end
 
 -- ============ render ============
@@ -917,6 +955,8 @@ local function SideRow(i)
 	return r
 end
 
+local OptionEntries, MatchesPreset
+
 local function Fill(itemID, tooltip)
 	local o = Opts()
 	if not o.enabled then return end
@@ -926,10 +966,12 @@ local function Fill(itemID, tooltip)
 
 	local b = Builder()
 	local stack = IsShiftKeyDown()
-	for _, sec in ipairs(Sections()) do
+	local secs = Sections()
+	b.simple = MatchesPreset("simple", OptionEntries(secs), o)
+	for _, sec in ipairs(secs) do
 		local before = #b.lines
 		for _, e in ipairs(sec.entries) do
-			if On(e) then e.fn(b, itemID, stack, e) end
+			if On(e, o) then e.fn(b, itemID, stack, e) end
 		end
 		if #b.lines > before and sec.heading then
 			tinsert(b.lines, before + 1, {
@@ -942,7 +984,7 @@ local function Fill(itemID, tooltip)
 	-- Simple-mode teach moment: the shift-total rows exist but nothing
 	-- on screen says so. One textDim hint, only when a history row is
 	-- actually there to shift-expand
-	if b.hasShiftTotals and TT.CurrentPreset and TT.CurrentPreset() == "simple" then
+	if b.simple and b.hasShiftTotals then
 		b:AddTextLine("Shift: lifetime totals")
 	end
 
@@ -1128,8 +1170,8 @@ end
 -- Writable view of the tooltip option tree: deduped entries with
 -- get/set closures for the settings pane.
 
-OptTable = function(key, module)
-	local o = Opts()
+OptTable = function(key, module, o)
+	o = o or Opts()
 	local tbl = module and o.moduleTooltips[module] or o
 	if type(tbl) ~= "table" then return nil end
 	local k1, k2 = strsplit(".", key)
@@ -1137,10 +1179,12 @@ OptTable = function(key, module)
 	return tbl, key
 end
 
-function TT.GetOption(key, module)
-	local tbl, k = OptTable(key, module)
+local function GetOption(key, module, o)
+	local tbl, k = OptTable(key, module, o)
 	return tbl and tbl[k]
 end
+
+TT.GetOption = GetOption
 
 function TT.SetOption(key, module, v)
 	local o = Opts()
@@ -1160,9 +1204,10 @@ end
 -- one descriptor per unique (module, key): kind "bool" | "enum",
 -- domain = the entry's set values (+ "none" for enums — the TSM off),
 -- default = the entry's declared default
-function TT.OptionEntries()
+OptionEntries = function(secs)
+	if optionEntries then return optionEntries end
 	local seen, out = {}, {}
-	for _, sec in ipairs(Sections()) do
+	for _, sec in ipairs(secs) do
 		for _, e in ipairs(sec.entries) do
 			local id = (e.module or "") .. "|" .. e.key
 			if not seen[id] then
@@ -1197,7 +1242,12 @@ function TT.OptionEntries()
 		d.get = function() return TT.GetOption(d.key, d.module) end
 		d.set = function(v) TT.SetOption(d.key, d.module, v) end
 	end
-	return out
+	optionEntries = out
+	return optionEntries
+end
+
+function TT.OptionEntries()
+	return OptionEntries(Sections())
 end
 
 -- ============ detail presets (tooltip-ux R3) ============
@@ -1260,16 +1310,21 @@ local function OnValue(d)
 end
 
 local function PresetMap(name, opts)
+	presetMaps = presetMaps or {}
+	if presetMaps[name] then return presetMaps[name] end
 	local fixed = name == "simple" and PRESET_SIMPLE
 		or name == "trader" and PRESET_TRADER
 	local map = {}
-	for _, d in ipairs(opts or TT.OptionEntries()) do
+	for _, d in ipairs(opts) do
 		if name == "everything" then
 			map[d.key] = OnValue(d)
 		else
 			map[d.key] = fixed and fixed[d.key]
 			if map[d.key] == nil then map[d.key] = OffValue(d) end
 		end
+	end
+	if name == "simple" or name == "trader" or name == "everything" then
+		presetMaps[name] = map
 	end
 	return map
 end
@@ -1282,17 +1337,20 @@ function TT.ApplyPreset(name)
 	end
 end
 
+MatchesPreset = function(name, opts, o)
+	local map = PresetMap(name, opts)
+	for _, d in ipairs(opts) do
+		local cur = GetOption(d.key, d.module, o)
+		if cur == nil then cur = d.default end -- unset → On() default
+		if cur ~= map[d.key] then return false end
+	end
+	return true
+end
+
 function TT.CurrentPreset()
-	local opts = TT.OptionEntries()
+	local opts, o = TT.OptionEntries(), Opts()
 	for _, name in ipairs(PRESET_ORDER) do
-		local map = PresetMap(name, opts)
-		local match = true
-		for _, d in ipairs(opts) do
-			local cur = d.get()
-			if cur == nil then cur = d.default end -- unset → On() default
-			if cur ~= map[d.key] then match = false break end
-		end
-		if match then return name end
+		if MatchesPreset(name, opts, o) then return name end
 	end
 	return "custom"
 end

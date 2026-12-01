@@ -183,9 +183,7 @@ local function putStr(kind)
 	return fs
 end
 
--- shared cluster merge runs in world-yard space here (the map
--- surfaces run it in map-fraction space) — same routine either way
-local cluMap, cluN, cluSig, cluList
+local clusterMap, clusterInputs, worldClusters
 
 -- per-record zone blob fits, in anchor-relative world yards.
 -- Keyed weakly by the SV record (zones persist for the session;
@@ -195,27 +193,54 @@ local zoneFit = setmetatable({}, { __mode = "k" })
 
 
 
-local function WrapNodes(mapID, recs, mmSet)
-	local sig = ""
-	for _, k in ipairs(M.Layers()) do
-		sig = sig .. (mmSet[k] ~= false and "1" or "0")
-	end
-	if cluMap == mapID and cluN == #recs and cluSig == sig then
-		return cluList
-	end
-	cluMap, cluN, cluSig, cluList = mapID, #recs, sig, {}
-	for _, nd in ipairs(recs) do
-		if mmSet[nd.kind] ~= false then
-			local nn, ww = nd.n, nd.w
-			if not (nn and ww) and nd.x and nd.y then
-				nn, ww = GM.WorldPos(mapID, nd.x, nd.y)
-			end
-			if nn and ww then
-				cluList[#cluList + 1] = { nd = nd, n = nn, w = ww }
+-- Node lists and their records can change in place. Match only the
+-- inputs to the merge; depletion and paint state stay on the live
+-- records, and movement/zoom only affect projection.
+local function SameClusterInputs(mapID, nodes, mmSet)
+	if clusterMap ~= mapID or #clusterInputs ~= #nodes then return false end
+	for i, nd in ipairs(nodes) do
+		local r = clusterInputs[i]
+		local enabled = mmSet[nd.kind] ~= false
+		if r.nd ~= nd or r.enabled ~= enabled then return false end
+		if enabled then
+			local n, w = nd.n, nd.w
+			if n ~= r.rawN or w ~= r.rawW then return false end
+			if not (n and w) then
+				if nd.x ~= r.x or nd.y ~= r.y then return false end
+				-- Map data may not be ready on the first projection.
+				if not r.n and r.x and r.y
+					and GM.WorldPos(mapID, r.x, r.y) then return false end
 			end
 		end
 	end
-	return cluList
+	return true
+end
+
+local function WorldClusters(mapID, nodes, mmSet)
+	if SameClusterInputs(mapID, nodes, mmSet) then return worldClusters end
+	local inputs = {}
+	for i, nd in ipairs(nodes) do
+		local r = { nd = nd, enabled = mmSet[nd.kind] ~= false }
+		if r.enabled then
+			r.rawN, r.rawW = nd.n, nd.w
+			if nd.n and nd.w then
+				r.n, r.w = nd.n, nd.w
+			else
+				r.x, r.y = nd.x, nd.y
+				if r.x and r.y then
+					r.n, r.w = GM.WorldPos(mapID, r.x, r.y)
+				end
+			end
+		end
+		inputs[i] = r
+	end
+	local clusters = GM.GatherMap.Cluster(inputs,
+		function(r) return r.w, r.n end, 70)
+	for _, c in ipairs(clusters) do
+		for i, r in ipairs(c.nodes) do c.nodes[i] = r.nd end
+	end
+	clusterMap, clusterInputs, worldClusters = mapID, inputs, clusters
+	return clusters
 end
 
 local function clear()
@@ -430,15 +455,11 @@ end
 -- node records per cluster; past ~2.5 view radii a rim pin stops
 -- being radar and becomes border noise -- cull it outright
 function mmView:clusters(nodes)
-	local recs = WrapNodes(V.mapID, nodes, V.mmSet)
 	local out = {}
-	for _, c in ipairs(GM.GatherMap.Cluster(recs,
-			function(r) return r.w, r.n end, 70)) do
+	for _, c in ipairs(WorldClusters(V.mapID, nodes, V.mmSet)) do
 		local u, v = uv(c.x, c.y)
 		if u * u + v * v <= 6.25 then
-			local raw = {}
-			for i, r in ipairs(c.nodes) do raw[i] = r.nd end
-			out[#out + 1] = { nodes = raw, n = c.n,
+			out[#out + 1] = { nodes = c.nodes, n = c.n,
 				x = V.hw + u * V.hw, y = V.hh + v * V.hh }
 		end
 	end

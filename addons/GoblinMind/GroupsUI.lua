@@ -235,7 +235,11 @@ local function BuildUI()
 	renG:SetScript("OnClick", function()
 		local v = strtrim(ui.newBox:GetText() or "")
 		if v == "" or v == NEWG_LBL or not ui.editPath then return end
-		GM.Groups.Rename(ui.editPath, v)
+		local _, err = GM.Groups.Rename(ui.editPath, v)
+		if err then
+			Footer(err, true)
+			return
+		end
 		ui.editPath = v
 		ui.newBox:SetText("")
 		GU.Refresh()
@@ -243,17 +247,19 @@ local function BuildUI()
 	-- wide enough for the armed "SURE?" label — it used to squeeze
 	-- into DEL's box and read "S…"
 	local delG = Btn(treeP, "DEL", 44, 18)
+	ui.delBtn = delG
 	delG:SetPoint("LEFT", renG, "RIGHT", 2, 0)
 	delG:SetScript("OnClick", function(self)
-		if not ui.editPath or ui.editPath == "Base Group" then return end
-		if not ui.delArm then
-			ui.delArm = true
+		local path = editPath()
+		if path == "Base Group" then return end
+		if ui.delArm ~= path then
+			ui.delArm = path
 			self.text:SetText("SURE?")
 			return
 		end
 		ui.delArm = nil
 		self.text:SetText("DEL")
-		GM.Groups.Delete(ui.editPath)
+		GM.Groups.Delete(path)
 		ui.editPath = "Base Group"
 		GU.Refresh()
 	end)
@@ -789,21 +795,23 @@ end
 local function CatList()
 	if ui.catList and not ui.catDirty
 		and ui.catV == GM.Groups.Version() then
-		return ui.catList
+		return ui.catList, ui.catUngrouped
 	end
 	local q = strtrim((ui.search and ui.search:GetText() or "")):lower()
 	if q == NEWG_LBL then q = "" end
 	local owned = ui.ownedOnly and GM.BagItems() or nil
-	local out = {}
+	local out, ungrouped = {}, 0
 	local gidx = GM.Groups.ItemIndex()
-	if GoblinMindDB and GoblinMindDB.items then
-		for id in pairs(GoblinMindDB.items) do
+	local items = GM.EmittedItems()
+	if items then
+		for id in pairs(items) do
 			if not owned or owned[id] then
 				local grp = gidx[id] or gidx[tostring(id)]
 				local name = CatName(id)
 				if q == "" or name:lower():find(q, 1, true)
 					or tostring(id):find(q, 1, true) then
 					out[#out + 1] = { id = id, name = name, grp = grp }
+					if not grp then ungrouped = ungrouped + 1 end
 				end
 			end
 		end
@@ -812,18 +820,21 @@ local function CatList()
 		if (a.grp ~= nil) ~= (b.grp ~= nil) then return a.grp == nil end
 		return a.name < b.name
 	end)
-	ui.catList = out
+	ui.catList, ui.catUngrouped = out, ungrouped
 	ui.catDirty = nil
 	ui.catV = GM.Groups.Version()
-	return out
+	return out, ungrouped
 end
 
 function GU.RefreshCatalogue(skipRebuild, vm)
-	local list = skipRebuild and ui.catList
-		or (vm and vm.catList) or CatList()
-	if not list then return end
-	local ungrouped = 0
-	for _, e in ipairs(list) do if not e.grp then ungrouped = ungrouped + 1 end end
+	local list, ungrouped
+	if skipRebuild and ui.catList then
+		list, ungrouped = ui.catList, ui.catUngrouped
+	elseif vm and vm.catList then
+		list, ungrouped = vm.catList, vm.ungrouped
+	else
+		list, ungrouped = CatList()
+	end
 	ui.catHint:SetText(format("%d shown · %d ungrouped · click adds",
 		#list, ungrouped))
 	local maxOff = math.max(0, #list - LIST_ROWS)
@@ -900,19 +911,18 @@ local function Data()
 	}
 	if ui.page == "items" then
 		vm.ids = MemberList()
-		vm.catList = CatList()
-		local ungrouped = 0
-		for _, e in ipairs(vm.catList or {}) do
-			if not e.grp then ungrouped = ungrouped + 1 end
-		end
-		vm.ungrouped = ungrouped
+		vm.catList, vm.ungrouped = CatList()
 	end
 	return vm
 end
 
 function GU.Refresh(vm)
 	if not ui then return end
-	ui.editPath = ui.editPath or "Base Group"
+	ui.editPath = editPath()
+	if ui.delArm and ui.delArm ~= ui.editPath then
+		ui.delArm = nil
+		ui.delBtn.text:SetText("DEL")
+	end
 	vm = vm or Data()
 	if ui.itemsNode then
 		ui.itemsNode:SetVisible(ui.page == "items")

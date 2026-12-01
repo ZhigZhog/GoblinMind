@@ -193,6 +193,9 @@ check('bank stored reads merged self snapshot',
 check('owned rehydrated from merged newest snapshot',
       g.GM.Inventory.auctions['4338:1:100'] is not None and
       g.GM.Inventory.auctions['9999:1:1'] is None)
+check('auction counts use rehydrated stock',
+      g.GM.Inventory.Count(4338).auction == 1 and
+      g.GM.Inventory.Count(9999).auction == 0)
 check('ledger chars list for the switcher',
       'Zhig-' + REALM in realm_keys(g.GoblinMindLedger.byChar))
 

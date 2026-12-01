@@ -13,6 +13,7 @@ local G -- GM.Gather, resolved lazily (file order)
 
 local floor, sqrt, cos, sin = math.floor, math.sqrt,
 	math.cos, math.sin
+local tremove = table.remove
 local format = string.format
 
 -- first-paint budget, universal across the map surfaces: the sync
@@ -219,6 +220,19 @@ local function UnitsPerYard(mapID, p)
 	return 1 / 1500
 end
 
+-- spatial-hash cell list for (cx, cy); numeric keys, so probing
+-- and refiling build no strings
+local function Cell(grid, cx, cy, make)
+	local col = grid[cx]
+	if not col then
+		if not make then return end
+		col = {} grid[cx] = col
+	end
+	local l = col[cy]
+	if not l and make then l = {} col[cy] = l end
+	return l
+end
+
 -- greedy proximity merge in map units — display-only; the data
 -- layer's tighter merge already ran, this just thins pin spam
 local function Cluster(nodes, xy, thresh)
@@ -227,7 +241,10 @@ local function Cluster(nodes, xy, thresh)
 	-- only live in the 9 neighboring cells, so each record scans a
 	-- handful of clusters instead of all of them. The O(n^2) scan
 	-- chunked for seconds on imported fields of several thousand
-	-- spawn records — one cell per record would be ~40M compares
+	-- spawn records — one cell per record would be ~40M compares.
+	-- A cluster stays filed under its centroid's CURRENT cell: a
+	-- merge that moves the centroid across a cell edge refiles it,
+	-- or a later record within thresh would probe the wrong cells
 	local grid = {}
 	local t2 = thresh * thresh
 	for _, nd in ipairs(nodes) do
@@ -236,29 +253,45 @@ local function Cluster(nodes, xy, thresh)
 			local cx, cy = floor(x / thresh), floor(y / thresh)
 			local hit
 			for dx = -1, 1 do
-				for dy = -1, 1 do
-					local l = grid[(cx + dx) .. ":" .. (cy + dy)]
-					for _, c in ipairs(l or {}) do
-						local ddx, ddy = x - c.x, y - c.y
-						if ddx * ddx + ddy * ddy < t2 then
-							hit = c break
+				local col = grid[cx + dx]
+				if col then
+					for dy = -1, 1 do
+						local l = col[cy + dy]
+						if l then
+							for i = 1, #l do
+								local c = l[i]
+								local ddx, ddy = x - c.x, y - c.y
+								if ddx * ddx + ddy * ddy < t2 then
+									hit = c break
+								end
+							end
+							if hit then break end
 						end
 					end
 					if hit then break end
 				end
-				if hit then break end
 			end
 			if hit then
 				hit.x = (hit.x * hit.n + x) / (hit.n + 1)
 				hit.y = (hit.y * hit.n + y) / (hit.n + 1)
 				hit.n = hit.n + 1
 				hit.nodes[#hit.nodes + 1] = nd
+				local hx, hy = floor(hit.x / thresh),
+					floor(hit.y / thresh)
+				if hx ~= hit.cx or hy ~= hit.cy then
+					local l = Cell(grid, hit.cx, hit.cy)
+					for i = 1, #l do
+						if l[i] == hit then tremove(l, i) break end
+					end
+					hit.cx, hit.cy = hx, hy
+					local nl = Cell(grid, hx, hy, true)
+					nl[#nl + 1] = hit
+				end
 			else
-				local c = { x = x, y = y, n = 1, nodes = { nd } }
+				local c = { x = x, y = y, n = 1, nodes = { nd },
+					cx = cx, cy = cy }
 				out[#out + 1] = c
-				local k = cx .. ":" .. cy
-				local l = grid[k]
-				if not l then l = {} grid[k] = l end
+				local l = Cell(grid, cx, cy, true)
 				l[#l + 1] = c
 			end
 		end

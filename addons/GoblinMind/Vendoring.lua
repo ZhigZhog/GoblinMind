@@ -86,11 +86,9 @@ function V.SellScan()
 			if g then
 				local ops = GM.Groups.GetOpsForPath(g, "vendoring")
 				if ops.autoSell then
-					local info = C_Item and C_Item.GetItemInfo or GetItemInfo
-					local _, _, quality, _, _, _, _, _, _, _, sell =
-						info and info(s.itemID)
-					if quality == 0 and sell and sell > 0
-						and not V.IsBlacklisted(s.itemID) then
+					local sell = GM.ItemQuality(s.itemID) == 0
+						and GM.VendorSellPrice(s.itemID)
+					if sell and not V.IsBlacklisted(s.itemID) then
 						tinsert(steps, { kind = "vendsell",
 							itemID = s.itemID, qty = s.count,
 							name = GM.ItemName(s.itemID),
@@ -120,7 +118,12 @@ function V.Scan()
 	GM.PlanQueue.Show()
 end
 
-local function DoBuy(step)
+function V.BuyCount(itemID)
+	local count = C_Item and C_Item.GetItemCount or GetItemCount
+	return count and count(itemID) or GM.BagCount(itemID)
+end
+
+local function DoBuy(step, qty)
 	if not MerchantOpen() then return "bounce", "merchant closed" end
 	local idx = step.index
 	-- a captured index can drift if the merchant list reloaded since
@@ -139,8 +142,8 @@ local function DoBuy(step)
 	if not idx then return "bounce", "vendor doesn't stock it" end
 	-- MerchantBuy chunks past the stack cap — a raw call with
 	-- step.qty > max fails the whole purchase ("Internal Bag Error")
-	GM.MerchantBuy(idx, step.qty)
-	return true -- one purchase per click
+	GM.MerchantBuy(idx, qty)
+	return "submitted"
 end
 
 local function DoSell(step)
@@ -154,8 +157,8 @@ local function DoSell(step)
 	return (step.sold or 0) >= step.qty
 end
 
-function V.Execute(step)
-	if step.kind == "vendbuy" then return DoBuy(step) end
+function V.Execute(step, qty)
+	if step.kind == "vendbuy" then return DoBuy(step, qty or step.qty) end
 	if step.kind == "vendsell" then return DoSell(step) end
 end
 
@@ -163,9 +166,10 @@ end
 -- Every vendor sale lands in the buyback list no matter who made it
 -- — our vendoring UI, destroy plans, or a bare Blizzard right-click.
 -- Diffing the slots is the single detector for sells: new qty = a
--- sale (vendor leg), vanished qty = a buyback (vendorbuy). Buys get
--- a hooksecurefunc on the global so manual purchases journal too;
+-- sale (vendor leg). A vanished row can be a buyback or an eviction
+-- from the capped list. Global hooks journal manual purchases;
 -- GM.MerchantBuy's own calls set _hookSkip so they don't double.
+local BUYBACK_CAPACITY = 12
 local bbSnap = {}
 
 local function ReadBuyback()
@@ -180,7 +184,7 @@ local function ReadBuyback()
 			out[i] = { id = id, qty = qty or 1, price = price or 0 }
 		end
 	end
-	return out
+	return out, n
 end
 
 local function LastUnit(snap, id)
@@ -214,7 +218,7 @@ V.Price = {
 }
 
 local function BuybackDiff()
-	local now = ReadBuyback()
+	local now, slotCount = ReadBuyback()
 	local before, after = {}, {}
 	for _, e in pairs(bbSnap) do
 		before[e.id] = (before[e.id] or 0) + e.qty
@@ -236,7 +240,9 @@ local function BuybackDiff()
 			if j.qty <= 0 then V._bbJourn[id] = nil end
 			q = q - c
 		end
-		if q <= 0 then return end
+		-- A sale can evict an older stack when the list fills up.
+		-- Without the hook, a disappearance at capacity isn't proof of a buy.
+		if q <= 0 or slotCount >= BUYBACK_CAPACITY then return end
 		-- the money outflow is the real basis; the row/sell price
 		-- is only the fallback when no delta ever arrives
 		GM.Ledger.ExpectBuy(id, q,

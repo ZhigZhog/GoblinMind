@@ -17,6 +17,7 @@ local guildCache = {}     -- [itemID] = qty, current gbank tab only
 -- post phantoms every refresh. The fingerprint is stable for the
 -- life of a listing; `n` tracks how many identical listings share it.
 local auctionCache = {}   -- [fp] = {fp, aid, idx, itemID, qty, buyout, tLeft, at, n}
+local auctionCounts = {}  -- [itemID] = qty across active listings
 local soldRows = {}       -- status~=0 enum rows — sold, proceeds inbound
 local aidIndex = {}       -- [raw auctionID or enum index] = fp — resolves
                           -- cancel callers' raw ids back to their entry
@@ -318,6 +319,17 @@ local bids = GM.Inventory.bids
 local lastOwnedAt -- unix time of the last live snapshot (or of the
                   -- persisted one rehydrated at login)
 
+local function SetOwnedAuctions(rows)
+	local counts = {}
+	for _, a in pairs(rows) do
+		if a.itemID then
+			counts[a.itemID] = (counts[a.itemID] or 0) + (a.qty or 1) * (a.n or 1)
+		end
+	end
+	auctionCache, auctionCounts = rows, counts
+	GM.Inventory.auctions = rows
+end
+
 function GM.Inventory.OwnedAt() return lastOwnedAt end
 
 -- true only after a LIVE enum this session — LoadOwned's rehydrated
@@ -397,13 +409,7 @@ end
 
 -- units of an item currently listed, from the same snapshot
 function GM.Inventory.PostedQty(itemID)
-	local q = 0
-	for _, a in pairs(auctionCache) do
-		if a.itemID == itemID then
-			q = q + (a.qty or 1) * (a.n or 1)
-		end
-	end
-	return q
+	return auctionCounts[itemID] or 0
 end
 
 -- cost basis of bought stock still held in bags — the third wealth
@@ -529,7 +535,7 @@ local function LoadOwned()
 		end)
 	end
 	for aid, b in pairs(snap.bids or {}) do bids[aid] = b end
-	GM.Inventory.auctions = auctionCache
+	SetOwnedAuctions(auctionCache)
 	lastOwnedAt = snap.at
 end
 
@@ -590,11 +596,10 @@ function GM.Inventory.RefreshOwned()
 	-- Forever keeps status~=0 rows flagged AFTER the proceeds mail
 	-- is taken — a wholesale snap then resurrects collected
 	-- receivables on every reconcile (the recurring phantom
-	-- incoming). The mailbox is the resolution authority: a flagged
-	-- row whose invoice aid is present still owes; one whose
-	-- journaled sell has no invoice left in a live inbox already
-	-- paid — the journal's own rcbl carries it until Gold(+)
-	-- settles. Rows with no aid join stay status-quo.
+	-- incoming). An invoice or a running mail countdown means the
+	-- row still owes. Once the countdown ends, a journaled sale
+	-- with no invoice in a live inbox is treated as collected.
+	-- Rows with no aid join stay status-quo.
 	local pending = 0  -- sold rows awaiting collection = true rcbl
 	local invAidNet, invOrphan = {}, 0
 	if GetInboxInvoiceInfo then
@@ -666,15 +671,16 @@ function GM.Inventory.RefreshOwned()
 					itemLink = info.itemLink,
 				}
 			end
+			local mailInTransit = (info.timeLeftSeconds or 0) > 0
 			if aid and invAidNet[aid] then
 				-- sold, invoice still uncollected — its net is the
 				-- exact receivable
 				pending = pending + invAidNet[aid]
-			elseif not (aid and inboxLive and journaledSell[aid]) then
+			elseif not (aid and inboxLive and journaledSell[aid]
+				and not mailInTransit) then
 				pending = pending + (info.buyoutAmount or info.buyout
 					or info.bidAmount or 0)
 			end
-			-- else: journaled + invoice gone + live inbox = collected
 		end
 		if id and not dupAid and not inactive then
 			if aid then seenAid[aid] = true end
@@ -877,8 +883,7 @@ function GM.Inventory.RefreshOwned()
 			pendingLost[fp] = nil
 		end
 	end
-	auctionCache = now
-	GM.Inventory.auctions = now
+	SetOwnedAuctions(now)
 	soldRows = soldNow
 	ownedPrimed = true
 	lastOwnedAt = t
@@ -1388,6 +1393,7 @@ function GM.Inventory.MigrateKeys()
 	-- live auction data always outranks a rehydrated snapshot
 	if not ownedPrimed then
 		wipe(auctionCache)
+		wipe(auctionCounts)
 		wipe(bids)
 		LoadOwned()
 	end
@@ -1396,17 +1402,13 @@ end
 -- ============ counts ============
 
 -- C.List/Economics ask for the same mat hundreds of times a render;
--- scanning auctionCache+alts per call was the "execution limit"
--- killer on window-open — shared BucketMemo, read-only rows.
+-- shared BucketMemo, read-only rows.
 local countOf = GM.BucketMemo(function(itemID)
 	local bags = GM.BagCount(itemID)
 	local bank = GM.Inventory.BankStored(itemID)
 	local mail = mailCache[itemID] or 0
 	local guild = guildCache[itemID] or 0
-	local auction = 0
-	for _, a in pairs(auctionCache) do
-		if a.itemID == itemID then auction = auction + a.qty end
-	end
+	local auction = auctionCounts[itemID] or 0
 	local alts = GM.Inventory.AltTotal(itemID)
 	return {
 		bags = bags, bank = bank, mail = mail, guild = guild,

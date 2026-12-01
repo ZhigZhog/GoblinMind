@@ -29,11 +29,11 @@ function GM.History.Snapshot()
 	local db = GM.History.db
 	local now = time()
 	if now - (db.lastT or 0) < MIN_GAP then return end
-	local items = GoblinMindDB and GoblinMindDB.items
+	local items = GM.EmittedItems()
 	if not items then return end
 	db.lastT = now
 	local book = GM.AH and GM.AH.book
-	for id, e in pairs(items) do
+	for id in pairs(items) do
 		local p = GM.Price("dbmarket", id)
 		if p then
 			local b = book and book[id]

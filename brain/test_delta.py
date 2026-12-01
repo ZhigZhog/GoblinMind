@@ -11,7 +11,9 @@ veln, 'i' exclusion).
     python brain/test_delta.py        # exits nonzero on any failure
 """
 import os
+from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -238,6 +240,34 @@ run(book({'114:5:4000:3': 4}, NOW))
 ev = events(114)
 check('singleton big lot keeps s',
       len(ev) == 1 and ev[0][5] == 's', repr(ev))
+
+with TemporaryDirectory() as tmp:
+    path = Path(tmp) / 'GoblinMind.lua'
+    path.write_text(r'''
+GoblinMindSettings = {
+    ["books"] = { ["TestScope-Alliance"] = {
+        lots = { ["111:5:50:3"] = 4 },
+        ["items"] = { [111] = { mbx = -1, mb = 5.0e+1 } },
+        ["lotsT"] = 1234567890,
+    } },
+    literals = { true; false, nil, unquoted, "escaped\"quote", long = [[long string]] },
+}
+GoblinMindLedger = { ["byChar"] = {} }
+''', encoding='utf-8')
+    sv = gb.load_sv_tables(path, ['GoblinMindSettings', 'GoblinMindLedger'])
+check('SavedVariables: scoped lots and numeric fields advance to the next token',
+      sv.get('GoblinMindSettings', {}).get('books') == {
+          'TestScope-Alliance': {
+              'lots': {'111:5:50:3': 4},
+              'items': {111: {'mbx': -1, 'mb': 50.0}},
+              'lotsT': 1234567890,
+          },
+      })
+check('SavedVariables: positional literals and subsequent top-level table',
+      sv.get('GoblinMindSettings', {}).get('literals') == {
+          1: True, 2: False, 3: None, 4: 'unquoted', 5: 'escaped"quote',
+          'long': 'long string',
+      } and sv.get('GoblinMindLedger') == {'byChar': {}})
 
 print()
 if FAILURES:

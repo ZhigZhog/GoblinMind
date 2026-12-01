@@ -59,6 +59,7 @@ DB_PATH = os.path.join(os.path.dirname(
 CFG_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'goblin_server.json')
 SCOPE_RE = re.compile(r'^[\w \'\-()]{1,64}$')
+VARIANT_KEY_RE = re.compile(r'v[0-9]+:-?[0-9]+:[0-9]+')
 MAX_ITEMS = 400000        # sanity cap — a realm AH won't exceed this
 MAX_PRICE = 10 ** 12      # copper; rejects poisoned/bugged payloads
 KEEP_PER_INSTALL = 200    # uploads retained per (install, scope)
@@ -315,7 +316,8 @@ def clean_items(items):
         try:
             iid = int(iid)
         except (TypeError, ValueError):
-            continue
+            if not isinstance(iid, str) or not VARIANT_KEY_RE.fullmatch(iid):
+                continue
         ce = clean_entry(e)
         if ce:
             out[iid] = ce
@@ -331,28 +333,15 @@ DROP_PAIR_CAP = 2000      # (item,src) pairs per upload
 DROP_COUNT_CAP = 10 ** 7  # k/q/n sanity bound
 
 
-def store_drops(conn, install, scope, drops):
-    """Wholesale replace of an install's cumulative drop snapshot for
-    a scope — deleting first also purges sources the client pruned.
-    Uploads are cumulative counters, never additive."""
-    if not isinstance(drops, dict):
-        return
-    now = time.time()
+def drop_rows(drops):
+    """Select the rows accepted from a cumulative drop snapshot."""
     nmap = drops.get('n') or {}
     dmap = drops.get('d') or {}
     names = drops.get('names') or {}
-    conn.execute('DELETE FROM drop_n WHERE install_id=? AND scope=?',
-                 (install, scope))
-    conn.execute('DELETE FROM drop_k WHERE install_id=? AND scope=?',
-                 (install, scope))
-    conn.execute('DELETE FROM drop_name WHERE install_id=? AND scope=?',
-                 (install, scope))
-    conn.executemany(
-        'INSERT INTO drop_n VALUES(?,?,?,?,?)',
-        [(install, scope, str(src), int(n), now)
-         for src, n in list(nmap.items())[:DROP_SRC_CAP]
-         if SRC_RE.match(str(src))
-         and isinstance(n, (int, float)) and 0 < n <= DROP_COUNT_CAP])
+    windows = [(str(src), int(n))
+               for src, n in list(nmap.items())[:DROP_SRC_CAP]
+               if SRC_RE.match(str(src))
+               and isinstance(n, (int, float)) and 0 < n <= DROP_COUNT_CAP]
     rows = []
     for iid, srcs in dmap.items():
         if len(rows) >= DROP_PAIR_CAP:
@@ -373,15 +362,45 @@ def store_drops(conn, install, scope, drops):
                     and isinstance(q, (int, float))
                     and 0 <= q <= DROP_COUNT_CAP):
                 continue
-            rows.append((install, scope, iid, src,
-                         int(k), int(q), now))
-    conn.executemany('INSERT INTO drop_k VALUES(?,?,?,?,?,?,?)', rows)
+            rows.append((iid, src, int(k), int(q)))
+    labels = [(str(src), name[:64])
+              for src, name in list(names.items())[:DROP_SRC_CAP]
+              if SRC_RE.match(str(src))
+              and isinstance(name, str) and name]
+    return windows, rows, labels
+
+
+def drop_ack(windows, rows, labels):
+    counts = {}
+    for iid, src, k, q in rows:
+        counts.setdefault(str(iid), {})[src] = {'k': k, 'q': q}
+    return {'n': dict(windows), 'd': counts, 'names': dict(labels)}
+
+
+def store_drops(conn, install, scope, drops):
+    """Wholesale replace of an install's cumulative drop snapshot for
+    a scope — deleting first also purges sources the client pruned.
+    Uploads are cumulative counters, never additive."""
+    if not isinstance(drops, dict):
+        return
+    now = time.time()
+    windows, rows, labels = drop_rows(drops)
+    conn.execute('DELETE FROM drop_n WHERE install_id=? AND scope=?',
+                 (install, scope))
+    conn.execute('DELETE FROM drop_k WHERE install_id=? AND scope=?',
+                 (install, scope))
+    conn.execute('DELETE FROM drop_name WHERE install_id=? AND scope=?',
+                 (install, scope))
+    conn.executemany(
+        'INSERT INTO drop_n VALUES(?,?,?,?,?)',
+        ((install, scope, src, n, now) for src, n in windows))
+    conn.executemany(
+        'INSERT INTO drop_k VALUES(?,?,?,?,?,?,?)',
+        ((install, scope, iid, src, k, q, now) for iid, src, k, q in rows))
     conn.executemany(
         'INSERT INTO drop_name VALUES(?,?,?,?)',
-        [(install, scope, str(src), name[:64])
-         for src, name in list(names.items())[:DROP_SRC_CAP]
-         if SRC_RE.match(str(src))
-         and isinstance(name, str) and name])
+        ((install, scope, src, name) for src, name in labels))
+    return drop_ack(windows, rows, labels)
 
 
 def merged_drops(conn, scope):
@@ -407,12 +426,15 @@ def merged_drops(conn, scope):
 
 _BOOK_CACHE = {}
 _BOOK_LOCK = threading.Lock()
+_BOOK_GENERATION = 0
 
 
 def _book_invalidate(scope=None):
     """Drop cached merged books — on upload (one scope) or GC
     (anything may have aged out)."""
+    global _BOOK_GENERATION
     with _BOOK_LOCK:
+        _BOOK_GENERATION += 1
         if scope is None:
             _BOOK_CACHE.clear()
         else:
@@ -528,42 +550,64 @@ _BOOK_CACHE_MAX = 64  # /v1/book is unauthenticated — cap cached
 
 
 def book_json(conn, scope):
-    """The hot read path: serialized merged book per scope. Books
-    only change on upload or GC, so the json.loads-per-row merge
-    runs exactly then instead of on every pull."""
+    """Reuse a serialized merged book until invalidated or its oldest
+    live upload ages past MERGE_MAX_AGE. An in-flight merge can serve
+    its own request, but not repopulate a cache that was invalidated
+    while it ran."""
+    now = time.time()
     with _BOOK_LOCK:
         hit = _BOOK_CACHE.get(scope)
+        generation = _BOOK_GENERATION
     if hit is not None:
-        return hit
+        body, min_t = hit
+        if min_t is None or min_t > now - MERGE_MAX_AGE:
+            return body
+    row = conn.execute(
+        'SELECT MIN(t) FROM uploads WHERE scope=? AND t>?',
+        (scope, now - MERGE_MAX_AGE)).fetchone()
+    min_t = row[0] if row else None
     body = json.dumps(merged_book(conn, scope)).encode()
     with _BOOK_LOCK:
-        if len(_BOOK_CACHE) >= _BOOK_CACHE_MAX:
-            _BOOK_CACHE.pop(next(iter(_BOOK_CACHE)))  # oldest first
-        _BOOK_CACHE[scope] = body
+        if generation == _BOOK_GENERATION:
+            if (scope not in _BOOK_CACHE
+                    and len(_BOOK_CACHE) >= _BOOK_CACHE_MAX):
+                _BOOK_CACHE.pop(next(iter(_BOOK_CACHE)))  # oldest first
+            _BOOK_CACHE[scope] = (body, min_t)
     return body
 
 
 def merged_book(conn, scope):
     """Newest-upload-wins per item across all contributors, plus the
-    lots map from the upload that provided each item."""
+    lots map from the upload that provided each item. Resolve owners
+    oldest-first to preserve item order in the serialized book."""
     rows = conn.execute(
         'SELECT t, items, lots FROM uploads WHERE scope=? AND t>? '
         'ORDER BY t ASC, id ASC',
         (scope, time.time() - MERGE_MAX_AGE)).fetchall()
-    items, newest = {}, 0
-    lots_by_iid = {}   # iid -> {fp: n} from the newest upload owning it
-    for t, items_j, lots_j in rows:
+    items, owners, newest = {}, {}, 0
+    for row, (t, items_j, _) in enumerate(rows):
         its = json.loads(items_j)
-        lts = json.loads(lots_j or '{}')
         newest = max(newest, t)
-        up_by_iid = {}
+        items.update(its)
+        owners.update(dict.fromkeys(its, row))
+
+    lots_by_iid = {}
+    for row in set(owners.values()):
+        lts = json.loads(rows[row][2] or '{}')
         for f, n in lts.items():
-            up_by_iid.setdefault(f.split(':', 1)[0], {})[f] = n
-        for iid in its:
-            items[iid] = its[iid]          # later rows overwrite
-            lots_by_iid[iid] = up_by_iid.get(iid, {})
-    lots = {f: n for grp in lots_by_iid.values()
-            for f, n in grp.items()}
+            if f.startswith('v'):
+                parts = f.split(':', 3)
+                if len(parts) < 4:
+                    continue
+                iid = ':'.join(parts[:3])
+            else:
+                iid = f.split(':', 1)[0]
+            if owners.get(iid) == row:
+                lots_by_iid.setdefault(iid, {})[f] = n
+    lots = {}
+    for iid in items:
+        if iid in lots_by_iid:
+            lots.update(lots_by_iid[iid])
     return {'scope': scope, 't': int(newest) if newest else None,
             'items': items, 'lots': lots,
             'drops': merged_drops(conn, scope)}
@@ -655,18 +699,22 @@ def _stats_bulk(conn, iids):
     return out
 
 
+_ORDER_COLS = (
+    'id,board,item_id,qty_total,qty_filled,qty_held,'
+    'price_per_unit,claim_ttl,poster,poster_uuid,backed,'
+    'created,expires,state,install_id,mats'
+)
+
+
 def _order_row(conn, oid):
-    """15-col row: the 14 order_dict fields + install_id."""
+    """16-col row: the 14 order_dict fields + install_id + mats."""
     return conn.execute(
-        'SELECT id,board,item_id,qty_total,qty_filled,qty_held,'
-        'price_per_unit,claim_ttl,poster,poster_uuid,backed,'
-        'created,expires,state,install_id,mats '
-        'FROM orders WHERE id=?',
+        f'SELECT {_ORDER_COLS} FROM orders WHERE id=?',
         (oid,)).fetchone()
 
 
 def _order_dicts(conn, rows):
-    """Serialize 15-col order rows with commits + stats — the batch
+    """Serialize 16-col order rows with commits + stats — the batch
     path: 2 queries for the whole list (commits IN, stats IN)
     instead of a commits query per order and a stats query per
     order+commit. A 200-order pull was ~600 queries."""
@@ -957,9 +1005,7 @@ def h_orders(conn, ctx):
                      (oid,))
     conn.commit()
     rows = conn.execute(
-        'SELECT id,board,item_id,qty_total,qty_filled,qty_held,'
-        'price_per_unit,claim_ttl,poster,poster_uuid,backed,'
-        'created,expires,state,install_id FROM orders WHERE '
+        f'SELECT {_ORDER_COLS} FROM orders WHERE '
         "board=? AND (state='open' OR (? AND expires>?-86400)) "
         'ORDER BY created DESC LIMIT 200',
         (board, bool(ctx['q'].get('all') == ['1']), now)).fetchall()
@@ -1080,12 +1126,15 @@ def h_upload(conn, ctx):
         'AND id NOT IN (SELECT id FROM uploads WHERE '
         'install_id=? AND scope=? ORDER BY t DESC LIMIT ?)',
         (install, scope, install, scope, KEEP_PER_INSTALL))
-    store_drops(conn, install, scope, body.get('drops'))
+    drops_ack = store_drops(conn, install, scope, body.get('drops'))
     conn.execute('UPDATE installs SET last_seen=? WHERE id=?',
                  (ctx['now'], install))
     conn.commit()
     _book_invalidate(scope)
-    ctx['send'](200, {'ok': True, 'items': len(items)})
+    result = {'ok': True, 'items': len(items)}
+    if drops_ack is not None:
+        result['dropsAck'] = drops_ack
+    ctx['send'](200, result)
 
 
 # ---- writ ops (ORDOP wrapper: orate -> body -> dedup -> run) ----
@@ -1237,9 +1286,9 @@ def o_verb(conn, ctx):
     if not row or row[1] != ctx['b'] or row[13] != 'open':
         ctx['send'](404, {'error': 'order'})
         return None
-    if _expire_order(conn, ctx['oid'], ctx['now']):
-        # expired under us — ops on dead orders must not apply
-        # (was a live claim/fill window between expires and GC)
+    expired = _expire_order(conn, ctx['oid'], ctx['now'])
+    row = None if expired else _order_row(conn, ctx['oid'])
+    if not row or row[1] != ctx['b'] or row[13] != 'open':
         ctx['send'](404, {'error': 'order'})
         return None
     if spec[0] == 'poster' and row[14] != ctx['install']:
@@ -1326,13 +1375,15 @@ def _op_fill(conn, ctx, row):
     conn.execute(
         'UPDATE orders SET qty_filled=qty_filled+? WHERE id=?',
         (applied, oid))
-    conn.execute(
+    filled = conn.execute(
         "UPDATE orders SET state='filled' WHERE id=? AND "
-        "qty_filled>=qty_total", (oid,))
-    _pool_refresh(conn, oid)
-    if conn.execute("SELECT state FROM orders WHERE id=?",
-                    (oid,)).fetchone()[0] == 'filled':
+        "qty_filled>=qty_total", (oid,)).rowcount
+    if filled:
+        conn.execute(
+            "UPDATE commits SET state='released' WHERE order_id=? AND "
+            "state='active'", (oid,))
         _stat(conn, ctx['install'], 'orders_filled')
+    _pool_refresh(conn, oid)
     conn.commit()
     return {'ok': True, 'order': _order_json(conn, oid)}
 

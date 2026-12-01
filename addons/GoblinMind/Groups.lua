@@ -387,26 +387,34 @@ end
 -- delete a group subtree — member items become ungrouped (TSM semantics)
 function GM.Groups.Delete(path)
 	if not path or path == "Base Group" then return end
+	local deleted = false
 	for p in pairs(GM.Groups.db.groups) do
 		if p == path or p:sub(1, #path + 1) == path .. "/" then
 			GM.Groups.db.groups[p] = nil
+			deleted = true
 		end
 	end
+	if deleted then bumpIdx() end
 end
 
 -- move a whole subtree to a new path (items + ops travel with it)
 function GM.Groups.Rename(old, new)
 	if not (old and new) or old == "Base Group" or old == new then return end
+	local groups = GM.Groups.db.groups
+	if groups[new] then return nil, new .. " already exists" end
 	local moves = {}
-	for p, g in pairs(GM.Groups.db.groups) do
+	for p, g in pairs(groups) do
 		if p == old or p:sub(1, #old + 1) == old .. "/" then
-			moves[#moves + 1] = { p, g, new .. p:sub(#old + 1) }
+			local dest = new .. p:sub(#old + 1)
+			if groups[dest] then return nil, dest .. " already exists" end
+			moves[#moves + 1] = { p, g, dest }
 		end
 	end
 	for _, m in ipairs(moves) do
-		GM.Groups.db.groups[m[3]] = m[2]
-		if m[3] ~= m[1] then GM.Groups.db.groups[m[1]] = nil end
+		groups[m[3]] = m[2]
+		if m[3] ~= m[1] then groups[m[1]] = nil end
 	end
+	if #moves > 0 then bumpIdx() end
 	return new
 end
 
@@ -523,10 +531,7 @@ end
 -- GM.ItemEntry): everything it prices that isn't assigned anywhere.
 function GM.Groups.UngroupedIds()
 	local out = {}
-	local db = GoblinMindDB
-	if not db then return out end
-	local r = db.realms and db.realms[GM.Scope()]
-	local t = (r and r.items) or db.items
+	local t = GM.EmittedItems()
 	if not t then return out end
 	local idx = GM.Groups.ItemIndex()
 	for id in pairs(t) do
@@ -573,7 +578,6 @@ end
 -- flattens to top level. Refuses self/descendant drops and leaf-name
 -- collisions so no group is silently overwritten.
 function GM.Groups.Nest(path, targetPath)
-	bumpIdx()
 	if not path or path == "Base Group" then
 		return nil, "Base Group can't be moved"
 	end
@@ -591,11 +595,7 @@ function GM.Groups.Nest(path, targetPath)
 	local leaf = GM.Groups.Leaf(path)
 	local new = targetPath and (targetPath .. "/" .. leaf) or leaf
 	if new == path then return nil, "already there" end
-	if GM.Groups.db.groups[new] then
-		return nil, new .. " already exists"
-	end
-	GM.Groups.Rename(path, new)
-	return new
+	return GM.Groups.Rename(path, new)
 end
 
 -- ============ named operations ============
@@ -745,10 +745,11 @@ end
 -- TSM-legacy group-list format — the same comma format TSM itself reads,
 -- so this string round-trips into both addons:
 --   i:2589,group:Tailoring`Bags,i:4238,group:Tailoring,i:2592
+-- Variant book keys are not item IDs in this format.
 function GM.Groups.ExportString()
 	local parts = {}
 	for id in GM.Groups.IterateItems("Base Group") do
-		parts[#parts + 1] = "i:" .. id
+		if type(id) == "number" then parts[#parts + 1] = "i:" .. id end
 	end
 	local ids = {}
 	for _, g in ipairs(GM.Groups.List()) do
@@ -756,7 +757,7 @@ function GM.Groups.ExportString()
 			parts[#parts + 1] = "group:" .. GmToTsmPath(g.path)
 			wipe(ids)
 			for id in GM.Groups.IterateItems(g.path) do
-				ids[#ids + 1] = id
+				if type(id) == "number" then ids[#ids + 1] = id end
 			end
 			sort(ids)
 			for _, id in ipairs(ids) do

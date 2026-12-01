@@ -1007,8 +1007,11 @@ function C.MatPrice(itemID)
 	local vb = GM.Price("vendorbuy", itemID)
 	local fc = GM.Drops and GM.Drops.FarmCost
 		and GM.Drops.FarmCost(itemID)
-	local best
-	for _, p in ipairs({ ah, vb, fc }) do
+	-- any route may be nil: walk all three slots, not ipairs, which
+	-- stops at the first missing quote
+	local routes, best = { ah, vb, fc }, nil
+	for i = 1, 3 do
+		local p = routes[i]
 		if p and p > 0 and (not best or p < best) then best = p end
 	end
 	return best or GM.VendorSellPrice(itemID)
@@ -1241,12 +1244,15 @@ local function ResolveSources(entries)
 	-- can't each subtract the same bagged stack. Spend bags →
 	-- retrievable (bank/mail/gbank/AH) → alts → buy, in that order.
 	-- `bagged` records what bags covered so steps can say so.
+	-- `made` is sub-craft output beyond the demand that triggered it
+	-- (casts round up to whole numMade batches); the next demand row
+	-- for that item spends it before fetching or buying more.
 	local pool = {}
 	local function Pool(id)
 		local p = pool[id]
 		if not p then
 			local c = GM.Inventory.Count(id)
-			p = { bags = c.bags or 0, bagged = 0,
+			p = { bags = c.bags or 0, bagged = 0, made = 0,
 				retr = (c.bank or 0) + (c.mail or 0)
 					+ (c.guild or 0) + (c.auction or 0),
 				alts = c.alts or 0 }
@@ -1260,7 +1266,9 @@ local function ResolveSources(entries)
 		local p = Pool(itemID)
 		local spend = min(need, p.bags)
 		p.bags, p.bagged = p.bags - spend, p.bagged + spend
-		local rem = need - spend
+		local made = min(need - spend, p.made)
+		p.made = p.made - made
+		local rem = need - spend - made
 		if rem <= 0 then return end
 		local f = min(rem, p.retr); p.retr = p.retr - f
 		local a = min(rem - f, p.alts); p.alts = p.alts - a
@@ -1282,6 +1290,8 @@ local function ResolveSources(entries)
 					AllocMat(m2.id, (m2.qty or 1) * crafts, inPath)
 				end
 				inPath[rid] = nil
+				local p = Pool(itemID)
+				p.made = p.made + crafts * (r.numMade or 1) - need
 				subCrafts[rid] = (subCrafts[rid] or 0) + crafts
 				if not orderSet[rid] then
 					orderSet[rid] = true
@@ -1395,8 +1405,17 @@ local function RouteSteps(steps)
 		if ra ~= rb then return ra < rb end
 		return a < b
 	end)
-	local out = {}
-	for _, i in ipairs(order) do out[#out + 1] = steps[i] end
+	local out, acquired = {}, {}
+	for _, i in ipairs(order) do
+		local s = steps[i]
+		if s.kind == "fetch" or s.kind == "vendbuy" then
+			-- Reserve the earlier leg's units; either location can go first.
+			local prior = acquired[s.itemID] or 0
+			s.bagBase = s.bagBase + prior
+			acquired[s.itemID] = prior + s.qty
+		end
+		out[#out + 1] = s
+	end
 	return out
 end
 
@@ -1425,14 +1444,12 @@ local function BuildPlanSteps(entries)
 			-- which would make the vb<ahU test compare vb to itself
 			local ahU = GM.Price("dbmarket", id) or 0
 			local vb = GM.Price("vendorbuy", id)
-			if vb and vb > 0 and vb < ahU then
-				-- vendor stocks it cheaper than the AH — say so on the
-				-- step so it doesn't read as "go to the auction house"
+			if vb and vb > 0 and (ahU <= 0 or vb < ahU) then
 				tinsert(steps, { kind = "vendbuy", itemID = id,
 					qty = s.buy, unit = vb, name = nm,
 					bagBase = GM.BagCount(id),
 					desc = format("vendor %s/ea · AH %s",
-						GM.Money(vb), GM.Money(ahU)),
+						GM.Money(vb), GM.Money(ahU > 0 and ahU or nil)),
 					btag = "craft" })
 			else
 				tinsert(steps, { kind = "buy", itemID = id, qty = s.buy,

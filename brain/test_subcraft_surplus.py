@@ -1,0 +1,104 @@
+#!/usr/bin/env python
+"""Sub-craft batch surplus feeds later queued recipes (real ResolveSources)."""
+
+import unittest
+from pathlib import Path
+
+from lupa import lua51, luajit21
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ADDON = ROOT / "addons/GoblinMind"
+SETUP = r'''
+local market = { [99] = 200, [98] = 200, [97] = 200, [11] = 100, [10] = 10 }
+GM.ItemEntry = function(id) return market[id] and { mkt = market[id] } end
+GM.TSMMarket = function() end
+GM.BagCount = function() return 0 end
+GM.BankCount = function() return 0 end
+GM.ItemName = function(id) return "item " .. id end
+GM.Money = tostring
+stock = {}
+GM.Inventory = { Count = function(id)
+	local c = stock[id] or {}
+	local total = (c.bags or 0) + (c.bank or 0)
+	return { bags = c.bags or 0, bank = c.bank or 0, allTotal = total }
+end }
+GM.PlanQueue = { SetScanPlan = function(p) plan = p end }
+'''
+FIXTURE = r'''
+local C = GM.Crafting
+-- Intermediate (11) makes 2 per cast from 1 raw mat (10); every parent
+-- needs 1 intermediate. Crafting 11 (5c/unit) beats buying it (100c).
+local function recipes()
+	return {
+		[100] = { itemID = 11, name = "Intermediate", numMade = 2,
+			mats = { { id = 10, qty = 1 } } },
+		[101] = { itemID = 99, name = "A", mats = { { id = 11, qty = 1 } } },
+		[102] = { itemID = 98, name = "B", mats = { { id = 11, qty = 1 } } },
+		[103] = { itemID = 97, name = "C", mats = { { id = 11, qty = 1 } } },
+	}
+end
+
+local function result()
+	local casts, buys, fetch, desc = 0, 0, 0, nil
+	for _, s in ipairs(plan.steps) do
+		if s.recipeID == 100 then casts = s.qty end
+		if s.kind == "buy" and s.itemID == 10 then buys = s.qty end
+		if s.kind == "fetch" and s.itemID == 11 then
+			fetch, desc = s.qty, s.desc
+		end
+	end
+	return casts, buys, fetch, desc
+end
+
+return function(parents, bankedIntermediate)
+	stock = { [11] = { bank = bankedIntermediate or 0 } }
+	local queue, order = {}, {}
+	for i = 1, parents do queue[100 + i], order[i] = 1, 100 + i end
+	GoblinMindCrafting = { recipes = recipes(), queue = queue,
+		queueOrder = order }
+	assert(C.QueueEmit())
+	local casts, buys, fetch, desc = result()
+	return casts, buys, C.QueueMissing()[10] or 0, fetch, desc
+end
+'''
+
+
+def plan_for(runtime):
+    lua = runtime.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
+    lua.execute(SETUP)
+    for name in ("Pricing", "Crafting"):
+        lua.execute((ADDON / f"{name}.lua").read_text(encoding="utf-8"),
+                    "GoblinMind", lua.globals().GM)
+    return lua.execute(FIXTURE)
+
+
+class SubcraftSurplusTest(unittest.TestCase):
+    def check(self, parents, banked, casts, buys, fetch=0):
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__, parents=parents,
+                              banked=banked):
+                got = plan_for(runtime)(parents, banked)
+                print(f"{runtime.__name__}: parents={parents} "
+                      f"banked={banked} -> casts={got[0]} raw_buys={got[1]} "
+                      f"missing={got[2]} fetch={got[3]}")
+                self.assertEqual(got[:4], (casts, buys, buys, fetch))
+                if fetch:
+                    self.assertNotIn("already in bags", got[4])
+
+    def test_one_parent_one_cast(self):
+        self.check(parents=1, banked=0, casts=1, buys=1)
+
+    def test_second_parent_uses_first_casts_surplus(self):
+        self.check(parents=2, banked=0, casts=1, buys=1)
+
+    def test_third_parent_needs_a_new_cast(self):
+        self.check(parents=3, banked=0, casts=2, buys=2)
+
+    def test_surplus_is_not_reported_as_bagged_stock(self):
+        self.check(parents=3, banked=1, casts=1, buys=1, fetch=1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -229,7 +229,7 @@ function O.Bid(ctx, lot)
 	local ok, reason = O.Check(ctx, "bid", lot)
 	if not ok then return fail(reason) end
 	return GM.AH.Execute({ kind = "bid", itemID = ctx.id,
-		qty = lot.qty or 1, total = lot.total,
+		qty = lot.qty or 1, total = lot.total, buyout = lot.buyout,
 		auctionID = lot.auctionID or lot.aid or lot.id })
 end
 

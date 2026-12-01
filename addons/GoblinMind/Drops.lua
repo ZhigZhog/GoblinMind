@@ -187,8 +187,8 @@ end
 -- ranked sources for a tooltip: { {src, name, rate, k, n, q, low,
 -- crowd} } — only sources past the observation floor rank.
 -- Merges local observations with backend crowd stats: the server's
--- per-install snapshots already include what it last recorded from
--- US (dropsAck), so the effective count = crowd + un-uploaded local
+-- per-install snapshots include this account's last uploaded
+-- contribution (dropsAck), so the effective count = crowd + un-uploaded local
 -- delta — never double-counted.
 function D.TopSources(itemID, count)
 	local m = GM.db and GM.db.drops and GM.db.drops[itemID]
@@ -196,8 +196,9 @@ function D.TopSources(itemID, count)
 	local realm = sc and GoblinMindDB and GoblinMindDB.realms
 		and GoblinMindDB.realms[sc]
 	local rd = realm and realm.drops
-	local ack = GoblinMindDB and GoblinMindDB.dropsAck
+	local ackScope = GoblinMindDB and GoblinMindDB.dropsAck
 		and GoblinMindDB.dropsAck[sc]
+	local ack = ackScope and GM.db and ackScope[GM.db.dropsAccount]
 	local rid = tostring(itemID)
 	local rdd = rd and rd.d and rd.d[rid]
 	local ad = ack and ack.d and ack.d[rid]
@@ -302,11 +303,19 @@ function D.FarmCost(itemID)
 end
 
 local f = CreateFrame("Frame")
+pcall(f.RegisterEvent, f, "PLAYER_LOGIN")
 -- this client fires LOOT_OPENED (GatherLite et al); LOOT_READY is
 -- the modern twin — register both and dedup inside Record
 pcall(f.RegisterEvent, f, "LOOT_OPENED")
 pcall(f.RegisterEvent, f, "LOOT_READY")
-f:SetScript("OnEvent", function()
+f:SetScript("OnEvent", function(_, event)
+	if event == "PLAYER_LOGIN" then
+		-- The first character's GUID seeds a key shared via account SV.
+		if GM.db and UnitGUID then
+			GM.db.dropsAccount = GM.db.dropsAccount or UnitGUID("player")
+		end
+		return
+	end
 	local ok, err = pcall(Record)
 	if not ok then GM.Print(GM.CC("err") .. "drop capture: " ..
 		tostring(err):sub(1, 80) .. "|r") end

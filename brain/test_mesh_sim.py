@@ -1138,6 +1138,10 @@ def s27_offer_pull(w):
     r2.OR().Post('gob', 5520, 4, 300, 86400)
     w.watcher(r1); r1.reload()
     w.watcher(r2); r2.reload()
+    # refresh r1 so both servers hold both orders; otherwise r1 and r2
+    # share the same 1s pull timestamp and r1 wins the equal-t tie with
+    # only 1 order
+    w.watcher(r1); r1.reload()
     x.fire_login(); w.watcher(x); x.reload()
     x.advance(40); r1.advance(40); r2.advance(40); w.pump()
     before = len(w.wire_log)
@@ -1331,10 +1335,10 @@ def s33_writ_lifecycle(w):
     w.watcher(a); a.reload()
     cu = c.state().get('install_uuid')
     check('crafter uuid registered', bool(cu), cu)
-    # roster publish: hand-entered offer flipped on via shopTerms
+    # roster publish: hand-entered offer activated via SetIntent
     c.db().shopOffers = ltab(c,
         [{'ref': 'k:1', 'name': 'Lockpick', 'prof': 'Rogue'}])
-    c.db().shopTerms = ltab(c, {'k:1': {'on': True}})
+    c.W().SetIntent('k:1', 'craft')
     c.W().Publish('main')
     q = c.db().writQueue
     check('roster publish staged wrt-', len(q) == 1
