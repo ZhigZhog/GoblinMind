@@ -22,6 +22,40 @@ class InlineThread:
 
 
 class WatchTests(unittest.TestCase):
+    def test_board_refresh_does_not_restore_old_prices(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / 'Data.lua'
+            book = dict(boards={}, rosters={}, writs={}, writResults={},
+                        orderResults={}, relayResults={}, backend={},
+                        generated=1000, items={1: {'mb': 100}})
+            gb.write_db(book, out)
+            os.utime(out, (1000, 1000))
+            mkstemp = tempfile.mkstemp
+            published = []
+
+            def stage_patch(*args, **kwargs):
+                with patch.object(gb.tempfile, 'mkstemp', mkstemp):
+                    gb.write_db(dict(book, items={1: {'mb': 200}}), out)
+                published.append(out.read_text(encoding='utf-8'))
+                return mkstemp(*args, **kwargs)
+
+            with patch.multiple(gb, API_BOOK_PATH=str(Path(d) / 'book.json'),
+                                API_STATE_PATH=str(Path(d) / 'state.json'),
+                                _backend_cfg=dict, _install_uuid=lambda: 'test-install',
+                                api_boards=lambda: {'Test': {'t': 1001}}):
+                with patch.object(gb.tempfile, 'mkstemp', stage_patch):
+                    self.assertTrue(gb._patch_boards_emit([out]))
+                self.assertEqual(len(published), 1)
+                self.assertIn('items={[1]={mb=200}}', published[0])
+                self.assertIn('items={[1]={mb=200}}',
+                              out.read_text(encoding='utf-8'))
+                self.assertEqual(list(Path(d).iterdir()), [out])
+
+                self.assertTrue(gb._patch_boards_emit([out]))
+                text = out.read_text(encoding='utf-8')
+                self.assertIn('boards={Test={t=1001}}', text)
+                self.assertIn('items={[1]={mb=200}}', text)
+
     def watch_flush(self, *, after_read=False, identical=False, reads=None):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
