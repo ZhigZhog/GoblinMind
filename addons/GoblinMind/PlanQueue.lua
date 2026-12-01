@@ -7,6 +7,7 @@ local _, GM = ...
 GM.PlanQueue = { plan = nil, stepIndex = 1, itemID = nil, item = nil }
 
 local PQ = GM.PlanQueue
+local pendingVendorBuy
 local ROWS = 6
 local ui = { art = {} }
 -- forward declarations: Build's OnUpdate tick and Refresh both call
@@ -1047,7 +1048,55 @@ function PQ.ProtectedConfirm(step)
 	d:Raise()
 end
 
+local function AdvanceExecutedStep(step)
+	-- The journal is the sole envelope mutator for purchases.
+	PQ.budgetConfirm = nil
+	PQ.budgetWarn = nil
+	PQ.submitFlash = GetTime()
+	if step.kind == "buy" and step.itemID then
+		PQ.pendingBuy = PQ.pendingBuy or {}
+		local pb = PQ.pendingBuy[step.itemID]
+			or { qty = 0, base = GM.BagCount(step.itemID) }
+		pb.qty = pb.qty + (step.qty or 1)
+		PQ.pendingBuy[step.itemID] = pb
+	end
+	PQ.stepIndex = PQ.stepIndex + 1
+	-- Scan-mode plans don't re-query the book between clicks.
+	local plan = PQ.plan
+	if plan and not plan.mode then
+		GM.Time.After(1.0, function()
+			if PQ.plan == plan then PQ.Rescan() end
+		end)
+	end
+end
+
+local function CurrentVendorBuy()
+	local buy = pendingVendorBuy
+	if buy and PQ.plan == buy.plan and PQ.stepIndex == buy.index
+		and PQ.ActiveStep() == buy.step then
+		return buy
+	end
+	pendingVendorBuy = nil
+end
+
+local function CheckVendorBuy(buy, expired)
+	if not buy or CurrentVendorBuy() ~= buy then return end
+	local step = buy.step
+	if GM.Vendoring.BuyCount(step.itemID) >= step.vendorTarget then
+		pendingVendorBuy = nil
+		AdvanceExecutedStep(step)
+	elseif expired then
+		pendingVendorBuy = nil
+		GM.Print(GM.CC("err")
+			.. "vendor purchase incomplete — check gold and bag space, then retry|r")
+	else
+		return
+	end
+	PQ.Refresh()
+end
+
 function PQ.ExecuteNext()
+	if CurrentVendorBuy() then return end
 	-- a staged commodity buy: this click is the ConfirmCommoditiesPurchase
 	if GM.AH.pendingConfirm then
 		local pc = GM.AH.pendingConfirm
@@ -1148,12 +1197,12 @@ function PQ.ExecuteNext()
 	-- mailbox/merchant closed, item absent). Rotate the step to the
 	-- plan tail so the itinerary continues — after 3 bounces it skips
 	-- outright (at the tail the bounce would loop forever).
-	local result, reason, bagDone
+	local result, reason
 	if (step.kind == "buy" or step.kind == "vendbuy") and step.bagBase
 		and GM.BagDelta(step) >= (step.qty or 1) then
 		-- bags gained since emit already cover this buy — stock the
 		-- player grabbed by hand or another leg. Don't spend again.
-		result, bagDone = true, true
+		result = true
 	elseif step.kind == "fetch" and GM.Banking and GM.Banking.FetchBank then
 		result, reason = GM.Banking.FetchBank(step)
 	elseif step.kind == "move" or step.kind == "mail"
@@ -1161,7 +1210,28 @@ function PQ.ExecuteNext()
 		result, reason = GM.Banking.Execute(step)
 	elseif step.kind == "destroy" then
 		result, reason = GM.Destroying.Execute(step)
-	elseif step.kind == "vendbuy" or step.kind == "vendsell" then
+	elseif step.kind == "vendbuy" then
+		local count = GM.Vendoring.BuyCount(step.itemID)
+		local target = step.vendorTarget or count + (step.qty or 1)
+		if count >= target then
+			result = true
+		else
+			result, reason = GM.Vendoring.Execute(step, target - count)
+		end
+		if result == "submitted" then
+			step.vendorTarget = target
+			local buy = { plan = PQ.plan, index = PQ.stepIndex, step = step }
+			pendingVendorBuy = buy
+			-- Submitting the call doesn't mean items arrived. Check the
+			-- bags now, on updates, and once more before allowing a retry.
+			CheckVendorBuy(buy)
+			if pendingVendorBuy == buy then
+				GM.Time.After(3, function() CheckVendorBuy(buy, true) end)
+				PQ.Refresh()
+			end
+			return
+		end
+	elseif step.kind == "vendsell" then
 		result, reason = GM.Vendoring.Execute(step)
 	else
 		result = GM.AH.Execute(step)
@@ -1215,33 +1285,7 @@ function PQ.ExecuteNext()
 		PQ.Refresh()
 		return
 	end
-	if result then
-		-- no budget write here: the buy/vendorbuy journal entry is the
-		-- sole envelope mutator (it fires for plan buys and hand buys
-		-- alike); a second debit at click time double-counted the spend
-		PQ.budgetConfirm = nil
-		PQ.budgetWarn = nil
-		PQ.submitFlash = GetTime()
-		if step.kind == "buy" and step.itemID then
-			PQ.pendingBuy = PQ.pendingBuy or {}
-			local pb = PQ.pendingBuy[step.itemID]
-				or { qty = 0, base = GM.BagCount(step.itemID) }
-			pb.qty = pb.qty + (step.qty or 1)
-			PQ.pendingBuy[step.itemID] = pb
-		end
-		PQ.stepIndex = PQ.stepIndex + 1
-		-- single-item plans rescan after each action; scan-mode plans are
-		-- independent steps — re-querying the book per click would stall.
-		-- The deferral must re-check identity: a plan loaded inside the
-		-- 1s gap owns its own lifecycle — a rescan fired under the old
-		-- plan would re-emit/re-scan over it and wipe its progress
-		if not (PQ.plan and PQ.plan.mode) then
-			local p = PQ.plan
-			GM.Time.After(1.0, function()
-				if PQ.plan == p then PQ.Rescan() end
-			end)
-		end
-	end
+	if result then AdvanceExecutedStep(step) end
 	PQ.Refresh()
 end
 
@@ -1965,6 +2009,8 @@ function PQ.Refresh(vm)
 			or moveKind
 			or (vendKind and merchantOpen)
 			or (not pcPending and PQ.stepIndex <= #PQ.plan.steps and vm.ahOpen)
+		local vendorWaiting = CurrentVendorBuy() ~= nil
+		if vendorWaiting then canExec = false end
 		ui.exec:SetEnabled(canExec)
 		-- honest disabled state: muted fill + label; blocker on line 1
 		GM.Panel(ui.exec, canExec and "accent" or "contHigh")
@@ -1975,7 +2021,7 @@ function PQ.Refresh(vm)
 		elseif vendKind and not merchantOpen then
 			ui.summary:SetText(GM.CC("warn")
 				.. "open a merchant to execute|r")
-		elseif not canExec and not vm.ahOpen then
+		elseif not canExec and not vendorWaiting and not vm.ahOpen then
 			ui.summary:SetText(GM.CC("warn") .. "open the auction house to execute|r")
 		end
 		ui.skip:Show()
@@ -2004,9 +2050,14 @@ local mev = CreateFrame("Frame")
 pcall(mev.RegisterEvent, mev, "MERCHANT_SHOW")
 pcall(mev.RegisterEvent, mev, "MERCHANT_UPDATE")
 pcall(mev.RegisterEvent, mev, "MERCHANT_CLOSED")
+pcall(mev.RegisterEvent, mev, "BAG_UPDATE_DELAYED")
 pcall(mev.RegisterEvent, mev, "PLAYER_REGEN_DISABLED")
 pcall(mev.RegisterEvent, mev, "PLAYER_REGEN_ENABLED")
 mev:SetScript("OnEvent", function(_, e)
+	if e == "BAG_UPDATE_DELAYED" then
+		CheckVendorBuy(CurrentVendorBuy())
+		return
+	end
 	-- combat locks input to addon frames on this client — a dead
 	-- pinned window is worse than a hidden one; restore on regen
 	if e == "PLAYER_REGEN_DISABLED" then
