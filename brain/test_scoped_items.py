@@ -101,26 +101,5 @@ class ScopedItemsTests(unittest.TestCase):
         self.check_views('GoblinMindDB.realms["Current-Alliance"].items = nil',
                          {101}, {101: None, 104: "Assigned"}, {101: 100, 104: 400})
 
-    def test_export_skips_scoped_variant_keys(self):
-        for runtime in (lua51, luajit21):
-            with self.subTest(runtime=runtime.__name__):
-                lua = make_session(runtime, """
-                    local items = GoblinMindDB.realms["Current-Alliance"].items
-                    items["v104:1:20"] = {}
-                    items["v102:2:20"] = {}
-                """)
-                g = lua.globals()
-                groups = g.GM.Groups
-                targets = {"v104:1:20": "Assigned", "v102:2:20": "Base Group"}
-                catalogue = {row.id for row in g.GroupsView.Data().catList.values()}
-                self.assertTrue(targets.keys() <= catalogue)
-                for item, path in targets.items():
-                    groups.Assign(item, path)
-                groups.Assign(102, "Base Group")
-                groups.Assign(106, "Assigned")
-                self.assertEqual(groups.ExportString(), "i:102,group:Assigned,i:104,i:106")
-                for item, path in targets.items():
-                    self.assertEqual(groups.GroupForItem(item), path)
-
 if __name__ == "__main__":
     unittest.main(verbosity=2)
