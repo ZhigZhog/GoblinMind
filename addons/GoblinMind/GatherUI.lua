@@ -88,16 +88,9 @@ local function RowText(r)
 	end
 	-- route row: kind · stops · lap time — the GPM column
 	-- already carries the money readout, so a second /lap for
-	-- lap EV just reads as a duplicated lap time. Border-chained
-	-- loops name their zones; far loops wear their travel cost
+	-- lap EV just reads as a duplicated lap time. Far loops
+	-- wear their travel cost.
 	local extra = {}
-	if r.maps and #r.maps > 1 then
-		local zs = {}
-		for _, m in ipairs(r.maps) do
-			zs[#zs + 1] = GM.Gather.ZoneName(m) or tostring(m)
-		end
-		extra[#extra + 1] = table.concat(zs, "+")
-	end
 	if r.travelSec and r.travelSec > 90 then
 		extra[#extra + 1] = "+"
 			.. GM.Gather.SecondsText(r.travelSec)
@@ -971,17 +964,10 @@ local function Toggle()
 				r = GM.Gather.LoadRoute(ui.zoneFilter, kind)
 			end
 			if not r then
-				for _, s in pairs(GoblinMindGather.saved or {}) do
-					if (not kind or s.kind == kind)
-						and (not ui.contFilter
-							or s.map == ui.contFilter.id
-							or ContLabel(MapContinent(s.map))
-								== ui.contFilter.label)
-						and (not r or (s.gpm or 0) > (r.gpm or 0)) then
-						r = s
-					end
-				end
-				if r and GM.GatherMap then GM.GatherMap.NoteRoute(r) end
+				r = GM.Gather.LoadRoute(nil, kind, function(map)
+					return not ui.contFilter or map == ui.contFilter.id
+						or ContLabel(MapContinent(map)) == ui.contFilter.label
+				end)
 			end
 			if r then
 				if r.map then SetZoneFilter(r.map) end

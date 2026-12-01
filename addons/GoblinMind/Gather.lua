@@ -700,8 +700,8 @@ end
 GM.Time.Every("gatherNodeShare", SHARE_SEC, FlushNodeShare)
 
 -- wire record -> MergeNode: semicolon fields, same map ids (same
--- client build), world coords carried so cross-map dedup and the
--- continent pool see the shared frame. stamp=false: remote
+-- client build), world coords carried for distance and
+-- projection in the shared frame. stamp=false: remote
 -- spawns don't touch our respawn learning or depletion dims.
 -- opt.remote: never re-share (one hop).
 function G.MeshNodeIn(f, sender)
@@ -2030,52 +2030,19 @@ end
 function SolveNow(map, kind, ms)
 	local list = NodeList(map)
 	if not list then return nil end
-	-- continent-wide pool, query-map anchored: the query map's own
-	-- nodes pin the continent, then every same-continent map's
-	-- kind-matching nodes join so pockets straddling a zone border
-	-- chain into one loop. Components containing no query-map node
-	-- can never seed or join — foreign-zone pockets don't teleport
-	-- in (adjacent chains, not continental merges).
 	local pts, evs = {}, {}
-	local function Collect(m2)
-		for _, nd in ipairs(NodeList(m2) or {}) do
-			if nd.kind == kind then
-				-- x,y-only records (older imports) backfill real
-				-- world yards once — persists on the record, so the
-				-- solver, minimap, and live-merge dedup all see the
-				-- same frame
-				if not nd.n and nd.x and nd.y then
-					local n, w, c = GM.WorldPos(m2, nd.x, nd.y)
-					if n then nd.n, nd.w, nd.c = n, w, c end
-				end
-				-- either coordinate frame routes: cross-frame pairs
-				-- get nil distance -> unlinked components, so mixed
-				-- records can never corrupt a shared loop
-				if nd.n or (nd.x and nd.y) then
-					GM.HealCont(nd)
-					pts[#pts + 1] = nd
-					evs[#evs + 1] = NodeEV(nd)
-				end
+	for _, nd in ipairs(list) do
+		if nd.map == map and nd.kind == kind then
+			-- x,y-only records (older imports) backfill real
+			-- world yards once for the solver, minimap and merge
+			if not nd.n and nd.x and nd.y then
+				local n, w, c = GM.WorldPos(map, nd.x, nd.y)
+				if n then nd.n, nd.w, nd.c = n, w, c end
 			end
-		end
-	end
-	Collect(map)
-	local cont
-	for _, nd in ipairs(pts) do
-		if nd.c then cont = nd.c break end
-	end
-	if cont then
-		for m2 in pairs(db.nodes) do
-			if m2 ~= map then Collect(m2) end
-		end
-		-- other-continent records can't chain (nil dist) but would
-		-- still burn pool + sparsify budget — drop them; unprojected
-		-- x,y-only records on foreign maps drop the same way
-		for i = #pts, 1, -1 do
-			local nd = pts[i]
-			if nd.map ~= map and nd.c ~= cont then
-				tremove(pts, i)
-				tremove(evs, i)
+			if nd.n or (nd.x and nd.y) then
+				GM.HealCont(nd)
+				pts[#pts + 1] = nd
+				evs[#evs + 1] = NodeEV(nd)
 			end
 		end
 	end
@@ -2085,9 +2052,8 @@ function SolveNow(map, kind, ms)
 		-- no loop to solve; the best single record is the row,
 		-- gpm = spot EV over the cast cadence
 		local home
-		for i, nd in ipairs(pts) do
-			if nd.map == map
-				and (not home or evs[i] > evs[home]) then
+		for i = 1, #pts do
+			if not home or evs[i] > evs[home] then
 				home = i
 			end
 		end
@@ -2122,25 +2088,12 @@ function SolveNow(map, kind, ms)
 		deadline = PerfNow() + (ms or 200),
 	}
 
-	-- candidate sets: every query-map-touching component alone,
-	-- greedy merges while union GPM improves, and their union.
-	-- Sub-pockets can win outright — that's the point of the
-	-- saturation model. Foreign components (no node on the queried
-	-- map) never enter — a cross-border pocket arrives INSIDE a
-	-- component already when records chain the border.
+	-- Candidate sets: each local component alone, greedy merges
+	-- while union GPM improves, and their union.
 	local comps = Components(pts)
-	local acomps = {}
-	for _, c in ipairs(comps) do
-		for _, i in ipairs(c) do
-			if pts[i].map == map then
-				acomps[#acomps + 1] = c
-				break
-			end
-		end
-	end
-	table.sort(acomps, function(a, b) return #a > #b end)
+	table.sort(comps, function(a, b) return #a > #b end)
 	local best, merged
-	for _, c in ipairs(acomps) do
+	for _, c in ipairs(comps) do
 		if PerfNow() > ctx.deadline then break end
 		local r = BuildLoop(c, pts, evs, ctx)
 		if r and (not best or r.gpm > best.gpm) then
@@ -2150,7 +2103,7 @@ function SolveNow(map, kind, ms)
 	if merged then
 		local inM = {}
 		for _, i in ipairs(merged) do inM[i] = true end
-		for _, c in ipairs(acomps) do
+		for _, c in ipairs(comps) do
 			if c ~= merged then
 				local union = {}
 				for i in pairs(inM) do tinsert(union, i) end
@@ -2163,9 +2116,9 @@ function SolveNow(map, kind, ms)
 			end
 		end
 	end
-	if PerfNow() <= ctx.deadline and #acomps > 1 then
+	if PerfNow() <= ctx.deadline and #comps > 1 then
 		local all = {}
-		for _, c in ipairs(acomps) do
+		for _, c in ipairs(comps) do
 			for _, i in ipairs(c) do tinsert(all, i) end
 		end
 		local r = BuildLoop(all, pts, evs, ctx)
@@ -2182,20 +2135,6 @@ function SolveNow(map, kind, ms)
 	best.map = map
 	best.speed = ctx.speed
 	best.respawn = ctx.respawn
-	-- multi-zone attribution: the set of maps the loop touches
-	-- (border chains) + a set signature so the leaderboard can drop
-	-- the same loop solved from a neighboring zone's row
-	local seen = {}
-	best.maps = {}
-	for _, st in ipairs(best.stops) do
-		local m = st.map or map
-		if not seen[m] then
-			seen[m] = true
-			best.maps[#best.maps + 1] = m
-		end
-	end
-	best.sig = tostring(best.stops[1]) .. ":" .. #best.stops
-		.. ":" .. tostring(best.stops[#best.stops])
 	-- contention derates every route the same — ordering unaffected
 	best.gpm = best.gpm * G.ContF()
 	return best
@@ -2430,18 +2369,13 @@ function G.Leaderboard(scope)
 	end
 	local rows = {}
 	-- node kinds from the registry: cached hits render now,
-	-- misses stream in via the solve pump (OnRouteSolved). A
-	-- border-chained loop solves identically from each zone it
-	-- touches — sig dedup keeps one row, anchored to whichever
-	-- zone landed it first
+	-- misses stream in via the solve pump (OnRouteSolved)
 	local pos = PosNow()
-	local seenSig = {}
 	for map in pairs(db.nodes or {}) do
 		if inScope(map) then
 		for kind in pairs(G.NODE_KINDS) do
 			local r = SolveCached(map, kind)
-			if r and not (r.sig and seenSig[r.sig]) then
-				if r.sig then seenSig[r.sig] = true end
+			if r then
 				r.zoneName = G.ZoneName(map)
 				-- reach cost to the loop's nearest stop — a richer
 				-- but farther circuit now wears its travel honestly
@@ -3084,11 +3018,21 @@ function G.SaveRoute(r)
 	return true
 end
 
--- best saved loop for a map, kind-pinned when given
-function G.LoadRoute(map, kind)
+local function SavedRouteIsLocal(r)
+	if not (r.map and r.stops and #r.stops > 1) then return false end
+	for _, st in ipairs(r.stops) do
+		if st.map ~= r.map then return false end
+	end
+	return true
+end
+
+-- best saved loop for a map or scope, kind-pinned when given
+function G.LoadRoute(map, kind, inScope)
 	local best
 	for _, r in pairs(db.saved or {}) do
-		if r.map == map and (not kind or r.kind == kind)
+		if SavedRouteIsLocal(r)
+			and (r.map == map or (inScope and inScope(r.map)))
+			and (not kind or r.kind == kind)
 			and (not best or (r.gpm or 0) > (best.gpm or 0)) then
 			best = r
 		end
