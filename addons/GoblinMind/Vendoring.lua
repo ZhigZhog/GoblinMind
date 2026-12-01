@@ -174,13 +174,19 @@ end
 local BUYBACK_CAPACITY = 12
 local bbSnap = {}
 
+function V.BuybackTerms(index)
+	if GetBuybackItemInfo then
+		local _, _, price, qty = GetBuybackItemInfo(index)
+		return price, qty
+	end
+end
+
 local function ReadBuyback()
 	local out = {}
 	local n = GetNumBuybackItems and GetNumBuybackItems() or 0
 	for i = 1, n do
 		local link = GetBuybackItemLink and GetBuybackItemLink(i)
-		local _, _, price, qty = GetBuybackItemInfo
-			and GetBuybackItemInfo(i)
+		local price, qty = V.BuybackTerms(i)
 		local id = GM.LinkID(link)
 		if id then
 			out[i] = { id = id, qty = qty or 1, price = price or 0 }
