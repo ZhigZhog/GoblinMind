@@ -800,8 +800,9 @@ local function CatList()
 	local owned = ui.ownedOnly and GM.BagItems() or nil
 	local out, ungrouped = {}, 0
 	local gidx = GM.Groups.ItemIndex()
-	if GoblinMindDB and GoblinMindDB.items then
-		for id in pairs(GoblinMindDB.items) do
+	local items = GM.EmittedItems()
+	if items then
+		for id in pairs(items) do
 			if not owned or owned[id] then
 				local grp = gidx[id] or gidx[tostring(id)]
 				local name = CatName(id)

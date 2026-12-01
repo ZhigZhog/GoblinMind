@@ -82,6 +82,7 @@ function GM.MakeFontString(parent)
 end
 GM.Panel = noop
 GM.NameOr = GM.ItemNameOr
+GM.EmittedItems = function() return GoblinMindDB and GoblinMindDB.items end
 GM.ItemEntry = function(id) return GoblinMindDB.items and GoblinMindDB.items[id] end
 GM.Money = tostring
 GM.Inventory = {}

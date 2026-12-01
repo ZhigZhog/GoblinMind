@@ -527,10 +527,7 @@ end
 -- GM.ItemEntry): everything it prices that isn't assigned anywhere.
 function GM.Groups.UngroupedIds()
 	local out = {}
-	local db = GoblinMindDB
-	if not db then return out end
-	local r = db.realms and db.realms[GM.Scope()]
-	local t = (r and r.items) or db.items
+	local t = GM.EmittedItems()
 	if not t then return out end
 	local idx = GM.Groups.ItemIndex()
 	for id in pairs(t) do

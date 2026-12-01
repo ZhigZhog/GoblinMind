@@ -1097,7 +1097,13 @@ end
 
 -- realm-scoped items win; flat `items` is the single-realm/legacy
 -- fallback the brain also fills with the primary scope.
---
+function GM.EmittedItems()
+	local db = GoblinMindDB
+	if not db then return nil end
+	local r = db.realms and db.realms[GM.Scope()]
+	return (r and r.items) or db.items
+end
+
 -- Universal source pipeline: the emitted row is the base, but
 -- OBSERVATION fields (mb/mbx/sup/n — things the AH reported, not
 -- model outputs) get overlaid from fresher local sources: the live
@@ -1149,8 +1155,7 @@ local itemEntry = GM.BucketMemo(function(key)
 	bk = bk ~= "" and bk or nil
 	local db = GoblinMindDB
 	if not db then return nil end
-	local r = db.realms and db.realms[GM.Scope()]
-	local t = (r and r.items) or db.items
+	local t = GM.EmittedItems()
 	local e = t and t[itemID]
 	local ev = bk and t and t[bk]
 	local book = GM.AH and GM.AH.book and GM.AH.book[bk or itemID]
