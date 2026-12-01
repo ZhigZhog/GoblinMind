@@ -191,6 +191,9 @@ local function StageSplit(step)
 end
 
 local function DoSell(step)
+	if not step.manual and V.IsBlacklisted(step.itemID) then
+		return "bounce", "vendor sale blacklisted"
+	end
 	if not MerchantOpen() then
 		return "bounce", "merchant closed"
 	end

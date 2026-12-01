@@ -326,7 +326,7 @@ function O.Vendor(ctx, a)
 	end
 	local r, err = GM.Vendoring.Execute({ kind = "vendsell",
 		itemID = ctx.id, qty = qty, bag = s.bag, slot = s.slot,
-		link = s.link, guid = GM.Banking.StackGUID(s.bag, s.slot) })
+		link = s.link, guid = GM.Banking.StackGUID(s.bag, s.slot), manual = true })
 	if r == true then return true end
 	if GM.Ledger and GM.Ledger.Unexpect then
 		GM.Ledger.Unexpect(ctx.id, "vendsell")
