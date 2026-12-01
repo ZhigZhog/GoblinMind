@@ -323,7 +323,7 @@ local function SetOwnedAuctions(rows)
 	local counts = {}
 	for _, a in pairs(rows) do
 		if a.itemID then
-			counts[a.itemID] = (counts[a.itemID] or 0) + (a.qty or 0) * (a.n or 1)
+			counts[a.itemID] = (counts[a.itemID] or 0) + (a.qty or 1) * (a.n or 1)
 		end
 	end
 	auctionCache, auctionCounts = rows, counts
@@ -409,13 +409,7 @@ end
 
 -- units of an item currently listed, from the same snapshot
 function GM.Inventory.PostedQty(itemID)
-	local q = 0
-	for _, a in pairs(auctionCache) do
-		if a.itemID == itemID then
-			q = q + (a.qty or 1) * (a.n or 1)
-		end
-	end
-	return q
+	return auctionCounts[itemID] or 0
 end
 
 -- cost basis of bought stock still held in bags — the third wealth
