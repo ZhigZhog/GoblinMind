@@ -397,15 +397,19 @@ end
 -- move a whole subtree to a new path (items + ops travel with it)
 function GM.Groups.Rename(old, new)
 	if not (old and new) or old == "Base Group" or old == new then return end
+	local groups = GM.Groups.db.groups
+	if groups[new] then return nil, new .. " already exists" end
 	local moves = {}
-	for p, g in pairs(GM.Groups.db.groups) do
+	for p, g in pairs(groups) do
 		if p == old or p:sub(1, #old + 1) == old .. "/" then
-			moves[#moves + 1] = { p, g, new .. p:sub(#old + 1) }
+			local dest = new .. p:sub(#old + 1)
+			if groups[dest] then return nil, dest .. " already exists" end
+			moves[#moves + 1] = { p, g, dest }
 		end
 	end
 	for _, m in ipairs(moves) do
-		GM.Groups.db.groups[m[3]] = m[2]
-		if m[3] ~= m[1] then GM.Groups.db.groups[m[1]] = nil end
+		groups[m[3]] = m[2]
+		if m[3] ~= m[1] then groups[m[1]] = nil end
 	end
 	return new
 end
@@ -591,11 +595,7 @@ function GM.Groups.Nest(path, targetPath)
 	local leaf = GM.Groups.Leaf(path)
 	local new = targetPath and (targetPath .. "/" .. leaf) or leaf
 	if new == path then return nil, "already there" end
-	if GM.Groups.db.groups[new] then
-		return nil, new .. " already exists"
-	end
-	GM.Groups.Rename(path, new)
-	return new
+	return GM.Groups.Rename(path, new)
 end
 
 -- ============ named operations ============
