@@ -193,7 +193,7 @@ class Flood:
                                             'prepaid'])}
                   for _ in range(self.rng.randrange(1, 4))]
         c.db().shopOffers = S.ltab(c, offers)
-        terms = {o['ref']: {'on': True} for o in offers}
+        terms = {o['ref']: {'intent': 'craft'} for o in offers}
         c.db().shopTerms = S.ltab(c, terms)
         rid = c.W().Publish('main')
         self.mark('roster', bool(rid))
