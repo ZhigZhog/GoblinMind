@@ -740,7 +740,10 @@ local function BuildUI()
 		end
 		CU.Refresh()
 	end)
-	local xplan = Btn(qP, "x", 22)
+	-- raw=true: a literal-x dismiss glyph is not display text —
+	-- LT on it logs 'unregistered L key' (single chars are
+	-- deliberately unextractable, so they can never register)
+	local xplan = Btn(qP, "x", 22, nil, true)
 	xplan:SetPoint("RIGHT", qplan, "LEFT", -6, 0)
 	xplan:SetScript("OnClick", function()
 		ui.plan, ui.planProf = nil, nil
