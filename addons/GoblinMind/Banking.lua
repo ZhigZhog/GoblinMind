@@ -540,6 +540,32 @@ local function DoGMove(step)
 	return (step.moved or 0) >= (step.qty or 1)
 end
 
+local mailDraft -- { itemID, to, slots = { [sendSlot] = qty } }
+local stagingMail
+
+function B.ClearMailDraft()
+	mailDraft = nil
+end
+
+if hooksecurefunc then
+	if ClearSendMail then hooksecurefunc("ClearSendMail", B.ClearMailDraft) end
+	if SendMail then hooksecurefunc("SendMail", B.ClearMailDraft) end
+	if ClickSendMailItemButton then
+		hooksecurefunc("ClickSendMailItemButton", function()
+			if not stagingMail then mailDraft = nil end
+		end)
+	end
+end
+
+local function ReadSendSlot(i)
+	if not GetSendMailItem then return nil end
+	local ret = { GetSendMailItem(i) }
+	local name, id = ret[1], tonumber(ret[2])
+	if not (name or id) then return nil end
+	local q = tonumber(ret[4]) or tonumber(ret[#ret]) or 1
+	return { index = i, id = id, qty = q, name = name }
+end
+
 -- send phase, shared by targeted mail steps and the compose form's
 -- already-attached send. COD/money hooks set BEFORE the SendMail
 -- click; every attached item journals stock-out — codout splits the
@@ -547,20 +573,20 @@ end
 -- receivable share matches what it cost (last item takes rounding)
 local function DoMailSend(step)
 	if not (MailFrame and MailFrame:IsShown()) then
+		mailDraft = nil
 		return "bounce", "mailbox is closed"
 	end
 	local items, totBasis, attached = {}, 0, 0
-	for i = 1, 12 do
-		local ret = { GetSendMailItem(i) }
-		local id = tonumber(ret[2])
-		if ret[1] or id then
-			local q = tonumber(ret[#ret]) or 1
-			items[#items + 1] = { id = id, qty = q, name = ret[1] }
-			attached = attached + q
+	for i = 1, (ATTACHMENTS_MAX_SEND or 12) do
+		local it = ReadSendSlot(i)
+		if it then
+			items[#items + 1] = it
+			attached = attached + it.qty
 			totBasis = totBasis
-				+ (id and GM.Ledger.Basis(id) or 0) * q
+				+ (it.id and GM.Ledger.Basis(it.id) or 0) * it.qty
 		end
 	end
+	mailDraft = nil
 	if step.cod and step.cod > 0 then
 		pcall(SetSendMailCOD, step.cod)
 	elseif step.money and step.money > 0 then
@@ -600,17 +626,36 @@ local function DoMailSend(step)
 end
 
 -- mail: attach one stack per click; when qty worth of attachments is
--- in, the click sends. getSendMailItem counts what's attached.
+-- in, the click sends. Refuse to touch or send a compose draft this
+-- executor didn't stage so unrelated drafts stay intact.
 local function DoMail(step)
 	if not (MailFrame and MailFrame:IsShown()) then
+		mailDraft = nil
 		return "bounce", "mailbox is closed"
 	end
-	local attached = 0
-	for i = 1, 12 do
-		local _, _, _, q = GetSendMailItem(i)
-		attached = attached + (q or 0)
+	if (GetSendMailMoney and (GetSendMailMoney() or 0) > 0)
+		or (GetSendMailCOD and (GetSendMailCOD() or 0) > 0) then
+		return nil, "clear outgoing mail draft first"
 	end
-	if attached >= step.qty then
+	local owned = mailDraft
+		and mailDraft.itemID == step.itemID
+		and mailDraft.to == step.to
+	local attached, occupied, free = 0, 0, nil
+	for i = 1, (ATTACHMENTS_MAX_SEND or 12) do
+		local it = ReadSendSlot(i)
+		if it then
+			occupied = occupied + 1
+			if not owned or it.id ~= step.itemID
+				or mailDraft.slots[i] ~= it.qty then
+				return nil, "clear outgoing mail draft first"
+			end
+			attached = attached + it.qty
+		elseif not free then
+			free = i
+		end
+	end
+	if occupied == 0 then mailDraft = nil end
+	if attached > 0 and attached >= (step.qty or 1) then
 		return DoMailSend(step)
 	end
 	local slot
@@ -618,14 +663,16 @@ local function DoMail(step)
 		if s.itemID == step.itemID and s.count > 0 then slot = s break end
 	end
 	if not slot then return nil, "no more in bags" end
-	local free
-	for i = 1, 12 do
-		local name = GetSendMailItem(i)
-		if not name then free = i break end
-	end
 	if not free then return nil, "mail is full (12 attachments)" end
 	PickupItem(slot.bag, slot.slot)
-	ClickSendMailItemButton(free)
+	stagingMail = true
+	local ok, err = pcall(ClickSendMailItemButton, free)
+	stagingMail = nil
+	if not ok then error(err, 0) end
+	if not owned or occupied == 0 then
+		mailDraft = { itemID = step.itemID, to = step.to, slots = {} }
+	end
+	mailDraft.slots[free] = slot.count
 	-- stay on the step until the send click — "confirm" keeps index put
 	return "confirm"
 end

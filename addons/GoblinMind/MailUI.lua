@@ -343,6 +343,9 @@ local function Build()
 	ui.send.text:SetTextColor(GM.RGB("accent"))
 	local clear = Btn(ui.sendBar, 52, "CLEAR", function()
 		pcall(ClearSendMail)
+		if GM.Banking and GM.Banking.ClearMailDraft then
+			GM.Banking.ClearMailDraft()
+		end
 		ui._shipWrit = nil
 		MU.Refresh()
 	end)
@@ -620,6 +623,9 @@ local function Attach(r)
 	if not (pickup and ClickSendMailItemButton) then return end
 	pickup(r.bag, r.slot)
 	ClickSendMailItemButton()
+	if GM.Banking and GM.Banking.ClearMailDraft then
+		GM.Banking.ClearMailDraft()
+	end
 	if GetCursorInfo and GetCursorInfo() then ClearCursor() end
 	MU.Refresh()
 end
@@ -630,6 +636,9 @@ local function Detach(r)
 	local pickup = C_Container and C_Container.PickupContainerItem
 	if not (r.attached and ClickSendMailItemButton) then return end
 	ClickSendMailItemButton(r.attached)
+	if GM.Banking and GM.Banking.ClearMailDraft then
+		GM.Banking.ClearMailDraft()
+	end
 	if GetCursorInfo and GetCursorInfo() then
 		if pickup then
 			for _, s in ipairs(GM.Banking.BagSlots()) do
@@ -723,6 +732,9 @@ function MU.ComposeWrit(e)
 	if not (e and e.w and MailOpen()) then return end
 	local w = e.w
 	pcall(ClearSendMail)
+	if GM.Banking and GM.Banking.ClearMailDraft then
+		GM.Banking.ClearMailDraft()
+	end
 	ui.to:SetText((GM.FullName and GM.FullName(e.to)) or e.to or "")
 	ui.subject:SetText("[GM Ship] " .. (e.name or "order"))
 	ui.cod:SetChecked(e.total > 0)
