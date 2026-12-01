@@ -2277,7 +2277,7 @@ local function ReagentCost(link)
 					local nm, cnt = chunk:match(
 						"^%s*(.-)%s*%(%s*(%d+)%s*%)%s*$")
 					nm = nm or chunk:match("^%s*(.-)%s*$")
-					local _, lk = GetItemInfo and GetItemInfo(nm)
+					local lk = GetItemInfo and select(2, GetItemInfo(nm))
 					local id = lk and GM.LinkID(lk)
 					if not id then resolved = nil break end
 					cost = cost + (tonumber(cnt) or 1)
