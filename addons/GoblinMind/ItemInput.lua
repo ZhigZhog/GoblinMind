@@ -141,8 +141,9 @@ end
 -- matching the link ITSELF: two players barking [Enchanting] are
 -- prefix-identical, only the full payload tells them apart.
 local function tradeOwner(link)
-	local kind, payload = link and (link:match("|H(%a+):([^|]*)")
-		or link:match("^(%a+):([^|]*)"))
+	if not link then return nil end
+	local kind, payload = link:match("|H(%a+):([^|]*)")
+	if not kind then kind, payload = link:match("^(%a+):([^|]*)") end
 	if kind ~= "trade" and kind ~= "enchant" then return nil end
 	local tok = payload and payload:match("^([^:]+)")
 	if tok and tok ~= "" and not tok:match("^%d+$") then
@@ -157,7 +158,7 @@ local function tradeOwner(link)
 		end
 	end
 	if not payload then return nil end
-	local needle = "|H" .. kind .. ":" .. payload
+	local needle = "|H" .. kind .. ":" .. payload .. "|h"
 	local cut = time() - LINK_RING_AGE
 	local me = UnitName("player") or ""
 	for i = #linkRing, 1, -1 do
