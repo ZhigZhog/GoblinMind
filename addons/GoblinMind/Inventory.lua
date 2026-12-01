@@ -17,6 +17,7 @@ local guildCache = {}     -- [itemID] = qty, current gbank tab only
 -- post phantoms every refresh. The fingerprint is stable for the
 -- life of a listing; `n` tracks how many identical listings share it.
 local auctionCache = {}   -- [fp] = {fp, aid, idx, itemID, qty, buyout, tLeft, at, n}
+local auctionCounts = {}  -- [itemID] = qty across distinct fingerprints
 local soldRows = {}       -- status~=0 enum rows — sold, proceeds inbound
 local aidIndex = {}       -- [raw auctionID or enum index] = fp — resolves
                           -- cancel callers' raw ids back to their entry
@@ -318,6 +319,17 @@ local bids = GM.Inventory.bids
 local lastOwnedAt -- unix time of the last live snapshot (or of the
                   -- persisted one rehydrated at login)
 
+local function SetOwnedAuctions(rows)
+	local counts = {}
+	for _, a in pairs(rows) do
+		if a.itemID then
+			counts[a.itemID] = (counts[a.itemID] or 0) + (a.qty or 0)
+		end
+	end
+	auctionCache, auctionCounts = rows, counts
+	GM.Inventory.auctions = rows
+end
+
 function GM.Inventory.OwnedAt() return lastOwnedAt end
 
 -- true only after a LIVE enum this session — LoadOwned's rehydrated
@@ -529,7 +541,7 @@ local function LoadOwned()
 		end)
 	end
 	for aid, b in pairs(snap.bids or {}) do bids[aid] = b end
-	GM.Inventory.auctions = auctionCache
+	SetOwnedAuctions(auctionCache)
 	lastOwnedAt = snap.at
 end
 
@@ -877,8 +889,7 @@ function GM.Inventory.RefreshOwned()
 			pendingLost[fp] = nil
 		end
 	end
-	auctionCache = now
-	GM.Inventory.auctions = now
+	SetOwnedAuctions(now)
 	soldRows = soldNow
 	ownedPrimed = true
 	lastOwnedAt = t
@@ -1388,6 +1399,7 @@ function GM.Inventory.MigrateKeys()
 	-- live auction data always outranks a rehydrated snapshot
 	if not ownedPrimed then
 		wipe(auctionCache)
+		wipe(auctionCounts)
 		wipe(bids)
 		LoadOwned()
 	end
@@ -1396,17 +1408,13 @@ end
 -- ============ counts ============
 
 -- C.List/Economics ask for the same mat hundreds of times a render;
--- scanning auctionCache+alts per call was the "execution limit"
--- killer on window-open — shared BucketMemo, read-only rows.
+-- shared BucketMemo, read-only rows.
 local countOf = GM.BucketMemo(function(itemID)
 	local bags = GM.BagCount(itemID)
 	local bank = GM.Inventory.BankStored(itemID)
 	local mail = mailCache[itemID] or 0
 	local guild = guildCache[itemID] or 0
-	local auction = 0
-	for _, a in pairs(auctionCache) do
-		if a.itemID == itemID then auction = auction + a.qty end
-	end
+	local auction = auctionCounts[itemID] or 0
 	local alts = GM.Inventory.AltTotal(itemID)
 	return {
 		bags = bags, bank = bank, mail = mail, guild = guild,
