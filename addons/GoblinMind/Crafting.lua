@@ -1405,8 +1405,17 @@ local function RouteSteps(steps)
 		if ra ~= rb then return ra < rb end
 		return a < b
 	end)
-	local out = {}
-	for _, i in ipairs(order) do out[#out + 1] = steps[i] end
+	local out, acquired = {}, {}
+	for _, i in ipairs(order) do
+		local s = steps[i]
+		if s.kind == "fetch" or s.kind == "vendbuy" then
+			-- Reserve the earlier leg's units; either location can go first.
+			local prior = acquired[s.itemID] or 0
+			s.bagBase = s.bagBase + prior
+			acquired[s.itemID] = prior + s.qty
+		end
+		out[#out + 1] = s
+	end
 	return out
 end
 

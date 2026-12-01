@@ -44,6 +44,80 @@ end
 '''
 
 
+SPLIT_FIXTURE = r'''
+local reagent, product, recipe = 101, 102, 201
+local pq = GM.PlanQueue
+local bags, merchantOpen, calls, bought, crafted
+GoblinMindCrafting = {
+	recipes = { [recipe] = {
+		itemID = product, name = "Test craft", mats = { { id = reagent, qty = 2 } },
+	} },
+	queue = {},
+}
+GoblinMindDB.vendorBuy = { [reagent] = 50 }
+GM.ItemEntry = function(id) return id == reagent and { mkt = 75 } or nil end
+GM.TSMMarket = function() return nil end
+GM.Inventory = { Count = function(id)
+	return id == reagent and { bags = bags, bank = 2 } or {}
+end }
+GM.AH = {}
+GM.BagCount = function(id) return id == reagent and bags or 0 end
+pq.SetScanPlan = function(plan) pq.plan, pq.stepIndex = plan, 1 end
+pq.Refresh = function() end
+MerchantFrame = { IsShown = function() return merchantOpen end }
+GetMerchantNumItems = function() return 1 end
+GetMerchantItemLink = function() return "item:" .. reagent end
+BuyMerchantItem = function(index, qty)
+	assert(index == 1)
+	calls, bought, bags = calls + 1, bought + qty, bags + qty
+end
+C_TradeSkillUI = {
+	GetAllRecipeIDs = function() return { recipe } end,
+	CraftRecipe = function(id, qty)
+		assert(id == recipe)
+		crafted = qty
+	end,
+}
+return function(entry, scenario)
+	local vendorFirst = scenario == "vendor first"
+	bags, merchantOpen, calls, bought, crafted = 0, vendorFirst, 0, 0, 0
+	GM.Crafting.batchQty = nil
+	if entry == "QueueEmit" then
+		GM.Crafting.QueueSet(recipe, 2)
+		assert(GM.Crafting.QueueEmit())
+	else
+		GM.Crafting.Queue(recipe, 2)
+	end
+	local first, second, last = unpack(pq.plan.steps)
+	assert(first.kind == (vendorFirst and "vendbuy" or "fetch"))
+	assert(second.kind == (vendorFirst and "fetch" or "vendbuy"))
+	assert(first.itemID == reagent and first.qty == 2)
+	assert(second.itemID == reagent and second.qty == 2)
+	assert(last.recipeID == recipe and last.qty == 2)
+	if not vendorFirst then bags = 2 end -- bank pull has landed in bags
+	pq.ExecuteNext()
+	assert(pq.stepIndex == 2, "first step didn't finish")
+	local held = false
+	if vendorFirst then
+		merchantOpen = false
+		pq.ExecuteNext() -- bank still closed: vendor units must not satisfy FETCH
+		held = pq.stepIndex == 2
+		if held then
+			bags = bags + 2 -- bank pull has now landed
+			pq.ExecuteNext()
+		end
+	else
+		if scenario == "covered manually" then bags = bags + 2 end
+		merchantOpen = true
+		pq.ExecuteNext()
+	end
+	assert(pq.stepIndex == 3, "acquisition steps didn't finish")
+	pq.ExecuteNext()
+	return first.bagBase, second.bagBase, calls, bought, bags, crafted, held
+end
+'''
+
+
 class VendorReagentRouteTest(unittest.TestCase):
     def test_reagent_purchase_route(self):
         cases = (
@@ -75,6 +149,31 @@ class VendorReagentRouteTest(unittest.TestCase):
                         if kind == "vendbuy":
                             money = lua.globals().GM.Money
                             self.assertEqual(desc, f"vendor {money(vendor)}/ea · AH {money(ah or None)}")
+
+    def test_split_reagent_acquisition(self):
+        cases = (
+            ("fetch first", (1, 2, 4, 2, False)),
+            ("vendor first", (1, 2, 4, 2, True)),
+            ("covered manually", (0, 0, 4, 2, False)),
+        )
+        for runtime in (lua51, luajit21):
+            lua = runtime.LuaRuntime(unpack_returned_tuples=True)
+            lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
+            lua.execute("SlashCmdList = {}; GM.View.Register = function() end; print = function() end")
+            for name in ("Theme", "Core", "Pricing", "Banking", "Vendoring", "PlanQueue", "Crafting"):
+                path = ROOT / "addons/GoblinMind" / f"{name}.lua"
+                lua.execute(path.read_text(encoding="utf-8"), "GoblinMind", lua.globals().GM)
+            run = lua.execute(SPLIT_FIXTURE)
+            for entry in ("Queue", "QueueEmit"):
+                for scenario, expected in cases:
+                    with self.subTest(runtime=lua.lua_implementation, entry=entry, scenario=scenario):
+                        first, second, *result = run(entry, scenario)
+                        calls, bought, bags, crafted, held = result
+                        print(f"{lua.lua_implementation} {entry} {scenario}: "
+                              f"baselines={first},{second} merchant_calls={calls} "
+                              f"bought={bought} bags={bags}/4 crafts_requested={crafted}/2 "
+                              f"fetch_held_at_closed_bank={held}", flush=True)
+                        self.assertEqual(tuple(result), expected)
 
 
 if __name__ == "__main__":
