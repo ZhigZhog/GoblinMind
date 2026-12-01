@@ -100,7 +100,31 @@ class ScopedItemsTests(unittest.TestCase):
 
     def test_missing_scoped_items_fall_back_to_flat_mirror(self):
         self.check_views('GoblinMindDB.realms["Current-Alliance"].items = nil',
-                         {101}, {101: None, 104: "Assigned"}, {101: 100, 104: 400})
+                         {101}, {101: None, 104: "Assigned"}, {})
+
+    def test_legacy_flat_history_stays_readable(self):
+        self.check_views("""
+            GoblinMindDB.realms = nil
+            GoblinMindHistory = {
+                items = { [102] = (time() - 10800) .. ".999" },
+            }
+        """, {101}, {101: None, 104: "Assigned"}, {101: 100, 102: 999, 104: 400})
+
+    def test_history_waits_for_local_feed(self):
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                lua = make_session(runtime, 'GoblinMindDB.realms["Current-Alliance"] = nil')
+                g = lua.globals()
+                history = g.GM.History
+                self.assertEqual(len(history.Points(104)), 0)
+                lua.execute("""
+                    _NOW.t = _NOW.t + 1
+                    GoblinMindDB.realms["Current-Alliance"] = {
+                        items = { [104] = { mkt = 440 } },
+                    }
+                    GM.History.Snapshot()
+                """)
+                self.assertEqual([point.p for point in history.Points(104).values()], [440])
 
     def test_history_is_separate_across_scopes(self):
         for runtime in (lua51, luajit21):

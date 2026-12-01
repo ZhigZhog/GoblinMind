@@ -6,7 +6,7 @@ local _, GM = ...
 -- Each item stores a packed "t.p.s.n,…" string (supply + lots came
 -- with the market terminal; the parser tolerates old "t.p" points)
 -- so the SavedVariable stays small.
--- Legacy unscoped points have no market identity and are not read.
+-- Legacy unscoped points have no market identity and stay separate.
 
 GM.History = {}
 
@@ -28,16 +28,19 @@ end
 
 function GM.History.Snapshot()
 	local db = GM.History.db
+	local items, source = GM.EmittedItems()
+	if not items or source == "mirror" then return end
+	local market = db
+	if source == "scoped" then
+		local scope = GM.Scope()
+		db.realms = db.realms or {}
+		db.realms[scope] = db.realms[scope] or {}
+		market = db.realms[scope]
+	end
 	local now = time()
-	local scope = GM.Scope()
-	local market = db.realms and db.realms[scope]
-	if market and now - market.lastT < MIN_GAP then return end
-	local items = GM.EmittedItems()
-	if not items then return end
-	db.realms = db.realms or {}
-	market = market or { items = {} }
-	db.realms[scope] = market
+	if now - (market.lastT or 0) < MIN_GAP then return end
 	market.lastT = now
+	market.items = market.items or {}
 	local book = GM.AH and GM.AH.book
 	for id in pairs(items) do
 		local p = GM.Price("dbmarket", id)
@@ -72,9 +75,12 @@ end
 -- { {t, p, s, n}, ... } ascending over the last maxAge seconds —
 -- s/n are nil on points written before the supply fields existed
 function GM.History.Points(itemID, maxAge)
-	local db = GM.History.db
-	local market = db and db.realms and db.realms[GM.Scope()]
-	local s = market and market.items[itemID]
+	local market = GM.History.db
+	local _, source = GM.EmittedItems()
+	if market and source ~= "legacy" then
+		market = market.realms and market.realms[GM.Scope()]
+	end
+	local s = market and market.items and market.items[itemID]
 	if not s then return {} end
 	local cutoff = time() - (maxAge or MAX_AGE)
 	local out = {}
