@@ -138,6 +138,7 @@ function W.SetIntent(ref, intent, opts)
 	GM.db.shopTerms = GM.db.shopTerms or {}
 	local t = GM.db.shopTerms[ref] or {}
 	t.intent = intent
+	t.on = nil
 	t.toon = CharName()
 	if opts then
 		for k, v in pairs(opts) do t[k] = v end
