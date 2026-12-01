@@ -1155,7 +1155,11 @@ local itemEntry = GM.BucketMemo(function(key)
 	local ev = bk and t and t[bk]
 	local book = GM.AH and GM.AH.book and GM.AH.book[bk or itemID]
 	local bookLive = book and GM.AH.BookLive and GM.AH.BookLive()
-	local beacon = GM.Mesh and GM.Mesh.LatestMB and GM.Mesh.LatestMB(itemID)
+	local useBook = book and (bookLive or (not e and not ev))
+	local variantObserved = bk and bk:sub(1, 1) == "v"
+		and (useBook or (ev and (ev.mb or ev.mbx or ev.sup or ev.n)))
+	local beacon = not variantObserved
+		and GM.Mesh and GM.Mesh.LatestMB and GM.Mesh.LatestMB(itemID)
 	if not e and not ev and not book and not beacon then return nil end
 	local out = {}
 	if e then for k, v in pairs(e) do out[k] = v end end
@@ -1163,14 +1167,13 @@ local itemEntry = GM.BucketMemo(function(key)
 	-- book obs overlay: wins when it's the freshest source (BookLive),
 	-- and is still the fallback when the emit has no row for the item
 	-- at all (stale data with a provenance tag beats a blank)
-	if book and (bookLive or (not e and not ev)) then
+	if useBook then
 		out.mb, out.mbx, out.sup, out.n =
 			book.mb, book.mbx, book.sup, book.n
 		out._src, out._srcT = "book", GM.AH.bookT
 	end
-	-- a mesh beacon newer than both the book snapshot and the emit is
-	-- the freshest min-buyout known — take it for mb AND mbx (beacons
-	-- report market min, never "our own cheapest") and ride supply
+	-- Mesh beacons describe the base item only. Without an explicit
+	-- variant observation, a newer beacon supplies mb, mbx and supply.
 	if beacon and beacon.t > (out._srcT or db.generated or 0) then
 		out.mb = beacon.m
 		out.mbx = beacon.m
