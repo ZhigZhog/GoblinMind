@@ -567,7 +567,7 @@ function A.ShoppingScan()
 			local cQty, cUnit, cCost = 0, nil, 0
 			local row
 			for _, a in ipairs(asks) do
-				if not a.own and cap and a.unit and a.unit <= cap then
+				if not a.own and not a.bidOnly and cap and a.unit and a.unit <= cap then
 					if not row then
 						-- asks sort cheapest-first → first accepted
 						-- unit is the floor the list shows
