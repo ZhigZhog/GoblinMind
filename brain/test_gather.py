@@ -223,6 +223,18 @@ src = open('addons/GoblinMind/Drops.lua', encoding='utf-8').read()
 chunk = g.load(src, '@Drops.lua')
 chunk('GoblinMind', g.GM)
 
+lua.execute("""
+	UseContainerItem = function() end
+	_HOOKS = {}
+	hooksecurefunc = function(a, b, c)
+		if type(a) == \"string\" then
+			_HOOKS[a] = b
+		else
+			_HOOKS[b] = c
+		end
+	end
+""")
+
 # the tradeskill registry must exist before Gather — its
 # RegisterKind calls read gather-facet defs at chunk eval
 src = open('addons/GoblinMind/Tradeskill.lua', encoding='utf-8').read()
@@ -2492,6 +2504,93 @@ lua.execute(r'''
 ''')
 check('inverted range rejected', g._BAD1 is None)
 check('pseudo-skill rejected as non-crafting', g._BAD2 is None)
+
+print('== fishing pools: static spawn import ==')
+lua.execute("""
+	GoblinMindDB = { fishPools = {
+		{ name = \"Oily Blackmouth School\", c = 0,
+			n = 1000, w = 2000, rs = 180 },
+	} }
+	GM.Gathering.LearnCat(6358, \"fish\")
+	_POS.map, _POS.c = 1419, 0
+	_POS.n, _POS.w = 1010, 2005
+	SetLoot({ { name = \"Oily Blackmouth\", qty = 1,
+		link = \"|Hitem:6358::::::::|h[Oily Blackmouth]|h\" } })
+""")
+ev('UNIT_SPELLCAST_SUCCEEDED', 'player', 'c1', 7731)
+ev('LOOT_OPENED')
+found = None
+nd_list = g.GoblinMindGather.nodes[1419]
+for i in range(1, len(nd_list) + 1):
+    nd = nd_list[i]
+    if nd.name == 'Oily Blackmouth School':
+        found = nd
+check('catch near a pool mints a NAMED fish node', found is not None)
+if found is not None:
+    check('node sits at the POOL position not the player spot',
+          abs(found.n - 1000) < 0.5 and abs(found.w - 2000) < 0.5)
+    check('pool flag marks static-spawn provenance', found.pool is True)
+
+lua.execute("""
+	_NOW.t = _NOW.t + 30
+	_POS.n, _POS.w = 5000, 5000
+	SetLoot({ { name = \"Oily Blackmouth\", qty = 1,
+		link = \"|Hitem:6358::::::::|h[Oily Blackmouth]|h\" } })
+	_ZB = 0
+	for i = 1, #(GoblinMindGather.zones and GoblinMindGather.zones[1419] or {}) do
+		_ZB = _ZB + 1
+	end
+""")
+ev('UNIT_SPELLCAST_SUCCEEDED', 'player', 'c2', 7731)
+ev('LOOT_OPENED')
+lua.execute("""
+	_OWZ = GoblinMindGather.zones and GoblinMindGather.zones[1419]
+	_FAR_NODE = nil
+	for i = 1, #(GoblinMindGather.nodes[1419] or {}) do
+		local nd = GoblinMindGather.nodes[1419][i]
+		if nd.kind == \"fish\" and nd.n and nd.n > 4000
+			and nd.n < 6000 then _FAR_NODE = nd end
+	end
+""")
+check('open-water catch still zones when no pool is near',
+      g._OWZ is not None and len(g._OWZ) > g._ZB)
+check('no fish node minted far from pools', g._FAR_NODE is None)
+
+print('== bagged containers never plant chest nodes ==')
+lua.execute("""
+	_POS.n, _POS.w = 7000, 7000
+	_NAME = nil
+	SetLoot({ { name = \"Medium Leather\", qty = 2,
+		link = \"|Hitem:2319::::::::|h[Medium Leather]|h\" } })
+	if _HOOKS.UseContainerItem then _HOOKS.UseContainerItem() end
+""")
+ev('LOOT_OPENED')
+lua.execute("""
+	_BAGTEST = nil
+	for i = 1, #(GoblinMindGather.nodes[1419] or {}) do
+		local nd = GoblinMindGather.nodes[1419][i]
+		if nd.kind == \"chest\" and nd.n and nd.n > 6900
+			and nd.n < 7100 then _BAGTEST = nd end
+	end
+""")
+check('bagged-container window plants no node at all',
+      g._BAGTEST is None)
+lua.execute("""
+	SetLoot({ { name = \"Wool Cloth\", qty = 2,
+		link = \"|Hitem:2592::::::::|h[Wool Cloth]|h\" } })
+	_NOW.t = _NOW.t + 5
+""")
+ev('LOOT_OPENED')
+lua.execute("""
+	_CTL = nil
+	for i = 1, #(GoblinMindGather.nodes[1419] or {}) do
+		local nd = GoblinMindGather.nodes[1419][i]
+		if nd.kind == \"chest\" and nd.n and nd.n > 6900
+			and nd.n < 7100 then _CTL = nd end
+	end
+""")
+check('control: unhooked corpse-less window still plants a chest',
+      g._CTL is not None)
 
 print()
 fails = [n for n, ok in CHECKS if not ok]

@@ -3185,6 +3185,43 @@ tick:SetScript("OnUpdate", function(_, dt)
 	end
 end)
 
+-- ======================== static pool spawns ========================
+-- vmangos gameobject type-25 rows, emitted as GoblinMindDB.fishPools
+-- — the school/open-water split's known-spawn half. Pool names never
+-- surface through any client API (the gatherdebug probe settled it:
+-- nothing at cast, channel, loot, or hover), but spawn points are
+-- static world truth — imported exactly like recipe/drop sources.
+-- Coordinate frame verified against live UnitPosition captures:
+-- x->n, y->w, map->c (a recorded Westfall catch zone centered 11yd
+-- off an Oily Blackmouth School row).
+local poolIdx, poolIdxSrc
+local function PoolNear(pos, yd)
+	if not (pos and pos.n and pos.w) then return nil end
+	-- keyed on the source table identity: the brain re-emits
+	-- GoblinMindDB wholesale, and a reference-stable cache would
+	-- keep serving the pre-emit rows forever
+	local rows = GoblinMindDB and GoblinMindDB.fishPools
+	if poolIdxSrc ~= rows then
+		poolIdxSrc = rows
+		poolIdx = {}
+		for _, r in ipairs(rows or {}) do
+			local c = r.c or 0
+			poolIdx[c] = poolIdx[c] or {}
+			poolIdx[c][#poolIdx[c] + 1] = r
+		end
+	end
+	local best, bd
+	for _, r in ipairs(poolIdx[pos.c or 0] or {}) do
+		local dn = r.n - pos.n
+		local dw = r.w - pos.w
+		local d = (dn * dn + dw * dw) ^ 0.5
+		if d <= yd and (not bd or d < bd) then
+			best, bd = r, d
+		end
+	end
+	return best
+end
+
 -- ======================== loot capture ========================
 
 local arm -- { kind, pos, until_ }
@@ -3224,13 +3261,24 @@ local function ProbeSnap(tag)
 	if GameTooltip and GameTooltip.IsShown
 		and pcall(GameTooltip.IsShown, GameTooltip)
 		and GameTooltip:IsShown() then
+		-- secret strings throw on ANY comparison — the read, the
+		-- emptiness test, and the secrecy probe all live inside
+		-- pcalls (the Skinnable precedent). A secret tooltip line
+		-- is itself probe evidence: names that can't be read
+		-- can't drive detection
 		local ok, txt = pcall(function()
 			local fs = _G["GameTooltipTextLeft1"]
-			return fs and fs:GetText()
+			local t = fs and fs:GetText()
+			if not t then return nil end
+			if not pcall(function()
+				return t ~= "" and t == t
+			end) then
+				return "(secret)"
+			end
+			if t == "" then return nil end
+			return t
 		end)
-		if ok and type(txt) == "string" and txt ~= "" then
-			s.tt = txt
-		end
+		if ok and txt then s.tt = txt end
 	end
 	if UnitName then
 		local okM, mo = pcall(UnitName, "mouseover")
@@ -3422,6 +3470,18 @@ local function ItemStr(items)
 	return #p > 0 and table.concat(p, "·") or "none"
 end
 
+-- bagged-container state hoisted above OnLoot: Waterlogged
+-- Footlockers, clams, lockboxes opened FROM BAGS produce a corpse-less
+-- cast-less instant window byte-identical to a world-chest tap — the
+-- use-path hook below is the only distinguishing signal. The locals
+-- must precede OnLoot in source or the catch-all's reference compiles
+-- as a nil global (Lua upvalue scope is lexical, not runtime)
+local bagOpenT = -10
+local function MarkBagOpen() bagOpenT = GetTime() end
+local function BagOpenRecent()
+	return GetTime() - bagOpenT < 1.5
+end
+
 local function OnLoot()
 	if not (GetNumLootItems and GetLootSlotInfo) then return end
 	local items, first, locked = LootItems()
@@ -3602,6 +3662,26 @@ local function OnLoot()
 				nd = MergeNode(pos, gKind, nm,
 					{ mergeOnly = true, mergeYd = 36 })
 				if not nd then
+					-- a catch near a static pool spawn mints or
+					-- merges a NAMED fish node at the POOL's
+					-- position — not the player's, so hits merge
+					-- stable regardless of casting angle. 30yd:
+					-- the bobber must land inside the pool, but
+					-- the player records from the bank
+					local pool = PoolNear(pos, 30)
+					if pool then
+						local pp = { map = pos.map,
+							n = pool.n, w = pool.w, c = pool.c }
+						if GM.MapPos then
+							pp.x, pp.y = GM.MapPos(
+								pool.c, pool.n, pool.w, pos.map)
+						end
+						nd = MergeNode(pp, "fish", pool.name,
+							{ mergeYd = 36 })
+						if nd then nd.pool = true end
+					end
+				end
+				if not nd then
 					local zn, tail = MergeZone(pos, "fish", items)
 					UpdateYield(YieldRec("fish"), items, tail)
 					Journal(tail and "tail" or "zone",
@@ -3693,7 +3773,7 @@ local function OnLoot()
 				if IC(id) == "fish" then fishy = true break end
 			end
 		end
-		if next(items) and not fishy then
+		if next(items) and not fishy and not BagOpenRecent() then
 			local pos = PosNow()
 			if pos then
 				MergeNode(pos, "chest", "Chest")
@@ -3707,10 +3787,27 @@ local function OnLoot()
 			end
 		else
 			Journal("skip", { mob = srcName,
-				items = ItemStr(items), why = "no-corpse" })
+				items = ItemStr(items), why = BagOpenRecent()
+					and not fishy and "bag-container" or "no-corpse" })
 		end
 	end
 	return
+end
+
+-- ======================== bagged-container guard ========================
+-- Waterlogged Footlockers, clams, lockboxes: opened FROM BAGS they
+-- produce a corpse-less cast-less instant window — byte-identical
+-- to a world-chest tap at window time, and the catch-all planted a
+-- fake respawning chest node wherever the user stood. The only
+-- distinguishing signal is the use path itself: hook it.
+if hooksecurefunc then
+	if UseContainerItem then
+		pcall(hooksecurefunc, "UseContainerItem", MarkBagOpen)
+	end
+	if C_Container and C_Container.UseContainerItem then
+		pcall(hooksecurefunc, C_Container, "UseContainerItem",
+			MarkBagOpen)
+	end
 end
 
 -- ======================== events ========================

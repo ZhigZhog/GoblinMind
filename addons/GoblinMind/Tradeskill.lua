@@ -231,7 +231,7 @@ T.Register{ id = "fishing", skillId = 356, label = "Fishing",
 		-- ~21s channel plus recast latency — so a lone spot
 		-- still gets an honest gpm
 		spot = true, cycleSec = 22,
-		castIds = { 7620 }, castNames = { "fishing" },
+		castIds = { 7620, 7731 }, castNames = { "fishing" },
 		glCats = { "fishing" } } } }
 T.Register{ id = "skinning", skillId = 393, label = "Skinning",
 	gather = { def = {

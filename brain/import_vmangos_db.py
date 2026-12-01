@@ -399,6 +399,26 @@ def band_rows(c):
     return bands
 
 
+def pool_rows(c):
+    """fishing-pool spawn points — gameobject type 25 (FISHINGHOLE)
+    on the open-world maps. Coordinate frame verified against live
+    UnitPosition captures: position_x = n, position_y = w, map =
+    continent c (a recorded Westfall catch zone centered 11yd off
+    an Oily Blackmouth School row). Multiple templates share spawn
+    points (the point cycles school types) — rows stay per-spawn;
+    the client's node merge dedupes proximity naturally."""
+    q = ("select t.name, g.map, g.position_x, g.position_y,"
+         " g.spawntimesecsmin from gameobject g"
+         " join gameobject_template t on t.entry = g.id"
+         " where t.type = 25 and g.map in (0, 1)")
+    out = []
+    for name, mp, x, y, rs in c.execute(q):
+        out.append({"name": name, "c": mp,
+                    "n": round(x, 1), "w": round(y, 1),
+                    "rs": rs or None})
+    return out
+
+
 def merge(into, *row_maps, generic_ok=True):
     """union source lists per spell, dedupe by (kind, name); generic
     'any <Prof> trainer' only when no specific trainer row exists."""
@@ -497,6 +517,11 @@ def main():
     print("coverage:", {SKILL_NAMES.get(k, k): n
                         for k, n in sorted(cov.items(),
                                            key=lambda kv: -kv[1])})
+    pools = pool_rows(c)
+    pools_out = OUT.with_name("fish_pools.json")
+    pools_out.write_text(json.dumps(pools, separators=(",", ":")),
+                         encoding="utf8")
+    print(f"{len(pools)} pool spawns -> {pools_out}")
 
 
 if __name__ == "__main__":

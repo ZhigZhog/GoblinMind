@@ -256,6 +256,8 @@ RECIPE_SOURCES_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'recipe_sources.json')
 RECIPE_BANDS_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'recipe_bands.json')
+FISH_POOLS_PATH = os.path.join(os.path.dirname(
+    os.path.abspath(__file__)), 'fish_pools.json')
 DROP_SOURCES_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'drop_sources.json')
 
@@ -285,6 +287,20 @@ def load_recipe_bands():
                     if isinstance(v, dict)}
     except (OSError, ValueError):
         return {}
+
+
+def load_fish_pools():
+    """fishing-pool spawn points — frozen artifact built by
+    import_vmangos_db.py from vmangos gameobject type-25 rows.
+    A flat list of {name,c,n,w,rs} in world yards — the school/
+    open-water split's known-spawn half. Coordinate frame verified
+    against live UnitPosition captures (x->n, y->w, map->c)."""
+    try:
+        with open(FISH_POOLS_PATH, encoding='utf-8') as fh:
+            rows = json.load(fh)
+            return rows if isinstance(rows, list) else []
+    except (OSError, ValueError):
+        return []
 
 
 def load_drop_sources():
@@ -458,6 +474,7 @@ def cmd_emit(path, out_path, realm=None):
         'vendorBuy': load_vendor_buy(path),  # TSM VendorSell.Retail → id=cost
         'recipeSources': load_recipe_sources(),
         'skillBands': load_recipe_bands(),
+        'fishPools': load_fish_pools(),
         'dropSources': load_drop_sources(),
     }
 
@@ -2130,6 +2147,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None):
             'TradeSkillMaster_AppHelper', 'AppData.lua')),
         'recipeSources': load_recipe_sources(),
         'skillBands': load_recipe_bands(),
+        'fishPools': load_fish_pools(),
         'dropSources': load_drop_sources(),
     }
     for out in out_paths:
