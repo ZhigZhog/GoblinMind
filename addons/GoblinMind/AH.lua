@@ -1432,7 +1432,8 @@ function GM.AH.CollectBook()
 			end
 			rows[#rows + 1] = { id = id, bk = bk, link = link, qty = stackSize, unit = unit,
 				buyout = buyout, bid = bid, tl = tl,
-				tlex = est and (est.exp or est.est) or nil,
+				tlex = est and (not tlb or est.lastB == tlb)
+					and (est.exp or est.est) or nil,
 				key = key, own = own, seller = seller }
 			if id then
 				local e = book[bk]
