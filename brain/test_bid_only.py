@@ -146,7 +146,11 @@ return {
 	end,
 	armed_bid = function()
 		local hit = { itemID = id, name = name, unit = 60 }
-		scan(false, function() GM.Shopping.BidHit(hit) end)
+		scan(false, function()
+			GM.AH.ScanItem(id, name, function(asks)
+				hit.state, hit.wantBid, hit.live = "ready", true, asks[1]
+			end)
+		end)
 		assert(hit.state == "ready")
 		GM.Shopping.BuyHit(hit)
 		local bought = placed and placed[1]
