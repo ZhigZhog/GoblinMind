@@ -387,11 +387,14 @@ end
 -- delete a group subtree — member items become ungrouped (TSM semantics)
 function GM.Groups.Delete(path)
 	if not path or path == "Base Group" then return end
+	local deleted = false
 	for p in pairs(GM.Groups.db.groups) do
 		if p == path or p:sub(1, #path + 1) == path .. "/" then
 			GM.Groups.db.groups[p] = nil
+			deleted = true
 		end
 	end
+	if deleted then bumpIdx() end
 end
 
 -- move a whole subtree to a new path (items + ops travel with it)
@@ -411,6 +414,7 @@ function GM.Groups.Rename(old, new)
 		groups[m[3]] = m[2]
 		if m[3] ~= m[1] then groups[m[1]] = nil end
 	end
+	if #moves > 0 then bumpIdx() end
 	return new
 end
 
@@ -577,7 +581,6 @@ end
 -- flattens to top level. Refuses self/descendant drops and leaf-name
 -- collisions so no group is silently overwritten.
 function GM.Groups.Nest(path, targetPath)
-	bumpIdx()
 	if not path or path == "Base Group" then
 		return nil, "Base Group can't be moved"
 	end
