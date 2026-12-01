@@ -13,6 +13,10 @@ local id = 123
 GM.AH.open = true
 
 local function result()
+	if placed then
+		fire_event("AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION",
+			Enum.AuctionHouseNotification.BidPlaced, "Bid placed", placed[1])
+	end
 	return placed and placed[2], ledgerKind
 end
 

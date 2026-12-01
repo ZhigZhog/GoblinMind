@@ -429,14 +429,9 @@ function S.BidHit(h)
 		-- +1c above the current lot bid; no bids yet → the server's
 		-- required minimum. Below it the call is rejected anyway.
 		local amt = (a.bid and a.bid > 0 and a.bid + 1) or a.minBid
-		if not (amt and amt > 0) then
-			GM.Print(GM.CC("warn") .. "no bid price on this listing|r")
-			return
-		end
-		local r = GM.AH.Execute({ kind = "bid", itemID = h.itemID,
-			auctionID = a.id, qty = a.qty, total = amt,
-			buyout = not a.bidOnly and a.total or nil })
-		if r == false then return end
+		if not GM.Ops.Bid(GM.Ctx(h.itemID, h.link),
+			{ auctionID = a.id, qty = a.qty, total = amt,
+				buyout = not a.bidOnly and a.total or nil }) then return end
 		h.done = true
 		h.state = nil
 		h.wantBid = nil
