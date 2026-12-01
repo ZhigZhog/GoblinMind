@@ -455,7 +455,7 @@ function T.QueuePlan(plan)
 	if type(plan) ~= "table" or type(plan.steps) ~= "table" then
 		return nil, "no plan"
 	end
-	if not (GM.Crafting and GM.Crafting.QueueAdd) then
+	if not (GM.Crafting and GM.Crafting.QueueSet) then
 		return nil, "crafting queue unavailable"
 	end
 	local queued, skipped = 0, 0
@@ -463,7 +463,10 @@ function T.QueuePlan(plan)
 		if st.unlearned then
 			skipped = skipped + 1
 		else
-			GM.Crafting.QueueAdd(st.recipeID, st.qty)
+			-- QueueSet not Add: a level plan is a complete program,
+			-- not a top-up — re-running QUEUE PLAN must reproduce the
+			-- same queue, not stack another copy of the path on it
+			GM.Crafting.QueueSet(st.recipeID, st.qty)
 			queued = queued + 1
 		end
 	end

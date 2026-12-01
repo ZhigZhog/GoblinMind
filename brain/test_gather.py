@@ -2509,7 +2509,7 @@ print('== LevelPlan queue hand-off (P5) ==')
 lua.execute("""
 	_QADD = {}
 	GM.Crafting = GM.Crafting or {}
-	GM.Crafting.QueueAdd = function(id, n)
+	GM.Crafting.QueueSet = function(id, n)
 		_QADD[#_QADD + 1] = { id = id, n = n }
 	end
 	_QP_RES, _QP_ERR = GM.Trade.QueuePlan({
@@ -2538,7 +2538,7 @@ if g._QP_RES is not None:
     farm = g._QP_RES.farm
     check('farm shortfall minus ownership',
           len(farm) == 1 and farm[1].itemID == 2840 and farm[1].qty == 6)
-lua.execute("GM.Crafting.QueueAdd = nil")
+lua.execute("GM.Crafting.QueueSet = nil")
 lua.execute("""
 	_QP_NIL, _QP_NILERR = GM.Trade.QueuePlan({
 		steps = { { recipeID = 1, qty = 1 } } })
