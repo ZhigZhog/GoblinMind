@@ -98,6 +98,8 @@ end
 
 -- ============ import steps ============
 
+local importedTsmOpNames = {}
+
 local function ImportTsmOps()
 	local db = TsmDb()
 	local ops = db and TsmProfile(db, "operations")
@@ -107,6 +109,8 @@ local function ImportTsmOps()
 	for mod, byName in pairs(ops) do
 		local opType = MOD[mod]
 		if opType and type(byName) == "table" then
+			local importedNames = {}
+			importedTsmOpNames[opType] = importedNames
 			for name, fields in pairs(byName) do
 				if type(fields) == "table" then
 					local op = {}
@@ -122,6 +126,7 @@ local function ImportTsmOps()
 					end
 					store[opType] = store[opType] or {}
 					store[opType][target] = op
+					importedNames[name] = target
 					n = n + 1
 				end
 			end
@@ -167,11 +172,15 @@ local function ImportTsmGroups()
 					local opType = MOD[mod]
 					local first = type(opList) == "table" and opList[1]
 					if opType and first then
-						-- named op first, its "TSM "-prefixed collision
-						-- copy second, our Default last
-						local name = first == "#Default" and "Default" or first
-						if not GM.Groups.AssignOp(path, opType, name) then
-							GM.Groups.AssignOp(path, opType, "TSM " .. name)
+						local importedNames = importedTsmOpNames[opType]
+						local target = importedNames and importedNames[first]
+						if target then
+							GM.Groups.AssignOp(path, opType, target)
+						else
+							local name = first == "#Default" and "Default" or first
+							if not GM.Groups.AssignOp(path, opType, name) then
+								GM.Groups.AssignOp(path, opType, "TSM " .. name)
+							end
 						end
 					end
 				end
