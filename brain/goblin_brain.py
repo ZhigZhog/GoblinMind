@@ -710,6 +710,14 @@ def _sv_sources(paths):
         yield _SVSource(path, src)
 
 
+def _sv_stamp(path):
+    try:
+        st = os.stat(path)
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
+
+
 def _parse_sv_tables(src, names):
     """Pull top-level NAME = {...} assignments out of a SavedVariables
     file. Only the subset of Lua SV files use is supported."""
@@ -3125,11 +3133,30 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
     # its saves queue into _DEFERRED_API for the loop to merge.
     emit_state = {'busy': False, 'again': False}
 
-    def emit_book(why, sources):
+    def emit_book(why, *, changed_only=False):
         nonlocal last_emit
         if emit_state['busy']:
             emit_state['again'] = True
             return
+        # Pulls and staged operations can block long enough for another
+        # flush. Preserve the newer scan for this emit, but only reread a
+        # file if it changed since we took the poll's snapshot.
+        for path in book_paths:
+            stamp = _sv_stamp(path)
+            if stamp == stamps[path]:
+                continue
+            stamps[path] = stamp
+            source = (next(_sv_sources((path,)), None)
+                      if stamp is not None else None)
+            if source is None:
+                sources.pop(path, None)
+            else:
+                sources[path] = source
+        book_sources = tuple(sources[p] for p in book_paths if p in sources)
+        if changed_only:
+            sv_sig = {source.path: source.digest for source in book_sources}
+            if sv_sig == last_sv_sig:
+                return
         # an emit is ~5min of merge work — if the file changed since
         # this process started, restart FIRST instead of spending it
         # on stale code (the new process re-fires the emit anyway)
@@ -3150,7 +3177,7 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
             try:
                 t0 = time.time()
                 sv_sig = cmd_book(appdata, outs, root, feedname, realm,
-                                  sources=sources)
+                                  sources=book_sources)
                 LOG.debug('  book emit (%s) done in %.1fs', why,
                           time.time() - t0)
                 if sv_sig is not None:
@@ -3198,19 +3225,15 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
                                explicit)]
         # Sample mtimes before reading: a flush after this snapshot
         # must still be visible on the next poll.
-        poll_mtimes = {}
-        for path in account_paths:
-            try:
-                poll_mtimes[path] = os.stat(path).st_mtime
-            except OSError:
-                continue
         paths = dict.fromkeys((*account_paths, *book_paths))
+        stamps = {path: _sv_stamp(path) for path in paths}
+        poll_mtimes = {p: stamps[p][0] for p in account_paths
+                       if stamps[p] is not None}
         sources = {source.path: source for source in _sv_sources(paths)}
         account_sources = tuple(sources[p] for p in account_paths if p in sources)
-        book_sources = tuple(sources[p] for p in book_paths if p in sources)
         if not emit_state['busy'] and emit_state['again']:
             emit_state['again'] = False
-            emit_book('queued', book_sources)
+            emit_book('queued')
         # order ops are the latency-critical path — scan every poll,
         # not just on an observed mtime change, so a queued op never
         # waits behind an emit trigger or a missed stat. The scan is
@@ -3239,7 +3262,7 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
             if feed == 'book':
                 # a settled AppData means the TSM app pushed fresh
                 # realm data — cmd_book folds it into the merge
-                emit_book('appdata', book_sources)
+                emit_book('appdata')
             else:
                 for out in outs:
                     t0 = time.time()
@@ -3280,9 +3303,7 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
         if sv_pending and not emit_state['busy'] and \
                 now - last_sv_emit >= SV_EMIT_FLOOR:
             sv_pending = False
-            sv_sig = {source.path: source.digest for source in book_sources}
-            if sv_sig != last_sv_sig:
-                emit_book('sv flush', book_sources)
+            emit_book('sv flush', changed_only=True)
         # api poll: pull the connected-realm dump on its own cadence,
         # then re-emit so the merge picks the fresh book up
         if feed == 'book':
@@ -3308,7 +3329,7 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
                     'err': ('realms not in Blizzard index: '
                             + ', '.join(missing)) if missing else None}
                 _save_api_state(st)
-                emit_book('api poll', book_sources)
+                emit_book('api poll')
             except Exception as e:  # network hiccups must not kill the loop
                 st = _load_api_state()
                 st['api_last'] = {'t': int(now), 'ok': False,
@@ -3327,7 +3348,7 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
                 last_backend_poll = now
                 try:
                     backend_pull(backend_cfg_raw)
-                    emit_book('backend pull', book_sources)
+                    emit_book('backend pull')
                 except Exception:
                     LOG.exception('backend pull failed')
             # writ boards pull on their own (faster) cadence — the
@@ -3356,7 +3377,7 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
                         elif now - last_boards_emit >= 300:
                             last_boards_emit = now
                             emit_book('boards changed' if changed
-                                      else 'order results', book_sources)
+                                      else 'order results')
                 except Exception:
                     LOG.exception('boards pull failed')
         # cadence floor: book mode re-merges at least once an hour —
@@ -3365,7 +3386,7 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
         if feed == 'book' and now - last_emit >= EMIT_PERIOD:
             LOG.info('periodic emit — last emit %dm ago',
                      int((now - last_emit) / 60))
-            emit_book('periodic', book_sources)
+            emit_book('periodic')
         if now - last_beat >= HEARTBEAT:
             last_beat = now
             LOG.debug('heartbeat — watching, last mtime=%s',
