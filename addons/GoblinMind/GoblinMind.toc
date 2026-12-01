@@ -16,6 +16,7 @@ Time.lua
 Core.lua
 FramePark.lua
 Model.lua
+Tradeskill.lua
 ViewMgr.lua
 Inventory.lua
 Ledger.lua

@@ -223,6 +223,12 @@ src = open('addons/GoblinMind/Drops.lua', encoding='utf-8').read()
 chunk = g.load(src, '@Drops.lua')
 chunk('GoblinMind', g.GM)
 
+# the tradeskill registry must exist before Gather — its
+# RegisterKind calls read gather-facet defs at chunk eval
+src = open('addons/GoblinMind/Tradeskill.lua', encoding='utf-8').read()
+chunk = g.load(src, '@Tradeskill.lua')
+chunk('GoblinMind', g.GM)
+
 # load Gather.lua with the addon vararg contract
 src = open('addons/GoblinMind/Gather.lua', encoding='utf-8').read()
 chunk = g.load(src, '@Gather.lua')
@@ -2194,6 +2200,36 @@ cks = list(lua.table_from(lua.eval('_RADAR.clicks')).values())
 check('rim-pinned camp still shares', len(cks) >= 1
 	and any(abs(c['x'] - i['x']) < 1 and c['fn'] is not None
 		for c in cks for i in icons if i['sz'] < 12))
+
+print('== tradeskill registry: kind fold preserves the contract ==')
+kinds = list(lua.table_from(g.GM.Gather.KINDS).values())
+check('KINDS order unchanged', kinds == [
+      'herb', 'mine', 'fish', 'skin', 'hunt',
+      'cloth', 'cook', 'chest'])
+check('kind defs carry skill backrefs',
+      g.GM.Gather.KindDefs.mine.skill == 'mining'
+      and g.GM.Gather.KindDefs.herb.skill == 'herbalism'
+      and g.GM.Gather.KindDefs.hunt.skill == 'hunt')
+check('skillId marks the real-skill boundary',
+      g.GM.Trade.Skills.mining.skillId == 186
+      and g.GM.Trade.Skills.herbalism.skillId == 182
+      and g.GM.Trade.Skills.hunt.skillId is None
+      and g.GM.Trade.Skills.chest.skillId is None)
+check('ByName resolves like charProfs normalization',
+      g.GM.Trade.SkillForName('Mining').id == 'mining'
+      and g.GM.Trade.SkillForName('alchemy').id == 'alchemy')
+check('SkillForKind routes gather kinds to skills',
+      g.GM.Trade.SkillForKind('mine').id == 'mining'
+      and g.GM.Trade.SkillForKind('fish').id == 'fishing'
+      and g.GM.Trade.SkillForKind('bogus') is None)
+check('SkillForLine hits craft and skill ids',
+      g.GM.Trade.SkillForLine(164).id == 'blacksmithing'
+      and g.GM.Trade.SkillForLine(356).id == 'fishing')
+check('Bands nil-safe before the emit lands',
+      g.GM.Trade.Bands(2657) is None)
+check('pseudo-cook kind does not collide with cooking skill',
+      g.GM.Trade.Skills.cooking.skillId == 185
+      and g.GM.Trade.SkillForKind('cook').id == 'cook')
 
 print()
 fails = [n for n, ok in CHECKS if not ok]

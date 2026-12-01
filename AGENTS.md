@@ -121,7 +121,9 @@ Primary data = the in-house book feed below.
   **Models** own data + the WoW API surface (AH, Inventory,
   Ledger, Budget, Pricing, Groups, Orders, Crafting, AH, Mesh,
   Banking, Sniper, History, Solver, Intel, Auctioning,
-  Destroying, Vendoring, Shopping, Gather*, Drops, Import).
+  Destroying, Vendoring, Shopping, Gather*, Drops, Import,
+  Tradeskill — `GM.Trade` is the facet registry owning skill
+  records incl. the gather-kind defs Gather.lua consumes).
   **Views** own frames and repaints (the `*UI.lua` files plus
   Overview, Dashboard, Shopping-as-window, Ticker, Tooltip,
   Settings, Onboarding, Minimap, PlanQueue's window half,

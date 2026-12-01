@@ -98,8 +98,11 @@ end
 -- one declarative record per gather kind drives every consumer:
 -- cast attribution, item-family verdicts, GatherLite imports,
 -- node-vs-zone behavior, display colors/labels, layer toggles,
--- route gating. Blizzard (or Forever) adding a gather type =
--- one G.RegisterKind call — the rest of the system never sees it.
+-- route gating. The defs themselves live on the tradeskill
+-- registry (Tradeskill.lua, loaded before this file): skills
+-- declare a gather facet; pseudo kinds are gather-only records.
+-- Blizzard (or Forever) adding a gather type = a gather facet
+-- on a skill record — nothing below changes.
 --
 -- fields:
 --   node      — point-spawn kind (routes); false/nil = zone kind
@@ -146,54 +149,13 @@ function G.RegisterKind(def)
 	for _, c in ipairs(def.cats or {}) do CAT_KIND[c] = id end
 end
 
-G.RegisterKind{ id = "herb", label = "HERB",
-	color = { 0.2, 0.9, 0.3 }, node = true,
-	cats = { "herb" }, castIds = { 2383 },
-	castNames = { "herb gathering" }, glCats = { "herbalism" } }
-G.RegisterKind{ id = "mine", label = "MINE",
-	color = { 0.95, 0.7, 0.2 }, node = true,
-	cats = { "ore" }, castIds = { 2580 },
-	castNames = { "mining" }, glCats = { "mining" } }
-G.RegisterKind{ id = "fish", label = "FISH",
-	color = { 0.35, 0.65, 0.95 }, node = true,
-	cats = { "fish" }, corpse = true, keepArm = true,
-	-- fishing is a channel, not a tap: the catch lands ~21s past
-	-- cast-succeed — WINDOW_SEC's 3s arm expired before every
-	-- splash. armSec covers the channel as a SUCCEEDED fallback;
-	-- CHANNEL_START arms to the channel's own endTime instead
-	armSec = 24,
-	-- a fishing farm IS the one spot: no loop exists to solve.
-	-- cycleSec is the cast+loot cadence — the ~21s channel plus
-	-- recast latency — so a lone spot still gets an honest gpm
-	spot = true, cycleSec = 22,
-	castIds = { 7620 }, castNames = { "fishing" },
-	glCats = { "fishing" } }
-G.RegisterKind{ id = "skin", label = "SKIN",
-	color = { 0.7, 0.45, 0.25 }, area = true,
-	cats = { "leather" }, tailKill = true, keepArm = true,
-	castIds = { 8613 }, castNames = { "skinning" } }
-G.RegisterKind{ id = "hunt", label = "HUNT",
-	color = { 0.9, 0.4, 0.2 }, area = true }
-G.RegisterKind{ id = "cloth", label = "CLOTH",
-	color = { 0.85, 0.85, 0.95 }, area = true,
-	cats = { "cloth" }, corpse = true }
-G.RegisterKind{ id = "cook", label = "COOK",
-	color = { 0.95, 0.55, 0.55 },
-	cats = { "flesh" }, corpse = true }
-G.RegisterKind{ id = "chest", label = "CHEST",
-	color = { 0.85, 0.75, 0.45 }, node = true,
-	-- object taps: Forever loots most chests instantly with no
-	-- SUCCEEDED, so recording rides the no-corpse catch-all below;
-	-- the cast IDs arm it when the client reports one. keepArm
-	-- because the cast IS the evidence — a dead target standing
-	-- beside the chest must not drop it to a hunt kill
-	keepArm = true,
-	-- the open cast names the object type — a chest holding
-	-- ore-family items is still a chest, so the item verdict
-	-- can't re-classify the window
-	armWins = true,
-	castIds = { 3365, 5108, 22810, 22811 },
-	castNames = { "opening" } }
+-- every skill record's gather facet registers a kind — T.Order
+-- is declared to produce KINDS = herb, mine, fish, skin, hunt,
+-- cloth, cook, chest exactly as before
+GM.Trade.Each(function(sk)
+	local d = sk.gather and sk.gather.def
+	if d then G.RegisterKind(d) end
+end)
 
 -- imported GatherLite loot lists seeded whole co-loot tables into
 -- node yields — a Copper Vein's Shiny Red Apple at "0%". Named
