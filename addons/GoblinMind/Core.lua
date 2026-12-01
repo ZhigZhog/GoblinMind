@@ -1097,13 +1097,11 @@ end
 
 -- realm-scoped items win; flat `items` is the single-realm/legacy
 -- fallback the brain also fills with the primary scope.
--- The source distinguishes a known realm mirror from a legacy flat feed.
 function GM.EmittedItems()
 	local db = GoblinMindDB
 	if not db then return nil end
 	local r = db.realms and db.realms[GM.Scope()]
-	if r and r.items then return r.items, "scoped" end
-	return db.items, db.realms and next(db.realms) and "mirror" or "legacy"
+	return (r and r.items) or db.items
 end
 
 -- Universal source pipeline: the emitted row is the base, but
