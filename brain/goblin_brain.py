@@ -677,13 +677,21 @@ def _lua_table(s, i):
             t[pos] = v
 
 
-def load_sv_tables(path, names):
+def _sv_sources(paths):
+    for path in paths:
+        try:
+            with open(path, 'rb') as fh:
+                src = fh.read()
+        except OSError:
+            continue
+        yield path, src, hashlib.sha1(src).digest()
+
+
+def _parse_sv_tables(src, names):
     """Pull top-level NAME = {...} assignments out of a SavedVariables
     file. Only the subset of Lua SV files use is supported."""
-    try:
-        src = open(path, encoding='utf-8', errors='replace').read()
-    except OSError:
-        return {}
+    src = src.decode('utf-8', errors='replace')
+    src = src.replace('\r\n', '\n').replace('\r', '\n')
     out = {}
     for name in names:
         m = re.search(r'(?m)^' + re.escape(name) + r'\s*=\s*\{', src)
@@ -1728,24 +1736,29 @@ def delta_stats(scope):
     return out
 
 
+def _book_sv_paths(sv_arg, root):
+    if os.path.basename(sv_arg).lower() == 'goblinmind.lua':
+        return [sv_arg]
+    return sv_paths(sv_arg, root)
+
+
 def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None):
     """Emit GoblinMindDB from our own feeds. Merges every
     GoblinMind.lua on the account: newest book snapshot wins per
     item, all snapshots feed the history, and ledger sells sum
     across characters. Missing data stays nil — honest absence,
-    never fabricated."""
-    if os.path.basename(sv_arg).lower() == 'goblinmind.lua':
-        paths = [sv_arg]
-    else:  # AppData path / feed root — glob SVs
-        paths = sv_paths(sv_arg, root)
+    never fabricated. Returns the emitted SV signature, or None when
+    the clobber guard skips the emit."""
+    paths = _book_sv_paths(sv_arg, root)
+    sv_sig = {}
     # scope = addon's "Realm-Faction" — books merge only within the
     # same scope; legacy flat books land under 'default'
     books_by_scope, ledger_bychar = {}, {}
     drops_by_scope = {}   # crowd drop stats — scope from dropsScope
     mesh_ev, mesh_mb, mesh_seq = [], [], 0
-    for p in paths:
-        sv = load_sv_tables(p,
-                            ['GoblinMindSettings', 'GoblinMindLedger'])
+    for path, src, digest in _sv_sources(paths):
+        sv_sig[path] = digest
+        sv = _parse_sv_tables(src, ['GoblinMindSettings', 'GoblinMindLedger'])
         gms = sv.get('GoblinMindSettings') or {}
         for scope, b in (gms.get('books') or {}).items():
             if b and b.get('items'):
@@ -2120,6 +2133,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None):
                  len(realms), sum(len(r['items'])
                                 for r in realms.values()),
                  len(paths), out)
+    return sv_sig
 
 
 # ---------- in-game bug reports -> GitHub ----------
@@ -3008,6 +3022,7 @@ def cmd_bugs(appdata, outs, realm=None):
 
 
 HEARTBEAT = 300  # verbose "still alive" line every 5 min
+SV_EMIT_FLOOR = 300
 EMIT_PERIOD = 3600  # book-mode cadence floor — a quiet install (no
                     # TSM pushes, no SV flush) still re-merges hourly
                     # so the DB's generated stamp stays honest
@@ -3088,21 +3103,9 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
     except Exception:
         pass
     sv_mtimes = {}
-    last_sv_emit = [0.0]
-    last_sv_sig = [None]  # content hash at last emit — the client
-                         # autosaves SVs ~90s with identical bytes;
-                         # re-emitting on every flush burned ~11s of
-                         # CPU each minute for zero new data
-
-    def sv_signature():
-        h = hashlib.sha1()
-        for sv in sv_paths(appdata, root):
-            try:
-                with open(sv, 'rb') as fh:
-                    h.update(fh.read())
-            except OSError:
-                continue
-        return h.digest()
+    sv_pending = False
+    last_sv_emit = 0.0
+    last_sv_sig = None
     # self-restart on deploy: a copied-over goblin_brain.py never
     # reloads in a live process — a stale watcher once kept emitting
     # with the pre-fix code for a whole day. Re-exec same argv.
@@ -3151,16 +3154,16 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
         last_emit = time.time()
 
         def _run():
+            nonlocal last_sv_emit, last_sv_sig
             _EMIT_LOCAL.defer = True
             try:
                 t0 = time.time()
-                cmd_book(appdata, outs, root, feedname, realm)
+                sv_sig = cmd_book(appdata, outs, root, feedname, realm)
                 LOG.debug('  book emit (%s) done in %.1fs', why,
                           time.time() - t0)
-                # a successful emit folds current SV state — stamp the
-                # signature so an identical autosave doesn't rebuild it
-                last_sv_sig[0] = sv_signature()
-                last_sv_emit[0] = time.time()
+                if sv_sig is not None:
+                    last_sv_sig = sv_sig
+                last_sv_emit = time.time()
             except Exception:  # never die on a mid-write file
                 LOG.exception('book emit failed')
             finally:
@@ -3241,6 +3244,8 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
                 continue
             if sv_mtimes.get(sv) != m:
                 sv_mtimes[sv] = m
+                if feed == 'book':
+                    sv_pending = True
                 try:
                     # staged backend-onboarding requests ride the same
                     # file — consume before emitting so this emit's
@@ -3251,17 +3256,7 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
                     # above — the SV mtime path is for the heavier
                     # consumers (bug reports, board reqs, emits)
                     newly = process_bugs(appdata, root)
-                    if feed == 'book':
-                        # a flush means the session wrote fresh book +
-                        # ledger data — re-emit merged across every
-                        # character's SV, but only when the bytes
-                        # actually changed (autosaves are identical)
-                        # and the 5-min floor has elapsed — the file
-                        # only feeds the next /reload anyway
-                        if sv_signature() != last_sv_sig[0] and \
-                                now - last_sv_emit[0] >= 300:
-                            emit_book('sv flush')
-                    elif newly:
+                    if feed != 'book' and newly:
                         LOG.info('re-emitting with filedBugs')
                         for out in outs:
                             try:
@@ -3270,6 +3265,16 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
                                 LOG.exception('emit %s failed', out)
                 except Exception:
                     LOG.exception('bug pass failed')
+        # Recheck deferred flushes once the worker is idle and the floor
+        # has passed. Autosaves with the same bytes need no merge.
+        if sv_pending and not emit_state['busy'] and \
+                now - last_sv_emit >= SV_EMIT_FLOOR:
+            sv_pending = False
+            paths = _book_sv_paths(appdata, root)
+            sv_sig = {path: digest
+                      for path, _, digest in _sv_sources(paths)}
+            if sv_sig != last_sv_sig:
+                emit_book('sv flush')
         # api poll: pull the connected-realm dump on its own cadence,
         # then re-emit so the merge picks the fresh book up
         if feed == 'book':
