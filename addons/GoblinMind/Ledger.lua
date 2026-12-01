@@ -718,7 +718,7 @@ end
 
 function GM.Ledger.TxFor(charKey)
 	local c = GoblinMindLedger and GoblinMindLedger.byChar
-		and GoblinMindLedger.byChar[charKey]
+		and GoblinMindLedger.byChar[charKey or GM.Ledger._ck]
 	return c and c.transactions or {}
 end
 
