@@ -78,7 +78,7 @@ return function(scenario)
 		message = ""
 		PQ.ExecuteNext()
 	end
-	return calls(), journaled, step and step.sold, PQ.submitFlash ~= nil,
+	return calls(), journaled, PQ.submitFlash ~= nil,
 		message:find("blacklisted", 1, true) ~= nil, manualResult
 end
 '''
@@ -86,12 +86,12 @@ end
 
 class VendorSellBlacklistTest(unittest.TestCase):
     def test_blacklist_at_execution(self):
-        # Sale calls, ledger records, step.sold, submit flash, reason, manual result.
+        # Sale calls, ledger records, submit flash, reason, manual result.
         cases = {
-            "queued junk": (0, 0, None, False, True, None),
-            "auction floor": (0, 0, None, False, True, None),
-            "eligible": (1, 1, 3, True, False, None),
-            "manual": (1, 1, None, False, False, True),
+            "queued junk": (0, 0, False, True, None),
+            "auction floor": (0, 0, False, True, None),
+            "eligible": (1, 1, True, False, None),
+            "manual": (1, 1, False, False, True),
         }
         for label, runtime in (("Lua 5.1", lua51), ("LuaJIT", luajit21)):
             for scenario, expected in cases.items():

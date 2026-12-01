@@ -1233,6 +1233,9 @@ function PQ.ExecuteNext()
 		end
 	elseif step.kind == "vendsell" then
 		result, reason = GM.Vendoring.Execute(step)
+		if not result and reason then
+			GM.Print(GM.CC("warn") .. reason .. "|r")
+		end
 	else
 		result = GM.AH.Execute(step)
 	end
