@@ -14,6 +14,8 @@ from time import perf_counter
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--runtime', choices=('lua51', 'luajit21'))
+parser.add_argument('--ref', metavar='GIT_REF',
+                    help='load the addon Lua from this git ref')
 parser.add_argument('--benchmark', metavar='BASE_REF',
                     help='also time radar ticks against GatherMinimap.lua at this git ref')
 args = parser.parse_args(None if __name__ == '__main__' else [])
@@ -27,6 +29,14 @@ CHECKS = []
 def check(name, cond):
     CHECKS.append((name, bool(cond)))
     print(('  ok  ' if cond else ' FAIL ') + name)
+
+
+def addon_source(name):
+    path = f'addons/GoblinMind/{name}.lua'
+    if args.ref:
+        return subprocess.check_output(['git', 'show', f'{args.ref}:{path}'],
+                                       encoding='utf-8')
+    return Path(path).read_text(encoding='utf-8')
 
 
 lua = LuaRuntime(unpack_returned_tuples=True)
@@ -196,7 +206,7 @@ end
 
 # map-projection helpers: the harness skips Core.lua, so pull the
 # real GM.MapPos/GM.WorldPos block out of it (same code under test)
-core = open('addons/GoblinMind/Core.lua', encoding='utf-8').read()
+core = addon_source('Core')
 seg = core.split(
     '-- ===================== map projection =====================',
     1)[1]
@@ -205,7 +215,7 @@ lua.execute(seg)
 # same trick for the scanline fill — GatherMap's zone blobs call
 # the real W.PolyFill (Widget table gets replaced later for
 # DropLines, so reattach PolyFill after that stub too)
-wd = open('addons/GoblinMind/Widgets.lua', encoding='utf-8').read()
+wd = addon_source('Widgets')
 polyfill = 'function W.PolyFill' + wd.split(
     'function W.PolyFill', 1)[1].split(
     '-- full-height column panel', 1)[0]
@@ -231,22 +241,22 @@ GM.ItemIcon = function(id) return id and GetItemIcon(id) end
 
 # load Drops.lua first — Gather's LootItems delegates the window
 # decode to GM.Drops.ReadWindow (the shared loot parser)
-src = open('addons/GoblinMind/Drops.lua', encoding='utf-8').read()
+src = addon_source('Drops')
 chunk = g.load(src, '@Drops.lua')
 chunk('GoblinMind', g.GM)
 
 # load Gather.lua with the addon vararg contract
-src = open('addons/GoblinMind/Gather.lua', encoding='utf-8').read()
+src = addon_source('Gather')
 chunk = g.load(src, '@Gather.lua')
 chunk('GoblinMind', g.GM)
 
 # MapManager owns the object-draw pipeline GatherMap paints through
-src = open('addons/GoblinMind/MapManager.lua', encoding='utf-8').read()
+src = addon_source('MapManager')
 chunk = g.load(src, '@MapManager.lua')
 chunk('GoblinMind', g.GM)
 
 # GatherMap for the window-pane checks
-src = open('addons/GoblinMind/GatherMap.lua', encoding='utf-8').read()
+src = addon_source('GatherMap')
 chunk = g.load(src, '@GatherMap.lua')
 chunk('GoblinMind', g.GM)
 
@@ -1278,11 +1288,9 @@ check('horde detours off A-gated docks', t_h > 1500
       and via_h != 'Theramore boat')
 lua.execute('UnitFactionGroup = nil')
 
-print('== solver: border-chain pooling across maps ==')
-# a pocket straddling a zone border: 3 nodes on 7301, 2 on 7302
-# inside LINK_YD of them -> one component, one loop with stops on
-# both maps. The detached 7303 pocket (same continent, far away)
-# holds no query-map node -> never enters the candidate set.
+print('== solver: adjacent zones on the same continent ==')
+# Three nodes west of the simulated border (n=50070), two east,
+# all within LINK_YD. The detached 7303 pocket is farther away.
 lua.execute('''
 	GoblinMindGather.nodes[7301] = {
 		{ map=7301, n=50000, w=50000, c=0, kind='mine',
@@ -1312,17 +1320,94 @@ lua.execute('''
 	GoblinMindGather.resp[7302] = { mine = 3600 }
 ''')
 rp = G.SolveRoute(7301, 'mine')
-check('pooled route solved', rp is not None)
+check('local route solved', rp is not None)
 if rp:
-    pmaps = set(rp.maps.values())
-    check('loop chained across the border', pmaps == {7301, 7302})
+    pmaps = sorted({s.map for s in rp.stops.values()})
+    check(f'route stop maps: {pmaps} (expected [7301])', pmaps == [7301])
     check('foreign pocket stayed out',
           all(s.map != 7303 for s in rp.stops.values()))
-    check('route carries sig + maps', rp.sig is not None)
-# the same component solved from the neighboring map's row
+    border_legs = lua.execute('''
+        local route = ...
+        local legs = {}
+        local view = { feats = {}, proj = function(_, p) return p.n, p.w end,
+            cull = function() return false end, routeStop = function() end,
+            routeSeg = function(_, x1, y1, x2, y2)
+                legs[#legs + 1] = { x1, y1, x2, y2 }
+            end }
+        GM.MapMgr.Draw.route(view, route, { a = 1 })
+        return legs
+    ''', rp)
+    crosses = sum((leg[1] < 50070) != (leg[3] < 50070)
+                  for leg in border_legs.values())
+    check(f'drawn legs crossing the border: {crosses} (expected 0)',
+          crosses == 0)
 rp2 = G.SolveRoute(7302, 'mine')
-check('solves anchored from either map',
-      rp2 is not None and set(rp2.maps.values()) == {7301, 7302})
+check('sparse neighboring zone cannot borrow stops', rp2 is None)
+
+lua.execute('''
+    GoblinMindGather.saved['7301:mine'] = {
+        map = 7301, kind = 'mine', gpm = 100,
+        stops = { { map = 7301, x = 0.9, y = 0.5 },
+                  { map = 7302, x = 0.1, y = 0.5 } },
+    }
+    GoblinMindGather.saved['7303:mine'] = {
+        map = 7303, kind = 'mine', gpm = 10,
+        stops = { { map = 7303, x = 0.45, y = 0.45 },
+                  { map = 7303, x = 0.5, y = 0.5 } },
+    }
+''')
+check('legacy cross-border save not loaded or noted',
+      G.LoadRoute(7301, 'mine') is None and g.GM.GatherMap.RouteFor(7301) is None)
+sr = lua.execute('''
+    return GM.Gather.LoadRoute(nil, 'mine',
+        function(map) return map == 7301 or map == 7303 end)
+''')
+check('scoped load falls back to a valid saved route', sr is not None and sr.map == 7303)
+check('legacy save left intact', g.GoblinMindGather.saved['7301:mine'] is not None)
+
+loaded_map, selected_map = lua.execute('''
+    local src = ...
+    local W, V = GM.Widgets, GM.View
+    local createFrame, createPane = CreateFrame, GM.GatherMap.CreatePane
+    local function noop() end
+    CreateFrame = function(...)
+        local f = createFrame(...)
+        f.EnableMouseWheel = noop
+        return f
+    end
+    local function widget() return CreateFrame("Frame") end
+    local window = widget()
+    GM.Widgets = {
+        Window = function() return window end,
+        Btn = function(_, _, _, click)
+            local b = widget()
+            b:SetScript("OnClick", click)
+            return b
+        end,
+        Tip = noop, HoverTint = noop, TitledPanel = widget,
+        EditBox = widget, ItemSlot = widget, Money = widget,
+    }
+    GM.View = { Register = noop }
+    GM.GatherMap.CreatePane = noop
+    assert(load(src, '@GatherUI.lua'))('GoblinMind', GM)
+    GM.GatherUI.Toggle()
+    GM.Widgets, GM.View = W, V
+    CreateFrame, GM.GatherMap.CreatePane = createFrame, createPane
+
+    local m = _POS.map
+    _POS.map = 7301
+    window.current._scripts.OnClick()
+    assert(window.zoneFilter == 7301 and not window.contFilter)
+    window.load._scripts.OnClick()
+    local run = GM.Gather.Route()
+    local loaded = run and run.route.map
+    if run then GM.Gather.StopRoute() end
+    _POS.map = m
+    return loaded, window.zoneFilter
+''', addon_source('GatherUI'))
+check(f'LOAD in Zone 7301 starts map {loaded_map}, stays scoped to {selected_map}'
+      ' (expected no run and scope 7301)',
+      loaded_map is None and selected_map == 7301)
 
 print('== mesh node sharing: one hop, dedup merge ==')
 # a wire rec from a peer lands through MeshNodeIn -> merge through
@@ -2085,7 +2170,7 @@ RadarNodes[4] = { kind = "ore", name = "d", n = 1550, w = 2005 }
 RadarNodes[5] = { kind = "herb", name = "e", x = 0.99, y = 0.99 }
 ''')
 radar_path = Path('addons/GoblinMind/GatherMinimap.lua')
-radar_src = radar_path.read_text(encoding='utf-8')
+radar_src = addon_source('GatherMinimap')
 radar_tick, radar_click = g.Radar(radar_src)
 fresh_tick, fresh_click = g.Radar(radar_src)
 

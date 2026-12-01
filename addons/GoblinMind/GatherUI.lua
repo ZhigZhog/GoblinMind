@@ -88,16 +88,9 @@ local function RowText(r)
 	end
 	-- route row: kind · stops · lap time — the GPM column
 	-- already carries the money readout, so a second /lap for
-	-- lap EV just reads as a duplicated lap time. Border-chained
-	-- loops name their zones; far loops wear their travel cost
+	-- lap EV just reads as a duplicated lap time. Far loops
+	-- wear their travel cost.
 	local extra = {}
-	if r.maps and #r.maps > 1 then
-		local zs = {}
-		for _, m in ipairs(r.maps) do
-			zs[#zs + 1] = GM.Gather.ZoneName(m) or tostring(m)
-		end
-		extra[#extra + 1] = table.concat(zs, "+")
-	end
 	if r.travelSec and r.travelSec > 90 then
 		extra[#extra + 1] = "+"
 			.. GM.Gather.SecondsText(r.travelSec)
@@ -959,29 +952,16 @@ local function Toggle()
 		})
 		ui.load = Btn(ui, 70, "LOAD", function()
 			local kind = ui.kindFilter
-			-- same "best in scope" ladder BUILD uses: the pane's
-			-- map first, then the zone filter, then every saved
-			-- loop the continent scope admits — a save under a
-			-- sibling map used to read "no saved route" while the
-			-- record sat one scope level down
+			-- An explicit zone never falls back to a sibling map.
+			-- For broader scopes, prefer the pane before searching.
 			local r = GM.Gather.LoadRoute(
-				ui.mapSel or ui.zoneFilter or GM.Gather.CurrentMap(),
+				ui.zoneFilter or ui.mapSel or GM.Gather.CurrentMap(),
 				kind)
-			if not r and ui.zoneFilter then
-				r = GM.Gather.LoadRoute(ui.zoneFilter, kind)
-			end
-			if not r then
-				for _, s in pairs(GoblinMindGather.saved or {}) do
-					if (not kind or s.kind == kind)
-						and (not ui.contFilter
-							or s.map == ui.contFilter.id
-							or ContLabel(MapContinent(s.map))
-								== ui.contFilter.label)
-						and (not r or (s.gpm or 0) > (r.gpm or 0)) then
-						r = s
-					end
-				end
-				if r and GM.GatherMap then GM.GatherMap.NoteRoute(r) end
+			if not r and not ui.zoneFilter then
+				r = GM.Gather.LoadRoute(nil, kind, function(map)
+					return not ui.contFilter or map == ui.contFilter.id
+						or ContLabel(MapContinent(map)) == ui.contFilter.label
+				end)
 			end
 			if r then
 				if r.map then SetZoneFilter(r.map) end
