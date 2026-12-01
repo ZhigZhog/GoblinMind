@@ -1160,8 +1160,27 @@ xs = [pt[4] for r in regs for pt in r._pts.values()
 ys = [pt[5] for r in regs for pt in r._pts.values()
       if pt[1] == 'CENTER']
 check('foreign-continent records culled',
+
       xs and all(0 <= x <= 1000 for x in xs)
       and all(-500 <= y <= 0 for y in ys))
+
+# continent ids are worldy even when the hierarchy walk can't prove
+# it — Forever's GetMapInfo doesn't always resolve continent parents,
+# and a miss means thousands of detail icons at continent scale
+lua.execute("""
+	GetMapInfo_BAK = C_Map and C_Map.GetMapInfo
+	if C_Map then C_Map.GetMapInfo = function() return nil end end
+	-- IsWorldy memoizes per map id — the broken-hierarchy probe
+	-- must run before any successful walk caches these ids, so it
+	-- sits ahead of the continent tests in file order
+""")
+wy = lua.eval('GM.GatherMap.IsWorldy(1415)')
+check('EK continent worldy without hierarchy proof', wy is True)
+wy2 = lua.eval('GM.GatherMap.IsWorldy(1414)')
+check('Kalimdor continent worldy without hierarchy proof', wy2 is True)
+lua.execute("""
+	if C_Map and GetMapInfo_BAK then C_Map.GetMapInfo = GetMapInfo_BAK end
+""")
 
 
 print('== custom-ore window: unknown item rides the verdict ==')
