@@ -3201,7 +3201,11 @@ local function PoolNear(pos, yd)
 	-- GoblinMindDB wholesale, and a reference-stable cache would
 	-- keep serving the pre-emit rows forever
 	local rows = GoblinMindDB and GoblinMindDB.fishPools
-	if poolIdxSrc ~= rows then
+	-- not-poolIdx guard: with no fishPools in the DB rows is nil and
+	-- poolIdxSrc starts nil — nil==nil would skip the build and leave
+	-- poolIdx nil forever (the live error at the index below; the sim
+	-- never caught it because its fixture DB always carries pools)
+	if poolIdxSrc ~= rows or not poolIdx then
 		poolIdxSrc = rows
 		poolIdx = {}
 		for _, r in ipairs(rows or {}) do

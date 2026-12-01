@@ -2556,6 +2556,35 @@ check('open-water catch still zones when no pool is near',
       g._OWZ is not None and len(g._OWZ) > g._ZB)
 check('no fish node minted far from pools', g._FAR_NODE is None)
 
+# regression: a DB with NO fishPools (pre-emit client) must neither
+# error nor match — poolIdx must build empty instead of staying nil
+lua.execute("""
+	_NOPOOL_SAVE = GoblinMindDB.fishPools
+	GoblinMindDB.fishPools = nil
+	_POS.map, _POS.c = 1419, 0
+	_POS.n, _POS.w = 1010, 2005
+	SetLoot({ { name = \"Oily Blackmouth\", qty = 1,
+		link = \"|Hitem:6358::::::::|h[Oily Blackmouth]|h\" } })
+	_NOPOOL_NODES = 0
+	for i = 1, #GoblinMindGather.nodes[1419] do
+		local nd = GoblinMindGather.nodes[1419][i]
+		if nd.pool then _NOPOOL_NODES = _NOPOOL_NODES + 1 end
+	end
+""")
+ev('UNIT_SPELLCAST_SUCCEEDED', 'player', 'cnp', 7731)
+ev('LOOT_OPENED')
+lua.execute("""
+	_NOPOOL_AFTER = 0
+	for i = 1, #GoblinMindGather.nodes[1419] do
+		local nd = GoblinMindGather.nodes[1419][i]
+		if nd.pool then _NOPOOL_AFTER = _NOPOOL_AFTER + 1 end
+	end
+	GoblinMindDB.fishPools = _NOPOOL_SAVE
+""")
+check('no-pools DB: capture survives, no pool node minted',
+      g._NOPOOL_AFTER == g._NOPOOL_NODES)
+
+
 print('== bagged containers never plant chest nodes ==')
 lua.execute("""
 	_POS.n, _POS.w = 7000, 7000

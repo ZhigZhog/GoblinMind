@@ -396,3 +396,45 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 		_model = "vmangos-stepped",
 	}
 end
+
+-- QueuePlan(plan) — the P5 hand-off: every craft step into the
+-- crafting queue through C.QueueAdd (its own gate drops unlearned
+-- recipes — those stay informational in the plan's learn list).
+-- Returns a summary: queued/skipped counts + the consolidated
+-- farm-sourced mats (src == "farm") minus current ownership — the
+-- gather-route hand-off record, one table shaped for whoever
+-- consumes it (footer line today, a route step tomorrow — no new
+-- machinery here, the megaplan says the step record IS the
+-- hand-off). Farm qty is the shortfall, not the gross need —
+-- gathering what you already own is wasted advice.
+function T.QueuePlan(plan)
+	if type(plan) ~= "table" or type(plan.steps) ~= "table" then
+		return nil, "no plan"
+	end
+	if not (GM.Crafting and GM.Crafting.QueueAdd) then
+		return nil, "crafting queue unavailable"
+	end
+	local queued, skipped = 0, 0
+	for _, st in ipairs(plan.steps) do
+		if st.unlearned then
+			skipped = skipped + 1
+		else
+			GM.Crafting.QueueAdd(st.recipeID, st.qty)
+			queued = queued + 1
+		end
+	end
+	local farm = {}
+	for _, m in ipairs(plan.mats or {}) do
+		if m.src == "farm" then
+			local short = (m.qty or 0) - (m.have or 0)
+			if short > 0 then
+				tinsert(farm, {
+					itemID = m.itemID, qty = short,
+					price = m.price, src = m.src,
+				})
+			end
+		end
+	end
+	table.sort(farm, function(a, b) return a.itemID < b.itemID end)
+	return { queued = queued, skipped = skipped, farm = farm }
+end
