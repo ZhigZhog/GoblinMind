@@ -230,6 +230,14 @@ end
 -- for disappeared lots, M beacons for mb changes.
 local function ByWeight(a, b) return a.w > b.w end
 
+local function SaleFields(prefix)
+	local key, qty, unit = prefix:match("^(%d+):(%d+):(%d+)$")
+	if key then return tonumber(key), qty, unit end
+	key, qty, unit = prefix:match("^(v%d+:%-?%d+):(%d+):(%d+):%d+$")
+	if key then return key, qty, unit end
+	return prefix:match(TL_FP)
+end
+
 function M.OnBook(book, lots, prevBook, prevLots, prevT, checkpoint, scanT, keys)
 	if ChanID(CH_A) == 0 then return end
 	local now = scanT or time()
@@ -258,13 +266,13 @@ function M.OnBook(book, lots, prevBook, prevLots, prevT, checkpoint, scanT, keys
 		for p, on in pairs(oldPref) do
 			local gone = on - (newPref[p] or 0)
 			if gone > 0 then
-				local key, qty, unit = p:match(TL_FP)
+				local key, qty, unit = SaleFields(p)
 				-- the wire anchors %d+ — a variant key carries colons
 				-- and can't ride field 1. Emit its base itemID: a
 				-- variant sale still counts toward the item's market
 				-- vel, and the local lots keep full variant identity
-				local iid = key and (GM.AH.BookID
-					and GM.AH.BookID(key) or tonumber(key))
+				local iid = type(key) == "number" and key or key and (
+					GM.AH.BookID and GM.AH.BookID(key) or tonumber(key))
 				qty, unit = tonumber(qty), tonumber(unit)
 				local cls = "u"
 				local minL = oldLower[p]
@@ -277,7 +285,7 @@ function M.OnBook(book, lots, prevBook, prevLots, prevT, checkpoint, scanT, keys
 			end
 			if checkpoint then checkpoint() end
 		end
-		if checkpoint then GM.AH.SortBookRows(ev, ByWeight, checkpoint)
+		if checkpoint then GM.AH.SortBookRows(ev, ByWeight, checkpoint, MAX_BCAST)
 		else table.sort(ev, ByWeight) end
 		for i = 1, math.min(#ev, MAX_BCAST) do
 			local e = ev[i]
@@ -308,7 +316,7 @@ function M.OnBook(book, lots, prevBook, prevLots, prevT, checkpoint, scanT, keys
 		else
 			for id, e in pairs(book) do Add(id, e) end
 		end
-		if checkpoint then GM.AH.SortBookRows(ch, ByWeight, checkpoint)
+		if checkpoint then GM.AH.SortBookRows(ch, ByWeight, checkpoint, MAX_BCAST)
 		else table.sort(ch, ByWeight) end
 		for i = 1, math.min(#ch, MAX_BCAST) do
 			local c = ch[i]

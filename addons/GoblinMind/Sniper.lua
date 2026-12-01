@@ -87,68 +87,60 @@ end
 local function ByDiscount(a, b) return (a.pct or 999) < (b.pct or 999) end
 
 function N.Collect(rows, _, checkpoint)
-	local now, fresh = {}, {}
+	local now = {}
 	local previous, scanT = N.snapshot, GM.AH.bookT
-	for _, r in ipairs(rows) do
-		now[r.key] = true
-		if r.id and not r.own and (not previous or not previous[r.key]) then
-			fresh[#fresh + 1] = {
-				itemID = r.id, bk = r.bk, qty = r.qty, unit = r.unit,
-				key = r.key, bid = r.bid, tl = r.tl, tlex = r.tlex,
-				link = r.link, -- carries name+quality when the item
-				-- DB can't resolve the id (Forever customs)
-			}
-		end
-		if checkpoint then checkpoint() end
-	end
 
 	-- hit eval is heavy (GetOps+EvalOp per row) — cache the cap per
 	-- itemID and spread the work across frames
-	local caps, hits, lastReport, bad = {}, {}, 0, 0
+	local caps, hits, lastReport, bad, nFresh = {}, {}, 0, 0, 0
 	-- one bad row must not kill the chain — an error inside the
 	-- slice means GM.After never reschedules and the last
 	-- "evaluating" line freezes forever (bid-only rows carry nil
 	-- unit: the `c.unit <= cap` compare throws). pcall each row
 	-- and count the skips for the completion line
-	local function EvalRow(c)
+	local function EvalRow(r)
 		-- cap cache keys by book key — variants of one item get
 		-- their own cap (a cheap "of the Owl" lot must not undercut-
 		-- flag against the base item's market)
-		local ck = c.bk or c.itemID
+		local ck = r.bk or r.id
 		local cap = caps[ck]
 		if cap == nil then
-			cap = PriceCap(c.itemID, GM.Groups.GetOps(c.itemID, "sniper"), c.bk) or false
+			cap = PriceCap(r.id, GM.Groups.GetOps(r.id, "sniper"), r.bk) or false
 			caps[ck] = cap
 		end
-		if cap and c.unit and c.unit <= cap then
-			local e = GM.ItemEntry(c.itemID, c.bk)
-			local m = GM.Price("dbmarket", c.itemID)
-			c.cap = cap
-			c.pct = m and m > 0 and (c.unit / m * 100) or nil
+		if cap and r.unit and r.unit <= cap then
+			local m = GM.Price("dbmarket", r.id)
 			-- don't freeze "item N" here — SniperUI re-resolves
 			-- live once the async item data lands. The link's own
 			-- [name] is the fallback for ids the client DB can't
 			-- resolve at all ("" counts as unresolved on Forever)
 			local ok, nm = pcall(function()
-				return GetInfo and GetInfo(c.itemID) end)
+				return GetInfo and GetInfo(r.id) end)
 			nm = ok and nm or nil
-			c.name = (type(nm) == "string" and nm ~= "" and nm)
-				or GM.LinkName(c.link)
-			c.hit = true
-			hits[#hits + 1] = c
+			hits[#hits + 1] = {
+				itemID = r.id, bk = r.bk, qty = r.qty, unit = r.unit,
+				key = r.key, bid = r.bid, tl = r.tl, tlex = r.tlex, link = r.link,
+				cap = cap, pct = m and m > 0 and (r.unit / m * 100) or nil,
+				name = (type(nm) == "string" and nm ~= "" and nm) or GM.LinkName(r.link),
+				hit = true,
+			}
 		end
 	end
-	for i, c in ipairs(fresh) do
-		if not pcall(EvalRow, c) then bad = bad + 1 end
+	for i, r in ipairs(rows) do
+		now[r.key] = true
+		if r.id and not r.own and (not previous or not previous[r.key]) then
+			nFresh = nFresh + 1
+			if not pcall(EvalRow, r) then bad = bad + 1 end
+		end
 		if checkpoint then
 			checkpoint()
-			if i < #fresh and i % 32 == 0 then
+			if i < #rows and i % 32 == 0 then
 				local t = Now()
 				if t - lastReport > 400 then
 					lastReport = t
-					GM.PlanQueue.Progress(i / #fresh)
+					GM.PlanQueue.Progress(i / #rows)
 					GM.PlanQueue.ScanStatus(GM.CC("textDim") ..
-						format("sniper: evaluating %d/%d listings|r", i, #fresh))
+						format("sniper: evaluating %d/%d listings|r", i, #rows))
 				end
 			end
 		end
@@ -177,7 +169,7 @@ function N.Collect(rows, _, checkpoint)
 		candidates[i], candidates[j] = candidates[j], candidates[i]
 		if checkpoint then checkpoint() end
 	end
-	GM.AH.SortBookRows(candidates, ByDiscount, checkpoint)
+	GM.AH.SortBookRows(candidates, ByDiscount, checkpoint, CAP + #N.hits)
 	hits = {}
 	for _, h in ipairs(candidates) do
 		if not h.done then hits[#hits + 1] = h end
@@ -187,7 +179,7 @@ function N.Collect(rows, _, checkpoint)
 	GM.PlanQueue.Progress(nil)
 
 	local msg = previous
-		and format("sniper: %d new listings, %d hits", #fresh, #hits)
+		and format("sniper: %d new listings, %d hits", nFresh, #hits)
 		or format("sniper: book primed — %d auctions, %d hits", #rows, #hits)
 	if bad and bad > 0 then
 		msg = msg .. format(" · %d skipped", bad)

@@ -35,11 +35,13 @@ GM.LinkID = function(link) return tonumber(link:match("item:(%d+)")) end
 GM.LinkName = function(link) return link:match("%[(.-)%]") end
 function GetTime() return _NOW.t end
 
-local queue, sim, phase = {}, 0, nil
+local queue, sim, phase, started = {}, 0, nil, nil
 local rows, refreshing, consumed, observed = {}, 0, 0, {}
 _JOINED.goblinmindx = true
 C_Timer = { After = function(delay, fn)
-    queue[#queue + 1] = {due = sim + delay, delay = delay, fn = fn}
+    local now = sim + (started and (debugprofilestop() - started) / 1000 or 0)
+    local due = delay == 0 and (math.floor(now * 60) + 1) / 60 or now + delay
+    queue[#queue + 1] = {due = due, delay = delay, fn = fn}
 end }
 C_AuctionHouse = {
     GetNumReplicateItems = function() return #rows end,
@@ -107,12 +109,14 @@ function Step()
     end
     if not index then return end
     local task = table.remove(queue, index)
-    sim = task.due
+    sim = math.max(sim, task.due)
     local collecting = GM.AH.collecting
-    local start = debugprofilestop()
+    started = debugprofilestop()
     task.fn()
-    local duration = debugprofilestop() - start
-    return duration, not not collecting, not not GM.AH.collecting, task.delay, sim, phase
+    local duration = debugprofilestop() - started
+    local start = sim
+    sim, started = sim + duration / 1000, nil
+    return duration, not not collecting, not not GM.AH.collecting, task.delay, start, phase
 end
 
 local function Canonical(t)
@@ -172,15 +176,17 @@ function CheckTargeted(id, mark)
 end
 
 function CheckSort()
-    local a, b = {}, {}
+    local a, b, c = {}, {}, {}
     for i = 1, 2500 do
         local row = {weight = i % 19, id = i}
-        a[i], b[i] = row, row
+        a[i], b[i], c[i] = row, row, row
     end
     local function less(x, y) return x.weight > y.weight end
     table.sort(a, less)
     GM.AH.SortBookRows(b, less, Noop)
     for i, row in ipairs(a) do assert(row == b[i], "different equal-weight order") end
+    GM.AH.SortBookRows(c, less, Noop, 120)
+    for i = 1, 120 do assert(a[i] == c[i], "different top 120 at equal-weight cutoff") end
 end
 """
 
@@ -226,11 +232,11 @@ def measure(runtime, scripts, n):
     for elapsed, was_collecting, collecting, delay, due, _ in steps(state):
         if was_collecting and not collecting:
             first = due
-        if first is not None and delay == 0.03:
+        if first is not None and delay in (0, 0.03):
             work.append(elapsed)
-            last = due
+            last = due + elapsed / 1000
     assert work, "scan did not reach finish"
-    return (max(work), sum(work), sum(work) + 1000 * (last - first)), state.Result()
+    return (max(work), sum(work), 1000 * (last - first)), state.Result()
 
 
 def check_generations(runtime, scripts):
@@ -302,7 +308,8 @@ def main():
             timings = [list(map(median, zip(*samples))) for samples in times]
             pairs = " | ".join(f"{old:.2f} / {new:.2f}" for old, new in zip(*timings))
             print(f"| {label} | {n:,} | {pairs} |", flush=True)
-    print("* Estimated wall time: real callback durations plus simulated timer delays.")
+    print("* Simulated wall time: real callback durations on a 60 Hz timeline; "
+          "zero-delay timers run at the next frame boundary.")
     print("Identical saved book, expiry anchors, row flags, Intel marks/history, "
           "Sniper state and Mesh wire messages in all six comparisons.")
     for label, runtime in (("Lua 5.1", lua51), ("LuaJIT 2.1", luajit21)):

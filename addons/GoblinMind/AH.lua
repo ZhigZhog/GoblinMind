@@ -706,13 +706,13 @@ GM.AH.bookLots = nil -- iid:qty:unit lot fingerprints (others' listings)
 
 -- Yieldable version of Lua 5.1's median-of-three sort. Keep its
 -- partition order: equal-weight records can straddle Mesh's wire cap.
-function GM.AH.SortBookRows(rows, less, checkpoint)
+function GM.AH.SortBookRows(rows, less, checkpoint, limit)
 	if not checkpoint or #rows <= 128 then
 		table.sort(rows, less)
 		return
 	end
 	local function Sort(lo, hi)
-		while lo < hi do
+		while lo < hi and (not limit or lo <= limit) do
 			checkpoint()
 			if less(rows[hi], rows[lo]) then
 				rows[lo], rows[hi] = rows[hi], rows[lo]
@@ -762,7 +762,7 @@ local function FinishBook(stages)
 	end
 	local function Slice()
 		if not Current() then return end
-		deadline = Now() + 5
+		deadline = Now() + 8
 		repeat
 			worker = worker or coroutine.create(stages[index])
 			local ok = coroutine.resume(worker, Checkpoint)
@@ -773,12 +773,12 @@ local function FinishBook(stages)
 			worker, index = nil, index + 1
 		until not stages[index] or Now() >= deadline
 		if stages[index] then
-			GM.Time.After(0.03, Slice)
+			GM.Time.After(0, Slice)
 		else
 			finishPending = nil
 		end
 	end
-	GM.Time.After(0.03, Slice)
+	GM.Time.After(0, Slice)
 end
 
 local function AppendBookSubscribers(stages, rows, book)

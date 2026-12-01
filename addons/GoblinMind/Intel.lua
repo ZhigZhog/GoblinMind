@@ -297,10 +297,6 @@ local function Analyze(rows, _, yieldIfNeeded)
 			end
 		end
 		for k, l in pairs(byItem) do
-			for _, r in ipairs(l) do
-				r.bait, r.step, r.wall, r.solver = nil, nil, nil, nil
-				checkpoint()
-			end
 			AnalyzeLadder(k, l, scanT, state, checkpoint)
 		end
 		-- Prune wall history not confirmed by this snapshot for a week.
@@ -319,6 +315,12 @@ local function Analyze(rows, _, yieldIfNeeded)
 		for bk, changed in pairs(itemMarks) do
 			if changed > startRevision then state.marks[bk] = I.marks[bk] end
 			checkpoint()
+		end
+		if revision ~= itemRevision then
+			for _, r in ipairs(rows) do
+				r.bait, r.step, r.wall, r.solver = nil, nil, nil, nil
+				checkpoint()
+			end
 		end
 	until revision == itemRevision
 	itemMarks = {}
