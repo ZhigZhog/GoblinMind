@@ -317,16 +317,21 @@ function O.Vendor(ctx, a)
 	a = a or {}
 	local ok, reason = O.Check(ctx, "vendsell", a)
 	if not ok then return fail(reason) end
+	local s = GM.Banking.FindStack(ctx.id)
+	if not s then return fail("nothing in bags to sell") end
+	local qty = math.min(a.qty or 1, s.count)
 	if GM.Ledger and GM.Ledger.Expect then
 		GM.Ledger.Expect(ctx, { kind = "vendsell",
-			qty = a.qty or 1, dir = "out" })
+			qty = qty, dir = "out" })
 	end
-	local r = GM.Vendoring.Execute({ kind = "vendsell",
-		itemID = ctx.id, qty = a.qty or 1 })
-	if (r == false or r == nil)
-			and GM.Ledger and GM.Ledger.Unexpect then
-		GM.Ledger.Unexpect(ctx.id, "vendsell") end
-	return r
+	local r, err = GM.Vendoring.Execute({ kind = "vendsell",
+		itemID = ctx.id, qty = qty, bag = s.bag, slot = s.slot,
+		link = s.link, guid = GM.Banking.StackGUID(s.bag, s.slot) })
+	if r == true then return true end
+	if GM.Ledger and GM.Ledger.Unexpect then
+		GM.Ledger.Unexpect(ctx.id, "vendsell")
+	end
+	return fail(err)
 end
 
 -- destroy-value sell (max of vendor/DE/auction floor) — one unit per

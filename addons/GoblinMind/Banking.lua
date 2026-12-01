@@ -119,8 +119,7 @@ local function ScanCounter(scope)
 	end
 end
 
--- first bag stack of itemID → {bag,slot,count}; shared with
--- destroying/vendoring which also move items out of bags
+-- First carried stack of itemID → {bag,slot,count}.
 function B.FindStack(itemID)
 	for _, s in ipairs(Slots("bags")) do
 		if s.itemID == itemID and s.count > 0 then return s end
@@ -129,6 +128,12 @@ end
 
 function B.BagSlots()
 	return Slots("bags")
+end
+
+function B.StackGUID(bag, slot)
+	if C_Item and C_Item.GetItemGUID and ItemLocation then
+		return C_Item.GetItemGUID(ItemLocation:CreateFromBagAndSlot(bag, slot))
+	end
 end
 
 local function BankOpen()
@@ -275,21 +280,30 @@ end
 
 -- ============ execution (one protected call per click) ============
 
+local function EmptySlot(slots, itemID)
+	for _, s in ipairs(slots) do
+		if not s.itemID and ItemWillGoInBag(itemID, s.bag) then
+			return s
+		end
+	end
+end
+
+function B.EmptyBagSlot(itemID)
+	return EmptySlot(Slots("bags"), itemID)
+end
+
 -- dst slot in `scope` for itemID: merge onto a same-item partial
 -- stack first (always legal), else the first drop-legal empty slot.
 -- The gbank variant is GDstSlot — different slot API, same rule.
 local function DropTarget(itemID, scope)
 	local max = select(8, (C_Item and C_Item.GetItemInfo or GetItemInfo)(itemID))
-	for _, s in ipairs(Slots(scope)) do
+	local slots = Slots(scope)
+	for _, s in ipairs(slots) do
 		if s.itemID == itemID and max and s.count < max then
 			return s, max - s.count
 		end
 	end
-	for _, s in ipairs(Slots(scope)) do
-		if not s.itemID and ItemWillGoInBag(itemID, s.bag) then
-			return s
-		end
-	end
+	return EmptySlot(slots, itemID)
 end
 
 -- Move up to limit units, or the whole stack for a manual move or fetch.
