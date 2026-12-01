@@ -409,8 +409,10 @@ local function GSlots(tab)
 	for slot = 1, n do
 		local link = GetGuildBankItemLink
 			and GetGuildBankItemLink(tab, slot)
-		local _, count = GetGuildBankItemInfo
-			and GetGuildBankItemInfo(tab, slot)
+		local _, count
+		if GetGuildBankItemInfo then
+			_, count = GetGuildBankItemInfo(tab, slot)
+		end
 		out[slot] = { slot = slot,
 			itemID = link and GM.LinkID(link) or nil,
 			count = count or 0 }
