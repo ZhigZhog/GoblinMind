@@ -127,8 +127,7 @@ local function BackData()
 	local n = GetNumBuybackItems and GetNumBuybackItems() or 0
 	for i = 1, n do
 		local link = GetBuybackItemLink and GetBuybackItemLink(i)
-		local _, _, price, qty = GetBuybackItemInfo
-			and GetBuybackItemInfo(i)
+		local price, qty = GM.Vendoring.BuybackTerms(i)
 		local id = GM.LinkID(link)
 		rows[#rows + 1] = {
 			index = i, id = id, link = link, cls = ItemClass(id), qty = qty or 1,
@@ -628,12 +627,7 @@ function VU.Refresh(vm)
 						return
 					end
 					if MerchantOpen() and UseItem then
-						if pcall(UseItem, bag, slot) then
-							GM.Ledger.Record("vendor", { itemID = r.id,
-								qty = r.qty,
-								unit = r.qty and r.qty > 0
-									and math.floor(r.val / r.qty) or nil })
-						end
+						pcall(UseItem, bag, slot)
 						VU.Refresh()
 					end
 				end)
