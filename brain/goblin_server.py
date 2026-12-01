@@ -333,28 +333,15 @@ DROP_PAIR_CAP = 2000      # (item,src) pairs per upload
 DROP_COUNT_CAP = 10 ** 7  # k/q/n sanity bound
 
 
-def store_drops(conn, install, scope, drops):
-    """Wholesale replace of an install's cumulative drop snapshot for
-    a scope — deleting first also purges sources the client pruned.
-    Uploads are cumulative counters, never additive."""
-    if not isinstance(drops, dict):
-        return
-    now = time.time()
+def drop_rows(drops):
+    """Select the rows accepted from a cumulative drop snapshot."""
     nmap = drops.get('n') or {}
     dmap = drops.get('d') or {}
     names = drops.get('names') or {}
-    conn.execute('DELETE FROM drop_n WHERE install_id=? AND scope=?',
-                 (install, scope))
-    conn.execute('DELETE FROM drop_k WHERE install_id=? AND scope=?',
-                 (install, scope))
-    conn.execute('DELETE FROM drop_name WHERE install_id=? AND scope=?',
-                 (install, scope))
-    conn.executemany(
-        'INSERT INTO drop_n VALUES(?,?,?,?,?)',
-        [(install, scope, str(src), int(n), now)
-         for src, n in list(nmap.items())[:DROP_SRC_CAP]
-         if SRC_RE.match(str(src))
-         and isinstance(n, (int, float)) and 0 < n <= DROP_COUNT_CAP])
+    windows = [(str(src), int(n))
+               for src, n in list(nmap.items())[:DROP_SRC_CAP]
+               if SRC_RE.match(str(src))
+               and isinstance(n, (int, float)) and 0 < n <= DROP_COUNT_CAP]
     rows = []
     for iid, srcs in dmap.items():
         if len(rows) >= DROP_PAIR_CAP:
@@ -375,15 +362,45 @@ def store_drops(conn, install, scope, drops):
                     and isinstance(q, (int, float))
                     and 0 <= q <= DROP_COUNT_CAP):
                 continue
-            rows.append((install, scope, iid, src,
-                         int(k), int(q), now))
-    conn.executemany('INSERT INTO drop_k VALUES(?,?,?,?,?,?,?)', rows)
+            rows.append((iid, src, int(k), int(q)))
+    labels = [(str(src), name[:64])
+              for src, name in list(names.items())[:DROP_SRC_CAP]
+              if SRC_RE.match(str(src))
+              and isinstance(name, str) and name]
+    return windows, rows, labels
+
+
+def drop_ack(windows, rows, labels):
+    counts = {}
+    for iid, src, k, q in rows:
+        counts.setdefault(str(iid), {})[src] = {'k': k, 'q': q}
+    return {'n': dict(windows), 'd': counts, 'names': dict(labels)}
+
+
+def store_drops(conn, install, scope, drops):
+    """Wholesale replace of an install's cumulative drop snapshot for
+    a scope — deleting first also purges sources the client pruned.
+    Uploads are cumulative counters, never additive."""
+    if not isinstance(drops, dict):
+        return
+    now = time.time()
+    windows, rows, labels = drop_rows(drops)
+    conn.execute('DELETE FROM drop_n WHERE install_id=? AND scope=?',
+                 (install, scope))
+    conn.execute('DELETE FROM drop_k WHERE install_id=? AND scope=?',
+                 (install, scope))
+    conn.execute('DELETE FROM drop_name WHERE install_id=? AND scope=?',
+                 (install, scope))
+    conn.executemany(
+        'INSERT INTO drop_n VALUES(?,?,?,?,?)',
+        ((install, scope, src, n, now) for src, n in windows))
+    conn.executemany(
+        'INSERT INTO drop_k VALUES(?,?,?,?,?,?,?)',
+        ((install, scope, iid, src, k, q, now) for iid, src, k, q in rows))
     conn.executemany(
         'INSERT INTO drop_name VALUES(?,?,?,?)',
-        [(install, scope, str(src), name[:64])
-         for src, name in list(names.items())[:DROP_SRC_CAP]
-         if SRC_RE.match(str(src))
-         and isinstance(name, str) and name])
+        ((install, scope, src, name) for src, name in labels))
+    return drop_ack(windows, rows, labels)
 
 
 def merged_drops(conn, scope):
@@ -1094,12 +1111,15 @@ def h_upload(conn, ctx):
         'AND id NOT IN (SELECT id FROM uploads WHERE '
         'install_id=? AND scope=? ORDER BY t DESC LIMIT ?)',
         (install, scope, install, scope, KEEP_PER_INSTALL))
-    store_drops(conn, install, scope, body.get('drops'))
+    drops_ack = store_drops(conn, install, scope, body.get('drops'))
     conn.execute('UPDATE installs SET last_seen=? WHERE id=?',
                  (ctx['now'], install))
     conn.commit()
     _book_invalidate(scope)
-    ctx['send'](200, {'ok': True, 'items': len(items)})
+    result = {'ok': True, 'items': len(items)}
+    if drops_ack is not None:
+        result['dropsAck'] = drops_ack
+    ctx['send'](200, result)
 
 
 # ---- writ ops (ORDOP wrapper: orate -> body -> dedup -> run) ----

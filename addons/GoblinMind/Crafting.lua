@@ -1425,14 +1425,12 @@ local function BuildPlanSteps(entries)
 			-- which would make the vb<ahU test compare vb to itself
 			local ahU = GM.Price("dbmarket", id) or 0
 			local vb = GM.Price("vendorbuy", id)
-			if vb and vb > 0 and vb < ahU then
-				-- vendor stocks it cheaper than the AH — say so on the
-				-- step so it doesn't read as "go to the auction house"
+			if vb and vb > 0 and (ahU <= 0 or vb < ahU) then
 				tinsert(steps, { kind = "vendbuy", itemID = id,
 					qty = s.buy, unit = vb, name = nm,
 					bagBase = GM.BagCount(id),
 					desc = format("vendor %s/ea · AH %s",
-						GM.Money(vb), GM.Money(ahU)),
+						GM.Money(vb), GM.Money(ahU > 0 and ahU or nil)),
 					btag = "craft" })
 			else
 				tinsert(steps, { kind = "buy", itemID = id, qty = s.buy,
