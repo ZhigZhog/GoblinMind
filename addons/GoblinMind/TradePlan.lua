@@ -230,6 +230,7 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 	local s = fromLvl
 	local steps, learn = {}, {}
 	local usedUnits = {}   -- recipeID -> output units (vel cap)
+	local suggest, suggestSeen = {}, {}
 	local usedCrafts = {}  -- recipeID -> crafts (cd cap)
 	local totCost, totRev, totCrafts = 0, 0, 0
 	local gap, learnSeen = nil, {}
@@ -238,6 +239,7 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 		-- candidates craftable at s with a live skill-up chance;
 		-- priced lane first, unpriced lane only as last resort
 		local bestP, bestPN, bestPU -- priced: row, net/level, rec
+		local bestX, bestXN         -- unlearned-priced mirror (suggestions)
 		local bestU, bestUC        -- unpriced: row, cost/level
 		-- learned-first: unlearned recipes are gap-fill, never
 		-- primary picks. A plan routing through the trainer while a
@@ -254,8 +256,10 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 			end
 		end
 		for _, u in ipairs(uni) do
-			if s >= u.req and Chance(u.band, s) > 0
-				and not (hasLearned and u.r.unlearned) then
+			-- evaluate everything: excluded unlearned rows still price
+			-- out so the suggestion mirror can compare against the pick
+			local excluded = hasLearned and u.r.unlearned
+			if s >= u.req and Chance(u.band, s) > 0 then
 				local cdCapped = u.r.cd and u.r.cd > 0
 					and (usedCrafts[u.id] or 0) >= horizon
 				if not cdCapped then
@@ -280,15 +284,20 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 							end
 						end
 						local net = (revPC - costPC) * eC
-						if not bestPN or net > bestPN then
+						if not excluded
+							and (not bestPN or net > bestPN) then
 							bestP, bestPN = u, net
 							bestPU = { eC = eC }
+						end
+						if u.r.unlearned and (not bestXN or net > bestXN) then
+							bestX, bestXN = u, net
 						end
 					else
 						-- unpriced lane: cheapest expected cost per
 						-- level — never ranked on invented revenue
 						local cpl = costPC * eC
-						if not bestUC or cpl < bestUC then
+						if not excluded
+							and (not bestUC or cpl < bestUC) then
 							bestU, bestUC = u, cpl
 						end
 					end
@@ -304,6 +313,25 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 				* (bestU.r.nup or 1))
 		end
 		if not pick then gap = s break end
+
+		-- world-schematic suggestion: an excluded unlearned recipe that
+		-- MATERIALLY beats the pick earns a recommendation — 1.5x net
+		-- per level, because acquisition has a real cost the model
+		-- can't price (travel, camping a drop, vendor restock timers)
+		if bestX and bestXN and bestXN > 0 then
+			local pickNet = bestPN or 0
+			if bestXN > max(pickNet * 1.5, pickNet + 200) then
+				if not suggestSeen[bestX.id] then
+					suggestSeen[bestX.id] = true
+					tinsert(suggest, {
+						recipeID = bestX.id, name = bestX.r.name,
+						srcTxt = bestX.r.srcTxt, atLvl = s,
+						net = floor(bestXN),
+						over = pickNet > 0 and floor(pickNet) or nil,
+					})
+				end
+			end
+		end
 
 		-- ---- commit one level of the winner ----
 		local r = pick.r
@@ -398,6 +426,7 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 	end
 	return {
 		steps = steps, learn = learn, mats = mats,
+		suggest = suggest,
 		totals = {
 			cost = floor(totCost + 0.5),
 			revenue = floor(totRev + 0.5),

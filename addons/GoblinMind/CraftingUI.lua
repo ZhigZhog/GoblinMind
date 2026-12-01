@@ -740,7 +740,7 @@ local function BuildUI()
 		end
 		CU.Refresh()
 	end)
-	local xplan = Btn(qP, "✕", 22)
+	local xplan = Btn(qP, "x", 22)
 	xplan:SetPoint("RIGHT", qplan, "LEFT", -6, 0)
 	xplan:SetScript("OnClick", function()
 		ui.plan, ui.planProf = nil, nil
@@ -1289,13 +1289,22 @@ function CU.Refresh(vm)
 		end
 		local tt = plan.totals or {}
 		local learnN = #(plan.learn or {})
+		-- world-schematic suggestions: a better path exists if you
+		-- acquire the recipe — source text carries where
+		local sugTxt = ""
+		local sug = plan.suggest and plan.suggest[1]
+		if sug then
+			sugTxt = format(" · better: %s (%s)", sug.name or "?",
+				sug.srcTxt or "world")
+		end
 		ui.qTotals:SetText(format(
-			"%s %s plan · %d crafts · cost %s · rev %s · est %s%s",
+			"%s %s plan · %d crafts · cost %s · rev %s · est %s%s%s",
 			ui.planProf or "", "",
 			tt.crafts or 0,
 			GM.Money(tt.cost or 0), GM.Money(tt.revenue or 0),
 			GM.Signed(tt.profit or 0),
-			learnN > 0 and format(" · %d to learn", learnN) or ""))
+			learnN > 0 and format(" · %d to learn", learnN) or "",
+			sugTxt))
 	else
 		ui.qOff = math.min(ui.qOff or 0, math.max(0, #qs - #ui.qRows))
 		W.ScrollText(ui.qP.count, ui.qOff, #ui.qRows, #qs)
