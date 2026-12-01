@@ -2444,36 +2444,43 @@ wrinit:SetScript("OnEvent", function()
 end)
 
 -- one-shot v2 migration (D12): r:<recipe> terms become i:<itemID>
--- craft intents when the recipe resolves; s:<service> terms keep
--- their ref with intent=craft (on=true -> craft); junk drops.
+-- craft intents when the recipe resolves; s:<service> and custom
+-- shopOffers terms keep their ref with intent=craft (on=true -> craft).
+-- The legacy t.on sweep runs even when shopTermsV2 is already set so
+-- custom prefix:num refs skipped by an earlier migration still convert.
 function W.MigrateShopTerms()
 	local st = GM.db and GM.db.shopTerms
-	if not st or GM.db.shopTermsV2 then return end
-	GM.db.shopTermsV2 = true
-	for ref, t in pairs(st) do
-		local kind, id = tostring(ref):match("^(%l+):(%d+)$")
-		if kind == "r" then
-			local r = GoblinMindCrafting
-				and GoblinMindCrafting.recipes
-				and GoblinMindCrafting.recipes[tonumber(id)]
-			if r and r.itemID and t.on then
-				local nref = "i:" .. r.itemID
-				local nt = st[nref] or {}
-				nt.intent = nt.intent or "craft"
-				nt.price = nt.price or t.price
-				nt.mats = nt.mats or t.mats
-				nt.note = nt.note or t.note
-				nt.toon = nt.toon or t.toon or r.toon
-				st[nref] = nt
+	if not st then return end
+	if not GM.db.shopTermsV2 then
+		GM.db.shopTermsV2 = true
+		for ref, t in pairs(st) do
+			local kind, id = tostring(ref):match("^(%l+):(%d+)$")
+			if kind == "r" then
+				local r = GoblinMindCrafting
+					and GoblinMindCrafting.recipes
+					and GoblinMindCrafting.recipes[tonumber(id)]
+				if r and r.itemID and t.on then
+					local nref = "i:" .. r.itemID
+					local nt = st[nref] or {}
+					nt.intent = nt.intent or "craft"
+					nt.price = nt.price or t.price
+					nt.mats = nt.mats or t.mats
+					nt.note = nt.note or t.note
+					nt.toon = nt.toon or t.toon or r.toon
+					st[nref] = nt
+					GM.db.shopDirty = true
+				end
+				st[ref] = nil
+			end
+		end
+	end
+	for _, t in pairs(st) do
+		if type(t) == "table" and t.on ~= nil then
+			if t.intent == nil and t.on then
+				t.intent = "craft"
 				GM.db.shopDirty = true
 			end
-			st[ref] = nil
-		else
-			if t.intent == nil then
-				t.intent = t.on and "craft" or nil
-				t.on = nil
-				if t.intent then GM.db.shopDirty = true end
-			end
+			t.on = nil
 		end
 	end
 end
