@@ -522,6 +522,21 @@ local function DoGMove(step)
 end
 
 local mailDraft -- { itemID, to, slots = { [sendSlot] = qty } }
+local stagingMail
+
+function B.ClearMailDraft()
+	mailDraft = nil
+end
+
+if hooksecurefunc then
+	if ClearSendMail then hooksecurefunc("ClearSendMail", B.ClearMailDraft) end
+	if SendMail then hooksecurefunc("SendMail", B.ClearMailDraft) end
+	if ClickSendMailItemButton then
+		hooksecurefunc("ClickSendMailItemButton", function()
+			if not stagingMail then mailDraft = nil end
+		end)
+	end
+end
 
 local function ReadSendSlot(i)
 	if not GetSendMailItem then return nil end
@@ -631,7 +646,10 @@ local function DoMail(step)
 	if not slot then return nil, "no more in bags" end
 	if not free then return nil, "mail is full (12 attachments)" end
 	PickupItem(slot.bag, slot.slot)
-	ClickSendMailItemButton(free)
+	stagingMail = true
+	local ok, err = pcall(ClickSendMailItemButton, free)
+	stagingMail = nil
+	if not ok then error(err, 0) end
 	if not owned or occupied == 0 then
 		mailDraft = { itemID = step.itemID, to = step.to, slots = {} }
 	end

@@ -113,6 +113,23 @@ function ClearSendMail()
     state.draftCod = 0
 end
 
+function enable_hooks()
+    function hooksecurefunc(a, b, c)
+        local tbl, name, fn
+        if type(a) == "table" then
+            tbl, name, fn = a, b, c
+        else
+            tbl, name, fn = _G, a, b
+        end
+        local orig = tbl[name]
+        tbl[name] = function(...)
+            local r1, r2, r3, r4 = orig(...)
+            fn(...)
+            return r1, r2, r3, r4
+        end
+    end
+end
+
 function SendMail(to, subject, body)
     local attached = {}
     for i = 1, 12 do
@@ -182,9 +199,11 @@ def to_py(runtime, value):
     return value
 
 
-def load_env(runtime):
+def load_env(runtime, with_hooks=True):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(HARNESS)
+    if with_hooks:
+        lua.globals().enable_hooks()
     lua.execute(BANKING.read_text(encoding="utf-8"), "GoblinMind", lua.globals().GM)
     return lua
 
@@ -368,6 +387,54 @@ class MailDraftGuardTests(unittest.TestCase):
                     [(v["itemID"], v["count"]) for v in st["sent"][1]["items"].values()],
                     [(99, 3), (10, 2)],
                 )
+
+    def test_cleared_and_reattached_same_item_draft_not_sent(self):
+        for name, runtime in RUNTIMES:
+            for with_hooks in (True, False):
+                with self.subTest(runtime=name, with_hooks=with_hooks):
+                    lua = load_env(runtime, with_hooks=with_hooks)
+                    self._setup(
+                        lua,
+                        bags={0: [{"itemID": 10, "stackCount": 3}, {"itemID": 10, "stackCount": 3}]},
+                    )
+                    step = lua.table_from({"kind": "mail", "itemID": 10, "qty": 3, "to": "Alt"})
+                    r1 = lua.globals().GM.Banking.Execute(step)
+                    self.assertEqual(r1[0] if isinstance(r1, tuple) else r1, "confirm")
+
+                    # Player clears the draft (hooked ClearSendMail or MailUI CLEAR -> ClearMailDraft)
+                    lua.globals().ClearSendMail()
+                    if not with_hooks:
+                        lua.globals().GM.Banking.ClearMailDraft()
+                    # Player manually reattaches a matching 3-stack of item 10 for another recipient
+                    lua.globals().set_draft_slot(1, 10, 3)
+
+                    r2 = lua.globals().GM.Banking.Execute(step)
+                    ok2 = r2[0] if isinstance(r2, tuple) else r2
+                    st = to_py(runtime, lua.globals().get_state())
+                    self.assertIsNone(ok2)
+                    self.assertEqual(st["sent"], {})
+                    self.assertEqual(draft_items(st), [(1, 10, 3)])
+
+    def test_manual_click_send_mail_item_button_invalidates_ownership(self):
+        for name, runtime in RUNTIMES:
+            with self.subTest(runtime=name):
+                lua = load_env(runtime, with_hooks=True)
+                self._setup(
+                    lua,
+                    bags={0: [{"itemID": 10, "stackCount": 3}, {"itemID": 10, "stackCount": 3}]},
+                )
+                step = lua.table_from({"kind": "mail", "itemID": 10, "qty": 3, "to": "Alt"})
+                r1 = lua.globals().GM.Banking.Execute(step)
+                self.assertEqual(r1[0] if isinstance(r1, tuple) else r1, "confirm")
+
+                # Manual ClickSendMailItemButton outside DoMail clears ownership
+                lua.globals().ClickSendMailItemButton(1)
+                r2 = lua.globals().GM.Banking.Execute(step)
+                ok2 = r2[0] if isinstance(r2, tuple) else r2
+                st = to_py(runtime, lua.globals().get_state())
+                self.assertIsNone(ok2)
+                self.assertEqual(st["sent"], {})
+                self.assertEqual(draft_items(st), [(1, 10, 3)])
 
 
 if __name__ == "__main__":
