@@ -247,17 +247,19 @@ local function BuildUI()
 	-- wide enough for the armed "SURE?" label — it used to squeeze
 	-- into DEL's box and read "S…"
 	local delG = Btn(treeP, "DEL", 44, 18)
+	ui.delBtn = delG
 	delG:SetPoint("LEFT", renG, "RIGHT", 2, 0)
 	delG:SetScript("OnClick", function(self)
-		if not ui.editPath or ui.editPath == "Base Group" then return end
-		if not ui.delArm then
-			ui.delArm = true
+		local path = editPath()
+		if path == "Base Group" then return end
+		if ui.delArm ~= path then
+			ui.delArm = path
 			self.text:SetText("SURE?")
 			return
 		end
 		ui.delArm = nil
 		self.text:SetText("DEL")
-		GM.Groups.Delete(ui.editPath)
+		GM.Groups.Delete(path)
 		ui.editPath = "Base Group"
 		GU.Refresh()
 	end)
@@ -915,7 +917,11 @@ end
 
 function GU.Refresh(vm)
 	if not ui then return end
-	ui.editPath = ui.editPath or "Base Group"
+	ui.editPath = editPath()
+	if ui.delArm and ui.delArm ~= ui.editPath then
+		ui.delArm = nil
+		ui.delBtn.text:SetText("DEL")
+	end
 	vm = vm or Data()
 	if ui.itemsNode then
 		ui.itemsNode:SetVisible(ui.page == "items")
