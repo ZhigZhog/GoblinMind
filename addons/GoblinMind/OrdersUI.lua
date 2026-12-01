@@ -1400,34 +1400,38 @@ if GM.OnItemInfoLoaded then
 	end)
 end
 
-local function BrowsePaint()
-	for i = 1, ROWS do ui.rows[i]:Hide() end
-	ui.listP.title:SetText("FIND ITEM")
-	ui.listP.count:SetText("")
+local function PickerPaint()
+	local search = ui.view == "search"
 	local q = (ui.search:GetText() or ""):lower():gsub("^%s+", "")
 		:gsub("%s+$", "")
 	local qid = tonumber(q)
 	local idx = BrowseIndex()
-	local hits = {}
-	if q == "" then
-		hits = idx
-	else
-		for i = 1, #idx do
-			local e = idx[i]
+	local hits, matched = idx, #idx
+	if q ~= "" then
+		hits, matched = {}, 0
+		for _, e in ipairs(idx) do
 			if (e.lname ~= "" and e.lname:find(q, 1, true))
 				or (qid and tostring(e.id):find(q, 1, true)) then
-				hits[#hits + 1] = e
-				if #hits >= BROWSE_MAX then break end
+				matched = matched + 1
+				if matched <= BROWSE_MAX then hits[matched] = e end
+				if search and matched == BROWSE_MAX then break end
 			end
 		end
 	end
-	local more = #idx - #hits
-	ui.listP.title:SetText("FIND ITEM — " .. (q == ""
-		and (#idx .. " items")
-		or (#hits .. (more > 0 and "+" .. more or "") .. " match")))
+	local limit = not search and q == "" and matched
+		or math.min(matched, BROWSE_MAX)
+	if search then
+		ui.listP.title:SetText("SEARCH — pick an item"
+			.. (limit > 0 and (" · " .. limit .. " match") or ""))
+	else
+		ui.listP.title:SetText("FIND ITEM — " .. matched
+			.. (q == "" and " items" or " match"))
+	end
+	ui.listP.count:SetText("")
 	for i = 1, BrowseWant() do
 		local r = ui.browseRows[i] or MkBrowseRow(i)
-		local e = hits[i + (ui.browseScroll or 0)]
+		local pos = i + (ui.browseScroll or 0)
+		local e = pos <= limit and hits[pos]
 		if e then
 			r.itemID = e.id
 			local icon = GM.ItemIcon(e.id)
@@ -1452,43 +1456,7 @@ local function SearchPaint()
 	ui.searchBack:SetShown(ui.searchItem ~= nil)
 	ui.search:SetShown(ui.searchItem == nil)
 	if not ui.searchItem then
-		for i = 1, ROWS do ui.rows[i]:Hide() end
-		-- same paint as FIND ITEM, different click target
-		local q = (ui.search:GetText() or ""):lower()
-			:gsub("^%s+", ""):gsub("%s+$", "")
-		local qid = tonumber(q)
-		local idx = BrowseIndex()
-		local hits = {}
-		for i = 1, #idx do
-			local e = idx[i]
-			if q == "" or (e.lname ~= ""
-					and e.lname:find(q, 1, true))
-				or (qid and tostring(e.id):find(q, 1, true)) then
-				hits[#hits + 1] = e
-				if #hits >= BROWSE_MAX then break end
-			end
-		end
-		ui.listP.title:SetText("SEARCH — pick an item"
-			.. (#hits > 0 and (" · " .. #hits .. " match") or ""))
-		ui.listP.count:SetText("")
-		for i = 1, BrowseWant() do
-			local r = ui.browseRows[i] or MkBrowseRow(i)
-			local e = hits[i + (ui.browseScroll or 0)]
-			if e then
-				r.itemID = e.id
-				local icon = GM.ItemIcon(e.id)
-				if icon then r.icon:SetTexture(icon) r.icon:Show()
-				else r.icon:Hide() end
-				r.name:SetText(e.name or ("item " .. e.id))
-				r.name:SetTextColor(GM.NameColor(e.id))
-				local row = GM.ItemEntry and GM.ItemEntry(e.id)
-				local mkt = row and (row.mkt or row.mb or row.p)
-				r.price:SetText(mkt
-					and GoldText(mkt) .. " ea" or "—")
-				r.idfs:SetText("#" .. e.id)
-				r:Show()
-			else r:Hide() end
-		end
+		PickerPaint()
 		return
 	end
 	-- results state
@@ -1689,7 +1657,7 @@ function OU.Refresh(vm)
 	if ui.view == "find" then
 		for i = 1, ROWS do ui.rows[i]:Hide() end
 		for i = 1, DET_MAX do ui.det[i]:Hide() end
-		BrowsePaint()
+		PickerPaint()
 	elseif ui.view == "search" then
 		for i = 1, ROWS do ui.rows[i]:Hide() end
 		for i = 1, DET_MAX do ui.det[i]:Hide() end

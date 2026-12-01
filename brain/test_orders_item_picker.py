@@ -1,0 +1,243 @@
+#!/usr/bin/env python
+"""Drive the real OrdersUI pickers under Lua 5.1 and LuaJIT, without WoW.
+
+Run with --ref <git-ref> to exercise OrdersUI.lua from another revision.
+"""
+
+import argparse
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+from lupa import lua51, luajit21
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ORDERS_UI = "addons/GoblinMind/OrdersUI.lua"
+RUNTIMES = (("Lua 5.1", lua51), ("LuaJIT", luajit21))
+
+STUB = """
+local function noop() end
+local function empty() return {} end
+local function zero() return 0 end
+local widgets = {}
+function widgets:SetText(text)
+    self.value = text
+    if self.OnTextChanged then self:OnTextChanged() end
+end
+function widgets:GetText() return self.value or "" end
+function widgets:SetShown(shown) self.shown = shown end
+function widgets:IsShown() return self.shown end
+function widgets:Show() self:SetShown(true) end
+function widgets:Hide() self:SetShown(false) end
+function widgets:SetScript(event, fn) self[event] = fn end
+function widgets:SetSize(_, h) self.height = h end
+function widgets:GetHeight() return self.height end
+for _, method in ipairs({"SetPoint", "SetWidth", "SetWordWrap", "SetJustifyH",
+        "SetClipsChildren", "EnableMouseWheel", "SetAllPoints", "SetColorTexture",
+        "SetTextColor", "SetTexture"}) do
+    widgets[method] = noop
+end
+local function widget() return setmetatable({shown = true}, {__index = widgets}) end
+widgets.CreateTexture = widget
+
+local catalogue, names = {}, {}
+for id = 1, 7441 do
+    catalogue[id] = true
+    names[id] = ("Supply %04d"):format(id)
+end
+names[7440], names[7441] = "Dust [Fine]", "Dust coarse"
+local list, mode, query, back, postSlot
+local rowButtons = {}
+local plannerID, searchID, opsID
+local modified = false
+
+function CreateFrame(kind, _, parent)
+    local w = widget()
+    if kind == "Button" and list and parent == list then
+        rowButtons[#rowButtons + 1] = w
+    end
+    return w
+end
+function IsModifiedClick() return modified end
+GM = {
+    Widgets = {
+        Window = widget, GoldEdit = widget, PageTabs = function() return {set = noop} end,
+        TitledPanel = function(_, text, _, _, _, h)
+            local w = widget()
+            w.title, w.count, w.height = widget(), widget(), h
+            if text == "TRADE" then list = w end
+            return w
+        end,
+        ActionBtn = function(_, text)
+            local w = widget()
+            w.text = widget()
+            w.text:SetText(text)
+            if text == "FIND ITEM" then mode = w end
+            if text == "« ITEMS" then back = w end
+            return w
+        end,
+        HintEdit = function(_, _, hint)
+            local w = widget()
+            w.hint = widget()
+            if hint == "filter by name or item id" then query = w end
+            return w
+        end,
+        ItemSlot = function()
+            postSlot = widget()
+            postSlot.icon, postSlot.iconBtn = widget(), widget()
+            postSlot.name, postSlot.sub = widget(), widget()
+            return postSlot
+        end,
+    },
+    db = {}, Groups = {db = {groups = {}}},
+    Writs = {ShopDirty = function() return false end},
+    View = {Register = noop}, MakeFontString = widget, CC = function() return "" end,
+    RGB = noop, NameColor = noop, ItemIcon = function() return 123 end,
+    ItemName = function(id) return names[id] end,
+    ItemNameOr = function(id) return names[id] or "item " .. id end,
+    MoneyShort = tostring,
+    ItemEntry = function(id) if id == 7440 then return {mkt = 42} end end,
+    PlanQueue = {SetItem = function(id) plannerID = id end},
+    Ops = {Click = function(id) opsID = id end},
+    Orders = {
+        Catalog = function() return catalogue end, Generated = function() return 1 end,
+        ClearAcked = noop, ReserveSync = noop, Boards = empty, MyUUID = noop,
+        InboxCODs = empty, ReserveTotal = zero, Underfunded = noop,
+        SearchItem = function(id) searchID = id end, SearchRows = empty,
+    },
+}
+
+function open_picker(search)
+    GM.OrdersUI.Show()
+    mode:OnClick()
+    if search then mode:OnClick() end
+end
+function set_query(text) query:SetText(text) end
+function scroll(delta) list:OnMouseWheel(delta) end
+function picker_snapshot()
+    local rows = {}
+    for _, row in ipairs(rowButtons) do
+        if row:IsShown() then
+            rows[#rows + 1] = {row.itemID, row.name:GetText(), row.price:GetText()}
+        end
+    end
+    return list.title:GetText(), rows
+end
+function click_row(index, mod)
+    assert(rowButtons[index]:IsShown())
+    modified = mod
+    rowButtons[index]:OnClick()
+    modified = false
+    return plannerID, postSlot.iconBtn.itemID, searchID, opsID
+end
+function back_to_picker() back:OnClick() end
+"""
+
+
+def orders_source(ref=None):
+    if ref:
+        return subprocess.check_output(
+            ["git", "show", f"{ref}:{ORDERS_UI}"], cwd=ROOT, encoding="utf-8"
+        )
+    return (ROOT / ORDERS_UI).read_text(encoding="utf-8")
+
+
+def open_picker(runtime, source, *, search=False):
+    lua = runtime.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(STUB)
+    env = lua.globals()
+    lua.execute(source, "GoblinMind", env.GM)
+    env.open_picker(search)
+    return env
+
+
+def snapshot(env):
+    title, rows = env.picker_snapshot()
+    return title, [(rows[i][1], rows[i][2], rows[i][3]) for i in range(1, len(rows) + 1)]
+
+
+class OrdersItemPicker(unittest.TestCase):
+    source = None
+
+    @classmethod
+    def setUpClass(cls):
+        if cls.source is None:
+            cls.source = orders_source()
+
+    def test_find_count_excludes_nonmatches(self):
+        for name, runtime in RUNTIMES:
+            with self.subTest(runtime=name):
+                env = open_picker(runtime, self.source)
+                env.set_query("  DuSt  ")
+                title, rows = snapshot(env)
+                print(f"  {name} simulated: {title} | {rows}", file=sys.stderr)
+                self.assertEqual(title, "FIND ITEM — 2 match")
+                env.set_query("missing")
+                self.assertEqual(snapshot(env), ("FIND ITEM — 0 match", []))
+
+    def test_pick_matching_rows_and_click_targets(self):
+        for name, runtime in RUNTIMES:
+            for search in (False, True):
+                with self.subTest(runtime=name, search=search):
+                    env = open_picker(runtime, self.source, search=search)
+                    env.set_query("  DuSt  ")
+                    self.assertEqual(snapshot(env)[1], [
+                        (7440, "Dust [Fine]", "42 ea"), (7441, "Dust coarse", "—"),
+                    ])
+                    env.set_query("[Fine]")
+                    self.assertEqual(snapshot(env)[1], [(7440, "Dust [Fine]", "42 ea")])
+                    env.set_query("7441")
+                    self.assertEqual(snapshot(env)[1], [(7441, "Dust coarse", "—")])
+                    env.set_query("missing")
+                    self.assertEqual(snapshot(env)[1], [])
+                    if search:
+                        self.assertEqual(snapshot(env)[0], "SEARCH — pick an item")
+                    env.set_query("dust")
+                    self.assertEqual(env.click_row(1, True), (None, None, None, 7440))
+                    if search:
+                        self.assertEqual(env.click_row(2, False), (None, None, 7441, 7440))
+                        self.assertEqual(snapshot(env), ("SEARCH — Dust coarse · 0 listings · 0s", []))
+                        env.back_to_picker()
+                        self.assertEqual(snapshot(env)[0], "SEARCH — pick an item · 2 match")
+                    else:
+                        self.assertEqual(env.click_row(2, False), (7441, 7441, None, 7440))
+                    print(f"  {name} {'SEARCH' if search else 'FIND ITEM'}: ok", file=sys.stderr)
+
+    def test_blank_query_reach(self):
+        for name, runtime in RUNTIMES:
+            for search in (False, True):
+                with self.subTest(runtime=name, search=search):
+                    env = open_picker(runtime, self.source, search=search)
+                    env.set_query("   ")
+                    title = "SEARCH — pick an item · 600 match" if search else "FIND ITEM — 7441 items"
+                    self.assertEqual(snapshot(env)[0], title)
+                    env.scroll(-199)
+                    ids = range(596, 599 if search else 617)
+                    self.assertEqual([r[0] for r in snapshot(env)[1]], list(ids))
+                    env.scroll(-1)
+                    ids = [] if search else list(range(599, 620))
+                    self.assertEqual([r[0] for r in snapshot(env)[1]], ids)
+                    print(f"  {name} {title}: ok", file=sys.stderr)
+
+    def test_broad_query_counts_matches_but_keeps_row_cap(self):
+        for name, runtime in RUNTIMES:
+            for search in (False, True):
+                with self.subTest(runtime=name, search=search):
+                    env = open_picker(runtime, self.source, search=search)
+                    env.set_query("supply")
+                    env.scroll(-199)
+                    title, rows = snapshot(env)
+                    self.assertEqual([r[0] for r in rows], [598, 599, 600])
+                    expected = "SEARCH — pick an item · 600 match" if search else "FIND ITEM — 7439 match"
+                    self.assertEqual(title, expected)
+                    print(f"  {name} {title}: ok", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ref", help="test OrdersUI.lua at this git ref")
+    args, rest = parser.parse_known_args()
+    OrdersItemPicker.source = orders_source(args.ref)
+    unittest.main(argv=[sys.argv[0], "-v", *rest])
