@@ -3663,27 +3663,28 @@ local function OnLoot()
 				-- fishing: a fishable AREA zoned like a hunt camp —
 				-- catches are the camp's "kills", pockets are the
 				-- spots fished inside it
-				nd = MergeNode(pos, gKind, nm,
-					{ mergeOnly = true, mergeYd = 36 })
-				if not nd then
-					-- a catch near a static pool spawn mints or
-					-- merges a NAMED fish node at the POOL's
-					-- position — not the player's, so hits merge
-					-- stable regardless of casting angle. 30yd:
-					-- the bobber must land inside the pool, but
-					-- the player records from the bank
-					local pool = PoolNear(pos, 30)
-					if pool then
-						local pp = { map = pos.map,
-							n = pool.n, w = pool.w, c = pool.c }
-						if GM.MapPos then
-							pp.x, pp.y = GM.MapPos(
-								pool.c, pool.n, pool.w, pos.map)
-						end
-						nd = MergeNode(pp, "fish", pool.name,
-							{ mergeYd = 36 })
-						if nd then nd.pool = true end
+				-- pool-FIRST: the static spawn is the school's truth.
+				-- The merge branch re-stamps pool.name on every hit —
+				-- necessary because MergeNode renames on merge and the
+				-- hit-test below must pass nil (an early revision passed
+				-- the fish's item name and every catch overwrote the
+				-- school node's name with "Oily Blackmouth")
+				local pool = PoolNear(pos, 30)
+				if pool then
+					local pp = { map = pos.map,
+						n = pool.n, w = pool.w, c = pool.c }
+					if GM.MapPos then
+						pp.x, pp.y = GM.MapPos(
+							pool.c, pool.n, pool.w, pos.map)
 					end
+					nd = MergeNode(pp, "fish", pool.name,
+						{ mergeYd = 36 })
+					if nd then nd.pool = true end
+				else
+					-- hit-test only, no name: merging into a recorded
+					-- non-pool node (shared/legacy) must not rename it
+					nd = MergeNode(pos, gKind, nil,
+						{ mergeOnly = true, mergeYd = 36 })
 				end
 				if not nd then
 					local zn, tail = MergeZone(pos, "fish", items)

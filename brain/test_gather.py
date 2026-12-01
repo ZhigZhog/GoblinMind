@@ -2556,6 +2556,28 @@ check('open-water catch still zones when no pool is near',
       g._OWZ is not None and len(g._OWZ) > g._ZB)
 check('no fish node minted far from pools', g._FAR_NODE is None)
 
+# regression: repeat catches must not rename the school node to the
+# fish's item name — MergeNode's merge branch renames on merge, and
+# the fish hit-test used to carry nm ("Oily Blackmouth") into it
+lua.execute("""
+	_NOW.t = _NOW.t + 30
+	_POS.n, _POS.w = 1010, 2005
+	SetLoot({ { name = \"Oily Blackmouth\", qty = 1,
+		link = \"|Hitem:6358::::::::|h[Oily Blackmouth]|h\" } })
+""")
+ev('UNIT_SPELLCAST_SUCCEEDED', 'player', 'crn', 7731)
+ev('LOOT_OPENED')
+nd_list2 = g.GoblinMindGather.nodes[1419]
+renamed = None
+for i in range(1, len(nd_list2) + 1):
+    nd = nd_list2[i]
+    if nd.pool and abs((nd.n or 0) - 1000) < 1:
+        renamed = nd
+check('repeat catch keeps the school name',
+      renamed is not None and renamed.name == 'Oily Blackmouth School')
+check('repeat catch merged into the same pool node',
+      renamed is not None and (renamed.hits or 0) >= 2)
+
 # regression: a DB with NO fishPools (pre-emit client) must neither
 # error nor match — poolIdx must build empty instead of staying nil
 lua.execute("""
