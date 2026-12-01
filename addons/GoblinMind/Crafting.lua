@@ -1277,9 +1277,29 @@ local function ResolveSources(entries)
 		if b > 0 then ResolveMat(itemID, b, inPath) end
 	end
 
+	local recipes = GoblinMindCrafting.recipes
+	local recipeByOutput, lastRecipeID, indexed = {}, nil, false
+	local function FindRecipe(itemID)
+		local cached = recipeByOutput[itemID]
+		if cached then return cached, recipes[cached] end
+		if indexed then return end
+		-- Resume the original pairs order, keeping its first learned match.
+		for rid, r in next, recipes, lastRecipeID do
+			local output = r.itemID
+			if output ~= nil and not r.unlearned and not recipeByOutput[output] then
+				recipeByOutput[output] = rid
+				if output == itemID then
+					lastRecipeID = rid
+					return rid, r
+				end
+			end
+		end
+		indexed = true
+	end
+
 	-- satisfy `need` units of itemID: craft when cheaper, else buy
 	ResolveMat = function(itemID, need, inPath)
-		local rid, r = C.RecipeForItem(itemID)
+		local rid, r = FindRecipe(itemID)
 		if rid and not inPath[rid] then
 			local crafts = ceil(need / (r.numMade or 1))
 			local e = C.Economics(rid, crafts)
