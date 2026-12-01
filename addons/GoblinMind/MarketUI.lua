@@ -90,6 +90,7 @@ end
 
 local function ScanAsks()
 	if not M.itemID then return end
+	local bookKey = M.ctx.bookKey
 	-- askWait is a TIMESTAMP, not a bool: past 90s the busy flags
 	-- themselves are suspect (a dead collect chain leaves
 	-- 'collecting' set forever) — try the query anyway; a refused
@@ -98,9 +99,8 @@ local function ScanAsks()
 	if GM.AH.Busy and GM.AH.Busy() and not stale then
 		if not M.askWait then
 			M.askWait = GetTime()
-			local id = M.itemID
 			local function retry()
-				if not M.askWait or M.itemID ~= id or not GM.AH.open then
+				if not M.askWait or M.ctx.bookKey ~= bookKey or not GM.AH.open then
 					return
 				end
 				if GM.AH.Busy and GM.AH.Busy()
@@ -122,14 +122,14 @@ local function ScanAsks()
 		-- a dropped query never calls back (M.asks stays nil); an
 		-- empty callback while the book insists lots exist is a lost
 		-- race — both deserve the retry, a truly unlisted item doesn't
-		if M.itemID ~= id or (M.askTries or 0) >= 3 then return end
+		if M.ctx.bookKey ~= bookKey or (M.askTries or 0) >= 3 then return end
 		local n = (M.ctx and M.ctx.entry and M.ctx.entry.n) or 0
 		if not M.asks or (#M.asks == 0 and n > 0) then
 			ScanAsks()
 		end
 	end)
 	GM.AH.ScanItem(id, name, function(asks)
-		if M.itemID ~= id then return end -- retargeted mid-scan
+		if M.ctx.bookKey ~= bookKey then return end -- retargeted mid-scan
 		M.asks = asks or {}
 		M.askT = GetTime()
 		-- live scan says empty but a just-built book says lots — the
@@ -160,7 +160,7 @@ local function ScanAsks()
 		-- the chips + NUMBERS stay live — keyed per variant, so a
 		-- suffixed scan writes its own bookKey row instead of lying
 		-- about the itemID-wide market
-		GM.AH.FreshenBook(GM.AH.BookKey(id, M.itemKey), asks)
+		GM.AH.FreshenBook(bookKey, asks)
 		MU.Refresh()
 	end, M.itemKey)
 end
@@ -168,11 +168,8 @@ end
 function MU.SetItem(id, link, key)
 	local ctx = GM.Ctx(id, link, key)
 	if not ctx then return end
-	-- same id under a different suffix is a different market — the
-	-- cached ladder belongs to the old variant's key
-	local changed = M.itemID ~= ctx.id
-		or (M.itemKey and M.itemKey.itemSuffix or 0)
-			~= (ctx.key and ctx.key.itemSuffix or 0)
+	-- the cached ladder belongs to the old variant's book key
+	local changed = not M.ctx or M.ctx.bookKey ~= ctx.bookKey
 	-- ctx owns normalization — suffix spliced, bracket corrected;
 	-- stored link/key/name/color all read the same resolved shape
 	M.itemID, M.itemKey, M.ctx = ctx.id, ctx.key, ctx
