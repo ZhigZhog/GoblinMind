@@ -11,8 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 ADDON = ROOT / "addons/GoblinMind"
 RUNTIMES = (lua51, luajit21)
 FIXTURE = r'''
+local mailDelay = ...
 local rows = {
-	{ auctionID = 9001, itemID = 123, quantity = 1, status = 1, buyoutAmount = 500 },
+	{ auctionID = 9001, itemID = 123, quantity = 1, status = 1,
+		buyoutAmount = 500, timeLeftSeconds = mailDelay },
 	{ auctionID = 9002, itemID = 456, quantity = 2, status = 0, buyoutAmount = 1000 },
 }
 C_AuctionHouse = {
@@ -28,8 +30,9 @@ function GetInboxInvoiceInfo() error("empty inbox") end
 local ledger = GM.Ledger
 ledger.Record("post", { itemID = 456, qty = 2, unit = 1000, dep = 777 })
 ledger.Record("sell", { itemID = 123, qty = 1, unit = 500, auctionID = 9001 })
-ledger.Gold(500, "money")
-assert(ledger.Accounts().rcbl == 0 and ledger.Accounts().dep == 777)
+if mailDelay == nil then ledger.Gold(500, "money") end
+assert(ledger.Accounts().rcbl == (mailDelay == nil and 0 or 500))
+assert(ledger.Accounts().dep == 777)
 fire_event("MAIL_INBOX_UPDATE")
 fire_event("OWNED_AUCTIONS_UPDATED")
 local live = assert(GM.Inventory.OwnedByKey(9002))
@@ -77,6 +80,15 @@ class TxForDefaultCharTest(unittest.TestCase):
                 lua.execute('fire_event("ADDON_LOADED", "GoblinMind")')
                 self.assertEqual(lua.execute(FIXTURE), (0, 777, 777),
                                  "(receivable, live listing deposit, ledger deposit)")
+
+    def test_refresh_owned_keeps_receivable_while_mail_is_in_transit(self):
+        for runtime in RUNTIMES:
+            for mail_delay, expected in ((3600, 500), (0, 0)):
+                lua = load(runtime)
+                with self.subTest(runtime=lua.lua_implementation, mail_delay=mail_delay):
+                    lua.execute('fire_event("ADDON_LOADED", "GoblinMind")')
+                    receivable, _, _ = lua.execute(FIXTURE, mail_delay)
+                    self.assertEqual(receivable, expected)
 
 
 if __name__ == "__main__":

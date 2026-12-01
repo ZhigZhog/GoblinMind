@@ -602,11 +602,10 @@ function GM.Inventory.RefreshOwned()
 	-- Forever keeps status~=0 rows flagged AFTER the proceeds mail
 	-- is taken — a wholesale snap then resurrects collected
 	-- receivables on every reconcile (the recurring phantom
-	-- incoming). The mailbox is the resolution authority: a flagged
-	-- row whose invoice aid is present still owes; one whose
-	-- journaled sell has no invoice left in a live inbox already
-	-- paid — the journal's own rcbl carries it until Gold(+)
-	-- settles. Rows with no aid join stay status-quo.
+	-- incoming). An invoice or a running mail countdown means the
+	-- row still owes. Once the countdown ends, a journaled sale
+	-- with no invoice in a live inbox is treated as collected.
+	-- Rows with no aid join stay status-quo.
 	local pending = 0  -- sold rows awaiting collection = true rcbl
 	local invAidNet, invOrphan = {}, 0
 	if GetInboxInvoiceInfo then
@@ -678,15 +677,16 @@ function GM.Inventory.RefreshOwned()
 					itemLink = info.itemLink,
 				}
 			end
+			local mailInTransit = (info.timeLeftSeconds or 0) > 0
 			if aid and invAidNet[aid] then
 				-- sold, invoice still uncollected — its net is the
 				-- exact receivable
 				pending = pending + invAidNet[aid]
-			elseif not (aid and inboxLive and journaledSell[aid]) then
+			elseif not (aid and inboxLive and journaledSell[aid]
+				and not mailInTransit) then
 				pending = pending + (info.buyoutAmount or info.buyout
 					or info.bidAmount or 0)
 			end
-			-- else: journaled + invoice gone + live inbox = collected
 		end
 		if id and not dupAid and not inactive then
 			if aid then seenAid[aid] = true end
