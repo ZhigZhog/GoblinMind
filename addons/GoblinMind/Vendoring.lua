@@ -168,9 +168,10 @@ end
 -- Every vendor sale lands in the buyback list no matter who made it
 -- — our vendoring UI, destroy plans, or a bare Blizzard right-click.
 -- Diffing the slots is the single detector for sells: new qty = a
--- sale (vendor leg), vanished qty = a buyback (vendorbuy). Buys get
--- a hooksecurefunc on the global so manual purchases journal too;
+-- sale (vendor leg). A vanished row can be a buyback or an eviction
+-- from the capped list. Global hooks journal manual purchases;
 -- GM.MerchantBuy's own calls set _hookSkip so they don't double.
+local BUYBACK_CAPACITY = 12
 local bbSnap = {}
 
 local function ReadBuyback()
@@ -185,7 +186,7 @@ local function ReadBuyback()
 			out[i] = { id = id, qty = qty or 1, price = price or 0 }
 		end
 	end
-	return out
+	return out, n
 end
 
 local function LastUnit(snap, id)
@@ -219,7 +220,7 @@ V.Price = {
 }
 
 local function BuybackDiff()
-	local now = ReadBuyback()
+	local now, slotCount = ReadBuyback()
 	local before, after = {}, {}
 	for _, e in pairs(bbSnap) do
 		before[e.id] = (before[e.id] or 0) + e.qty
@@ -241,7 +242,9 @@ local function BuybackDiff()
 			if j.qty <= 0 then V._bbJourn[id] = nil end
 			q = q - c
 		end
-		if q <= 0 then return end
+		-- A sale can evict an older stack when the list fills up.
+		-- Without the hook, a disappearance at capacity isn't proof of a buy.
+		if q <= 0 or slotCount >= BUYBACK_CAPACITY then return end
 		-- the money outflow is the real basis; the row/sell price
 		-- is only the fallback when no delta ever arrives
 		GM.Ledger.ExpectBuy(id, q,
