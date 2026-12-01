@@ -319,23 +319,22 @@ function B.Rename(i, name)
 	local a = DB()[i]
 	name = type(name) == "string" and strtrim(name) or ""
 	if not (a and name ~= "") then return nil end
-	local old, shared, siblingXfer = a.name, false, 0
+	local old, shared = a.name, false
 	for j, o in ipairs(DB()) do
 		if j ~= i then
 			if o.name == name then return nil end
 			if o.name == old and SameKey(OwnerKey(a), OwnerKey(o)) then
 				shared = true
-				siblingXfer = siblingXfer + (o.xfer or 0)
 			end
 		end
 	end
 	local ledger = GM.Ledger
 	if old ~= name and IsSelf(a) and ledger and ledger.Accounts and ledger.Record then
-		local x
-		if shared and not a.pool then
+		local x = 0
+		if not shared then
+			x = ledger.Accounts()["acct:" .. old] or 0
+		elseif not a.pool then
 			x = a.xfer or 0
-		else
-			x = (ledger.Accounts()["acct:" .. old] or 0) - siblingXfer
 		end
 		if x > 0 then
 			ledger.Record("transfer", { from = old, to = name, amt = x })

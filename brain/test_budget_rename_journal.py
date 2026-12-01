@@ -9,7 +9,7 @@ from lupa import lua51, luajit21
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCENARIO = """
+SETUP = """
 _NAME = "Player"
 GoblinMindSettings._money = 10000
 GM.Inventory = { OwnedLoaded = function() return false end }
@@ -19,6 +19,8 @@ GM.Print = function(line)
         auditLine = line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
     end
 end
+"""
+LOGIN = """
 fire_event("ADDON_LOADED", "GoblinMind")
 fire_event("PLAYER_LOGIN")
 
@@ -31,7 +33,9 @@ end
 local function balance(name)
     return L.Accounts()["acct:" .. name] or 0
 end
+"""
 
+RENAME_SCENARIO = """
 local a = B.Add("Materials", "craft", 2000)
 local b = B.Add("Auctions", "ah", 2000)
 assert(B.Transfer(3, 2, 500) == 500)
@@ -77,10 +81,32 @@ audit("after separating duplicate names")
 
 local sharedPoolName = B.Add("Purse", "ah", 0)
 assert(B.Transfer(4, 8, 100) and sharedPoolName.xfer == 100)
+local sharedMemo = balance("Purse")
 assert(B.Rename(1, "Bank") == pool)
-check("pool rename leaves the shared envelope's transfer balance", balance("Purse"), 100)
-check("pool rename moves only the pool's balance", balance("Bank"), -100)
-audit("after separating a pool and envelope name")
+check("pool rename leaves an ambiguous memo unchanged", balance("Purse"), sharedMemo)
+check("pool rename does not infer a balance from an ambiguous memo", balance("Bank"), 0)
+"""
+
+SHARED_POOL_SAVE = """
+GoblinMindSettings.budgets = {
+    { name = "Player", kind = "ah", pool = true },
+    { name = "Player", kind = "ah", xfer = 200 },
+    { name = "Player", kind = "ah", xfer = 300 },
+    { name = "Funding", kind = "ah", xfer = -500 },
+}
+GoblinMindLedger = { byChar = { ["Player-Realm"] = { transactions = {
+    { t = time(), ty = "transfer", q = 200, je = { ["acct:Funding"] = -200, ["acct:Player"] = 200 } },
+    { t = time(), ty = "transfer", q = 300, je = { ["acct:Funding"] = -300, ["acct:Player"] = 300 } },
+} } } }
+"""
+
+SHARED_POOL_SCENARIO = """
+assert(balance("Player") == 0 and balance("reconcile") == 500)
+assert(B.Rename(1, "Bank") and B.List()[1].name == "Bank")
+check("pool rename after login does not invent debt", balance("Bank"), 0)
+check("pool rename after login does not invent credit", balance("Player"), 0)
+B.ReconcileXfer()
+check("pool journal stays clear after the next reconciliation", balance("Bank"), 0)
 """
 
 
@@ -102,14 +128,15 @@ def run(label, runtime, ref):
         print(f"{'PASS' if ok else 'FAIL'} {label} {name}: {actual}"
               + ("" if ok else f" (expected {expected})"))
 
-    lua = runtime()
-    lua.execute(source("brain/sim/wow_stub.lua", ref))
-    lua.execute("SlashCmdList = {}; date = os.date; function GetRealmName() return 'Realm' end")
-    for module in ("Theme.lua", "Core.lua", "Ledger.lua", "Budgets.lua", "Audit.lua"):
-        lua.execute(source(f"addons/GoblinMind/{module}", ref),
-                    "GoblinMind", lua.globals().GM, name=f"@{module}")
-    lua.globals().check = check
-    lua.execute(SCENARIO)
+    for saved_state, scenario in (("", RENAME_SCENARIO), (SHARED_POOL_SAVE, SHARED_POOL_SCENARIO)):
+        lua = runtime()
+        lua.execute(source("brain/sim/wow_stub.lua", ref))
+        lua.execute("SlashCmdList = {}; date = os.date; function GetRealmName() return 'Realm' end")
+        for module in ("Theme.lua", "Core.lua", "Ledger.lua", "Budgets.lua", "Audit.lua"):
+            lua.execute(source(f"addons/GoblinMind/{module}", ref),
+                        "GoblinMind", lua.globals().GM, name=f"@{module}")
+        lua.globals().check = check
+        lua.execute(SETUP + saved_state + LOGIN + scenario)
     return not failures
 
 
