@@ -501,6 +501,9 @@ def _enc(v):
     return repr(v)
 
 
+_DB_PUBLISH_LOCK = threading.Lock()
+
+
 def write_db(db, out_path):
     """Atomic GoblinMindDB write — shared by the TSM emit and the
     in-house book feed."""
@@ -510,7 +513,8 @@ def write_db(db, out_path):
                                suffix='.tmp')
     with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as fh:
         fh.write(text)
-    _atomic_replace(tmp, out_path)
+    with _DB_PUBLISH_LOCK:
+        _atomic_replace(tmp, out_path)
 
 
 _IDENT_SCAN = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
@@ -2995,7 +2999,7 @@ def _patch_boards_emit(out_paths):
     ok = True
     for out in out_paths:
         try:
-            mt0 = os.path.getmtime(out)
+            original = os.stat(out)
             with open(out, encoding='utf-8') as fh:
                 text = fh.read()
         except OSError:
@@ -3007,24 +3011,23 @@ def _patch_boards_emit(out_paths):
                      out)
             ok = False
             continue
-        try:
-            # the merge thread can finish a 5-min emit between our
-            # read and write — a patch of the OLD file would clobber
-            # its brand-new merge. Skip instead: the next pull's
-            # patch splices the new file. Idempotent by design.
-            if os.path.getmtime(out) != mt0:
-                LOG.info('boards patch skipped — %s changed under us',
-                         out)
-                continue
-        except OSError:
-            continue
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(out),
                                    suffix='.tmp')
         with os.fdopen(fd, 'w', encoding='utf-8',
                        newline='\n') as fh:
             fh.write(patched)
-        _atomic_replace(tmp, out)
-        LOG.info('boards patch emit -> %s', out)
+        with _DB_PUBLISH_LOCK:
+            try:
+                current = os.stat(out)
+            except OSError:
+                current = None
+            if (current is not None and os.path.samestat(original, current)
+                    and original.st_mtime_ns == current.st_mtime_ns):
+                _atomic_replace(tmp, out)
+                LOG.info('boards patch emit -> %s', out)
+                continue
+        os.unlink(tmp)
+        LOG.info('boards patch skipped — %s changed under us', out)
     return ok
 
 
