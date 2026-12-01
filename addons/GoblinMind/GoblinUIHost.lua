@@ -88,6 +88,7 @@ lib:RegisterLocale("GoblinMind", "enUS", {
 	["< BACK"] = "< BACK",
 	["ACC"] = "ACC",
 	["ACCOUNT"] = "ACCOUNT",
+	["account name already in use"] = "account name already in use",
 	["ACCOUNTS"] = "ACCOUNTS",
 	["ACCOUNTS · FUNCTION"] = "ACCOUNTS · FUNCTION",
 	["ACTIVITY"] = "ACTIVITY",
