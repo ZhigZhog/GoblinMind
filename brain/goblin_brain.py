@@ -1497,8 +1497,31 @@ def _backend_health(kind, ok, n=0, err=None):
     _api_put(st, 'backend')
 
 
-def backend_upload_books(books_by_scope, drops_by_scope=None,
-                         cfg=None):
+def _account_drop_acks(accounts, receipt):
+    """Keep an account's contribution only for rows the server stored."""
+    windows = receipt.get('n') or {}
+    rows = receipt.get('d') or {}
+    names = receipt.get('names') or {}
+    acks = {}
+    for account, snapshot in accounts.items():
+        items = {}
+        for iid, sources in snapshot['d'].items():
+            accepted = rows.get(str(iid), {})
+            included = {src: counts for src, counts in sources.items()
+                        if src in accepted}
+            if included:
+                items[iid] = included
+        acks[account] = {
+            'n': {src: n for src, n in snapshot['n'].items() if src in windows},
+            'd': items,
+            'names': {src: names[src] for src in snapshot['names']
+                      if src in names},
+        }
+    return acks
+
+
+def backend_upload_books(books_by_scope, drops_by_scope=None, cfg=None, *,
+                         drop_acks_by_scope=None):
     """POST each scope's newest LOCAL book (remote-flagged entries are
     pulled, not ours). Runs inside cmd_book so uploads piggyback every
     emit but only fire when a scope's book is genuinely newer — or
@@ -1542,7 +1565,8 @@ def backend_upload_books(books_by_scope, drops_by_scope=None,
                 if ack is None:
                     # Older servers use the same caps but return no receipt.
                     ack = drop_ack(*drop_rows(drops))
-                pending_acks[scope] = ack
+                pending_acks[scope] = _account_drop_acks(
+                    (drop_acks_by_scope or {}).get(scope, {}), ack)
             _backend_health('up', True, r.get('items', 0))
             LOG.info('backend upload %s: %d items%s', scope,
                      r.get('items', 0),
@@ -1557,10 +1581,10 @@ def backend_upload_books(books_by_scope, drops_by_scope=None,
     st['backend_up'] = last_up
     st['backend_up_at'] = last_at
     if pending_acks:
-        acked = st.get('drops_acked') or {}
+        acked = st.get('drops_acked_by_account') or {}
         acked.update(pending_acks)
-        st['drops_acked'] = acked
-    _api_put(st, 'backend_up', 'backend_up_at', 'drops_acked')
+        st['drops_acked_by_account'] = acked
+    _api_put(st, 'backend_up', 'backend_up_at', 'drops_acked_by_account')
 
 
 # ---------- sale delta engine (proposal §4) ----------
@@ -2047,7 +2071,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     # scope = addon's "Realm-Faction" — books merge only within the
     # same scope; legacy flat books land under 'default'
     books_by_scope, ledger_bychar = {}, {}
-    drops_by_scope = {}   # crowd drop stats — scope from dropsScope
+    drops_by_scope, drop_acks_by_scope = {}, {}
     mesh_ev, mesh_mb, mesh_seq = [], [], 0
     for source in sources:
         sv_sig[source.path] = source.digest
@@ -2068,9 +2092,15 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         # the realm the addon recorded them under
         drops = gms.get('drops')
         if gms.get('dropsScope') and isinstance(drops, dict) and drops:
+            scope = str(gms['dropsScope'])
             snapshot = drops_by_scope.setdefault(
-                str(gms['dropsScope']), {'n': {}, 'd': {}, 'names': {}})
+                scope, {'n': {}, 'd': {}, 'names': {}})
             _merge_drop_stats(snapshot, gms)
+            account = gms.get('dropsAccount')
+            if isinstance(account, str) and account:
+                ack = {'n': {}, 'd': {}, 'names': {}}
+                _merge_drop_stats(ack, gms)
+                drop_acks_by_scope.setdefault(scope, {})[account] = ack
         # mesh staging — wire records the addon parked in the SV;
         # meshAck (emitted below) is the purge handshake. Lua arrays
         # parse as int-keyed dicts — take .values() for the records
@@ -2126,7 +2156,8 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             LOG.info('mesh: %d wire events folded into sales', added)
     # push each scope's newest local book upstream — remote-flagged
     # (pulled) entries skip themselves inside
-    backend_upload_books(books_by_scope, drops_by_scope)
+    backend_upload_books(books_by_scope, drops_by_scope,
+                         drop_acks_by_scope=drop_acks_by_scope)
     # sale deltas: newest lots-carrying book per scope diffs against
     # the previous snapshot (local scans and pulled books both count)
     delta_record({s: max((b for b in bs if b.get('lots')),
@@ -2386,10 +2417,9 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         'regionAge': tsm_region_age or None,
         'feed': feed,
         'meshAck': mesh_seq,
-        # what the server last recorded as OUR drop snapshot — the
-        # addon subtracts this from local counts when merging remote
-        # crowd stats (prevents double-counting our own uploads)
-        'dropsAck': (_load_api_state().get('drops_acked') or {}),
+        # Only subtract the active account's contribution; legacy
+        # per-install acks cannot be attributed to individual accounts.
+        'dropsAck': (_load_api_state().get('drops_acked_by_account') or {}),
         # last-attempt backend health for /goblin status + config
         # state for the in-game onboarding popup
         'backend': _backend_emit(),
