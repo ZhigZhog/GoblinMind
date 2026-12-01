@@ -433,8 +433,10 @@ function S.BidHit(h)
 			GM.Print(GM.CC("warn") .. "no bid price on this listing|r")
 			return
 		end
-		GM.AH.Execute({ kind = "bid", itemID = h.itemID,
-			auctionID = a.id, qty = a.qty, total = amt })
+		local r = GM.AH.Execute({ kind = "bid", itemID = h.itemID,
+			auctionID = a.id, qty = a.qty, total = amt,
+			buyout = not a.bidOnly and a.total or nil })
+		if r == false then return end
 		h.done = true
 		h.state = nil
 		h.wantBid = nil

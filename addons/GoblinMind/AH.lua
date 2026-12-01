@@ -1867,6 +1867,10 @@ function GM.AH.Execute(step)
 			GM.Print(GM.CC("err") .. "missing auction id — rescan first|r")
 			return false
 		end
+		if step.buyout and step.buyout > 0 and step.total >= step.buyout then
+			GM.Print(GM.CC("warn") .. "bid reaches the buyout price — bid not placed|r")
+			return false
+		end
 		GM.Print(format("bidding %s…", GM.Money(step.total)))
 		-- escrow leaves cash now; the win pairs it via bidwon when
 		-- the buyer mail lands, a loss refunds through chat gold
