@@ -113,7 +113,7 @@ def run_case(runtime, scenario):
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute(SETUP)
     lua.execute("GM.MoneyShort = tostring")
-    for name in ("AH", "Auctioning", "Shopping", "Sniper", "SniperUI"):
+    for name in ("AH", "Auctioning", "Ops", "Shopping", "Sniper", "SniperUI"):
         lua.execute((ADDON / f"{name}.lua").read_text(encoding="utf-8"),
                     "GoblinMind", lua.globals().GM)
     return lua.execute(FIXTURE)(scenario)
