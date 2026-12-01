@@ -20,6 +20,7 @@ STUB = ROOT / "brain" / "sim" / "wow_stub.lua"
 
 SETUP = """
 local function noop() end
+local trade, pickerButtons = nil, {}
 local methods = {}
 for method in ("SetSize SetPoint SetWidth SetWordWrap SetJustifyH SetClipsChildren "
     .. "EnableMouseWheel SetAllPoints SetColorTexture SetTextColor ClearAllPoints"):gmatch("%S+") do
@@ -38,8 +39,20 @@ function methods:SetText(text)
     if change then change(self) end
 end
 function methods:CreateTexture() return CreateFrame("Texture") end
-function CreateFrame()
-    return setmetatable({_scripts = {}}, {__index = methods})
+function CreateFrame(kind, _, parent)
+    local frame = setmetatable({_scripts = {}}, {__index = methods})
+    if trade and parent == trade and kind == "Button" then
+        pickerButtons[#pickerButtons + 1] = frame
+    end
+    return frame
+end
+
+function visiblePickerRows()
+    local rows = {}
+    for _, button in ipairs(pickerButtons) do
+        if button:IsShown() and button.itemID then rows[#rows + 1] = button end
+    end
+    return rows
 end
 
 GM.MakeFontString = function() return CreateFrame("FontString") end
@@ -112,11 +125,18 @@ end
 function startPicker()
     GM.View.Show("orders")
     mode._scripts.OnClick(mode)
-    assert(trade.title:GetText() == "FIND ITEM — " .. CATALOG_SIZE .. " items")
+    assert(#visiblePickerRows() > 0, "expected initial picker rows")
 end
 """
 
 RECOVERY = """
+local function matchedName(id, expected)
+    local rows = visiblePickerRows()
+    assert(#rows == 1 and rows[1].itemID == id, "expected only item " .. id)
+    local name = rows[1].name:GetText()
+    assert(name == expected, "expected picker row name " .. expected .. ", got " .. name)
+    return name
+end
 local nameReads = 0
 local name = GM.ItemName
 GM.ItemName = function(id)
@@ -124,23 +144,21 @@ GM.ItemName = function(id)
     return name(id)
 end
 query:SetText("linen")
-assert(trade.title:GetText() == "FIND ITEM — 0+" .. CATALOG_SIZE .. " match")
+assert(#visiblePickerRows() == 0, "linen matched before its name was available")
 GM.View.Hide("orders")
 ITEM_DB[CATALOG_SIZE] = {name = "Linen Cloth"}
 nameReads = 0
 bursts(2)
 local hiddenReads = nameReads
 GM.View.Show("orders") -- no new burst on reopen
-local reopened = trade.title:GetText()
-assert(reopened == "FIND ITEM — 1+" .. (CATALOG_SIZE - 1) .. " match")
+local reopened = matchedName(CATALOG_SIZE, "Linen Cloth")
 
 mode._scripts.OnClick(mode) -- SEARCH picker uses the same name index
 query:SetText("copper")
-assert(trade.title:GetText() == "SEARCH — pick an item")
+assert(#visiblePickerRows() == 0, "copper matched before its name was available")
 ITEM_DB[CATALOG_SIZE - 1] = {name = "Copper Bar"}
 burst()
-local visible = trade.title:GetText()
-assert(visible == "SEARCH — pick an item · 1 match")
+local visible = matchedName(CATALOG_SIZE - 1, "Copper Bar")
 return hiddenReads, reopened, visible
 """
 
