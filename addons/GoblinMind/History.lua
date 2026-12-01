@@ -13,6 +13,16 @@ local MAX_AGE = 8 * 86400 -- keep a week plus margin
 local MAX_PTS = 56      -- per-item cap — 7d at the 3h minimum gap
 local MIN_GAP = 3 * 3600
 
+local function PruneRemoved(history, items, now)
+	local cutoff = now - MAX_AGE
+	for id, s in pairs(history) do
+		if items[id] == nil then
+			local latest = tonumber(s:match("^.*,(%d+)%.") or s:match("^(%d+)%."))
+			if not latest or latest < cutoff then history[id] = nil end
+		end
+	end
+end
+
 function GM.History.Init()
 	GoblinMindHistory = GoblinMindHistory or { items = {}, lastT = 0 }
 	GM.History.db = GoblinMindHistory
@@ -31,6 +41,7 @@ function GM.History.Snapshot()
 	if now - (db.lastT or 0) < MIN_GAP then return end
 	local items = GM.EmittedItems()
 	if not items then return end
+	PruneRemoved(db.items, items, now)
 	db.lastT = now
 	local book = GM.AH and GM.AH.book
 	for id in pairs(items) do
