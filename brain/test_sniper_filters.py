@@ -127,7 +127,15 @@ def check(runtime):
     collect(lua.table_from([row(i, 701 - i, 1, 1800) for i in range(201, 701)]),
             None, lua.eval("function() end"))
     expect(range(700, 650, -1), "best hits after multiple prefix batches")
-    return f"default SOON: {counts}; toggles, quote recovery, dismissal and in-flight rebuild"
+
+    tied = lua.table_from([row(i, 100, 1, 1800, 0) for i in range(1300, 1000, -1)])
+    collect(lua.table_from([]), None, lua.eval("function() end"))
+    collect(tied, None, lua.eval("function() end"))
+    before = [sniper.hits[i].itemID for i in range(1, 51)]
+    toggle("bid", True)
+    expect(before, "all-pass BID toggle preserves tied alerts and their order")
+    return (f"default SOON: {counts}; toggles, quote recovery, dismissal, "
+            "in-flight rebuild and stable discount ties")
 
 
 if __name__ == "__main__":

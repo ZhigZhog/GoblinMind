@@ -88,7 +88,11 @@ local function PriceCap(itemID, ops, bk)
 	return m and floor(m * (1 - pct / 100)) or nil
 end
 
-local function ByDiscount(a, b) return (a.pct or 999) < (b.pct or 999) end
+local function ByDiscount(a, b)
+	local ap, bp = a.pct or 999, b.pct or 999
+	if ap ~= bp then return ap < bp end
+	return a.key < b.key
+end
 
 -- Uncapped, deduplicated alerts in reverse insertion order so a filter
 -- change can re-rank them without fetching another snapshot.
