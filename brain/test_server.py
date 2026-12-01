@@ -133,6 +133,36 @@ def main():
     check('kept item lots merged',
           b['lots'].get('3:2:42:2') == 3)
 
+    print('== variant book round-trip ==')
+    scope = 'Variant-Realm-X'
+    variant = 'v123:2:10'
+    signed_variant = 'v123:-2:0'
+    items = {'123': item(30), variant: item(40), signed_variant: item(50)}
+    lots = {'123:2:30': 1, variant + ':2:40:2': 1,
+            signed_variant + ':2:50:x': 1}
+    c, r = req(base, '/v1/upload', {
+        'scope': scope, 't': now - 2,
+        'items': {**items, 'v123:2': item(), 'v123:2:10:0': item()},
+        'lots': {**lots, 'v123:2:11:2:60:2': 1},
+    }, tok_b)
+    check('upload keeps numeric and variant rows, rejects malformed keys',
+          c == 200 and r.get('items') == len(items), r)
+    c, b = req(base, '/v1/book?scope=' + scope)
+    check('book returns distinct numeric and variant rows',
+          c == 200 and b['items'] == items, b['items'])
+    check('book returns numeric and variant lots, not orphan lots',
+          b['lots'] == lots, b['lots'])
+    c, r = req(base, '/v1/upload',
+               {'scope': scope, 't': now - 1, 'items': {variant: item(60)}},
+               tok_a)
+    check('variant-only upload accepted', c == 200, r)
+    c, b = req(base, '/v1/book?scope=' + scope)
+    items[variant] = item(60)
+    del lots[variant + ':2:40:2']
+    check('newer variant replaces only its own row and clears its old lots',
+          c == 200 and b['items'] == items and b['lots'] == lots,
+          (b['items'], b['lots']))
+
     print('== client-t clamp ==')
     far = time.time() + 10 ** 9
     c, _ = req(base, '/v1/upload',
