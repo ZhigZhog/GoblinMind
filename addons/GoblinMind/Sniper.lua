@@ -70,8 +70,6 @@ function N.Scan()
 	GM.AH.FullScan() -- shared book pass; subscribers get the raw rows
 end
 
-GM.AH.bookSubs[#GM.AH.bookSubs + 1] = function(rows) N.Collect(rows) end
-
 -- price cap for a hit: sniper.belowPrice expr, else belowPct of market
 local function PriceCap(itemID, ops, bk)
 	local cap = GM.Groups.EvalOp(ops, "belowPrice", itemID)
@@ -86,115 +84,103 @@ local function PriceCap(itemID, ops, bk)
 	return m and floor(m * (1 - pct / 100)) or nil
 end
 
-local collectGen = 0
+local function ByDiscount(a, b) return (a.pct or 999) < (b.pct or 999) end
 
-function N.Collect(rows)
-	local now, fresh = {}, {}
-	for _, r in ipairs(rows) do
-		now[r.key] = true
-		if r.id and not r.own and (not N.snapshot or not N.snapshot[r.key]) then
-			fresh[#fresh + 1] = {
-				itemID = r.id, bk = r.bk, qty = r.qty, unit = r.unit,
-				key = r.key, bid = r.bid, tl = r.tl, tlex = r.tlex,
-				link = r.link, -- carries name+quality when the item
-				-- DB can't resolve the id (Forever customs)
-			}
-		end
-	end
-	local hadSnapshot = N.snapshot ~= nil
-	N.snapshot = now
-	N.lastT = time()
+function N.Collect(rows, _, checkpoint)
+	local now = {}
+	local previous, scanT = N.snapshot, GM.AH.bookT
 
 	-- hit eval is heavy (GetOps+EvalOp per row) — cache the cap per
 	-- itemID and spread the work across frames
-	collectGen = collectGen + 1
-	local gen = collectGen
-	local caps, i, lastReport, bad = {}, 0, 0, 0
+	local caps, hits, lastReport, bad, nFresh = {}, {}, 0, 0, 0
 	-- one bad row must not kill the chain — an error inside the
 	-- slice means GM.After never reschedules and the last
 	-- "evaluating" line freezes forever (bid-only rows carry nil
 	-- unit: the `c.unit <= cap` compare throws). pcall each row
 	-- and count the skips for the completion line
-	local function EvalRow(c)
+	local function EvalRow(r)
 		-- cap cache keys by book key — variants of one item get
 		-- their own cap (a cheap "of the Owl" lot must not undercut-
 		-- flag against the base item's market)
-		local ck = c.bk or c.itemID
+		local ck = r.bk or r.id
 		local cap = caps[ck]
 		if cap == nil then
-			cap = PriceCap(c.itemID, GM.Groups.GetOps(c.itemID, "sniper"), c.bk) or false
+			cap = PriceCap(r.id, GM.Groups.GetOps(r.id, "sniper"), r.bk) or false
 			caps[ck] = cap
 		end
-		if cap and c.unit and c.unit <= cap then
-			local e = GM.ItemEntry(c.itemID, c.bk)
-			local m = GM.Price("dbmarket", c.itemID)
-			c.cap = cap
-			c.pct = m and m > 0 and (c.unit / m * 100) or nil
+		if cap and r.unit and r.unit <= cap then
+			local m = GM.Price("dbmarket", r.id)
 			-- don't freeze "item N" here — SniperUI re-resolves
 			-- live once the async item data lands. The link's own
 			-- [name] is the fallback for ids the client DB can't
 			-- resolve at all ("" counts as unresolved on Forever)
 			local ok, nm = pcall(function()
-				return GetInfo and GetInfo(c.itemID) end)
+				return GetInfo and GetInfo(r.id) end)
 			nm = ok and nm or nil
-			c.name = (type(nm) == "string" and nm ~= "" and nm)
-				or GM.LinkName(c.link)
-			c.hit = true
-			N.hits[#N.hits + 1] = c
+			hits[#hits + 1] = {
+				itemID = r.id, bk = r.bk, qty = r.qty, unit = r.unit,
+				key = r.key, bid = r.bid, tl = r.tl, tlex = r.tlex, link = r.link,
+				cap = cap, pct = m and m > 0 and (r.unit / m * 100) or nil,
+				name = (type(nm) == "string" and nm ~= "" and nm) or GM.LinkName(r.link),
+				hit = true,
+			}
 		end
 	end
-	local function ChunkEval()
-		if gen ~= collectGen then return end
-		-- 5ms slices with an inter-slice breather — back-to-back 8ms
-		-- chunks held ~half of every frame through a full-book eval
-		local t0 = Now()
-		while i < #fresh and Now() - t0 < 5 do
-			i = i + 1
-			if not pcall(EvalRow, fresh[i]) then bad = bad + 1 end
+	for i, r in ipairs(rows) do
+		now[r.key] = true
+		if r.id and not r.own and (not previous or not previous[r.key]) then
+			nFresh = nFresh + 1
+			if not pcall(EvalRow, r) then bad = bad + 1 end
 		end
-		if i < #fresh then
-			if Now() - lastReport > 400 then
-				lastReport = Now()
-				GM.PlanQueue.Progress(i / #fresh)
-				GM.PlanQueue.ScanStatus(GM.CC("textDim") ..
-					format("sniper: evaluating %d/%d listings|r", i, #fresh))
-			end
-			GM.Time.After(0.03, ChunkEval)
-		else
-			GM.PlanQueue.Progress(nil)
-			N.FinishCollect(now, hadSnapshot, #rows, #fresh, bad)
-		end
-	end
-	ChunkEval()
-end
-
-function N.FinishCollect(now, hadSnapshot, nRows, nFresh, bad)
-
-	-- drop hits whose listing vanished between snapshots (sold/expired)
-	if hadSnapshot then
-		for i = #N.hits, 1, -1 do
-			local h = N.hits[i]
-			if not h.done and not now[h.key] then
-				tremove(N.hits, i)
+		if checkpoint then
+			checkpoint()
+			if i < #rows and i % 32 == 0 then
+				local t = Now()
+				if t - lastReport > 400 then
+					lastReport = t
+					GM.PlanQueue.Progress(i / #rows)
+					GM.PlanQueue.ScanStatus(GM.CC("textDim") ..
+						format("sniper: evaluating %d/%d listings|r", i, #rows))
+				end
 			end
 		end
 	end
-	-- dedupe + cap by discount depth, deepest first
-	local seen = {}
+
+	-- Keep the last occurrence of each key, as in the original
+	-- backwards dedupe, without shifting a potentially large array.
+	local seen, candidates = {}, {}
+	for i = #hits, 1, -1 do
+		local h = hits[i]
+		if not seen[h.key] then
+			seen[h.key] = true
+			candidates[#candidates + 1] = h
+		end
+		if checkpoint then checkpoint() end
+	end
 	for i = #N.hits, 1, -1 do
 		local h = N.hits[i]
-		if h.done or seen[h.key] then
-			tremove(N.hits, i)
-		else
+		if not h.done and not seen[h.key] and (not previous or now[h.key]) then
 			seen[h.key] = true
+			candidates[#candidates + 1] = h
 		end
 	end
-	table.sort(N.hits, function(a, b) return (a.pct or 999) < (b.pct or 999) end)
-	while #N.hits > CAP do tremove(N.hits) end
+	for i = 1, math.floor(#candidates / 2) do
+		local j = #candidates - i + 1
+		candidates[i], candidates[j] = candidates[j], candidates[i]
+		if checkpoint then checkpoint() end
+	end
+	GM.AH.SortBookRows(candidates, ByDiscount, checkpoint, CAP + #N.hits)
+	hits = {}
+	for _, h in ipairs(candidates) do
+		if not h.done then hits[#hits + 1] = h end
+		if #hits == CAP then break end
+	end
+	N.hits, N.snapshot, N.lastT = hits, now, scanT
+	GM.PlanQueue.Progress(nil)
 
-	local msg = hadSnapshot
-		and format("sniper: %d new listings, %d hits", nFresh, #N.hits)
-		or format("sniper: book primed — %d auctions, %d hits", nRows, #N.hits)
+	local msg = previous
+		and format("sniper: %d new listings, %d hits", nFresh, #hits)
+		or format("sniper: book primed — %d auctions, %d hits", #rows, #hits)
 	if bad and bad > 0 then
 		msg = msg .. format(" · %d skipped", bad)
 	end
@@ -206,6 +192,8 @@ function N.FinishCollect(now, hadSnapshot, nRows, nFresh, bad)
 	GM.View.Refresh("market")
 	GM.View.Refresh("sniper")
 end
+
+GM.AH.bookSubs[#GM.AH.bookSubs + 1] = N.Collect
 
 -- ============ auto-refresh while the sniper pane is open ============
 

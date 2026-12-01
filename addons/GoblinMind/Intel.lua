@@ -29,6 +29,8 @@ local SCORE_HALF = 259200  -- suspect score half-life (3d) — reputation fades
 local OBS_MIN = 2          -- distinct scans before a seller can be branded
 local OBS_BUCKET = 900     -- scans inside a 15m window = one observation
 local WALL_EXPIRE = 604800 -- drop wall history unseen for 7d
+local itemRevision = 0
+local itemMarks = {}
 
 local function Suspects()
 	GoblinMindHistory = GoblinMindHistory or {}
@@ -55,13 +57,13 @@ end
 -- scanB = observation bucket (floor(scanT / OBS_BUCKET)) — repeated
 -- scans of the same evidence inside 15m count as ONE observation, so
 -- per-item rescans can't inflate a seller toward the suspect line
-local function Bump(seller, pts, scanB)
+local function Bump(seller, pts, scanB, state)
 	if not seller or seller == "" then return end
-	local s = Suspects()
+	local s = state.suspects
 	local e = s[seller]
 	if not e then e = { score = 0, obs = 0 } s[seller] = e end
-	e.score = EffScore(e) + pts -- decay in before adding keeps it honest
-	e.last = time()
+	e.score = EffScore(e, state.now) + pts -- decay in before adding keeps it honest
+	e.last = state.now
 	if e.scanB ~= scanB then
 		e.obs = (e.obs or 0) + 1
 		e.scanB = scanB
@@ -73,10 +75,13 @@ function I.Score(seller)
 	return e and floor(EffScore(e) + 0.5) or 0
 end
 
-function I.IsSuspect(seller)
-	local e = I.suspects and seller and I.suspects[seller]
+local function IsSuspect(e, now)
 	if not e then return false end
-	return EffScore(e) >= SUSPECT_AT and (e.obs or 0) >= OBS_MIN
+	return EffScore(e, now) >= SUSPECT_AT and (e.obs or 0) >= OBS_MIN
+end
+
+function I.IsSuspect(seller)
+	return IsSuspect(I.suspects and seller and I.suspects[seller])
 end
 
 function I.WallInfo(id, seller)
@@ -87,19 +92,25 @@ end
 -- a wall that reappears across scans needs history: scans counts
 -- distinct observation windows; a churned fingerprint set while the
 -- lot count holds = the wall is being reposted as it sells
-local function RecordWall(id, seller, l, n, scanT, scanB)
-	local hist = Walls()
+local function RecordWall(id, seller, l, n, scanT, scanB, state, checkpoint)
+	local hist = state.wallHist
+	if not hist then
+		hist = state.items and Walls() or {}
+		state.wallHist = hist
+	end
 	local hi = hist[id]
 	if not hi then hi = {} hist[id] = hi end
+	local e = hi[seller]
+	if e and not state.items and (e.seen or 0) > scanT then return e end
 	local sig = {}
 	for _, r in ipairs(l) do
+		checkpoint()
 		if r.seller == seller then
 			local fp = tostring(r.qty) .. ":" .. tostring(r.unit)
 				.. ":" .. tostring(r.tl or "?")
 			sig[fp] = (sig[fp] or 0) + 1
 		end
 	end
-	local e = hi[seller]
 	if not e then
 		e = { first = scanT, scans = 0 }
 		hi[seller] = e
@@ -108,6 +119,7 @@ local function RecordWall(id, seller, l, n, scanT, scanB)
 		-- gone while the wall still stands = selling + reposting
 		local held, prev = 0, 0
 		for fp, cnt in pairs(e.sig or {}) do
+			checkpoint()
 			prev = prev + cnt
 			held = held + math.min(cnt, sig[fp] or 0)
 		end
@@ -127,7 +139,7 @@ end
 -- variant's market, not the itemID-wide one); wallHist keeps
 -- itemID granularity — the relist pattern is a seller's record
 -- across the whole item, not per suffix
-local function AnalyzeLadder(bk, l, scanT)
+local function AnalyzeLadder(bk, l, scanT, state, checkpoint)
 	local scanB = floor(scanT / OBS_BUCKET)
 	local id = GM.AH and GM.AH.BookID and GM.AH.BookID(bk) or bk
 	local m = {}
@@ -139,7 +151,7 @@ local function AnalyzeLadder(bk, l, scanT)
 			or l[1].unit <= med * BAIT_MED then
 			l[1].bait = true
 			m.bait = true
-			Bump(l[1].seller, 2, scanB)
+			Bump(l[1].seller, 2, scanB, state)
 		end
 	end
 	-- step chains: long runs of asks 1c apart (or a uniform micro-
@@ -153,6 +165,7 @@ local function AnalyzeLadder(bk, l, scanT)
 		if run >= STEP_MIN then
 			local byS, named, top = {}, 0, 0
 			for j = hi - run + 1, hi do
+				checkpoint()
 				local s = l[j].seller
 				if s and s ~= "?" then
 					byS[s] = (byS[s] or 0) + 1
@@ -161,21 +174,24 @@ local function AnalyzeLadder(bk, l, scanT)
 			end
 			local topS
 			for s, n in pairs(byS) do
+				checkpoint()
 				if n > top then top, topS = n, s end
 			end
 			if named == 0 or top >= math.ceil(run * 0.5) then
 				for j = hi - run + 1, hi do
+					checkpoint()
 					l[j].step = true
 				end
 				-- the suspect point belongs to the laddering account —
 				-- a bystander lot inside its rungs isn't evidence
-				Bump(topS or "?", 1, scanB)
+				Bump(topS or "?", 1, scanB, state)
 				m.steps = (m.steps or 0) + run
 			end
 		end
 		run = 1
 	end
 	for i = 2, #l do
+		checkpoint()
 		local g = l[i].unit - l[i - 1].unit
 		if g == STEP_GAP
 			or (g > 0 and g == prevGap
@@ -191,6 +207,7 @@ local function AnalyzeLadder(bk, l, scanT)
 	-- the cheapest WALL_TOP asks, or WALL_MIN+ lots at 35% book share
 	local bySeller, topCount = {}, {}
 	for _, r in ipairs(l) do
+		checkpoint()
 		local s = r.seller
 		-- "?" = redacted/unknown — grouping unknowns fabricates a
 		-- shared-seller wall out of unrelated listings
@@ -203,37 +220,55 @@ local function AnalyzeLadder(bk, l, scanT)
 		if s and s ~= "?" then topCount[s] = (topCount[s] or 0) + 1 end
 	end
 	for seller, n in pairs(bySeller) do
+		checkpoint()
 		local top = topCount[seller] or 0
 		local topN = math.min(#l, WALL_TOP)
 		if (n >= WALL_MIN and n >= #l * WALL_SHARE)
 			or (top >= WALL_TOP_MIN and top >= topN * 0.5) then
 			m.walls = m.walls or {}
 			m.walls[seller] = n
-			local e = RecordWall(id, seller, l, n, scanT, scanB)
+			local e = RecordWall(id, seller, l, n, scanT, scanB, state, checkpoint)
 			m.wallHist = m.wallHist or {}
 			m.wallHist[seller] = { scans = e.scans,
 				age = e.seen - e.first, replenished = e.replenished }
-			Bump(seller, 2, scanB)
+			Bump(seller, 2, scanB, state)
 			for _, r in ipairs(l) do
+				checkpoint()
 				if r.seller == seller then r.wall = true end
 			end
 		end
 	end
 	-- already-suspect sellers get every row flagged outright
 	for _, r in ipairs(l) do
-		if r.seller and I.IsSuspect(r.seller) then r.solver = true end
+		checkpoint()
+		if r.seller and IsSuspect(state.suspects[r.seller], state.now) then r.solver = true end
 	end
-	I.marks[bk] = m
+	state.marks[bk] = m
+end
+
+local function Noop() end
+local function ByUnit(a, b) return a.unit < b.unit end
+
+local function CopyEntries(entries, checkpoint)
+	local copy = {}
+	for key, entry in pairs(entries or {}) do
+		local e = {}
+		for k, v in pairs(entry) do e[k] = v end
+		copy[key] = e
+		checkpoint()
+	end
+	return copy
 end
 
 -- mark row objects in place; the book pass hands the same tables to
 -- every subscriber, so flags are visible downstream for free
-local function Analyze(rows)
-	I.marks = {}
-	Suspects()
+local function Analyze(rows, _, yieldIfNeeded)
+	local checkpoint = yieldIfNeeded or Noop
 	local scanT = GM.AH.bookT or time()
+	local startRevision = itemRevision
 	local byItem = {}
 	for _, r in ipairs(rows) do
+		checkpoint()
 		local k = r.bk or r.id
 		if k then
 			local l = byItem[k]
@@ -241,23 +276,57 @@ local function Analyze(rows)
 			l[#l + 1] = r
 		end
 	end
-	for k, l in pairs(byItem) do
-		table.sort(l, function(a, b) return a.unit < b.unit end)
-		AnalyzeLadder(k, l, scanT)
+	for _, l in pairs(byItem) do
+		GM.AH.SortBookRows(l, ByUnit, yieldIfNeeded)
+		checkpoint()
 	end
-	-- prune wall history not confirmed by this snapshot for a week —
-	-- per-item scans aren't allowed to prune the book-wide history
-	local hist = GoblinMindHistory and GoblinMindHistory.wallHist
-	if hist then
-		for id, hi in pairs(hist) do
-			for seller, e in pairs(hi) do
-				if scanT - (e.seen or 0) > WALL_EXPIRE then
-					hi[seller] = nil
-				end
+
+	-- Targeted item analysis stays synchronous. If it landed while
+	-- we were yielding, rebase on its history rather than overwrite it.
+	local state, revision
+	repeat
+		revision = itemRevision
+		local history = GoblinMindHistory or {}
+		state = { marks = {}, now = revision == startRevision and scanT or time(),
+			suspects = CopyEntries(history.suspects, checkpoint) }
+		if history.wallHist then
+			state.wallHist = {}
+			for id, hi in pairs(history.wallHist) do
+				state.wallHist[id] = CopyEntries(hi, checkpoint)
+				checkpoint()
 			end
-			if not next(hi) then hist[id] = nil end
 		end
-	end
+		for k, l in pairs(byItem) do
+			AnalyzeLadder(k, l, scanT, state, checkpoint)
+		end
+		-- Prune wall history not confirmed by this snapshot for a week.
+		if state.wallHist then
+			for id, hi in pairs(state.wallHist) do
+				for seller, e in pairs(hi) do
+					if scanT - (e.seen or 0) > WALL_EXPIRE then
+						hi[seller] = nil
+					end
+					checkpoint()
+				end
+				if not next(hi) then state.wallHist[id] = nil end
+				checkpoint()
+			end
+		end
+		for bk, changed in pairs(itemMarks) do
+			if changed > startRevision then state.marks[bk] = I.marks[bk] end
+			checkpoint()
+		end
+		if revision ~= itemRevision then
+			for _, r in ipairs(rows) do
+				r.bait, r.step, r.wall, r.solver = nil, nil, nil, nil
+				checkpoint()
+			end
+		end
+	until revision == itemRevision
+	itemMarks = {}
+	GoblinMindHistory = GoblinMindHistory or {}
+	GoblinMindHistory.suspects, GoblinMindHistory.wallHist = state.suspects, state.wallHist
+	I.suspects, I.marks = state.suspects, state.marks
 end
 
 -- targeted per-item scans (the market page's ask ladder) feed the
@@ -266,10 +335,13 @@ end
 -- under that variant's bookKey, not the itemID-wide mark
 function I.AnalyzeItem(id, asks, scanT, key)
 	if not (id and asks and asks[1]) then return end
-	Suspects()
-	table.sort(asks, function(a, b) return a.unit < b.unit end)
+	itemRevision = itemRevision + 1
+	local state = { items = true, marks = I.marks, suspects = Suspects(),
+		now = time(), wallHist = GoblinMindHistory.wallHist }
+	table.sort(asks, ByUnit)
 	local bk = GM.AH and GM.AH.BookKey and GM.AH.BookKey(id, key) or id
-	AnalyzeLadder(bk, asks, scanT or time())
+	AnalyzeLadder(bk, asks, scanT or state.now, state, Noop)
+	itemMarks[bk] = itemRevision
 end
 
 -- marks read: the variant's own mark first, itemID fallback so a
@@ -284,9 +356,7 @@ function I.Mark(bookKey)
 end
 
 -- first subscriber: flags exist before sniper/shopping consume rows
-GM.AH.bookSubs[#GM.AH.bookSubs + 1] = function(rows)
-	pcall(Analyze, rows or {})
-end
+GM.AH.bookSubs[#GM.AH.bookSubs + 1] = Analyze
 
 -- short flag string for a marked row, or nil when clean
 function I.FlagsFor(r)
