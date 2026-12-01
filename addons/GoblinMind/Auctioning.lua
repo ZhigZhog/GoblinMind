@@ -132,15 +132,16 @@ end
 
 -- ============ bag enumeration ============
 
--- { itemID -> { total, stacks = {n, ...}, bound } } over unlocked slots.
+-- { itemID -> { total, stacks, bound } } over unlocked slots.
 function A.BagItems()
 	local out = {}
 	GM.EachBagSlot(GM.CarriedContainerList(),
-		function(_, _, id, n, locked, bound)
+		function(bag, slot, id, n, locked, bound, link)
 			if not locked then
 				local e = out[id] or { total = 0, stacks = {}, bound = bound }
 				e.total = e.total + n
-				tinsert(e.stacks, n)
+				tinsert(e.stacks, { bag = bag, slot = slot, count = n, link = link,
+					guid = GM.Banking.StackGUID(bag, slot) })
 				e.bound = e.bound or bound
 				out[id] = e
 			end
@@ -269,10 +270,17 @@ function A.PostScan(only)
 			local dep = GM.AH.DepositCost(it.id, qty) or 0
 			local net = math.floor(unit * 0.95) * qty - dep
 			if net < vUnit * qty then
-				tinsert(steps, { kind = "vendsell", itemID = it.id,
-					item = ItemLink(it.id), name = ShortName(it.id), qty = qty,
-					desc = format("vendor %s beats post net %s",
-						GM.Money(vUnit * qty), GM.Money(net)) })
+				local left = qty
+				for _, st in ipairs(it.stacks) do
+					local n = math.min(st.count, left)
+					tinsert(steps, { kind = "vendsell", itemID = it.id,
+						bag = st.bag, slot = st.slot, link = st.link, guid = st.guid,
+						item = ItemLink(it.id), name = ShortName(it.id), qty = n,
+						desc = format("vendor %s — post plan below vendor",
+							GM.Money(vUnit * n)) })
+					left = left - n
+					if left <= 0 then break end
+				end
 				return true
 			end
 		end
@@ -287,7 +295,7 @@ function A.PostScan(only)
 			local stackSize = tonumber(aOps.stackSize)
 			local left = qty
 			for _, st in ipairs(it.stacks) do
-				local n = math.min(st, left)
+				local n = math.min(st.count, left)
 				while n > 0 do
 					local c = (stackSize and stackSize > 0)
 						and math.min(stackSize, n) or n
@@ -297,7 +305,7 @@ function A.PostScan(only)
 						cheapest = cheapest })
 					n = n - c
 				end
-				left = left - math.min(st, left)
+				left = left - math.min(st.count, left)
 				if left <= 0 then break end
 			end
 		end
@@ -351,11 +359,13 @@ function A.FinishPostScan(steps, skipped, itemCount)
 			qty = 0, desc = "skipped — " .. why })
 	end
 	local ev, deposit, vendN = 0, 0, 0
+	local vendItems = {}
 	for _, s in ipairs(steps) do
 		if s.kind == "post" then
 			ev = ev + math.floor(s.unit * 0.95) * s.qty
 			deposit = deposit + (GM.AH.DepositCost(s.itemID, s.qty) or 0)
-		elseif s.kind == "vendsell" then
+		elseif s.kind == "vendsell" and not vendItems[s.itemID] then
+			vendItems[s.itemID] = true
 			vendN = vendN + 1
 		end
 	end

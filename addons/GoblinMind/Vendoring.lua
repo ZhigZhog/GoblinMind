@@ -12,6 +12,10 @@ local V = GM.Vendoring
 
 local UseItem = C_Container and C_Container.UseContainerItem
 	or UseContainerItem
+local SplitItem = C_Container and C_Container.SplitContainerItem
+	or SplitContainerItem
+local PickupItem = C_Container and C_Container.PickupContainerItem
+	or PickupContainerItem
 
 local function MerchantOpen()
 	return MerchantFrame and MerchantFrame:IsShown()
@@ -90,6 +94,8 @@ function V.SellScan()
 						and GM.VendorSellPrice(s.itemID)
 					if sell and not V.IsBlacklisted(s.itemID) then
 						tinsert(steps, { kind = "vendsell",
+							bag = s.bag, slot = s.slot, link = s.link,
+							guid = GM.Banking.StackGUID(s.bag, s.slot),
 							itemID = s.itemID, qty = s.count,
 							name = GM.ItemName(s.itemID),
 							desc = "junk → vendor " .. GM.Money(sell * s.count) })
@@ -146,15 +152,72 @@ local function DoBuy(step, qty)
 	return "submitted"
 end
 
+local function ReadSellSlot(target, itemID, link)
+	local info = C_Container.GetContainerItemInfo(target.bag, target.slot)
+	if not info or info.itemID ~= itemID or (link and info.hyperlink ~= link)
+		or (target.guid and GM.Banking.StackGUID(target.bag, target.slot) ~= target.guid) then
+		return nil
+	end
+	return info
+end
+
+local function StageSplit(step)
+	if not (SplitItem and PickupItem and GetCursorInfo and ClearCursor) then
+		return nil, "stack splitting is unavailable"
+	end
+	local dst = GM.Banking.EmptyBagSlot(step.itemID)
+	if not dst then return nil, "need a free bag slot to split the stack" end
+	SplitItem(step.bag, step.slot, step.qty)
+	local kind, id = GetCursorInfo()
+	if kind ~= "item" or id ~= step.itemID then
+		if kind then ClearCursor() end
+		return nil, "could not split the stack"
+	end
+	PickupItem(dst.bag, dst.slot)
+	if GetCursorInfo() then
+		ClearCursor()
+		return nil, "could not place the split stack"
+	end
+	-- Keep the original source pinned; a retry may sell only the staged
+	-- split, never split a second batch out of the source.
+	step.sellSplit = dst
+	local info = ReadSellSlot(dst, step.itemID, step.link)
+	if not info or info.stackCount ~= step.qty then
+		return nil, "could not verify the split stack — rescan"
+	end
+	dst.guid = GM.Banking.StackGUID(dst.bag, dst.slot)
+	dst.verified = true
+	return info
+end
+
 local function DoSell(step)
 	if not MerchantOpen() then
 		return "bounce", "merchant closed"
 	end
-	local s = GM.Banking.FindStack(step.itemID)
-	if not s then return true end
-	UseItem(s.bag, s.slot)
-	step.sold = (step.sold or 0) + s.count
-	return (step.sold or 0) >= step.qty
+	if not (step.bag and step.slot and step.itemID and step.qty
+		and step.qty > 0 and step.qty == math.floor(step.qty)
+		and UseItem and C_Container and C_Container.GetContainerItemInfo) then
+		return "bounce", "no approved bag stack — rescan"
+	end
+	if GetCursorInfo and GetCursorInfo() then
+		return nil, "cursor is occupied"
+	end
+	local target = step.sellSplit or step
+	local info = ReadSellSlot(target, step.itemID, step.link)
+	if not info or not info.stackCount or info.stackCount < step.qty
+		or (step.sellSplit and (not target.verified or info.stackCount ~= step.qty)) then
+		return "bounce", "approved stack changed — rescan"
+	end
+	if info.isLocked then return nil, "bag slot is locked — try again" end
+	if info.stackCount > step.qty then
+		local reason
+		info, reason = StageSplit(step)
+		if not info then return nil, reason end
+		target = step.sellSplit
+		if info.isLocked then return nil, "split stack is locked — try again" end
+	end
+	UseItem(target.bag, target.slot)
+	return true
 end
 
 function V.Execute(step, qty)
