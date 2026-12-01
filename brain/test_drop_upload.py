@@ -26,7 +26,7 @@ class DropUploadTests(unittest.TestCase):
                     encoding='utf-8')
 
             request = Mock(return_value={'items': 1}, side_effect=error)
-            write_db = Mock()
+            out = root / 'Data.lua'
             cfg = {'url': 'https://test.invalid'}
             with patch.multiple(
                     gb, _backend_cfg=lambda: cfg, _backend_req=request,
@@ -34,9 +34,8 @@ class DropUploadTests(unittest.TestCase):
                     API_STATE_PATH=str(root / 'state.json'),
                     API_BOOK_PATH=str(root / 'book.json'),
                     HIST_PATH=str(root / 'history.json'),
-                    FILED_PATH=str(root / 'filed.json'),
-                    write_db=write_db):
-                sig = gb.cmd_book(str(root / 'AppData.lua'), ['Data.lua'],
+                    FILED_PATH=str(root / 'filed.json')):
+                sig = gb.cmd_book(str(root / 'AppData.lua'), [str(out)],
                                   root=d)
             self.assertEqual(len(sig), len(accounts))
             posts = {}
@@ -45,7 +44,9 @@ class DropUploadTests(unittest.TestCase):
                 self.assertEqual(route, '/v1/upload')
                 self.assertNotIn(body['scope'], posts)
                 posts[body['scope']] = body
-            return posts, write_db.call_args.args[0]['dropsAck']
+            tables = gb._parse_sv_tables(out.read_text(encoding='utf-8'),
+                                         ['GoblinMindDB'])
+            return posts, tables['GoblinMindDB']['dropsAck']
 
     def test_combines_accounts_in_same_scope(self):
         posts, ack = self.emit([
