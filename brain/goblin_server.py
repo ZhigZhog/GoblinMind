@@ -44,6 +44,7 @@ State: goblin_backend.db (sqlite) next to the script.
 """
 import ipaddress
 import json
+import math
 import os
 import re
 import secrets
@@ -1679,6 +1680,12 @@ def _writ_open_count(conn, install, col):
         (install,)).fetchone()[0]
 
 
+def _writ_expiry(exp, now):
+    if isinstance(exp, int) or (isinstance(exp, float) and math.isfinite(exp)):
+        return min(max(exp, now + WRIT_TTL_MIN), now + WRIT_TTL_MAX)
+    return now + WRIT_TTL_DEF
+
+
 @_route('POST', '/v1/writs', ORDOP)
 def o_wpost(conn, ctx):
     """Address a work request to a roster owner's install uuid."""
@@ -1724,9 +1731,7 @@ def o_wpost(conn, ctx):
         ctx['send'](429, {'error': 'cap'})
         return None
     now, op = ctx['now'], ctx['body'].get('op')
-    exp = body.get('expires')
-    exp = min(max(float(exp), now + WRIT_TTL_MIN), now + WRIT_TTL_MAX) \
-        if isinstance(exp, (int, float)) else now + WRIT_TTL_DEF
+    exp = _writ_expiry(body.get('expires'), now)
     try:
         iid = int(body.get('itemID')) if body.get('itemID') else None
     except (TypeError, ValueError):

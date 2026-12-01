@@ -132,6 +132,30 @@ def check_writ_inbox(base, key=None):
               f'HTTP {code}, got {len(rows)} rows, remaining {sorted(remaining)}')
 
 
+def check_writ_expiry_input(base, key=None):
+    print('== writ expiry input ==')
+    check('NaN expiry normalizes to default before storage',
+          gs._writ_expiry(float('nan'), 0) == gs.WRIT_TTL_DEF)
+    _, buyer = req(base, '/v1/register', {'name': 'expiry-buyer', 'key': key})
+    _, crafter = req(base, '/v1/register',
+                     {'name': 'expiry-crafter', 'uuid': 'uu-expiry-crafter',
+                      'key': key})
+    code, response = req(base, '/v1/writs',
+                         {'b': 'Expiry Test', 'to': 'uu-expiry-crafter',
+                          'qty': 1, 'offer': 1, 'expires': float('inf')},
+                         buyer['token'])
+    writ = response.get('writ', {})
+    check('non-finite expiry uses default TTL on POST',
+          code == 200 and writ['expires'] - writ['created'] == gs.WRIT_TTL_DEF,
+          f'HTTP {code}, TTL {writ.get("expires", 0) - writ.get("created", 0)}')
+    for party, side in ((buyer, 'out'), (crafter, 'in')):
+        code, response = req(base, '/v1/writs', tok=party['token'])
+        rows = response.get(side, [])
+        check(f'writ with non-finite input is readable ({side})',
+              code == 200 and len(rows) == 1 and rows[0] == writ,
+              f'HTTP {code}, got {len(rows)} rows')
+
+
 def main(writ_inbox_only=False):
     tmp = tempfile.mkdtemp(prefix='goblin-server-test-')
     gs.DB_PATH = os.path.join(tmp, 'test.db')
@@ -144,9 +168,11 @@ def main(writ_inbox_only=False):
     try:
         if writ_inbox_only:
             check_writ_inbox(base)
+            check_writ_expiry_input(base)
         else:
             check_server(base, tmp)
             check_writ_inbox(base, key='sekrit')
+            check_writ_expiry_input(base, key='sekrit')
     finally:
         srv.shutdown()
     print()
