@@ -952,18 +952,12 @@ local function Toggle()
 		})
 		ui.load = Btn(ui, 70, "LOAD", function()
 			local kind = ui.kindFilter
-			-- same "best in scope" ladder BUILD uses: the pane's
-			-- map first, then the zone filter, then every saved
-			-- loop the continent scope admits — a save under a
-			-- sibling map used to read "no saved route" while the
-			-- record sat one scope level down
+			-- An explicit zone never falls back to a sibling map.
+			-- For broader scopes, prefer the pane before searching.
 			local r = GM.Gather.LoadRoute(
-				ui.mapSel or ui.zoneFilter or GM.Gather.CurrentMap(),
+				ui.zoneFilter or ui.mapSel or GM.Gather.CurrentMap(),
 				kind)
-			if not r and ui.zoneFilter then
-				r = GM.Gather.LoadRoute(ui.zoneFilter, kind)
-			end
-			if not r then
+			if not r and not ui.zoneFilter then
 				r = GM.Gather.LoadRoute(nil, kind, function(map)
 					return not ui.contFilter or map == ui.contFilter.id
 						or ContLabel(MapContinent(map)) == ui.contFilter.label

@@ -1365,6 +1365,50 @@ sr = lua.execute('''
 check('scoped load falls back to a valid saved route', sr is not None and sr.map == 7303)
 check('legacy save left intact', g.GoblinMindGather.saved['7301:mine'] is not None)
 
+loaded_map, selected_map = lua.execute('''
+    local src = ...
+    local W, V = GM.Widgets, GM.View
+    local createFrame, createPane = CreateFrame, GM.GatherMap.CreatePane
+    local function noop() end
+    CreateFrame = function(...)
+        local f = createFrame(...)
+        f.EnableMouseWheel = noop
+        return f
+    end
+    local function widget() return CreateFrame("Frame") end
+    local window = widget()
+    GM.Widgets = {
+        Window = function() return window end,
+        Btn = function(_, _, _, click)
+            local b = widget()
+            b:SetScript("OnClick", click)
+            return b
+        end,
+        Tip = noop, HoverTint = noop, TitledPanel = widget,
+        EditBox = widget, ItemSlot = widget, Money = widget,
+    }
+    GM.View = { Register = noop }
+    GM.GatherMap.CreatePane = noop
+    assert(load(src, '@GatherUI.lua'))('GoblinMind', GM)
+    GM.GatherUI.Toggle()
+    GM.Widgets, GM.View = W, V
+    CreateFrame, GM.GatherMap.CreatePane = createFrame, createPane
+
+    local m = _POS.map
+    _POS.map = 7301
+    window.current._scripts.OnClick()
+    assert(window.zoneFilter == 7301 and not window.contFilter)
+    window.load._scripts.OnClick()
+    local run = GM.Gather.Route()
+    local loaded = run and run.route.map
+    if run then GM.Gather.StopRoute() end
+    _POS.map = m
+    return loaded, window.zoneFilter
+''', addon_source('GatherUI'))
+check(f'LOAD in Zone 7301 starts map {loaded_map}, stays scoped to {selected_map}'
+      ' (expected no run and scope 7301)',
+      loaded_map is None and selected_map == 7301)
+
 print('== mesh node sharing: one hop, dedup merge ==')
 # a wire rec from a peer lands through MeshNodeIn -> merge through
 # the same dedup a live gather uses, flagged remote so it never
