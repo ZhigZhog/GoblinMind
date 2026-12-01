@@ -22,6 +22,14 @@ GM.AH = {
 
 local EMPTY_SORTS = {}
 local activeFinish, queuedFinish
+local BID_ACK_WINDOW = 5
+local pendingBids = {}
+local BID_PLACED = Enum and Enum.AuctionHouseNotification
+	and Enum.AuctionHouseNotification.BidPlaced
+
+function GM.AH.HasPendingBid()
+	return next(pendingBids) ~= nil
+end
 
 local function CancelFinish()
 	queuedFinish = nil
@@ -61,6 +69,7 @@ for _, evt in ipairs({
 	"AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED",
 	-- buy-result signals: silent rejections surface here
 	"BIDS_UPDATED", "AUCTION_CANCELED", "UI_ERROR_MESSAGE", "CHAT_MSG_SYSTEM",
+	"AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION",
 }) do
 	pcall(f.RegisterEvent, f, evt)
 end
@@ -248,6 +257,14 @@ f:SetScript("OnEvent", function(_, event, ...)
 		GM.AH.pendingConfirm = nil
 		GM.Print("purchase complete")
 		RefreshUIs()
+	elseif event == "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION" then
+		local notification, _, auctionID = ...
+		local bid = auctionID and pendingBids[auctionID]
+		if bid and BID_PLACED ~= nil and notification == BID_PLACED then
+			pendingBids[auctionID] = nil
+			GM.Ledger.Record("bid", { itemID = bid.itemID, qty = bid.qty,
+				unit = bid.total / bid.qty, cost = bid.total, auctionID = auctionID })
+		end
 	elseif event == "BIDS_UPDATED" then
 		local pb = GM.AH.pendingBuy
 		if pb then
@@ -586,7 +603,8 @@ function GM.AH.CollectItemAsks()
 		local r = C_AuctionHouse.GetItemSearchResultInfo(key, i)
 		if r and r.auctionID then
 			local buyout = r.buyoutAmount or r.buyout
-			local price = buyout or r.minBid or r.minPrice
+			local hasBuyout = buyout and buyout > 0
+			local price = hasBuyout and buyout or r.minBid or r.minPrice
 			local qty = r.quantity or r.totalQuantity or 1
 			if price and qty > 0 then
 				-- owners[] uses sentinels on Forever: "player" = our own
@@ -608,7 +626,7 @@ function GM.AH.CollectItemAsks()
 				-- unit is the price directly; total is the lot cost.
 				tinsert(asks, { id = r.auctionID, qty = qty, unit = price, total = price * qty,
 					bid = r.bidAmount, minBid = r.minBid,
-					bidOnly = (not buyout or buyout <= 0) or nil,
+					bidOnly = not hasBuyout or nil,
 					-- timeLeftSeconds arrives 0 (unpopulated) on this
 					-- client — 0 is truthy in Lua, so without the >0
 					-- guard it shadows the real bucket/estimate with
@@ -1866,13 +1884,20 @@ function GM.AH.Execute(step)
 			GM.Print(GM.CC("err") .. "missing auction id — rescan first|r")
 			return false
 		end
+		local aid = step.auctionID
+		-- The acknowledgement identifies the auction, not the request.
+		if pendingBids[aid] then
+			GM.Print(GM.CC("warn") .. "bid still in flight…|r")
+			return false
+		end
 		GM.Print(format("bidding %s…", GM.Money(step.total)))
-		-- escrow leaves cash now; the win pairs it via bidwon when
-		-- the buyer mail lands, a loss refunds through chat gold
-		GM.Ledger.Record("bid", { itemID = step.itemID, qty = step.qty,
-			unit = step.qty > 0 and math.floor(step.total / step.qty) or nil,
-			auctionID = step.auctionID })
-		C_AuctionHouse.PlaceBid(step.auctionID, step.total)
+		if GM.Ledger.SeedMoney then GM.Ledger.SeedMoney() end
+		local bid = { itemID = step.itemID, qty = step.qty, total = step.total }
+		pendingBids[aid] = bid
+		GM.Time.After(BID_ACK_WINDOW, function()
+			if pendingBids[aid] == bid then pendingBids[aid] = nil end
+		end)
+		C_AuctionHouse.PlaceBid(aid, bid.total)
 		return true
 	elseif step.kind == "confirm" then
 		if not GM.AH.pendingConfirm then return false end

@@ -101,6 +101,26 @@ function GM.Ledger.Init()
 	local mf = CreateFrame("Frame")
 	pcall(mf.RegisterEvent, mf, "PLAYER_MONEY")
 	local last, acc, flushing
+	local function SeedMoney(now)
+		last = now
+		GM.Ledger.Adjust("cash", now, "reconcile")
+	end
+	function GM.Ledger.SeedMoney()
+		if last then return end
+		SeedMoney(GetMoney and GetMoney() or 0)
+	end
+	local function FlushMoney(retries)
+		-- A bid's money can move before its auction-specific acknowledgement.
+		if (acc or 0) < 0 and retries > 0
+			and GM.AH and GM.AH.HasPendingBid and GM.AH.HasPendingBid() then
+			GM.Time.After(0.25, function() FlushMoney(retries - 1) end)
+			return
+		end
+		flushing = nil
+		local d = acc or 0
+		acc = 0
+		if d ~= 0 then GM.Ledger.Gold(d, "money") end
+	end
 	mf:SetScript("OnEvent", function()
 		local now = GetMoney and GetMoney() or 0
 		if last then
@@ -108,7 +128,7 @@ function GM.Ledger.Init()
 		else
 			-- snap replayed cash to real gold once: every inflow
 			-- the pre-feed history missed lands on ext
-			GM.Ledger.Adjust("cash", now, "reconcile")
+			SeedMoney(now)
 		end
 		last = now
 		-- deltas flush on a short fuse: a buy's money event can beat
@@ -117,12 +137,7 @@ function GM.Ledger.Init()
 		-- pendingOut fill first regardless of event order
 		if acc and acc ~= 0 and not flushing then
 			flushing = true
-			GM.Time.After(0.25, function()
-				flushing = nil
-				local d = acc or 0
-				acc = 0
-				if d ~= 0 then GM.Ledger.Gold(d, "money") end
-			end)
+			GM.Time.After(0.25, function() FlushMoney(20) end)
 		end
 	end)
 end
@@ -209,7 +224,7 @@ local function Journal(kind, s, qty, unit, extra, depOut)
 		-- bid escrow: cash out, nothing back yet — the win pairs it
 		-- (bidwon: stock in, ext settles); a lost bid refunds via
 		-- mail gold (ext settles through Gold's catch-all)
-		local b = qty * (unit or 0)
+		local b = (extra and extra.cost) or qty * (unit or 0)
 		return { cash = -b, ext = b }
 	elseif kind == "bidwon" then
 		-- won item arrives — cost = the bid paid (extra.cost)

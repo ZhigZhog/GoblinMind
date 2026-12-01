@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Watcher regression tests (run with python brain/test_watch.py)."""
+from builtins import open as real_open
+import json
 import os
 import tempfile
 import unittest
@@ -20,7 +22,7 @@ class InlineThread:
 
 
 class WatchTests(unittest.TestCase):
-    def watch_flush(self, *, after_read=False, identical=False):
+    def watch_flush(self, *, after_read=False, identical=False, reads=None):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             sv = root / 'WTF' / 'Account' / 'Test' / 'SavedVariables'
@@ -28,6 +30,11 @@ class WatchTests(unittest.TestCase):
             sv = sv / 'GoblinMind.lua'
             now = 1000
             emitted = []
+
+            def tracked_open(path, *args, **kwargs):
+                if reads is not None and path == str(sv):
+                    reads.append(now)
+                return real_open(path, *args, **kwargs)
 
             def flush(price, mtime):
                 sv.write_text(
@@ -55,10 +62,11 @@ class WatchTests(unittest.TestCase):
                     flush(100 if identical else 200, now)
 
             flush(100, now)
+            consumers = (dict(OPS_CONSUMERS=(), SV_CONSUMERS=(),
+                              process_bugs=lambda *args, **kwargs: [])
+                         if reads is None else {})
             with patch.multiple(
                     gb, _watch_single_instance=lambda: None,
-                    OPS_CONSUMERS=(), SV_CONSUMERS=(),
-                    process_bugs=lambda *args: [],
                     _api_cfg=dict, _backend_cfg=dict,
                     _install_uuid=lambda: 'test-install',
                     HIST_PATH=str(root / 'history.json'),
@@ -66,7 +74,8 @@ class WatchTests(unittest.TestCase):
                     FILED_PATH=str(root / 'filed.json'),
                     _DEFERRED_API=[],
                     threading=SimpleNamespace(Thread=InlineThread),
-                    write_db=write_db), \
+                    write_db=write_db, **consumers), \
+                    patch.object(gb, 'open', tracked_open, create=True), \
                     patch.object(gb.time, 'time', lambda: now), \
                     patch.object(gb.time, 'sleep', sleep), \
                     self.assertRaises(KeyboardInterrupt):
@@ -83,6 +92,70 @@ class WatchTests(unittest.TestCase):
 
     def test_identical_autosave_does_not_emit(self):
         self.assertEqual(self.watch_flush(identical=True), [(1000, 100)])
+
+    def test_one_sv_read_per_poll_with_consumers_and_emit(self):
+        reads = []
+        self.assertEqual(self.watch_flush(reads=reads), [(1000, 100), (1300, 200)])
+        self.assertEqual(reads, [1000, 1005, 1299, 1300, 1305])
+
+    def test_snapshot_flushed_during_pull_reaches_history(self):
+        for pull in ('api', 'backend'):
+            with self.subTest(pull=pull), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                sv = root / 'WTF' / 'Account' / 'Test' / 'SavedVariables' / 'GoblinMind.lua'
+                sv.parent.mkdir(parents=True)
+                history = root / 'history.json'
+                now, pulled = 1000, False
+                ticks = iter([1005, 1010, 1305])
+                emitted = []
+
+                def flush(price):
+                    sv.write_text(
+                        'GoblinMindSettings = { book = { '
+                        f't = {now}, items = {{ [1] = {{ mb = {price} }} }} }} }}\n',
+                        encoding='utf-8')
+                    os.utime(sv, (now, now))
+
+                def pull_feed(_):
+                    nonlocal pulled
+                    self.assertEqual(now, 1005)
+                    flush(200)
+                    pulled = True
+
+                def sleep(_):
+                    nonlocal now
+                    now = next(ticks, None)
+                    if now is None:
+                        raise KeyboardInterrupt
+                    if now == 1010:
+                        flush(300)
+
+                flush(100)
+                with patch.multiple(
+                        gb, _watch_single_instance=lambda: None,
+                        _api_cfg=lambda: {'client_id': 'test', 'poll_minutes': 0.08}
+                        if pull == 'api' and not pulled else {},
+                        _backend_cfg=lambda: {'url': 'https://test.invalid',
+                                              'upload': False, 'poll_minutes': 0.08}
+                        if pull == 'backend' and not pulled else {},
+                        api_poll=pull_feed, backend_pull=pull_feed,
+                        _install_uuid=lambda: 'test-install',
+                        HIST_PATH=str(history),
+                        API_STATE_PATH=str(root / 'state.json'),
+                        API_BOOK_PATH=str(root / 'api_book.json'),
+                        FILED_PATH=str(root / 'filed.json'),
+                        _DEFERRED_API=[],
+                        threading=SimpleNamespace(Thread=InlineThread),
+                        write_db=lambda db, _: emitted.append(db['items'][1]['mb'])), \
+                        patch.object(gb.time, 'time', lambda: now), \
+                        patch.object(gb.time, 'sleep', sleep), \
+                        self.assertRaises(KeyboardInterrupt):
+                    gb.cmd_watch(str(root / 'AppData.lua'), ['Data.lua'],
+                                 feed='book', root=d)
+                self.assertEqual(emitted, [100, 200, 300])
+                samples = json.loads(history.read_text())['default']['1']
+                self.assertEqual([row[:2] for row in samples],
+                                 [[1000, 100], [1005, 200], [1010, 300]])
 
 
 if __name__ == '__main__':

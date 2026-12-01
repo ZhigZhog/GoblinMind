@@ -59,6 +59,7 @@ DB_PATH = os.path.join(os.path.dirname(
 CFG_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'goblin_server.json')
 SCOPE_RE = re.compile(r'^[\w \'\-()]{1,64}$')
+VARIANT_KEY_RE = re.compile(r'v[0-9]+:-?[0-9]+:[0-9]+')
 MAX_ITEMS = 400000        # sanity cap — a realm AH won't exceed this
 MAX_PRICE = 10 ** 12      # copper; rejects poisoned/bugged payloads
 KEEP_PER_INSTALL = 200    # uploads retained per (install, scope)
@@ -315,7 +316,8 @@ def clean_items(items):
         try:
             iid = int(iid)
         except (TypeError, ValueError):
-            continue
+            if not isinstance(iid, str) or not VARIANT_KEY_RE.fullmatch(iid):
+                continue
         ce = clean_entry(e)
         if ce:
             out[iid] = ce
@@ -407,12 +409,15 @@ def merged_drops(conn, scope):
 
 _BOOK_CACHE = {}
 _BOOK_LOCK = threading.Lock()
+_BOOK_GENERATION = 0
 
 
 def _book_invalidate(scope=None):
     """Drop cached merged books — on upload (one scope) or GC
     (anything may have aged out)."""
+    global _BOOK_GENERATION
     with _BOOK_LOCK:
+        _BOOK_GENERATION += 1
         if scope is None:
             _BOOK_CACHE.clear()
         else:
@@ -528,18 +533,20 @@ _BOOK_CACHE_MAX = 64  # /v1/book is unauthenticated — cap cached
 
 
 def book_json(conn, scope):
-    """The hot read path: serialized merged book per scope. Books
-    only change on upload or GC, so the json.loads-per-row merge
-    runs exactly then instead of on every pull."""
+    """Reuse a serialized merged book until invalidated. An in-flight
+    merge can serve its own request, but not repopulate a cache that
+    was invalidated while it ran."""
     with _BOOK_LOCK:
         hit = _BOOK_CACHE.get(scope)
+        generation = _BOOK_GENERATION
     if hit is not None:
         return hit
     body = json.dumps(merged_book(conn, scope)).encode()
     with _BOOK_LOCK:
-        if len(_BOOK_CACHE) >= _BOOK_CACHE_MAX:
-            _BOOK_CACHE.pop(next(iter(_BOOK_CACHE)))  # oldest first
-        _BOOK_CACHE[scope] = body
+        if generation == _BOOK_GENERATION:
+            if len(_BOOK_CACHE) >= _BOOK_CACHE_MAX:
+                _BOOK_CACHE.pop(next(iter(_BOOK_CACHE)))  # oldest first
+            _BOOK_CACHE[scope] = body
     return body
 
 
@@ -558,7 +565,14 @@ def merged_book(conn, scope):
         newest = max(newest, t)
         up_by_iid = {}
         for f, n in lts.items():
-            up_by_iid.setdefault(f.split(':', 1)[0], {})[f] = n
+            if f.startswith('v'):
+                parts = f.split(':', 3)
+                if len(parts) < 4:
+                    continue
+                iid = ':'.join(parts[:3])
+            else:
+                iid = f.split(':', 1)[0]
+            up_by_iid.setdefault(iid, {})[f] = n
         for iid in its:
             items[iid] = its[iid]          # later rows overwrite
             lots_by_iid[iid] = up_by_iid.get(iid, {})

@@ -20,6 +20,7 @@ import time
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import goblin_server as gs
@@ -133,6 +134,36 @@ def main():
     check('kept item lots merged',
           b['lots'].get('3:2:42:2') == 3)
 
+    print('== variant book round-trip ==')
+    scope = 'Variant-Realm-X'
+    variant = 'v123:2:10'
+    signed_variant = 'v123:-2:0'
+    items = {'123': item(30), variant: item(40), signed_variant: item(50)}
+    lots = {'123:2:30': 1, variant + ':2:40:2': 1,
+            signed_variant + ':2:50:x': 1}
+    c, r = req(base, '/v1/upload', {
+        'scope': scope, 't': now - 2,
+        'items': {**items, 'v123:2': item(), 'v123:2:10:0': item()},
+        'lots': {**lots, 'v123:2:11:2:60:2': 1},
+    }, tok_b)
+    check('upload keeps numeric and variant rows, rejects malformed keys',
+          c == 200 and r.get('items') == len(items), r)
+    c, b = req(base, '/v1/book?scope=' + scope)
+    check('book returns distinct numeric and variant rows',
+          c == 200 and b['items'] == items, b['items'])
+    check('book returns numeric and variant lots, not orphan lots',
+          b['lots'] == lots, b['lots'])
+    c, r = req(base, '/v1/upload',
+               {'scope': scope, 't': now - 1, 'items': {variant: item(60)}},
+               tok_a)
+    check('variant-only upload accepted', c == 200, r)
+    c, b = req(base, '/v1/book?scope=' + scope)
+    items[variant] = item(60)
+    del lots[variant + ':2:40:2']
+    check('newer variant replaces only its own row and clears its old lots',
+          c == 200 and b['items'] == items and b['lots'] == lots,
+          (b['items'], b['lots']))
+
     print('== client-t clamp ==')
     far = time.time() + 10 ** 9
     c, _ = req(base, '/v1/upload',
@@ -158,6 +189,34 @@ def main():
         {'scope': S, 't': t3, 'items': {'7': item(50)}}, tok_a)
     c, b = req(base, '/v1/book?scope=' + S)
     check('newest upload wins again', b['items']['7']['mb'] == 50)
+
+    print('== upload during cold book merge ==')
+    race_scope = 'Race-Realm-X'
+    race_book = '/v1/book?scope=' + race_scope
+    c, _ = req(base, '/v1/upload',
+               {'scope': race_scope, 't': t1, 'items': {'7': item(100)}},
+               tok_a)
+    check('initial price 100 uploaded', c == 200, c)
+    merged_book = gs.merged_book
+    overlap = []
+
+    def merge_with_upload(conn, scope):
+        snapshot = merged_book(conn, scope)
+        if scope == race_scope and not overlap:
+            status, _ = req(base, '/v1/upload',
+                            {'scope': scope, 't': t2, 'items': {'7': item(200)}},
+                            tok_b)
+            overlap.append((snapshot['items']['7']['mb'], status))
+        return snapshot
+
+    with patch.object(gs, 'merged_book', merge_with_upload):
+        c, _ = req(base, race_book)
+    check('cold GET merged 100 and overlapped a successful upload of 200',
+          c == 200 and overlap == [(100, 200)], f'GET HTTP {c}, {overlap}')
+    c, b = req(base, race_book)
+    mb = b['items']['7']['mb']
+    check('GET after the overlapping merge returns 200',
+          c == 200 and mb == 200, f'GET HTTP {c}, price {mb}')
 
     print('== staleness cutoff + GC ==')
     c, r = req(base, '/v1/register', {'name': 'stale'})

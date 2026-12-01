@@ -287,8 +287,13 @@ function S.ShopScan()
 	S.itemID = id
 	S.Status(GM.CC("textDim") .. "scanning " .. (GetInfo(id) or id) .. "…|r")
 	GM.Auctioning.QueueScan(id, function(asks)
-		for _, a in ipairs(asks) do a.itemID = id end
-		S.asks = asks
+		S.asks = {}
+		for _, a in ipairs(asks) do
+			if not a.bidOnly then
+				a.itemID = id
+				tinsert(S.asks, a)
+			end
+		end
 		S.Status("")
 		S.Refresh()
 	end)
@@ -350,6 +355,7 @@ function S.BuyHit(h)
 		return
 	end
 	if h.state == "ready" and h.live then
+		if h.live.bidOnly then return end
 		if h.live.id then
 			GM.AH.Execute({ kind = "buy", itemID = h.itemID, qty = h.live.qty,
 				unit = h.live.unit, total = h.live.total, auctionID = h.live.id })
@@ -389,7 +395,7 @@ function S.BuyHit(h)
 		h.state = nil
 		local cheapest
 		for _, a in ipairs(asks) do
-			if not a.own then cheapest = a break end
+			if not a.own and not a.bidOnly then cheapest = a break end
 		end
 		if cheapest and cheapest.unit <= ceil(h.unit * 1.02) then
 			h.live = { id = cheapest.id, qty = cheapest.qty,
@@ -425,12 +431,8 @@ function S.BidHit(h)
 		-- +1c above the current lot bid; no bids yet → the server's
 		-- required minimum. Below it the call is rejected anyway.
 		local amt = (a.bid and a.bid > 0 and a.bid + 1) or a.minBid
-		if not (amt and amt > 0) then
-			GM.Print(GM.CC("warn") .. "no bid price on this listing|r")
-			return
-		end
-		GM.AH.Execute({ kind = "bid", itemID = h.itemID,
-			auctionID = a.id, total = amt })
+		if not GM.Ops.Bid(GM.Ctx(h.itemID, h.link),
+			{ auctionID = a.id, qty = a.qty, total = amt }) then return end
 		h.done = true
 		h.state = nil
 		h.wantBid = nil
@@ -461,7 +463,7 @@ function S.BidHit(h)
 			h.live = { id = cheapest.id, qty = cheapest.qty,
 				unit = cheapest.unit, total = cheapest.total or cheapest.unit * cheapest.qty,
 				bid = cheapest.bid, minBid = cheapest.minBid,
-				tl = cheapest.tl }
+				tl = cheapest.tl, bidOnly = cheapest.bidOnly }
 			h.state = "ready"
 			if cheapest.id then
 				GM.Print(GM.CC("textDim") .. "bid armed — click the BID cell to place +1c|r")

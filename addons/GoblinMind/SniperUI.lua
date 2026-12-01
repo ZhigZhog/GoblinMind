@@ -229,17 +229,18 @@ function SU.Refresh()
 	-- collapse same-item listings into one row — hits are sorted
 	-- cheapest-first, so the first per itemID is the representative;
 	-- siblings count toward the ×N badge and resurface after it clears
-	local hits, seen, filtered = {}, {}, GM.Sniper.filtered or 0
+	local groups, seen, filtered = {}, {}, GM.Sniper.filtered or 0
 	for _, h in ipairs(GM.Sniper.hits or {}) do
 		if not h.done then
 			if PassFilters(h) then
 				local id = h.itemID or h.name
-				if seen[id] then
-					seen[id]._n = (seen[id]._n or 1) + 1
+				local group = seen[id]
+				if group then
+					group.count = group.count + 1
 				else
-					h._n = nil
-					seen[id] = h
-					hits[#hits + 1] = h
+					group = { hit = h, count = 1 }
+					seen[id] = group
+					groups[#groups + 1] = group
 				end
 			else
 				filtered = filtered + 1
@@ -247,8 +248,9 @@ function SU.Refresh()
 		end
 	end
 	local last = GM.Sniper.lastT
-	ui.status:SetText(format("%d hit%s%s%s%s", #hits,
-		#hits == 1 and "" or "s",
+	local count = #groups
+	ui.status:SetText(format("%d hit%s%s%s%s", count,
+		count == 1 and "" or "s",
 		filtered > 0 and format(" · %d filtered", filtered) or "",
 		last and last > 0 and format(" · snapshot %ds ago",
 			math.max(0, GetTime() - last)) or "",
@@ -259,16 +261,16 @@ function SU.Refresh()
 			and "all hits filtered — toggle SOON/GOLD/BID to widen the feed"
 			or "no hits — SNAPSHOT diffs the book for under-priced listings")
 		or "open the auction house — sniper scans need the AH session")
-	ui.empty:SetShown(#hits == 0)
+	ui.empty:SetShown(count == 0)
 
-	local maxScroll = math.max(0, #hits - VISIBLE)
+	local maxScroll = math.max(0, count - VISIBLE)
 	ui.scroll = math.min(ui.scroll or 0, maxScroll)
-	W.ScrollText(ui.count, ui.scroll, VISIBLE, #hits)
+	W.ScrollText(ui.count, ui.scroll, VISIBLE, count)
 
 	-- one bad hit must never kill the feed — paint each row in a
 	-- pcall (the same rule the hit eval uses: a field the client
 	-- can't resolve must hide its row, not every row after it)
-	local function PaintRow(row, h)
+	local function PaintRow(row, h, groupSize)
 		row:Show()
 			row:SetItem({ itemID = h.itemID, name = h.name })
 			local flags = GM.Intel and GM.Intel.FlagsFor(h)
@@ -278,8 +280,8 @@ function SU.Refresh()
 				or ("item " .. (h.itemID or "?"))
 			row.name:SetText(nm
 				.. (flags and (" " .. GM.CC("warn") .. flags .. "|r") or "")
-				.. (h._n and h._n > 1
-					and GM.CC("textDim") .. " ×" .. h._n .. "|r" or ""))
+				.. (groupSize > 1
+					and GM.CC("textDim") .. " ×" .. groupSize .. "|r" or ""))
 			-- unresolvable ids get no client quality — read it off
 			-- the link's cnIQ tag instead of falling back to plain
 			local q = GM.ItemQuality(h.itemID)
@@ -340,10 +342,10 @@ function SU.Refresh()
 	end
 
 	for i = 1, VISIBLE do
-		local row, h = ui.rows[i], hits[i + ui.scroll]
-		if h then
+		local row, group = ui.rows[i], groups[i + ui.scroll]
+		if group then
 			-- a row that throws hides itself — the feed survives
-			if not pcall(PaintRow, row, h) then row:Hide() end
+			if not pcall(PaintRow, row, group.hit, group.count) then row:Hide() end
 		else
 			row:Hide()
 		end
