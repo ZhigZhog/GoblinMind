@@ -1375,13 +1375,15 @@ def _op_fill(conn, ctx, row):
     conn.execute(
         'UPDATE orders SET qty_filled=qty_filled+? WHERE id=?',
         (applied, oid))
-    conn.execute(
+    filled = conn.execute(
         "UPDATE orders SET state='filled' WHERE id=? AND "
-        "qty_filled>=qty_total", (oid,))
-    _pool_refresh(conn, oid)
-    if conn.execute("SELECT state FROM orders WHERE id=?",
-                    (oid,)).fetchone()[0] == 'filled':
+        "qty_filled>=qty_total", (oid,)).rowcount
+    if filled:
+        conn.execute(
+            "UPDATE commits SET state='released' WHERE order_id=? AND "
+            "state='active'", (oid,))
         _stat(conn, ctx['install'], 'orders_filled')
+    _pool_refresh(conn, oid)
     conn.commit()
     return {'ok': True, 'order': _order_json(conn, oid)}
 
