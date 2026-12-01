@@ -18,11 +18,13 @@ local lines = {
     "Enchant Bracer - Greater Intellect",
     "Reagents:",
     "Lesser Eternal Essence (3), Dream Dust",
+    "Requires Enchanting",
 }
 ITEM_DB["Lesser Eternal Essence"] = {
     name = "Lesser Eternal Essence", link = "|Hitem:16202|h[Lesser Eternal Essence]|h",
 }
 ITEM_DB["Dream Dust"] = { name = "Dream Dust", link = "|Hitem:11176|h[Dream Dust]|h" }
+ITEM_DB["Illusion Dust"] = { name = "Illusion Dust", link = "|Hitem:16204|h[Illusion Dust]|h" }
 GM.LinkID = function(link) return tonumber(link:match("item:(%d+)")) end
 GM.Price = function(source, id)
     assert(source == "dbmarket")
@@ -35,8 +37,8 @@ end
 local createFrame = CreateFrame
 function CreateFrame(kind, name, ...)
     if kind ~= "GameTooltip" then return createFrame(kind, name, ...) end
-    for i, line in ipairs(lines) do
-        _G[name .. "TextLeft" .. i] = { GetText = function() return line end }
+    for i = 1, #lines do
+        _G[name .. "TextLeft" .. i] = { GetText = function() return lines[i] end }
     end
     return {
         SetOwner = function() end,
@@ -56,9 +58,13 @@ function scenarios()
     C_Item = { GetItemInfo = GetItemInfo }
     GoblinMindCrafting, GetItemInfo = nil, nil
     local namespaced = W.CapsulePrice(capsule)
+    lines[3] = "Lesser Eternal Essence (3), Unknown Dust"
+    local unresolved = W.CapsulePrice(capsule)
+    lines[3] = "Lesser Eternal Essence (3), Illusion Dust"
+    local unpriced = W.CapsulePrice(capsule)
     C_Item = nil
     local unavailable = W.CapsulePrice(capsule)
-    return foreign, known, unavailable, namespaced
+    return foreign, known, unavailable, namespaced, unresolved, unpriced
 end
 """
 
@@ -69,10 +75,10 @@ def run(name, runtime, source):
     lua.execute(STUB)
     lua.execute(source, "GoblinMind", lua.globals().GM, name="@Writs.lua")
     actual = lua.globals().scenarios()
-    expected = (413, 126, None, 413)
+    expected = (413, 126, None, 413, None, None)
     success = actual == expected
     status = "PASS" if success else "FAIL"
-    print(f"{name}: {status} (foreign, known, no item API, C_Item only) = "
+    print(f"{name}: {status} (foreign, known, no item API, C_Item only, unresolved, unpriced) = "
           f"{actual}; expected {expected}")
     return success
 
