@@ -458,8 +458,10 @@ local function Data()
 		if p.key == ui.page then page = p end
 	end
 	local canRepair = open and CanMerchantRepair and CanMerchantRepair()
-	local cost, needs = canRepair and GetRepairAllCost
-		and GetRepairAllCost() or nil
+	local cost, needs
+	if canRepair and GetRepairAllCost then
+		cost, needs = GetRepairAllCost()
+	end
 	local rows = open and page.data() or {}
 	local disp, nItems, nGroups = FlatTree(rows)
 	return { open = open, page = page,
