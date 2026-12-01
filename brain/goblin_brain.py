@@ -35,6 +35,7 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+from collections import defaultdict, deque
 
 LOG = logging.getLogger('goblin_brain')
 
@@ -1620,15 +1621,15 @@ def delta_record(books):
                 appt_by_iid.setdefault(p.split(':', 1)[0], {})[p] = appt
         scope_sales = sales.setdefault(scope, {})
         for iid, gone_map in gone_by_iid.items():
-            # relist pools: appeared lots keyed by unit price (restack)
-            # and by stack size (reprice). Deduct as they match so one
-            # new lot can't explain away two old ones
+            # Both relist indexes share the same remaining count per
+            # appeared fingerprint, exhausted entries are skipped lazily.
             item_events = []
-            by_unit, by_qty = {}, {}
-            for ap, an in (appt_by_iid.get(iid) or {}).items():
+            appeared = appt_by_iid.get(iid) or {}
+            by_unit, by_qty = defaultdict(deque), defaultdict(deque)
+            for ap in appeared:
                 _, aq, au = ap.rsplit(':', 2)
-                by_unit[au] = by_unit.get(au, 0) + an
-                by_qty[aq] = by_qty.get(aq, 0) + an
+                by_unit[au].append(ap)
+                by_qty[aq].append(ap)
             for p, gone in gone_map.items():
                 try:
                     iid_s, qty_s, unit_s = p.rsplit(':', 2)
@@ -1636,14 +1637,14 @@ def delta_record(books):
                 except ValueError:
                     continue
                 left = gone
-                take = min(left, by_unit.get(unit_s, 0))
-                if take:
-                    by_unit[unit_s] -= take
-                    left -= take
-                take = min(left, by_qty.get(qty_s, 0))
-                if take:
-                    by_qty[qty_s] -= take
-                    left -= take
+                for pool in (by_unit.get(unit_s), by_qty.get(qty_s)):
+                    while left and pool:
+                        ap = pool[0]
+                        take = min(left, appeared[ap])
+                        appeared[ap] -= take
+                        left -= take
+                        if not appeared[ap]:
+                            pool.popleft()
                 if left <= 0:
                     continue  # fully explained by relisting
                 tlbs = [int(t) for t in old_tlbs.get(p) or []
