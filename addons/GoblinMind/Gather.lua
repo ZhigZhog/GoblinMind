@@ -3208,6 +3208,52 @@ local function ArmWindow(kind, until_)
 		items = format("%.1fs", arm.until_ - GetTime()) })
 end
 
+-- ======================== object-name probe ========================
+-- THE P2 question: does a fishing pool's name surface anywhere the
+-- addon can read? Herb/mine nodes sometimes report through unit
+-- APIs; pools aren't units — the candidate channels are the mouse
+-- tooltip (classic clients name world objects on hover), the unit
+-- belts, and the mouse focus. ProbeSnap captures all of them into
+-- a small ring at gather-relevant moments; /goblin gatherdebug
+-- prints the ring plus a LIVE probe, so mousing over a school and
+-- running the command settles the question in one screenshot.
+local dbgRing = {}
+
+local function ProbeSnap(tag)
+	local s = { t = GetTime(), tag = tag }
+	if GameTooltip and GameTooltip.IsShown
+		and pcall(GameTooltip.IsShown, GameTooltip)
+		and GameTooltip:IsShown() then
+		local ok, txt = pcall(function()
+			local fs = _G["GameTooltipTextLeft1"]
+			return fs and fs:GetText()
+		end)
+		if ok and type(txt) == "string" and txt ~= "" then
+			s.tt = txt
+		end
+	end
+	if UnitName then
+		local okM, mo = pcall(UnitName, "mouseover")
+		if okM and mo then s.mo = mo end
+		local okT, tg = pcall(UnitName, "target")
+		if okT and tg then s.tgt = tg end
+	end
+	if GetMouseFocus then
+		local okF, f = pcall(GetMouseFocus)
+		if okF and f then
+			local okN, nm = pcall(function()
+				return f.GetName and f:GetName()
+			end)
+			if okN and nm then s.focus = nm end
+		end
+	end
+	dbgRing[#dbgRing + 1] = s
+	if #dbgRing > 8 then tremove(dbgRing, 1) end
+	return s
+end
+G.DbgProbe = ProbeSnap
+function G.DbgRing() return dbgRing end
+
 -- loot window -> itemID->qty. Drops.lua owns THE decode — every
 -- loot consumer derives from GM.Drops.ReadWindow so the yield
 -- records and the drop-rate store can never disagree on what a
@@ -3693,6 +3739,7 @@ evf:SetScript("OnEvent", function(_, e, ...)
 				end
 			end
 		end
+		ProbeSnap("cast:" .. (kind or tostring(spellID or "?")))
 		if kind then ArmWindow(kind) end
 		return
 	end
@@ -3735,6 +3782,7 @@ evf:SetScript("OnEvent", function(_, e, ...)
 				endS = et
 			end
 		end
+		ProbeSnap("chan:" .. (kind or tostring(cnm or spellID or "?")))
 		if kind then
 			ArmWindow(kind, endS and endS + 1.5)
 		else
@@ -3755,6 +3803,9 @@ evf:SetScript("OnEvent", function(_, e, ...)
 		return
 	end
 	if e == "LOOT_OPENED" or e == "LOOT_READY" then
+		-- only the open is interesting — READY is the same window
+		-- fractions later; one probe per window keeps the ring readable
+		if e == "LOOT_OPENED" then ProbeSnap("loot") end
 		local ok, err = pcall(OnLoot)
 		if not ok then
 			GM.Print(GM.CC("err") .. "gather capture: "
@@ -3817,6 +3868,36 @@ GM.Cmd({ "gatherlog", "farmlog" }, function(arg)
 			e.k and (" k=" .. e.k) or ""))
 	end
 end, true)
+
+-- the P2 probe dump: live object-name state + the capture ring.
+-- Mouse over a fishing school, run it — if tt= carries the pool
+-- name, pools are one mouseover-memory hook away from first-class
+GM.Cmd("gatherdebug", function()
+	local function row(s)
+		local parts = {}
+		for _, k in ipairs({ "tt", "mo", "tgt", "focus" }) do
+			if s[k] then
+				parts[#parts + 1] = k .. "=" .. tostring(s[k])
+			end
+		end
+		return ("%s: %s"):format(tostring(s.tag),
+			parts[1] and table.concat(parts, " ") or "(nothing surfaced)")
+	end
+	local live = ProbeSnap("live")
+	GM.Print("gatherdebug — live probe: " .. row(live))
+	if arm then
+		GM.Print(format("  arm: %s, %.1fs left", tostring(arm.kind),
+			arm.until_ - GetTime()))
+	else
+		GM.Print("  arm: none")
+	end
+	if #dbgRing > 1 then
+		for i = 1, #dbgRing - 1 do
+			local s = dbgRing[i]
+			GM.Print(format("  %.1fs ago %s", live.t - s.t, row(s)))
+		end
+	end
+end, { help = "probe what object names a gather surfaces" })
 
 GM.Cmd("navdebug", function()
 	local d = G.NavDiag and G.NavDiag()
