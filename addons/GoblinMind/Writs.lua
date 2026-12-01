@@ -2254,6 +2254,7 @@ end
 -- Same 25% service margin as W.Suggest's mat-only fallback.
 local reagTT
 local function ReagentCost(link)
+	local info = C_Item and C_Item.GetItemInfo or GetItemInfo
 	if reagTT == nil then
 		local ok, tt = pcall(CreateFrame, "GameTooltip",
 			"GMReagProbe", UIParent, "GameTooltipTemplate")
@@ -2277,7 +2278,7 @@ local function ReagentCost(link)
 					local nm, cnt = chunk:match(
 						"^%s*(.-)%s*%(%s*(%d+)%s*%)%s*$")
 					nm = nm or chunk:match("^%s*(.-)%s*$")
-					local lk = GetItemInfo and select(2, GetItemInfo(nm))
+					local lk = info and select(2, info(nm))
 					local id = lk and GM.LinkID(lk)
 					if not id then resolved = nil break end
 					cost = cost + (tonumber(cnt) or 1)

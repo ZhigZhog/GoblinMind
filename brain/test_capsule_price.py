@@ -53,9 +53,12 @@ function scenarios()
     local foreign = W.CapsulePrice(capsule)
     GoblinMindCrafting = { services = { [20008] = { mats = { { id = 16202 } } } } }
     local known = W.CapsulePrice(capsule)
+    C_Item = { GetItemInfo = GetItemInfo }
     GoblinMindCrafting, GetItemInfo = nil, nil
+    local namespaced = W.CapsulePrice(capsule)
+    C_Item = nil
     local unavailable = W.CapsulePrice(capsule)
-    return foreign, known, unavailable
+    return foreign, known, unavailable, namespaced
 end
 """
 
@@ -66,10 +69,11 @@ def run(name, runtime, source):
     lua.execute(STUB)
     lua.execute(source, "GoblinMind", lua.globals().GM, name="@Writs.lua")
     actual = lua.globals().scenarios()
-    expected = (413, 126, None)
+    expected = (413, 126, None, 413)
     success = actual == expected
     status = "PASS" if success else "FAIL"
-    print(f"{name}: {status} (foreign, known, no item API) = {actual}; expected {expected}")
+    print(f"{name}: {status} (foreign, known, no item API, C_Item only) = "
+          f"{actual}; expected {expected}")
     return success
 
 
