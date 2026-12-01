@@ -249,8 +249,9 @@ function W.RosterOffers()
 							and t.note:gsub(";", " ") or nil,
 					}
 				end
-			elseif not kind then
-				-- hand-entered shopOffers refs (arbitrary strings)
+			else
+				-- hand-entered shopOffers refs (arbitrary strings,
+				-- including prefix:num forms like k:1)
 				local s
 				for _, e in ipairs(GM.db.shopOffers or {}) do
 					if e.ref == ref then s = e break end
@@ -2467,7 +2468,7 @@ function W.MigrateShopTerms()
 				GM.db.shopDirty = true
 			end
 			st[ref] = nil
-		elseif kind == "s" or not kind then
+		else
 			if t.intent == nil then
 				t.intent = t.on and "craft" or nil
 				t.on = nil

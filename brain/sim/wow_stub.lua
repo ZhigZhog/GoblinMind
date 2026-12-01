@@ -119,6 +119,7 @@ GM = {
 	CC = function(k) return "" end,
 	RGB = function(k) return 1, 1, 1 end,
 	Print = function(s) _PRINTS[#_PRINTS + 1] = tostring(s) end,
+	ReloadUI = function() return pcall(ReloadUI) end,
 	ItemNameOr = function(id)
 		local e = ITEM_DB[id] or {}
 		return e.name or ("item " .. tostring(id))
