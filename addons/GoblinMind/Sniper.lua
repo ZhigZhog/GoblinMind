@@ -90,30 +90,49 @@ end
 
 local function ByDiscount(a, b) return (a.pct or 999) < (b.pct or 999) end
 
--- Uncapped, deduplicated alerts in reverse book order so a filter
+-- Uncapped, deduplicated alerts in reverse insertion order so a filter
 -- change can re-rank them without fetching another snapshot.
 local candidates, filterVersion = {}, 0
+
+local function ResolveName(h)
+	-- Leave unresolved names to SniperUI's async item data refresh.
+	local ok, name = pcall(GetInfo, h.itemID)
+	return (ok and type(name) == "string" and name ~= "" and name) or GM.LinkName(h.link)
+end
 
 local function SelectHits(source, checkpoint)
 	local bid, money, now = FilterContext()
 	local filtering = bid or money or now
 	local eligible, filtered = {}, 0
+	-- Keep a small prefix plus room for any displayed hits that
+	-- are dismissed between slices. Reuse the same sliced sort to
+	-- prune batches, then skip discounts worse than the cutoff.
+	local limit, cutoff = CAP + #N.hits, nil
 	for i = #source, 1, -1 do
 		local h = source[i]
 		if not h.done then
 			if not filtering or PassFilters(h, bid, money, now) then
-				eligible[#eligible + 1] = h
+				if not cutoff or ByDiscount(h, cutoff) then
+					eligible[#eligible + 1] = h
+					if #eligible == limit + 128 then
+						GM.AH.SortBookRows(eligible, ByDiscount, checkpoint, limit)
+						cutoff = eligible[limit]
+						for j = #eligible, limit + 1, -1 do eligible[j] = nil end
+					end
+				end
 			else
 				filtered = filtered + 1
 			end
 		end
 		if checkpoint then checkpoint() end
 	end
-	-- Visible hits can be dismissed while the sliced sort is in flight.
-	GM.AH.SortBookRows(eligible, ByDiscount, checkpoint, CAP + #N.hits)
+	GM.AH.SortBookRows(eligible, ByDiscount, checkpoint, limit)
 	local hits = {}
 	for _, h in ipairs(eligible) do
-		if not h.done then hits[#hits + 1] = h end
+		if not h.done then
+			h.name = h.name or ResolveName(h)
+			hits[#hits + 1] = h
+		end
 		if #hits == CAP then break end
 	end
 	return hits, filtered
@@ -169,18 +188,10 @@ function N.Collect(rows, _, checkpoint)
 		end
 		if cap and r.unit and r.unit <= cap then
 			local m = GM.Price("dbmarket", r.id)
-			-- don't freeze "item N" here — SniperUI re-resolves
-			-- live once the async item data lands. The link's own
-			-- [name] is the fallback for ids the client DB can't
-			-- resolve at all ("" counts as unresolved on Forever)
-			local ok, nm = pcall(function()
-				return GetInfo and GetInfo(r.id) end)
-			nm = ok and nm or nil
 			hits[#hits + 1] = {
 				itemID = r.id, bk = r.bk, qty = r.qty, unit = r.unit,
 				key = r.key, bid = r.bid, tl = r.tl, tlex = r.tlex, link = r.link,
 				cap = cap, pct = m and m > 0 and (r.unit / m * 100) or nil,
-				name = (type(nm) == "string" and nm ~= "" and nm) or GM.LinkName(r.link),
 				hit = true,
 			}
 		end

@@ -119,6 +119,14 @@ def check(runtime):
     """, surviving)
     expect([i for i in range(53, 151) if i % 3 == 0 or i > 100][:50],
            "toggle during snapshot projection")
+
+    toggle("gold", False)
+    row = lua.globals().Row
+    # The best discounts arrive last, after earlier batches have
+    # already been pruned to their own prefixes.
+    collect(lua.table_from([row(i, 701 - i, 1, 1800) for i in range(201, 701)]),
+            None, lua.eval("function() end"))
+    expect(range(700, 650, -1), "best hits after multiple prefix batches")
     return f"default SOON: {counts}; toggles, quote recovery, dismissal and in-flight rebuild"
 
 
