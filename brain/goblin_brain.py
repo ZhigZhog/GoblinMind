@@ -1993,14 +1993,41 @@ def _book_sv_paths(sv_arg, root, account_paths=None):
     return sv_paths(sv_arg, root) if account_paths is None else account_paths
 
 
+def _merge_drop_stats(snapshot, gms):
+    windows = gms.get('dropsN')
+    if isinstance(windows, dict):
+        for src, n in windows.items():
+            if isinstance(n, (int, float)) and n > 0:
+                snapshot['n'][src] = snapshot['n'].get(src, 0) + n
+    for iid, sources in gms['drops'].items():
+        if not isinstance(sources, dict):
+            continue
+        for src, stats in sources.items():
+            if not isinstance(stats, dict):
+                continue
+            k, q = stats.get('k'), stats.get('q')
+            if not all(isinstance(v, (int, float)) and v >= 0
+                       for v in (k, q)):
+                continue
+            total = snapshot['d'].setdefault(iid, {}).setdefault(
+                src, {'k': 0, 'q': 0})
+            total['k'] += k
+            total['q'] += q
+    names = gms.get('dropsName')
+    if isinstance(names, dict):
+        snapshot['names'].update((src, name) for src, name in names.items()
+                                 if isinstance(name, str) and name)
+
+
 def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
              sources=None):
     """Emit GoblinMindDB from our own feeds. Merges every
     GoblinMind.lua on the account: newest book snapshot wins per
-    item, all snapshots feed the history, and ledger sells sum
-    across characters. Missing data stays nil — honest absence,
-    never fabricated. Returns the emitted SV signature, or None when
-    the clobber guard skips the emit."""
+    item, all snapshots feed the history, ledger sells sum across
+    characters, and drop counters sum across accounts per scope.
+    Missing data stays nil — honest absence, never fabricated.
+    Returns the emitted SV signature, or None when the clobber
+    guard skips the emit."""
     if sources is None:
         sources = _sv_sources(_book_sv_paths(sv_arg, root))
     sv_sig = {}
@@ -2026,11 +2053,11 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             (sv.get('GoblinMindLedger') or {}).get('byChar') or {})
         # crowd drop stats — unscoped in the SV; dropsScope carries
         # the realm the addon recorded them under
-        if gms.get('dropsScope') and gms.get('drops'):
-            drops_by_scope[str(gms['dropsScope'])] = {
-                'n': gms.get('dropsN') or {},
-                'd': gms.get('drops') or {},
-                'names': gms.get('dropsName') or {}}
+        drops = gms.get('drops')
+        if gms.get('dropsScope') and isinstance(drops, dict) and drops:
+            snapshot = drops_by_scope.setdefault(
+                str(gms['dropsScope']), {'n': {}, 'd': {}, 'names': {}})
+            _merge_drop_stats(snapshot, gms)
         # mesh staging — wire records the addon parked in the SV;
         # meshAck (emitted below) is the purge handshake. Lua arrays
         # parse as int-keyed dicts — take .values() for the records
