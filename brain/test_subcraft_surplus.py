@@ -64,14 +64,43 @@ end
 '''
 
 
-def plan_for(runtime):
+LOOKUP_FIXTURE = r'''
+local C = GM.Crafting
+local recipes = {
+	[500] = { itemID = 99, mats = { { id = 11, qty = 1 } } },
+	[103] = { itemID = 11, mats = { { id = 10, qty = 1 } } },
+	[147] = { itemID = 11, mats = { { id = 10, qty = 2 } } },
+	[213] = { itemID = 11, mats = { { id = 10, qty = 3 } } },
+}
+GoblinMindCrafting = { recipes = recipes, queue = { [500] = 1 }, queueOrder = { 500 } }
+
+return function()
+	local expected = {}
+	for rid, r in pairs(recipes) do
+		if r.itemID == 11 then expected[#expected + 1] = rid end
+	end
+	local function chosen()
+		assert(C.QueueEmit())
+		for _, step in ipairs(plan.steps) do
+			if step.verb == "CRAFT" and step.itemID == 11 then return step.recipeID end
+		end
+	end
+	recipes[expected[1]].unlearned = true
+	local first = chosen()
+	recipes[expected[2]].unlearned = true
+	return first, expected[2], chosen(), expected[3]
+end
+'''
+
+
+def plan_for(runtime, fixture=FIXTURE):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute(SETUP)
     for name in ("Pricing", "Crafting"):
         lua.execute((ADDON / f"{name}.lua").read_text(encoding="utf-8"),
                     "GoblinMind", lua.globals().GM)
-    return lua.execute(FIXTURE)
+    return lua.execute(fixture)
 
 
 class SubcraftSurplusTest(unittest.TestCase):
@@ -98,6 +127,12 @@ class SubcraftSurplusTest(unittest.TestCase):
 
     def test_surplus_is_not_reported_as_bagged_stock(self):
         self.check(parents=3, banked=1, casts=1, buys=1, fetch=1)
+
+    def test_first_learned_recipe_in_book_order_is_resolved_on_each_build(self):
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                first, expected_first, second, expected_second = plan_for(runtime, LOOKUP_FIXTURE)()
+                self.assertEqual((first, second), (expected_first, expected_second))
 
 
 if __name__ == "__main__":
