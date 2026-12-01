@@ -1241,12 +1241,15 @@ local function ResolveSources(entries)
 	-- can't each subtract the same bagged stack. Spend bags →
 	-- retrievable (bank/mail/gbank/AH) → alts → buy, in that order.
 	-- `bagged` records what bags covered so steps can say so.
+	-- `made` is sub-craft output beyond the demand that triggered it
+	-- (casts round up to whole numMade batches); the next demand row
+	-- for that item spends it before fetching or buying more.
 	local pool = {}
 	local function Pool(id)
 		local p = pool[id]
 		if not p then
 			local c = GM.Inventory.Count(id)
-			p = { bags = c.bags or 0, bagged = 0,
+			p = { bags = c.bags or 0, bagged = 0, made = 0,
 				retr = (c.bank or 0) + (c.mail or 0)
 					+ (c.guild or 0) + (c.auction or 0),
 				alts = c.alts or 0 }
@@ -1260,7 +1263,9 @@ local function ResolveSources(entries)
 		local p = Pool(itemID)
 		local spend = min(need, p.bags)
 		p.bags, p.bagged = p.bags - spend, p.bagged + spend
-		local rem = need - spend
+		local made = min(need - spend, p.made)
+		p.made = p.made - made
+		local rem = need - spend - made
 		if rem <= 0 then return end
 		local f = min(rem, p.retr); p.retr = p.retr - f
 		local a = min(rem - f, p.alts); p.alts = p.alts - a
@@ -1282,6 +1287,8 @@ local function ResolveSources(entries)
 					AllocMat(m2.id, (m2.qty or 1) * crafts, inPath)
 				end
 				inPath[rid] = nil
+				local p = Pool(itemID)
+				p.made = p.made + crafts * (r.numMade or 1) - need
 				subCrafts[rid] = (subCrafts[rid] or 0) + crafts
 				if not orderSet[rid] then
 					orderSet[rid] = true
