@@ -197,6 +197,22 @@ local function Tokenize(s)
 	return toks
 end
 
+local TOKEN_CACHE_LIMIT = 256
+local tokenCache, tokenOrder, tokenSlot = {}, {}, 1
+
+local function GetTokens(expr)
+	local entry = tokenCache[expr]
+	if not entry then
+		local toks, err = Tokenize(expr)
+		entry = { toks = toks, err = err }
+		local evicted = tokenOrder[tokenSlot]
+		if evicted then tokenCache[evicted] = nil end
+		tokenCache[expr], tokenOrder[tokenSlot] = entry, expr
+		tokenSlot = tokenSlot % TOKEN_CACHE_LIMIT + 1
+	end
+	return entry.toks, entry.err
+end
+
 -- ============ recursive-descent evaluator ============
 
 local parseExpr -- forward decl
@@ -365,7 +381,7 @@ end
 
 local function Eval(expr, itemID, ctx)
 	if type(expr) ~= "string" or expr == "" then return nil, "empty" end
-	local toks, err = Tokenize(expr)
+	local toks, err = GetTokens(expr)
 	if not toks then return nil, err end
 	ctx = ctx or {}
 	ctx.itemID = ctx.itemID or itemID
