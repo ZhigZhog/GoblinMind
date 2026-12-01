@@ -2093,18 +2093,51 @@ function C.QueueEmit()
 		for _, e in ipairs(entries) do byId[e.recipeID] = e end
 		for _, rid in ipairs(seq) do
 			local e = byId[rid]
+			local r = GoblinMindCrafting.recipes[rid]
+			if not e and r and r.unlearned then
+				-- train leg: the plan's sequence passes through a
+				-- recipe the user hasn't learned — position the
+				-- errand honestly in the flow. Its mats/crafts
+				-- can't emit (nothing queues unlearned) — learn
+				-- it, re-queue, and the segment appears
+				tinsert(steps, { kind = "note", verb = "TRAIN",
+					recipeID = rid, qty = 1,
+					name = r.name or ("recipe " .. rid),
+					desc = "learn this schematic — "
+						.. (r.srcTxt or "see trainer") })
+			end
 			if e then
 				-- one segment: this recipe's own fetch/buy/craft
 				-- chain. Overlapping mats reprice per segment —
 				-- the executor's bagBase dedupe already covers
 				-- double-buys at click time (bags gained since
 				-- emit satisfy the later leg without spending)
-				local r = GoblinMindCrafting.recipes[rid]
 				for _, st in ipairs(BuildPlanSteps({ {
 					recipeID = rid, qty = e.qty,
 					itemID = r and r.itemID,
 					name = r and r.name, prof = r and r.prof } })) do
 					tinsert(steps, st)
+				end
+				-- post leg: the level plan's thesis is profit —
+				-- the output only becomes gold when it sells.
+				-- Completing the loop per item means the capital
+				-- comes back before the next segment spends it
+				if r and r.itemID then
+					local unit = GM.Price
+						and GM.Price("dbmarket", r.itemID)
+					if unit and unit > 0 then
+						tinsert(steps, { kind = "post",
+							itemID = r.itemID,
+							item = GM.ItemLink
+								and GM.ItemLink(r.itemID) or nil,
+							name = (GM.ItemName
+								and GM.ItemName(r.itemID))
+								or r.name or "item",
+							qty = (r.numMade or 1) * e.qty,
+							unit = unit,
+							desc = "sell the craft — proceeds fund"
+								.. " the next segment" })
+					end
 				end
 			end
 		end
