@@ -322,6 +322,16 @@ function B.Rename(i, name)
 	for j, o in ipairs(DB()) do
 		if j ~= i and o.name == name then return nil end
 	end
+	local old = a.name
+	local ledger = GM.Ledger
+	if old ~= name and IsSelf(a) and ledger and ledger.Accounts and ledger.Record then
+		local x = ledger.Accounts()["acct:" .. old] or 0
+		if x > 0 then
+			ledger.Record("transfer", { from = old, to = name, amt = x })
+		elseif x < 0 then
+			ledger.Record("transfer", { from = name, to = old, amt = -x })
+		end
+	end
 	a.name = name
 	return a
 end
