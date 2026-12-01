@@ -673,13 +673,36 @@ end
 
 -- a scan that produced no steps drops the stale plan so the window
 -- isn't left showing rows/buttons for something already finished
-function PQ.ClearPlan()
-	PQ.plan = nil
-	PQ.stepIndex = 1
+-- ============ standardized planner output ============
+-- ONE dequeue path. Every way a step (or the whole plan) leaves the
+-- itinerary funnels through Dequeue so the state transition — index
+-- advance or full clear plus per-exit guard resets — exists exactly
+-- once. how: "exec" (executed click-through), "event" (external
+-- completion — a finished craft cast), "ack" (manual note/skip
+-- acknowledge), "clear" (user wipe), "invalidate" (scan supersedes).
+function PQ.Dequeue(how)
+	if how == "clear" or how == "invalidate" then
+		PQ.plan = nil
+		PQ.stepIndex = 1
+	elseif PQ.plan and PQ.stepIndex <= #PQ.plan.steps then
+		PQ.stepIndex = PQ.stepIndex + 1
+	end
+	-- per-exit guard reset: confirms are per-step intent — a step
+	-- leaving must never spend them on its successor
 	PQ.lossConfirm = nil
-	PQ.protectedOk = {}
-	PQ.itemFresh = nil
+	PQ.budgetConfirm = nil
+	PQ.budgetWarn = nil
+	if how == "clear" then
+		PQ.protectedOk = {}
+		PQ.itemFresh = nil
+	elseif how == "invalidate" then
+		PQ.protectedOk = {}
+	end
 	PQ.Refresh()
+end
+
+function PQ.ClearPlan()
+	PQ.Dequeue("clear")
 end
 
 -- a scan starting invalidates the armed plan — its asks/undercuts
@@ -689,14 +712,10 @@ end
 -- scanMode records which scan ran so RESCAN still works on the
 -- cleared/nil plan (0-hit scans leave nothing to read mode from).
 function PQ.ScanStart(mode)
+	-- scanMode survives the invalidation — RESCAN reads it off the
+	-- cleared planner (0-hit scans leave nothing else to read)
 	PQ.scanMode = mode
-	PQ.plan = nil
-	PQ.stepIndex = 1
-	PQ.budgetConfirm = nil
-	PQ.budgetWarn = nil
-	PQ.lossConfirm = nil
-	PQ.protectedOk = {}
-	PQ.Refresh()
+	PQ.Dequeue("invalidate")
 end
 
 -- the step the executor is sitting on — the craft cast listener ticks
@@ -708,15 +727,76 @@ end
 -- advance without executing — for steps driven by an external event
 -- (a completed craft cast) rather than a button click
 function PQ.Advance()
-	if PQ.plan and PQ.stepIndex <= #PQ.plan.steps then
-		PQ.stepIndex = PQ.stepIndex + 1
-	end
-	PQ.Refresh()
+	PQ.Dequeue("event")
 end
 
--- a multi-item plan from a post/cancel scan — steps carry their own
--- itemID/name, execution goes through the same click-per-step path
-function PQ.SetScanPlan(plan)
+-- ============ standardized planner input ============
+-- ONE enqueue path. Every plan — scan results, warehousing runs,
+-- craft emissions — enters through PQ.Enqueue, which validates step
+-- shape against the kind spec BEFORE arming. A malformed step fails
+-- loudly here, at the producer's call site, instead of mysteriously
+-- mid-execution when the executor reads a field that never existed.
+-- STEP_SPEC[kind] = required fields; every step also gets qty
+-- normalized to a positive number (default 1).
+local STEP_SPEC = {
+	buy         = { "itemID" },
+	vendbuy     = { "itemID" },
+	vendsell    = { "itemID" },
+	post        = { "itemID" },
+	destroy     = { "itemID" },
+	fetch       = { "itemID" },
+	move        = { "itemID" },
+	mail        = { "itemID" },
+	mailcollect = {},
+	cancel      = {},
+	note        = {},
+	skip        = {},
+}
+
+-- item-bearing kinds inherit the plan's target itemID when the step
+-- doesn't carry one — single-item solver plans construct buy/post
+-- steps bare and the executors read the step field; normalization
+-- makes that contract explicit instead of ambient
+local ITEM_KINDS = { buy = true, vendbuy = true, vendsell = true,
+	post = true, destroy = true, fetch = true, move = true,
+	mail = true, cancel = true }
+
+function PQ.ValidateStep(step)
+	if type(step) ~= "table" then return nil, "step is not a table" end
+	local spec = STEP_SPEC[step.kind]
+	if not spec then
+		return nil, "unknown step kind: " .. tostring(step.kind)
+	end
+	for _, f in ipairs(spec) do
+		if step[f] == nil then
+			return nil, step.kind .. " step missing " .. f
+		end
+	end
+	if step.qty ~= nil and type(step.qty) ~= "number" then
+		return nil, "qty must be numeric"
+	end
+	return true
+end
+
+-- the single entry point. Returns true | nil, err — producers that
+-- hand-build steps (Auctioning/Banking/Crafting) see malformed output
+-- immediately rather than after the user clicks EXECUTE.
+function PQ.Enqueue(plan)
+	if type(plan) ~= "table" or type(plan.steps) ~= "table"
+		or #plan.steps == 0 then
+		return nil, "plan has no steps"
+	end
+	for i, step in ipairs(plan.steps) do
+		if type(step) == "table" and step.itemID == nil
+			and plan.itemID and ITEM_KINDS[step.kind] then
+			step.itemID = plan.itemID
+		end
+		local ok, err = PQ.ValidateStep(step)
+		if not ok then
+			return nil, "step " .. i .. ": " .. err
+		end
+		if not step.qty then step.qty = 1 end
+	end
 	Build()
 	PQ.plan = plan
 	PQ.scanMode = (plan.mode == "postscan" or plan.mode == "cancelscan"
@@ -739,6 +819,17 @@ function PQ.SetScanPlan(plan)
 	-- its POST ANYWAY would spend the confirm on the new plan's step
 	if protD then protD._step = nil protD:Hide() end
 	PQ.Refresh()
+	return true
+end
+
+-- legacy alias — every existing producer routes through validation
+function PQ.SetScanPlan(plan)
+	local ok, err = PQ.Enqueue(plan)
+	if not ok then
+		GM.Print(GM.CC("err") .. "plan rejected: "
+			.. tostring(err) .. "|r")
+	end
+	return ok, err
 end
 
 function PQ.SetItem(itemID, itemLink, key)
@@ -972,16 +1063,8 @@ function PQ.Solve(asks, workID)
 	plan.deposit = GM.AH.DepositCost(workID,
 		plan.qty + (plan.owned or 0) + (plan.relisted or 0)) or 0
 	plan.ev = plan.ev - plan.deposit
-	PQ.plan = plan
-	PQ.scanMode = nil -- a solved item plan supersedes the last scan
-	PQ.itemFresh = nil
-	PQ.stepIndex = 1
-	PQ.lossConfirm = nil
-	PQ.protectedOk = {}
-	ui.lastStep = nil
-	ui.stepOff, ui.manualOff = nil, nil
-	ui.scanFrac = nil
-	PQ.Refresh()
+	plan.mode = nil -- a solved item plan supersedes the last scan
+	PQ.Enqueue(plan)
 end
 
 -- protected-group confirm: a small modal warning that this plan step
@@ -1066,7 +1149,7 @@ function PQ.ExecuteNext()
 					pb.qty = pb.qty + (cur.qty or 1)
 					PQ.pendingBuy[cur.itemID] = pb
 				end
-				PQ.stepIndex = PQ.stepIndex + 1
+				PQ.Dequeue("exec")
 				-- craft plans re-EMIT on rescan (QueueEmit re-derives
 				-- coverage from Inventory.Count) — a just-won item is
 				-- still in transit to the mailbox, invisible to the
@@ -1140,8 +1223,7 @@ function PQ.ExecuteNext()
 	if step.kind == "note" or step.kind == "skip" then
 		-- manual step (fetch mail, …) or scan-skip info row:
 		-- the click acknowledges it, no protected call involved
-		PQ.stepIndex = PQ.stepIndex + 1
-		PQ.Refresh()
+		PQ.Dequeue("ack")
 		return
 	end
 	-- "bounce" from any executor = its location is unreachable (bank/
@@ -1199,7 +1281,7 @@ function PQ.ExecuteNext()
 				.. tostring(step.verb or step.kind) .. " "
 				.. tostring(step.name or step.itemID) .. " — "
 				.. tostring(reason) .. " — skipped|r")
-			PQ.stepIndex = PQ.stepIndex + 1
+			PQ.Dequeue("exec")
 		else
 			tremove(PQ.plan.steps, PQ.stepIndex)
 			tinsert(PQ.plan.steps, step)
@@ -1229,7 +1311,7 @@ function PQ.ExecuteNext()
 			pb.qty = pb.qty + (step.qty or 1)
 			PQ.pendingBuy[step.itemID] = pb
 		end
-		PQ.stepIndex = PQ.stepIndex + 1
+		PQ.Dequeue("exec")
 		-- single-item plans rescan after each action; scan-mode plans are
 		-- independent steps — re-querying the book per click would stall.
 		-- The deferral must re-check identity: a plan loaded inside the
@@ -1260,7 +1342,7 @@ function PQ.OnOwnedRefresh()
 		and GM.Inventory.OwnedByKey(step.auctionID) then
 		return -- still listed
 	end
-	PQ.stepIndex = PQ.stepIndex + 1
+	PQ.Dequeue("event")
 	if not plan.mode then
 		local p = plan
 		GM.Time.After(1.0, function()
@@ -1321,7 +1403,7 @@ function PQ.SkipStep()
 		plan.ev = floor(revenue - plan.spend - (plan.deposit or 0))
 	end
 	if plan and PQ.stepIndex <= #plan.steps then
-		PQ.stepIndex = PQ.stepIndex + 1
+		PQ.Dequeue("ack")
 		-- a skipped buy can strand the collect leg: it waits on mail
 		-- that only exists if goods were bought earlier, sit in the
 		-- inbox already, or a later buy will still send them. With
@@ -1343,7 +1425,7 @@ function PQ.SkipStep()
 				if plan.steps[i].kind == "buy" then waiting = true end
 			end
 			if not waiting then
-				PQ.stepIndex = PQ.stepIndex + 1
+				PQ.Dequeue("event")
 			end
 		end
 	end
