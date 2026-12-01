@@ -43,13 +43,16 @@ function GM.Price(key, itemID)
 	return v
 end
 
+-- Forever can return appearance or spell IDs in the millions in field 11.
+local VENDOR_PRICE_REJECT_AT = 1000000 -- copper (100g)
+
 -- THE one vendor-sell-price read — GetItemInfo field 11, copper or
 -- nil when unreadable/unsellable. Every "what a merchant pays for
 -- this item" lookup routes here (tooltip lines, vendor floors,
 -- ledger sell provisionals); never open-code select(11, GetInfo).
 function GM.VendorSellPrice(id)
 	local v = GetInfo and select(11, GetInfo(id))
-	return v and v > 0 and v or nil
+	return type(v) == "number" and v > 0 and v < VENDOR_PRICE_REJECT_AT and v or nil
 end
 
 -- what one unit is worth to a farmer, the GoldScout way: grays are

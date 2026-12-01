@@ -42,6 +42,12 @@ def run(runtime, sources):
             if id == 44 then
                 return "Recipe", "item:44", 2, 34, nil, nil, nil, 1, "", nil, 0, 9
             end
+            if id == 45 then
+                return "Plate", "item:45", 3, 34, nil, nil, nil, 1, "INVTYPE_CHEST", nil, 2345678, 4
+            end
+            if id == 46 then
+                return "Plate", "item:46", 3, 34, nil, nil, nil, 1, "INVTYPE_CHEST", nil, 1000000, 4
+            end
         end
         C_Item = {
             GetItemInfo = Info,
@@ -53,10 +59,10 @@ def run(runtime, sources):
             NumLines = function() return 0 end,
         }
         GoblinMindDB.items = {
-            [2996] = { p = 100 }, [11134] = { mkt = 200 },
+            [2996] = { p = 100 }, [45] = { p = 30000 }, [11134] = { mkt = 200 },
         }
         GM.Banking = { BagSlots = function()
-            return { {itemID = 2996, count = 2}, {itemID = 99, count = 1} }
+            return { {itemID = 2996, count = 2}, {itemID = 99, count = 1}, {itemID = 45, count = 1} }
         end }
         GM.Groups = {
             GroupForItem = function() end,
@@ -79,9 +85,15 @@ def run(runtime, sources):
         results.append(passed)
 
     check("Pricing vendor authority", g.GM.VendorSellPrice(2996), 480)
-    row = d.Candidates()[1]
+    rows = {row.id: row for row in d.Candidates().values()}
+    row = rows.get(2996)
     check("vendor candidate (action, copper, quantity)",
           (row.action, row.vendor, row.qty) if row else None, ("vendor", 480, 2))
+    check("field 11 at 100g is unreadable", g.GM.VendorSellPrice(46), None)
+    check("unrelated field 11 produces no vendor quote", d.Split(45)[0], None)
+    row = rows.get(45)
+    check("unrelated field 11 does not beat market",
+          (row.action, row.vendor, row.mkt) if row else None, None)
     d.SeedDemo()
     demo_row = next(row for row in d.demo.values() if row.id == 2996)
     check("demo vendor copper", demo_row.vendor, 480)
