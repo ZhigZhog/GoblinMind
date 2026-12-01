@@ -699,18 +699,22 @@ def _stats_bulk(conn, iids):
     return out
 
 
+_ORDER_COLS = (
+    'id,board,item_id,qty_total,qty_filled,qty_held,'
+    'price_per_unit,claim_ttl,poster,poster_uuid,backed,'
+    'created,expires,state,install_id,mats'
+)
+
+
 def _order_row(conn, oid):
-    """15-col row: the 14 order_dict fields + install_id."""
+    """16-col row: the 14 order_dict fields + install_id + mats."""
     return conn.execute(
-        'SELECT id,board,item_id,qty_total,qty_filled,qty_held,'
-        'price_per_unit,claim_ttl,poster,poster_uuid,backed,'
-        'created,expires,state,install_id,mats '
-        'FROM orders WHERE id=?',
+        f'SELECT {_ORDER_COLS} FROM orders WHERE id=?',
         (oid,)).fetchone()
 
 
 def _order_dicts(conn, rows):
-    """Serialize 15-col order rows with commits + stats — the batch
+    """Serialize 16-col order rows with commits + stats — the batch
     path: 2 queries for the whole list (commits IN, stats IN)
     instead of a commits query per order and a stats query per
     order+commit. A 200-order pull was ~600 queries."""
@@ -1001,9 +1005,7 @@ def h_orders(conn, ctx):
                      (oid,))
     conn.commit()
     rows = conn.execute(
-        'SELECT id,board,item_id,qty_total,qty_filled,qty_held,'
-        'price_per_unit,claim_ttl,poster,poster_uuid,backed,'
-        'created,expires,state,install_id FROM orders WHERE '
+        f'SELECT {_ORDER_COLS} FROM orders WHERE '
         "board=? AND (state='open' OR (? AND expires>?-86400)) "
         'ORDER BY created DESC LIMIT 200',
         (board, bool(ctx['q'].get('all') == ['1']), now)).fetchall()
