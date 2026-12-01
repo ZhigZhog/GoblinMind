@@ -30,6 +30,36 @@ local function Chars()
 	return GM.db.chars
 end
 
+local function MergeCharSnapshots(bare, qualified)
+	if not bare then return qualified end
+	if not qualified then return bare end
+	local latest, older = bare, qualified
+	if (qualified.t or 0) > (bare.t or 0) then
+		latest, older = qualified, bare
+	end
+	latest.n = latest.n or older.n
+	latest.cls = latest.cls or older.cls
+	latest.fac = latest.fac or older.fac
+	latest.col = latest.col or older.col
+	return latest
+end
+
+-- Keep a realm observed in this session, not one guessed from a
+-- same-name saved character. The API can go blank again after login.
+local lastQualifiedKey
+local function RegistryKeys()
+	local key = GM.CharKey()
+	local bare = key:match("^(.-)%-")
+	if bare then
+		lastQualifiedKey = key
+		return key, bare
+	end
+	if lastQualifiedKey and lastQualifiedKey:match("^(.-)%-") == key then
+		return lastQualifiedKey, key
+	end
+	return key
+end
+
 -- same character iff the name parts match and neither key's realm
 -- part disproves it — IsSelfCharKey's rule generalized to any pair,
 -- since stored keys can be bare-name or Name-Realm
@@ -63,13 +93,19 @@ end
 
 local function StampChar()
 	if not GM.db then return end
-	local ck = GM.CharKey()
+	local ck, bare = RegistryKeys()
 	local name = (GM.OwnName and GM.OwnName())
 		or (UnitName and UnitName("player")) or ck
 	local cls = PlayerClassToken()
 	local fac = UnitFactionGroup and UnitFactionGroup("player")
-	local ch = Chars()[ck]
-	if not ch then ch = {} Chars()[ck] = ch end
+	local chars = Chars()
+	local ch = chars[ck]
+	if bare and chars[bare] then
+		ch = MergeCharSnapshots(chars[bare], ch)
+		chars[bare] = nil
+	end
+	ch = ch or {}
+	chars[ck] = ch
 	ch.n = name and name ~= "" and name or ch.n
 	ch.cls = cls or ch.cls
 	ch.fac = fac or ch.fac
@@ -97,7 +133,10 @@ end
 
 -- registry entry for any spelling of a char key
 function B.CharInfo(ck)
-	for k, ch in pairs(Chars()) do
+	local chars = Chars()
+	local exact = chars[ck]
+	if exact then return exact end
+	for k, ch in pairs(chars) do
 		if SameKey(k, ck) then return ch end
 	end
 	return nil
@@ -754,11 +793,8 @@ end
 -- canonicalizer, a.c owner stamps by the same rule
 function B.MigrateKeys()
 	if not GM.db then return end
-	GM.CanonicalizeCharKeys(Chars(), function(a, b)
-		if not a then return b end
-		if not b then return a end
-		return ((a.t or 0) >= (b.t or 0)) and a or b
-	end)
+	RegistryKeys() -- migration may be the first event with a resolved realm
+	GM.CanonicalizeCharKeys(Chars(), MergeCharSnapshots)
 	local realm = GetRealmName and GetRealmName() or ""
 	if realm == "" then return end
 	for _, a in ipairs(DB()) do
