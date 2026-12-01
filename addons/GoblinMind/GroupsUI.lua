@@ -235,7 +235,11 @@ local function BuildUI()
 	renG:SetScript("OnClick", function()
 		local v = strtrim(ui.newBox:GetText() or "")
 		if v == "" or v == NEWG_LBL or not ui.editPath then return end
-		GM.Groups.Rename(ui.editPath, v)
+		local _, err = GM.Groups.Rename(ui.editPath, v)
+		if err then
+			Footer(err, true)
+			return
+		end
 		ui.editPath = v
 		ui.newBox:SetText("")
 		GU.Refresh()
