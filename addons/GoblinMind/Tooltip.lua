@@ -127,7 +127,9 @@ local function Builder()
 	end
 	function B:AddItemValuesLine(left, ...)
 		local parts = {}
-		for _, v in ipairs({ ... }) do tinsert(parts, MoneyFmt(v) or "—") end
+		for i = 1, select("#", ...) do
+			parts[i] = MoneyFmt(select(i, ...)) or "—"
+		end
 		tinsert(lines, { left = left, right = table.concat(parts, " / "), accent = true })
 	end
 	function B:AddQuantityValueLine(left, qty, ...)
@@ -557,10 +559,10 @@ end
 local function P_OpPrices(t, id)
 	local ops = GM.Groups.GetOps(id, "auctioning")
 	if not ops then return end
-	t:AddItemValuesLine("Post min/normal/max",
-		GM.Groups.EvalOp(ops, "min", id),
-		GM.Groups.EvalOp(ops, "normal", id),
-		GM.Groups.EvalOp(ops, "max", id))
+	local minimum = GM.Groups.EvalOp(ops, "min", id)
+	local normal = GM.Groups.EvalOp(ops, "normal", id)
+	local maximum = GM.Groups.EvalOp(ops, "max", id)
+	t:AddItemValuesLine("Post min/normal/max", minimum, normal, maximum)
 end
 
 local function P_CraftingCost(t, id)
