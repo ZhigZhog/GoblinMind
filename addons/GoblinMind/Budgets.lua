@@ -708,9 +708,10 @@ function B.Sample()
 		and not GM.Inventory.MailLoaded() then return end
 	local ck = GM.CharKey()
 	local last = w[#w]
-	local sameChar = last and last.c == ck
+	local sameChar = last and (not last.c or GM.IsSelfCharKey(last.c))
 	if sameChar and t - last.t <= MIN_SAMPLE_GAP then
 		last.g, last.a, last.h, last.r, last.d = gold, posted, held, rcbl, dep
+		if not last.c or ck:find("-", 1, true) then last.c = ck end
 	elseif not sameChar or last.g ~= gold or last.a ~= posted
 		or last.h ~= held or (last.r or 0) ~= rcbl
 		or (last.d or 0) ~= dep
