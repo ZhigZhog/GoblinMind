@@ -86,11 +86,9 @@ function V.SellScan()
 			if g then
 				local ops = GM.Groups.GetOpsForPath(g, "vendoring")
 				if ops.autoSell then
-					local info = C_Item and C_Item.GetItemInfo or GetItemInfo
-					local _, _, quality, _, _, _, _, _, _, _, sell =
-						info and info(s.itemID)
-					if quality == 0 and sell and sell > 0
-						and not V.IsBlacklisted(s.itemID) then
+					local sell = GM.ItemQuality(s.itemID) == 0
+						and GM.VendorSellPrice(s.itemID)
+					if sell and not V.IsBlacklisted(s.itemID) then
 						tinsert(steps, { kind = "vendsell",
 							itemID = s.itemID, qty = s.count,
 							name = GM.ItemName(s.itemID),
