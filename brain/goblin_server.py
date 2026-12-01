@@ -1674,11 +1674,12 @@ def h_rosters(conn, ctx):
          'stats': stats[r[0]]} for r in rows]})
 
 
-def _writ_open_count(conn, install, col):
+def _writ_open_count(conn, install, col, now):
     return conn.execute(
         "SELECT COUNT(*) FROM writs WHERE %s=? AND state IN "
-        "('open','quoted','agreed','shipped')" % col,
-        (install,)).fetchone()[0]
+        "('open','quoted','agreed','shipped') "
+        "AND (state='shipped' OR expires>?)" % col,
+        (install, now)).fetchone()[0]
 
 
 def _writ_expiry(exp, now):
@@ -1725,13 +1726,14 @@ def o_wpost(conn, ctx):
     if not (1 <= qty <= WRIT_MAX_QTY and 0 <= offer <= MAX_PRICE):
         ctx['send'](400, {'error': 'payload'})
         return None
-    if (_writ_open_count(conn, ctx['install'], 'from_install')
+    now = ctx['now']
+    if (_writ_open_count(conn, ctx['install'], 'from_install', now)
             >= WRIT_OPEN_CAP or
-            _writ_open_count(conn, to_install, 'to_install')
+            _writ_open_count(conn, to_install, 'to_install', now)
             >= WRIT_OPEN_CAP):
         ctx['send'](429, {'error': 'cap'})
         return None
-    now, op = ctx['now'], ctx['body'].get('op')
+    op = body.get('op')
     exp = _writ_expiry(body.get('expires'), now)
     try:
         iid = int(body.get('itemID')) if body.get('itemID') else None

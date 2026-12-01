@@ -1037,6 +1037,50 @@ def check_server(base, tmp):
                {'price': 1, 'op': 'q9'}, tok_s)
     check('terminal writ rejects verbs -> 409', c == 409, c)
 
+    print('== writs v2: cap releases expired requests without inbox reads ==')
+    _, r = req(base, '/v1/register',
+               {'name': 'extra', 'uuid': 'uu-extra', 'key': 'sekrit'})
+    tok_extra = r['token']
+
+    def post_writ(tok, to, op, **fields):
+        return req(base, '/v1/writs',
+                   {'b': 'WritCap-Test', 'to': to, 'qty': 1, 'offer': 1,
+                    'op': op, **fields}, tok)
+
+    now = int(time.time())
+    expires = now + gs.WRIT_TTL_MIN
+    with patch.object(gs, 'time', wraps=time) as clock:
+        clock.time.return_value = now
+        statuses = []
+        for i in range(gs.WRIT_OPEN_CAP):
+            c, r = post_writ(tok_u, 'uu-smith', 'cap-%d' % i,
+                             expires=expires + (i != 0))
+            statuses.append(c)
+            if i == 0 and c == 200:
+                ship_id = r['writ']['id']
+                req(base, '/v1/writs/%s/waccept' % ship_id,
+                    {'op': 'cap-accept'}, tok_u)
+                c, r = req(base, '/v1/writs/%s/wship' % ship_id,
+                           {'op': 'cap-ship'}, tok_s)
+                check('cap setup ships first writ',
+                      c == 200 and r['writ']['state'] == 'shipped', c)
+        check('cap setup fills all writ slots',
+              statuses == [200] * gs.WRIT_OPEN_CAP, statuses)
+
+        for direction, tok, to in (('outbox', tok_u, 'uu-extra'),
+                                   ('inbox', tok_extra, 'uu-smith')):
+            clock.time.return_value = expires
+            c, r = post_writ(tok, to, 'full-' + direction)
+            check(direction + ' cap still counts shipped writ past deadline',
+                  c == 429 and r == {'error': 'cap'}, f'{c} {r}')
+
+        clock.time.return_value = expires + 1
+        for direction, tok, to in (('outbox', tok_u, 'uu-extra'),
+                                   ('inbox', tok_extra, 'uu-smith')):
+            c, r = post_writ(tok, to, 'expired-' + direction)
+            check(direction + ' cap releases expired writs at deadline',
+                  c == 200 and r['writ']['state'] == 'open', f'{c} {r}')
+
 
 if __name__ == '__main__':
     main(writ_inbox_only='--writ-inbox' in sys.argv)
