@@ -121,20 +121,31 @@ end
 function W.MoneyEdit(parent, w, hint, bareUnit)
 	local eb = W.EditBox(parent, w, hint)
 	local lh = LT(hint)
+	local showingHint = lh ~= nil
 	local factor = bareUnit == "g" and 10000 or bareUnit == "s" and 100 or 1
 	function eb.GetCopper()
 		local t = eb:GetText()
-		if t == "" or (lh and t == lh) then return nil end
+		if showingHint or t == "" then return nil end
 		local bare = tonumber((t:lower():gsub("%s", "")))
-		if bare then return floor(bare * factor) end
+		if bare then return bare >= 0 and floor(bare * factor) or nil end
 		return GM.Budget.ParseMoney(t)
 	end
 	function eb.SetCopper(n)
+		showingHint = false
 		eb:SetText(n ~= nil and MoneyText(n) or "")
 		eb:SetTextColor(GM.RGB("text"))
 	end
+	function eb.ResetHint()
+		eb:SetText(lh or "")
+		showingHint = lh ~= nil
+		eb:SetTextColor(GM.RGB(showingHint and "textDim" or "text"))
+	end
+	eb:SetScript("OnTextChanged", function(_, userInput)
+		if userInput then showingHint = false end
+	end)
 	eb:SetScript("OnEditFocusGained", function()
-		if lh and eb:GetText() == lh then
+		if showingHint then
+			showingHint = false
 			eb:SetText("")
 		end
 		-- refocusing clears the error state so retyping isn't red
@@ -144,7 +155,7 @@ function W.MoneyEdit(parent, w, hint, bareUnit)
 	eb:SetScript("OnEditFocusLost", function()
 		if eb._gmBg then eb._gmBg:SetColorTexture(GM.RGB("contLowest")) end
 		local t = eb:GetText()
-		if t == "" or (lh and t == lh) then return end
+		if showingHint or t == "" then return end
 		local v = eb.GetCopper()
 		if v then
 			eb:SetText(MoneyText(v))
@@ -1275,8 +1286,7 @@ function W.XferOpen(row, fromIdx)
 		W.PopupMenu(pop.dest, entries, { raw = true, w = 150 })
 	end)
 	PaintDest()
-	pop.amt:SetText("")
-	pop.amt:SetTextColor(GM.RGB("text"))
+	pop.amt.SetCopper(nil)
 	pop:ClearAllPoints()
 	pop:SetPoint("TOPRIGHT", row, "BOTTOMRIGHT", 0, -4)
 	pop:Show()
@@ -1670,8 +1680,8 @@ function W.AcctAdd(parent)
 	local amt = W.MoneyEdit(f, 80, "0g", "g")
 	amt:SetPoint("LEFT", kindBtn, "RIGHT", 6, 0)
 	amt._validate = function(t)
-		return addKind ~= "save"
-			or tonumber(((t or ""):gsub("%%", ""))) ~= nil
+		return addKind == "save"
+			and tonumber(((t or ""):gsub("%%", ""))) ~= nil
 	end
 
 	local btn = CreateFrame("Button", nil, f)
@@ -1699,8 +1709,12 @@ function W.AcctAdd(parent)
 		AcctRefresh()
 		if acct then
 			name:SetText("")
-			amt:SetText(addKind == "save" and "30" or "0g")
-			amt:SetTextColor(GM.RGB("textDim"))
+			if addKind == "save" then
+				amt:SetText("30")
+				amt:SetTextColor(GM.RGB("textDim"))
+			else
+				amt.ResetHint()
+			end
 			hint:SetText(LT("craft/ah/vendor: gold · save: %"))
 		else
 			hint:SetText(GM.CC("err")
