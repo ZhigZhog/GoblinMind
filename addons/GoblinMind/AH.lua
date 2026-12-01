@@ -1483,21 +1483,18 @@ function GM.AH.CollectBook()
 				format("book field map: buyout at index %d|r", buyIdx))
 		end
 		local buyout = buyIdx and t[buyIdx] or nil
-		local hasBuyout = type(buyout) == "number" and buyout > 0
-		local minBid = not hasBuyout and buyIdx and t[buyIdx - 2]
-		if link and stackSize and stackSize > 0
-			and (hasBuyout or (type(minBid) == "number" and minBid > 0)) then
+		if link and stackSize and stackSize > 0 and buyout and buyout > 0 then
 			local id = GM.LinkID(link)
 			-- Forever convention is per-item buyout everywhere
 			-- (verified in item-search: qty=147 buyout=200 = 2s/bag);
 			-- replicate follows the same server store — do NOT
 			-- divide by stackSize or multi-stack items underprice
-			local unit = hasBuyout and buyout or minBid / stackSize
+			local unit = buyout
 			-- suffixed links aggregate under their variant key —
 			-- the base item's book row never sees them
 			local bk = id and GM.AH.BookKey(id,
 				GM.AH.ItemKeyFromLink(link)) or id
-			local own = hasBuyout and id and ownSet[bk .. ":" .. stackSize .. ":" .. buyout] or false
+			local own = id and ownSet[bk .. ":" .. stackSize .. ":" .. buyout] or false
 			-- seller name for intel marks: scan ONLY the window
 			-- between buyout and itemID — that's bidder/owner
 			-- territory in both known layouts (retail owner =
@@ -1534,7 +1531,7 @@ function GM.AH.CollectBook()
 				rawTl = t[buyIdx - 3]
 			end
 			local tl = NormTl(rawTl)
-			local key = link .. ":" .. stackSize .. ":" .. (hasBuyout and buyout or "bid:" .. minBid)
+			local key = link .. ":" .. stackSize .. ":" .. buyout
 			-- raw enum bucket (0-3) feeds the transition tracker —
 			-- crossings between CONSECUTIVE scans pin the expiry;
 			-- a gap means the row vanished and may be a relist
@@ -1559,12 +1556,11 @@ function GM.AH.CollectBook()
 				end
 			end
 			rows[#rows + 1] = { id = id, bk = bk, link = link, qty = stackSize, unit = unit,
-				buyout = hasBuyout and buyout or nil, bid = bid, tl = tl,
-				bidOnly = not hasBuyout or nil, minBid = minBid or nil,
+				buyout = buyout, bid = bid, tl = tl,
 				tlex = est and (not tlb or est.lastB == tlb)
 					and (est.exp or est.est) or nil,
 				key = key, own = own, seller = seller }
-			if id and hasBuyout then
+			if id then
 				local e = book[bk]
 				if not e then
 					book[bk] = { mb = unit, mbx = own and math.huge or unit,

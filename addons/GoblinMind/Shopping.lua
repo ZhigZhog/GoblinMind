@@ -325,15 +325,14 @@ end
 
 local function ArmBid(h, asks)
 	-- Replicate lots have no auctionID. Within the queried variant,
-	-- match stack size and buyout (or the minimum bid on bid-only lots).
-	local price = h.bidOnly and h.minBid or h.unit
+	-- match stack size and per-item buyout, not scan order.
 	local match, aggregate, available, ambiguous
 	for _, a in ipairs(asks) do
 		if not a.own then
 			available = true
 			if not a.id then
 				aggregate = aggregate or a
-			elseif a.bidOnly == h.bidOnly and a.qty == h.qty and a.unit == price then
+			elseif not a.bidOnly and a.qty == h.qty and a.unit == h.unit then
 				if match then
 					ambiguous = true
 					break
@@ -363,7 +362,7 @@ end
 -- The row click fires this directly (no defer): PlaceBid is a
 -- protected call and a timer callback isn't a hardware event
 function S.BuyHit(h)
-	if h.done or h.bidOnly then return end
+	if h.done then return end
 	if not GM.AH.open then
 		GM.Print(GM.CC("warn") .. "sniper needs the auction house open|r")
 		return

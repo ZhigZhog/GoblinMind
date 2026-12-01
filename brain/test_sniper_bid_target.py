@@ -48,37 +48,30 @@ end
 local first = { auctionID = 101, quantity = 2, buyoutAmount = 50, minBid = 20 }
 local selected = { auctionID = 202, quantity = 3, buyoutAmount = 80,
 	bidAmount = 31, minBid = 30 }
-local function replicate(bidOnly)
+local function replicate()
 	C_AuctionHouse.GetNumReplicateItems = function() return 1 end
 	C_AuctionHouse.GetReplicateItemLink = function() return link end
 	C_AuctionHouse.GetReplicateItemTimeLeft = function() return 0 end
 	C_AuctionHouse.GetReplicateItemInfo = function()
-		return "Test item", 0, selected.quantity, 0, 0, 0, 0, 0, selected.minBid, 0,
-			bidOnly and 0 or selected.buyoutAmount, bidOnly and 0 or 30,
-			0, 0, "Seller", 0, 0, id
+		return "Test item", 0, selected.quantity, 0, 0, 0, 0, 0, 0, 0,
+			selected.buyoutAmount, 30, 0, 0, "Seller", 0, 0, id
 	end
 	GM.AH.CollectBook()
 	run_due()
 end
 
 return function(scenario)
-	local bidOnly = scenario == "bid-only"
 	if scenario == "linkless" then
 		GM.Sniper.filters.soon = false
 		GM.Sniper.Collect({ { id = id, bk = id, qty = 3, unit = 80,
 			buyout = 80, key = "b:123:80" } })
 	else
-		replicate(bidOnly)
+		replicate()
 	end
 	local hit = GM.Sniper.hits[1]
-	if not hit then return nil, nil, nil, "no snapshot hit" end
-	assert(hit.qty == 3 and hit.unit == (bidOnly and 10 or 80),
+	assert(hit and hit.qty == 3 and hit.unit == 80,
 		"selected snapshot lot changed during collection")
-	if bidOnly then
-		assert(hit.bidOnly and hit.minBid == 30, "snapshot lost the minimum bid")
-		assert(not GM.AH.book[id] and not next(GM.AH.bookLots),
-			"bid-only price leaked into the buyout book")
-	end
+	assert(scenario == "linkless" or hit.bid == 30, "snapshot bid changed")
 	GM.SniperUI.Refresh()
 	local row = ui.rows[1]
 	assert(rawget(row.bidBtn, "OnClick"), "Sniper BID cell was not painted")
@@ -86,13 +79,7 @@ return function(scenario)
 	-- A new cheaper listing appeared after the snapshot. Also distinguish
 	-- the selected stack from a different quantity at the same unit price.
 	lots = { first, { auctionID = 303, quantity = 1, buyoutAmount = 80, minBid = 19 } }
-	if bidOnly then
-		lots = {
-			{ auctionID = 101, quantity = 1, minBid = 15 },
-			{ auctionID = 303, quantity = 3, buyoutAmount = 30, minBid = 20 },
-			{ auctionID = 202, quantity = 3, minBid = 30 },
-		}
-	elseif scenario == "gone" then
+	if scenario == "gone" then
 		lots = { { auctionID = 707, quantity = 3, buyoutAmount = 80, owners = { "player" } } }
 	elseif scenario ~= "missing" then
 		tinsert(lots, selected)
@@ -137,7 +124,6 @@ class SniperBidTargetTest(unittest.TestCase):
         for label, runtime in (("Lua 5.1", lua51), ("LuaJIT 2.1", luajit21)):
             for scenario, expected in (
                 ("selected", (202, 202, 32, "ready")),
-                ("bid-only", (202, 202, 30, "ready")),
                 ("linkless", (202, 202, 32, "ready")),
                 ("missing", (None, None, None, "retry")),
                 ("ambiguous", (None, None, None, "retry")),
