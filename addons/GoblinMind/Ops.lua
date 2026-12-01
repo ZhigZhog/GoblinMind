@@ -322,7 +322,7 @@ function O.Vendor(ctx, a)
 			qty = a.qty or 1, dir = "out" })
 	end
 	local r = GM.Vendoring.Execute({ kind = "vendsell",
-		itemID = ctx.id, qty = a.qty or 1 })
+		itemID = ctx.id, qty = a.qty or 1, manual = true })
 	if (r == false or r == nil)
 			and GM.Ledger and GM.Ledger.Unexpect then
 		GM.Ledger.Unexpect(ctx.id, "vendsell") end
