@@ -239,8 +239,23 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 		-- priced lane first, unpriced lane only as last resort
 		local bestP, bestPN, bestPU -- priced: row, net/level, rec
 		local bestU, bestUC        -- unpriced: row, cost/level
+		-- learned-first: unlearned recipes are gap-fill, never
+		-- primary picks. A plan routing through the trainer while a
+		-- known recipe skill-ups reads as broken even when the margin
+		-- math favors it — and rare-item vel data is usually fantasy,
+		-- which is exactly what unlearned high-ticket recipes carry
+		local hasLearned = false
 		for _, u in ipairs(uni) do
-			if s >= u.req and Chance(u.band, s) > 0 then
+			if not u.r.unlearned and s >= u.req
+				and Chance(u.band, s) > 0 then
+				local cdCap = u.r.cd and u.r.cd > 0
+					and (usedCrafts[u.id] or 0) >= horizon
+				if not cdCap then hasLearned = true break end
+			end
+		end
+		for _, u in ipairs(uni) do
+			if s >= u.req and Chance(u.band, s) > 0
+				and not (hasLearned and u.r.unlearned) then
 				local cdCapped = u.r.cd and u.r.cd > 0
 					and (usedCrafts[u.id] or 0) >= horizon
 				if not cdCapped then
