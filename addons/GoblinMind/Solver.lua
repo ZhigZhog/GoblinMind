@@ -5,7 +5,7 @@ local _, GM = ...
 GM.Solver = {}
 
 -- asks: array of { id?, qty, unit } sorted ascending by unit price (copper).
---   own-flagged rows are stripped from buys; opts.ownAsks hands them
+--   own and bid-only rows are stripped from buys; opts.ownAsks hands own rows
 --   back for the cancel-merge (see below).
 -- opts.cancelUndercut + opts.ownAsks: cancel own off-target listings
 --   and fold their units into the relist pool.
@@ -20,7 +20,9 @@ function GM.Solver.Plan(asks, p50, p90, gold, vel, opts)
 	local ownOnly = false
 	local filtered = {}
 	for _, a in ipairs(asks or {}) do
-		if a.own then ownOnly = true else tinsert(filtered, a) end
+		if not a.bidOnly then
+			if a.own then ownOnly = true else tinsert(filtered, a) end
+		end
 	end
 	asks = filtered
 	local riskBudget   = opts.riskBudget or 0.40
