@@ -1347,9 +1347,32 @@ local function idxSort(a, b)
 	return tostring(a.id) < tostring(b.id)
 end
 
+-- names land async; fill unresolved entries and resort so named
+-- items float above the unnamed tail.
+local function FillBrowseNames(idx)
+	local filled = false
+	for _, e in ipairs(idx) do
+		if e.lname == "" then
+			local n = GM.ItemName(e.id)
+			if n then
+				e.name, e.lname = n, n:lower()
+				filled = true
+			end
+		end
+	end
+	if filled then table.sort(idx, idxSort) end
+	ui.idxNamesDirty = nil
+	return filled
+end
+
 local function BrowseIndex()
 	local gen = OR.Generated()
-	if ui.idxGen == gen and ui.idx then return ui.idx end
+	if ui.idxGen == gen and ui.idx then
+		if ui.idxNamesDirty and ui.frame:IsShown() then
+			FillBrowseNames(ui.idx)
+		end
+		return ui.idx
+	end
 	local items = OR.Catalog() or {}
 	local idx = {}
 	for rid in pairs(items) do
@@ -1362,30 +1385,18 @@ local function BrowseIndex()
 	end
 	table.sort(idx, idxSort)
 	ui.idx, ui.idxGen = idx, gen
+	ui.idxNamesDirty = nil
 	return idx
 end
 
--- names land async — the index snapshot freezes lname at build
--- time, so without this fill a fresh session's text search could
--- only ever match the client cache's warm subset (the "1 of 7441
--- match" bug). Walk only unresolved entries on each burst; resort
--- when any fill so named items float above the unnamed tail.
 if GM.OnItemInfoLoaded then
 	GM.OnItemInfoLoaded(function()
 		if not (ui and ui.idx) then return end
-		local filled = false
-		for _, e in ipairs(ui.idx) do
-			if e.lname == "" then
-				local n = GM.ItemName(e.id)
-				if n then
-					e.name, e.lname = n, n:lower()
-					filled = true
-				end
-			end
+		if not ui.frame:IsShown() then
+			ui.idxNamesDirty = true
+			return
 		end
-		if not filled then return end
-		table.sort(ui.idx, idxSort)
-		if ui.frame and ui.frame:IsShown() then OU.Refresh() end
+		if FillBrowseNames(ui.idx) then OU.Refresh() end
 	end)
 end
 
