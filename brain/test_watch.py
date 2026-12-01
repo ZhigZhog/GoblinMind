@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Watcher regression tests (run with python brain/test_watch.py)."""
+from builtins import open as real_open
 import os
 import tempfile
 import unittest
@@ -20,7 +21,7 @@ class InlineThread:
 
 
 class WatchTests(unittest.TestCase):
-    def watch_flush(self, *, after_read=False, identical=False):
+    def watch_flush(self, *, after_read=False, identical=False, reads=None):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             sv = root / 'WTF' / 'Account' / 'Test' / 'SavedVariables'
@@ -28,6 +29,11 @@ class WatchTests(unittest.TestCase):
             sv = sv / 'GoblinMind.lua'
             now = 1000
             emitted = []
+
+            def tracked_open(path, *args, **kwargs):
+                if reads is not None and path == str(sv):
+                    reads.append(now)
+                return real_open(path, *args, **kwargs)
 
             def flush(price, mtime):
                 sv.write_text(
@@ -55,10 +61,11 @@ class WatchTests(unittest.TestCase):
                     flush(100 if identical else 200, now)
 
             flush(100, now)
+            consumers = (dict(OPS_CONSUMERS=(), SV_CONSUMERS=(),
+                              process_bugs=lambda *args, **kwargs: [])
+                         if reads is None else {})
             with patch.multiple(
                     gb, _watch_single_instance=lambda: None,
-                    OPS_CONSUMERS=(), SV_CONSUMERS=(),
-                    process_bugs=lambda *args: [],
                     _api_cfg=dict, _backend_cfg=dict,
                     _install_uuid=lambda: 'test-install',
                     HIST_PATH=str(root / 'history.json'),
@@ -66,7 +73,8 @@ class WatchTests(unittest.TestCase):
                     FILED_PATH=str(root / 'filed.json'),
                     _DEFERRED_API=[],
                     threading=SimpleNamespace(Thread=InlineThread),
-                    write_db=write_db), \
+                    write_db=write_db, **consumers), \
+                    patch.object(gb, 'open', tracked_open, create=True), \
                     patch.object(gb.time, 'time', lambda: now), \
                     patch.object(gb.time, 'sleep', sleep), \
                     self.assertRaises(KeyboardInterrupt):
@@ -83,6 +91,11 @@ class WatchTests(unittest.TestCase):
 
     def test_identical_autosave_does_not_emit(self):
         self.assertEqual(self.watch_flush(identical=True), [(1000, 100)])
+
+    def test_one_sv_read_per_poll_with_consumers_and_emit(self):
+        reads = []
+        self.assertEqual(self.watch_flush(reads=reads), [(1000, 100), (1300, 200)])
+        self.assertEqual(reads, [1000, 1005, 1299, 1300, 1305])
 
 
 if __name__ == '__main__':
