@@ -681,6 +681,26 @@ def _lua_table(s, i):
             t[pos] = v
 
 
+class _SVSource:
+    def __init__(self, path, raw):
+        self.path = path
+        self.raw = raw
+        self._text = self._digest = None
+
+    @property
+    def text(self):
+        if self._text is None:
+            self._text = (self.raw.decode('utf-8', errors='replace')
+                          .replace('\r\n', '\n').replace('\r', '\n'))
+        return self._text
+
+    @property
+    def digest(self):
+        if self._digest is None:
+            self._digest = hashlib.sha1(self.raw).digest()
+        return self._digest
+
+
 def _sv_sources(paths):
     for path in paths:
         try:
@@ -688,14 +708,20 @@ def _sv_sources(paths):
                 src = fh.read()
         except OSError:
             continue
-        yield path, src, hashlib.sha1(src).digest()
+        yield _SVSource(path, src)
+
+
+def _sv_stamp(path):
+    try:
+        st = os.stat(path)
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
 
 
 def _parse_sv_tables(src, names):
     """Pull top-level NAME = {...} assignments out of a SavedVariables
     file. Only the subset of Lua SV files use is supported."""
-    src = src.decode('utf-8', errors='replace')
-    src = src.replace('\r\n', '\n').replace('\r', '\n')
     out = {}
     for name in names:
         m = re.search(r'(?m)^' + re.escape(name) + r'\s*=\s*\{', src)
@@ -703,6 +729,12 @@ def _parse_sv_tables(src, names):
             t, _ = _lua_table(src, m.end())
             out[name] = t
     return out
+
+
+def load_sv_tables(path, names):
+    for source in _sv_sources([path]):
+        return _parse_sv_tables(source.text, names)
+    return {}
 
 
 def load_book_hist():
@@ -1745,29 +1777,32 @@ def delta_stats(scope):
     return out
 
 
-def _book_sv_paths(sv_arg, root):
+def _book_sv_paths(sv_arg, root, account_paths=None):
     if os.path.basename(sv_arg).lower() == 'goblinmind.lua':
         return [sv_arg]
-    return sv_paths(sv_arg, root)
+    return sv_paths(sv_arg, root) if account_paths is None else account_paths
 
 
-def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None):
+def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
+             sources=None):
     """Emit GoblinMindDB from our own feeds. Merges every
     GoblinMind.lua on the account: newest book snapshot wins per
     item, all snapshots feed the history, and ledger sells sum
     across characters. Missing data stays nil — honest absence,
     never fabricated. Returns the emitted SV signature, or None when
     the clobber guard skips the emit."""
-    paths = _book_sv_paths(sv_arg, root)
+    if sources is None:
+        sources = _sv_sources(_book_sv_paths(sv_arg, root))
     sv_sig = {}
     # scope = addon's "Realm-Faction" — books merge only within the
     # same scope; legacy flat books land under 'default'
     books_by_scope, ledger_bychar = {}, {}
     drops_by_scope = {}   # crowd drop stats — scope from dropsScope
     mesh_ev, mesh_mb, mesh_seq = [], [], 0
-    for path, src, digest in _sv_sources(paths):
-        sv_sig[path] = digest
-        sv = _parse_sv_tables(src, ['GoblinMindSettings', 'GoblinMindLedger'])
+    for source in sources:
+        sv_sig[source.path] = source.digest
+        sv = _parse_sv_tables(source.text,
+                              ['GoblinMindSettings', 'GoblinMindLedger'])
         gms = sv.get('GoblinMindSettings') or {}
         for scope, b in (gms.get('books') or {}).items():
             if b and b.get('items'):
@@ -2141,7 +2176,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None):
         LOG.info('book emit %d scopes %d items (%d sv) -> %s',
                  len(realms), sum(len(r['items'])
                                 for r in realms.values()),
-                 len(paths), out)
+                 len(sv_sig), out)
     return sv_sig
 
 
@@ -2254,6 +2289,12 @@ def sv_paths(appdata, root=None):
         'GoblinMind.lua')))
 
 
+def _sv_texts(appdata, root, sources):
+    if sources is None:
+        sources = _sv_sources(sv_paths(appdata, root))
+    return (source.text for source in sources)
+
+
 def load_filed():
     try:
         with open(FILED_PATH, encoding='utf-8') as fh:
@@ -2321,18 +2362,13 @@ def file_issue(token, title, body, labels=()):
         return json.loads(r.read().decode())['html_url']
 
 
-def process_bugs(appdata, root=None):
+def process_bugs(appdata, root=None, *, sources=None):
     """Scan the SV file(s) for staged reports, file anything new.
     Returns [(id, url)] newly filed this pass."""
     newly = []
     filed = load_filed()
     reports = []
-    for sv in sv_paths(appdata, root):
-        try:
-            with open(sv, encoding='utf-8', errors='replace') as fh:
-                text = fh.read()
-        except OSError:
-            continue
+    for text in _sv_texts(appdata, root, sources):
         for rid, hexbody in REPORT_RE.findall(text):
             if rid not in filed:
                 reports.append((rid, hexbody))
@@ -2371,7 +2407,7 @@ def process_bugs(appdata, root=None):
     return newly
 
 
-def process_backend_reqs(appdata, root=None):
+def process_backend_reqs(appdata, root=None, *, sources=None):
     """Scan the SV file(s) for staged backend-onboarding requests.
     The newest request becomes feeds.json's 'backend' block —
     {url, name, scopes[], poll_minutes, upload, key?} — which the next
@@ -2379,12 +2415,7 @@ def process_backend_reqs(appdata, root=None):
     Consumed watermark lives in api_state.backend_req_at and emits to
     the addon as backend.ack."""
     newest = None  # (ts, rid, url, name, scope, key)
-    for sv in sv_paths(appdata, root):
-        try:
-            with open(sv, encoding='utf-8', errors='replace') as fh:
-                text = fh.read()
-        except OSError:
-            continue
+    for text in _sv_texts(appdata, root, sources):
         for rid, ts, hexbody in BACKEND_REQ_RE.findall(text):
             try:
                 payload = bytes.fromhex(hexbody).decode('utf-8')
@@ -2433,18 +2464,13 @@ def process_backend_reqs(appdata, root=None):
     LOG.info('backend configured from in-game request %s: %s', rid, url)
 
 
-def process_api_reqs(appdata, root=None):
+def process_api_reqs(appdata, root=None, *, sources=None):
     """Blizzard-API onboarding requests — newest wins, writes
     feeds.json's 'api' block {client_id, client_secret, region,
     realms, poll_minutes}. Watermark in api_state.api_req_at →
     emitted as api.ack."""
     newest = None  # (ts, rid, cid, secret, region, scope)
-    for sv in sv_paths(appdata, root):
-        try:
-            with open(sv, encoding='utf-8', errors='replace') as fh:
-                text = fh.read()
-        except OSError:
-            continue
+    for text in _sv_texts(appdata, root, sources):
         for rid, ts, hexbody in API_REQ_RE.findall(text):
             try:
                 payload = bytes.fromhex(hexbody).decode('utf-8')
@@ -2529,7 +2555,7 @@ def _ord_route(body):
     return None
 
 
-def process_orders(appdata, root=None):
+def process_orders(appdata, root=None, *, sources=None):
     """POST staged writ ops to the backend. Each result lands in
     api_state.order_results[rid] → emitted as GoblinMindDB.
     orderResults → the addon clears its queue and surfaces the
@@ -2541,12 +2567,7 @@ def process_orders(appdata, root=None):
     st = _load_api_state()
     done = st.setdefault('order_results', {})
     dirty = False
-    for sv in sv_paths(appdata, root):
-        try:
-            with open(sv, encoding='utf-8', errors='replace') as fh:
-                text = fh.read()
-        except OSError:
-            continue
+    for text in _sv_texts(appdata, root, sources):
         for rid, hexbody in ORDER_RE.findall(text):
             if rid in done:
                 continue
@@ -2611,7 +2632,7 @@ def _writ_route(body):
     return None
 
 
-def process_writs(appdata, root=None):
+def process_writs(appdata, root=None, *, sources=None):
     """POST staged crafting-writ ops (roster publish + request
     lifecycle) to the backend. api_state.writ_results[rid] feeds
     GoblinMindDB.writResults for queue clearing — identical
@@ -2622,12 +2643,7 @@ def process_writs(appdata, root=None):
     st = _load_api_state()
     done = st.setdefault('writ_results', {})
     dirty = False
-    for sv in sv_paths(appdata, root):
-        try:
-            with open(sv, encoding='utf-8', errors='replace') as fh:
-                text = fh.read()
-        except OSError:
-            continue
+    for text in _sv_texts(appdata, root, sources):
         for rid, hexbody in WRIT_RE.findall(text):
             if rid in done:
                 continue
@@ -2679,7 +2695,7 @@ def process_writs(appdata, root=None):
 RELAY_RE = re.compile(r'"(rel-[^"|]+)\|([0-9a-fA-F]+)"')
 
 
-def process_relay(appdata, root=None):
+def process_relay(appdata, root=None, *, sources=None):
     """The watcher half of the mesh NAT tunnel. Tunneled installs
     can't reach this tracker at all — ops arrive by addon whisper
     and stage here; we POST them unauthenticated (body creds) and
@@ -2692,12 +2708,7 @@ def process_relay(appdata, root=None):
     st = _load_api_state()
     done = st.setdefault('relay_results', {})
     dirty = False
-    for sv in sv_paths(appdata, root):
-        try:
-            with open(sv, encoding='utf-8', errors='replace') as fh:
-                text = fh.read()
-        except OSError:
-            continue
+    for text in _sv_texts(appdata, root, sources):
         for rid, hexbody in RELAY_RE.findall(text):
             if rid in done:
                 continue
@@ -2811,16 +2822,11 @@ def _patch_boards_emit(out_paths):
     return ok
 
 
-def process_board_reqs(appdata, root=None):
+def process_board_reqs(appdata, root=None, *, sources=None):
     """In-game board join/leave — edits feeds.json's backend.boards
     list in ts order. Consumed rids live in api_state.board_reqs."""
     reqs = []
-    for sv in sv_paths(appdata, root):
-        try:
-            with open(sv, encoding='utf-8', errors='replace') as fh:
-                text = fh.read()
-        except OSError:
-            continue
+    for text in _sv_texts(appdata, root, sources):
         for rid, ts, hexbody in BOARD_REQ_RE.findall(text):
             try:
                 payload = bytes.fromhex(hexbody).decode('utf-8')
@@ -2853,7 +2859,7 @@ def process_board_reqs(appdata, root=None):
         _save_api_state(st)
 
 
-def process_board_refresh(appdata, root=None):
+def process_board_refresh(appdata, root=None, *, sources=None):
     """Consume staged 'br-' refresh requests — the addon's solo
     REFRESH path (no mesh peer answered a broadcast Q). A new rid
     means a ReloadUI already flushed the request to disk and a
@@ -2862,12 +2868,7 @@ def process_board_refresh(appdata, root=None):
     st = _load_api_state()
     seen = st.setdefault('board_refresh', {})
     new = []
-    for sv in sv_paths(appdata, root):
-        try:
-            with open(sv, encoding='utf-8', errors='replace') as fh:
-                text = fh.read()
-        except OSError:
-            continue
+    for text in _sv_texts(appdata, root, sources):
         for rid, _ in BOARD_REFRESH_RE.findall(text):
             if rid not in seen:
                 new.append(rid)
@@ -2884,7 +2885,7 @@ def process_board_refresh(appdata, root=None):
     return True
 
 
-def process_audit(appdata, root=None):
+def process_audit(appdata, root=None, *, sources=None):
     """Consume staged 'aud-' audit reports — /goblin audit's invariant
     checks ride the SV flush; each new rid's decoded lines land in
     brain.log once (warn/FAIL at WARNING, the rest at INFO). Dedup
@@ -2893,12 +2894,7 @@ def process_audit(appdata, root=None):
     st = _load_api_state()
     seen = st.setdefault('audit_seen', {})
     new = []
-    for sv in sv_paths(appdata, root):
-        try:
-            with open(sv, encoding='utf-8', errors='replace') as fh:
-                text = fh.read()
-        except OSError:
-            continue
+    for text in _sv_texts(appdata, root, sources):
         for rid, hexbody in AUDIT_RE.findall(text):
             if rid in seen:
                 continue
@@ -3143,11 +3139,30 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
     # its saves queue into _DEFERRED_API for the loop to merge.
     emit_state = {'busy': False, 'again': False}
 
-    def emit_book(why):
+    def emit_book(why, *, changed_only=False):
         nonlocal last_emit
         if emit_state['busy']:
             emit_state['again'] = True
             return
+        # Pulls and staged operations can block long enough for another
+        # flush. Preserve the newer scan for this emit, but only reread a
+        # file if it changed since we took the poll's snapshot.
+        for path in book_paths:
+            stamp = _sv_stamp(path)
+            if stamp == stamps[path]:
+                continue
+            stamps[path] = stamp
+            source = (next(_sv_sources((path,)), None)
+                      if stamp is not None else None)
+            if source is None:
+                sources.pop(path, None)
+            else:
+                sources[path] = source
+        book_sources = tuple(sources[p] for p in book_paths if p in sources)
+        if changed_only:
+            sv_sig = {source.path: source.digest for source in book_sources}
+            if sv_sig == last_sv_sig:
+                return
         # an emit is ~5min of merge work — if the file changed since
         # this process started, restart FIRST instead of spending it
         # on stale code (the new process re-fires the emit anyway)
@@ -3167,7 +3182,8 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
             _EMIT_LOCAL.defer = True
             try:
                 t0 = time.time()
-                sv_sig = cmd_book(appdata, outs, root, feedname, realm)
+                sv_sig = cmd_book(appdata, outs, root, feedname, realm,
+                                  sources=book_sources)
                 LOG.debug('  book emit (%s) done in %.1fs', why,
                           time.time() - t0)
                 if sv_sig is not None:
@@ -3203,6 +3219,24 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
             LOG.debug('stat failed: %s', e)
         now = time.time()
         drain_deferred()
+        account_paths = sv_paths(appdata, root)
+        book_paths = (_book_sv_paths(appdata, root, account_paths)
+                      if feed == 'book' else ())
+        if book_paths and book_paths is not account_paths:
+            # An explicit SV path can also be in the account glob.
+            explicit = book_paths[0]
+            key = os.path.normcase(os.path.abspath(explicit))
+            book_paths = [next((p for p in account_paths
+                                if os.path.normcase(os.path.abspath(p)) == key),
+                               explicit)]
+        # Sample mtimes before reading: a flush after this snapshot
+        # must still be visible on the next poll.
+        paths = dict.fromkeys((*account_paths, *book_paths))
+        stamps = {path: _sv_stamp(path) for path in paths}
+        poll_mtimes = {p: stamps[p][0] for p in account_paths
+                       if stamps[p] is not None}
+        sources = {source.path: source for source in _sv_sources(paths)}
+        account_sources = tuple(sources[p] for p in account_paths if p in sources)
         if not emit_state['busy'] and emit_state['again']:
             emit_state['again'] = False
             emit_book('queued')
@@ -3212,7 +3246,7 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
         # a regex over the SV file — milliseconds, cheap to always run.
         ops_dirty = False
         for consume in OPS_CONSUMERS:
-            if consume(appdata, root):
+            if consume(appdata, root, sources=account_sources):
                 # ops just hit the server — pull the board this same
                 # pass (the 2-min cadence is for quiet stretches) and
                 # let its emit ignore the 5-min floor, so a /reload
@@ -3246,12 +3280,8 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
                         LOG.exception('emit %s failed', out)
         # staged bug reports ride the SavedVariables file — it only
         # flushes on /reload or logout, so check its mtime each poll
-        for sv in sv_paths(appdata, root):
-            try:
-                m = os.stat(sv).st_mtime
-            except OSError:
-                continue
-            if sv_mtimes.get(sv) != m:
+        for sv, m in poll_mtimes.items():
+            if sv in sources and sv_mtimes.get(sv) != m:
                 sv_mtimes[sv] = m
                 if feed == 'book':
                     sv_pending = True
@@ -3260,11 +3290,11 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
                     # file — consume before emitting so this emit's
                     # backend block already shows configured
                     for consume in SV_CONSUMERS:
-                        consume(appdata, root)
+                        consume(appdata, root, sources=account_sources)
                     # order ops moved to the every-iteration scan
                     # above — the SV mtime path is for the heavier
                     # consumers (bug reports, board reqs, emits)
-                    newly = process_bugs(appdata, root)
+                    newly = process_bugs(appdata, root, sources=account_sources)
                     if feed != 'book' and newly:
                         LOG.info('re-emitting with filedBugs')
                         for out in outs:
@@ -3279,11 +3309,7 @@ def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
         if sv_pending and not emit_state['busy'] and \
                 now - last_sv_emit >= SV_EMIT_FLOOR:
             sv_pending = False
-            paths = _book_sv_paths(appdata, root)
-            sv_sig = {path: digest
-                      for path, _, digest in _sv_sources(paths)}
-            if sv_sig != last_sv_sig:
-                emit_book('sv flush')
+            emit_book('sv flush', changed_only=True)
         # api poll: pull the connected-realm dump on its own cadence,
         # then re-emit so the merge picks the fresh book up
         if feed == 'book':
