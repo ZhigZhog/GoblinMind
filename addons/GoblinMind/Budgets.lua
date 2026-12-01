@@ -79,7 +79,8 @@ end
 -- one can come back name-only — then reverse Blizzard's
 -- localized-name tables ("Hunter" -> "HUNTER")
 local function PlayerClassToken()
-	local cname, cls = UnitClass and UnitClass("player")
+	if not UnitClass then return nil end
+	local cname, cls = UnitClass("player")
 	if cls then return cls end
 	if not cname then return nil end
 	for _, src in ipairs{LOCALIZED_CLASS_NAMES_MALE,
