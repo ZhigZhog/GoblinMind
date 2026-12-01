@@ -1575,9 +1575,10 @@ def _expire_writ(conn, r, now):
     public stats; open/quoted requests simply lapse."""
     if r[22] not in ('open', 'quoted', 'agreed') or now < r[21]:
         return r
-    conn.execute("UPDATE writs SET state='expired',updated=? WHERE "
-                 "id=?", (now, r[0]))
-    if r[22] == 'agreed':
+    updated = conn.execute(
+        "UPDATE writs SET state='expired',updated=? "
+        "WHERE id=? AND state=? AND expires<=?", (now, r[0], r[22], now))
+    if updated.rowcount == 1 and r[22] == 'agreed':
         _stat(conn, r[5], 'writs_expired')
     return _writ_row(conn, r[0])
 

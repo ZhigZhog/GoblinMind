@@ -155,6 +155,26 @@ def check_writ_expiry_input(base, key=None):
               code == 200 and len(rows) == 1 and rows[0] == writ,
               f'HTTP {code}, got {len(rows)} rows')
 
+    path = '/v1/writs/' + writ['id']
+    code, response = req(base, path + '/waccept', {}, buyer['token'])
+    check('buyer accepts before expiry race', code == 200
+          and response['writ']['state'] == 'agreed', code)
+    conn = gs.db()
+    try:
+        stale = gs._writ_row(conn, writ['id'])
+        code, response = req(base, path + '/wship', {}, crafter['token'])
+        check('crafter ships before stale expiry update', code == 200
+              and response['writ']['state'] == 'shipped', code)
+        current = gs._expire_writ(conn, stale, stale[21] + 1)
+        check('lazy expiry preserves a concurrently shipped writ',
+              current[22] == 'shipped', f'state {current[22]}')
+        iid = crafter['install_id']
+        expired = gs._stats_bulk(conn, [iid])[iid]['writs_expired']
+        check('skipped stale expiry does not increment crafter stats',
+              expired == 0, f'writs_expired {expired}')
+    finally:
+        conn.close()
+
 
 def main(writ_inbox_only=False):
     tmp = tempfile.mkdtemp(prefix='goblin-server-test-')
