@@ -459,6 +459,7 @@ function T.QueuePlan(plan)
 		return nil, "crafting queue unavailable"
 	end
 	local queued, skipped = 0, 0
+	local seq = {}
 	for _, st in ipairs(plan.steps) do
 		if st.unlearned then
 			skipped = skipped + 1
@@ -469,6 +470,18 @@ function T.QueuePlan(plan)
 			GM.Crafting.QueueSet(st.recipeID, st.qty)
 			queued = queued + 1
 		end
+		-- sequence covers every plan step in order — even skipped
+		-- unlearned ones, so a recipe the user then goes and learns
+		-- still slots into its correct position when queued by hand
+		if not seq[#seq] or seq[#seq] ~= st.recipeID then
+			seq[#seq + 1] = st.recipeID
+		end
+	end
+	-- the ordering stamp: a level plan is a SEQUENCE — later recipes
+	-- require the skill the earlier ones earn. QueueEmit reads this
+	-- to emit per-recipe segments instead of one consolidated batch
+	if queued > 0 and GoblinMindCrafting then
+		GoblinMindCrafting.queueSeq = seq
 	end
 	local farm = {}
 	for _, m in ipairs(plan.mats or {}) do

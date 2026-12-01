@@ -1976,6 +1976,22 @@ function C.QueueSet(recipeID, qty)
 		local i = OrderIndex(recipeID)
 		if i then tremove(GoblinMindCrafting.queueOrder, i) end
 	end
+	-- the sequence stamp only survives exact membership: any hand
+	-- edit means the queue is no longer the plan's program
+	local seq = GoblinMindCrafting.queueSeq
+	if seq then
+		if qty and qty > 0 then
+			local inSeq
+			for _, v in ipairs(seq) do
+				if v == recipeID then inSeq = true break end
+			end
+			if not inSeq then GoblinMindCrafting.queueSeq = nil end
+		else
+			for i, v in ipairs(seq) do
+				if v == recipeID then tremove(seq, i) break end
+			end
+		end
+	end
 end
 
 function C.QueueAdd(recipeID, delta)
@@ -1988,6 +2004,7 @@ end
 function C.QueueClear()
 	wipe(GoblinMindCrafting.queue)
 	wipe(GoblinMindCrafting.queueOrder or {})
+	GoblinMindCrafting.queueSeq = nil
 end
 
 function C.QueueCount()
@@ -2053,7 +2070,47 @@ end
 -- single math path), the plan recurses into ITS mats and emits a
 -- sub-craft step instead of a buy.
 function C.QueueEmit()
-	local steps = BuildPlanSteps(C.QueueList())
+	local entries = C.QueueList()
+	if #entries == 0 then return nil, "queue is empty" end
+	-- sequenced queue (level plan): emit per-recipe SEGMENTS in plan
+	-- order — mats-then-craft per step — because later recipes
+	-- require the skill the earlier ones earn. One consolidated
+	-- batch can't express that; the user reads a flattened craft
+	-- list as broken because it IS broken for a progression.
+	local seq = GoblinMindCrafting.queueSeq
+	local stamped = seq and #seq > 0
+	if stamped then
+		local listed = {}
+		for _, e in ipairs(entries) do listed[e.recipeID] = true end
+		for _, rid in ipairs(seq) do
+			if not listed[rid] then stamped = false break end
+		end
+	end
+	local steps
+	if stamped then
+		steps = {}
+		local byId = {}
+		for _, e in ipairs(entries) do byId[e.recipeID] = e end
+		for _, rid in ipairs(seq) do
+			local e = byId[rid]
+			if e then
+				-- one segment: this recipe's own fetch/buy/craft
+				-- chain. Overlapping mats reprice per segment —
+				-- the executor's bagBase dedupe already covers
+				-- double-buys at click time (bags gained since
+				-- emit satisfy the later leg without spending)
+				local r = GoblinMindCrafting.recipes[rid]
+				for _, st in ipairs(BuildPlanSteps({ {
+					recipeID = rid, qty = e.qty,
+					itemID = r and r.itemID,
+					name = r and r.name, prof = r and r.prof } })) do
+					tinsert(steps, st)
+				end
+			end
+		end
+	else
+		steps = BuildPlanSteps(entries)
+	end
 	if #steps == 0 then return nil, "queue is empty" end
 	GM.PlanQueue.SetScanPlan({ steps = steps, mode = "craft",
 		source = "craft:queue" })
