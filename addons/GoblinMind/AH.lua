@@ -780,7 +780,7 @@ local function FinishBook(stages, canStart)
 			if activeFinish then GM.Time.After(0, activeFinish.slice) end
 		end
 	end
-	if activeFinish then
+	if activeFinish and activeFinish.committed then
 		queuedFinish = job
 	else
 		activeFinish = job
@@ -1455,8 +1455,7 @@ function GM.AH.CollectBook()
 		end }
 		AppendBookSubscribers(stages, rows, book)
 		if keys then
-			stages[#stages + 1] = function(checkpoint, job)
-				job.committed = false
+			stages[#stages + 1] = function(checkpoint)
 				GM.Mesh.OnBook(items, lots, prevBook, prevLots, prevT, checkpoint, scanT, keys)
 			end
 		end

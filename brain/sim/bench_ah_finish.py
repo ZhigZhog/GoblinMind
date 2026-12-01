@@ -37,6 +37,7 @@ function GetTime() return _NOW.t end
 
 local queue, sim, phase, started = {}, 0, nil, nil
 local rows, refreshing, consumed, observed = {}, 0, 0, {}
+local meshCommits = {}
 _JOINED.goblinmindx = true
 C_Timer = { After = function(delay, fn)
     local now = sim + (started and (debugprofilestop() - started) / 1000 or 0)
@@ -86,7 +87,11 @@ function InstallObservers()
     local subs = GM.AH.bookSubs
     subs[1] = MarkStage("intel", subs[1])
     subs[2] = MarkStage("sniper", subs[2])
-    GM.Mesh.OnBook = MarkStage("mesh", GM.Mesh.OnBook)
+    local onBook = GM.Mesh.OnBook
+    GM.Mesh.OnBook = MarkStage("mesh", function(book, lots, prevBook, prevLots, prevT, checkpoint, scanT, keys)
+        onBook(book, lots, prevBook, prevLots, prevT, checkpoint, scanT, keys)
+        meshCommits[#meshCommits + 1] = GM.AH.bookT
+    end)
     subs[#subs + 1] = function(scanned)
         observed = scanned
         assert(scanned[1].wall and next(GM.Intel.marks), "consumer ran without Intel marks")
@@ -94,9 +99,10 @@ function InstallObservers()
     end
 end
 
-function Start(n, newer)
+function Start(n, newer, keepWire)
     Seed(n, newer)
-    _WIRE, refreshing, consumed, observed = {}, 0, 0, {}
+    if not keepWire then _WIRE, meshCommits = {}, {} end
+    refreshing, consumed, observed = 0, 0, {}
     sim = 0
     GM.AH.open = true
     GM.AH.CollectBook()
@@ -157,6 +163,19 @@ end
 
 function Counts()
     return consumed, refreshing, #_WIRE, GM.Sniper.lastT, GM.AH.bookT
+end
+
+function Wire()
+    local messages = {}
+    for i, msg in ipairs(_WIRE) do messages[i] = msg.msg end
+    assert(table.concat(messages, ","):find("1|S|", 1, true)
+        and table.concat(messages, ","):find("1|M|", 1, true),
+        "missing Mesh sale or price messages")
+    return Canonical(messages)
+end
+
+function MeshCommits()
+    return unpack(meshCommits)
 end
 
 function IntelState()
@@ -255,14 +274,26 @@ def measure(runtime, scripts, n):
 def check_generations(runtime, scripts):
     state = load(runtime, scripts)
     state.CheckSort()
-    for stage in ("intel", "sniper"):
+    prime(state, 20000)
+    state.Start(20000, True)
+    for _ in steps(state):
+        pass
+    expected_wire = state.Wire()
+    state._NOW.t += 1200
+    state.Start(1000, True, True)
+    for _ in steps(state):
+        pass
+    expected_combined_wire = state.Wire()
+
+    for stage in ("intel", "sniper", "mesh"):
         state = load(runtime, scripts, count(step=0.025).__next__)
         prime(state, 20000)
         id_ = state.InjectOldBait()
         state.Start(20000, True)
         pending = steps(state)
         assert any(step[-1] == stage for step in pending), f"did not yield in {stage}"
-        state.CheckNewBookPrice(id_)
+        if stage == "intel":
+            state.CheckNewBookPrice(id_)
         intel = state.IntelState()
         state.Abort()
         for _ in pending:
@@ -270,6 +301,18 @@ def check_generations(runtime, scripts):
         observed, refreshes, _, sniper_t, book_t = state.Counts()
         assert observed == refreshes == 1 and sniper_t == book_t == state._NOW.t
         assert stage != "intel" or state.IntelState() != intel, "closed AH discarded new marks"
+        assert state.Wire() == expected_wire, f"AH close changed Mesh messages during {stage}"
+
+    state = load(runtime, scripts, count(step=0.025).__next__)
+    prime(state, 20000)
+    before = state.Counts()[-1]
+    state.Start(20000, True)
+    pending = steps(state)
+    assert any(was_collecting and not collecting for _, was_collecting, collecting, *_ in pending)
+    state.Abort()
+    for _ in pending:
+        pass
+    assert state.Counts() == (0, 0, 0, before, before), "closed AH published an uncommitted book"
 
     state = load(runtime, scripts, count(step=0.025).__next__)
     prime(state, 20000)
@@ -286,12 +329,17 @@ def check_generations(runtime, scripts):
     state.Start(20000, True)
     pending = steps(state)
     assert any(step[-1] == "intel" for step in pending)
+    first_book_t = state._NOW.t
     state._NOW.t += 1200
-    state.Start(10000, True)
+    state.Start(1000, True, True)
+    assert any(was_collecting and not collecting for _, was_collecting, collecting, *_ in pending)
+    assert state.Counts()[-1] == first_book_t and state.MeshCommits() is None
     for _ in pending:
         pass
     observed, refreshes, wire, sniper_t, book_t = state.Counts()
     assert observed == refreshes == 2 and wire > 0 and sniper_t == book_t == state._NOW.t
+    assert state.MeshCommits() == (first_book_t, book_t)
+    assert state.Wire() == expected_combined_wire, "overlapping collects changed the Mesh baseline"
 
 
 def main():
@@ -329,9 +377,9 @@ def main():
           "Sniper state and Mesh wire messages in all six comparisons.")
     for label, runtime in (("Lua 5.1", lua51), ("LuaJIT 2.1", luajit21)):
         check_generations(runtime, after)
-        print(f"{label}: matching sort tie order; old bait marks are not used on new prices; "
-              "committed Intel and Sniper drain after AH close or a newer collect; "
-              "targeted marks survive.")
+        print(f"{label}: matching sort tie order; AH close cancels an uncommitted finish; "
+              "new prices ignore old bait marks; after commit, AH close and a newer collect "
+              "preserve ordered consumers and identical Mesh messages; targeted marks survive.")
 
 
 if __name__ == "__main__":
