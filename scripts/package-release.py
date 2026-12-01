@@ -22,6 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ADDONS = ("GoblinMind", "GoblinMind_Data", "GoblinUI")
 BRAIN_FILES = ("goblin_brain.py", "vendor_buy.json",
                "recipe_sources.json", "recipe_bands.json",
+               "fish_pools.json",
                "drop_sources.json",
                "goblin_server.py", "install.py",
                "feeds.example.json", "goblin_server.example.json")
