@@ -21,13 +21,12 @@ GM.AH = {
 }
 
 local EMPTY_SORTS = {}
-local finishGen = 0
-local finishPending
+local activeFinish, queuedFinish
 
 local function CancelFinish()
-	finishGen = finishGen + 1
-	if finishPending then
-		finishPending = nil
+	queuedFinish = nil
+	if activeFinish and not activeFinish.committed then
+		activeFinish = nil
 		GM.PlanQueue.Progress(nil)
 	end
 end
@@ -747,11 +746,8 @@ function GM.AH.SortBookRows(rows, less, checkpoint, limit)
 	Sort(1, #rows)
 end
 
-local function FinishBook(stages)
-	finishGen = finishGen + 1
-	finishPending = true
-	local gen = finishGen
-	local function Current() return gen == finishGen end
+local function FinishBook(stages, canStart)
+	local job = {}
 	local index, worker, deadline, checks = 1, nil, 0, 0
 	local function Checkpoint()
 		checks = checks + 1
@@ -760,25 +756,42 @@ local function FinishBook(stages)
 			if Now() >= deadline then coroutine.yield() end
 		end
 	end
-	local function Slice()
-		if not Current() then return end
-		deadline = Now() + 8
-		repeat
-			worker = worker or coroutine.create(stages[index])
-			local ok = coroutine.resume(worker, Checkpoint)
-			if not Current() then return end
-			-- Each stage used to be a protected callback; keep a
-			-- failing subscriber from swallowing the rest.
-			if ok and coroutine.status(worker) ~= "dead" then break end
-			worker, index = nil, index + 1
-		until not stages[index] or Now() >= deadline
-		if stages[index] then
-			GM.Time.After(0, Slice)
+	function job.slice()
+		if activeFinish ~= job then return end
+		if canStart and not canStart() then
+			index = #stages + 1
 		else
-			finishPending = nil
+			canStart = nil
+			deadline = Now() + 8
+			repeat
+				worker = worker or coroutine.create(stages[index])
+				local ok = coroutine.resume(worker, Checkpoint, job)
+				if activeFinish ~= job then return end
+				-- Each stage used to be a protected callback; keep a
+				-- failing subscriber from swallowing the rest.
+				if ok and coroutine.status(worker) ~= "dead" then break end
+				worker, index = nil, index + 1
+			until not stages[index] or Now() >= deadline
+		end
+		if stages[index] then
+			GM.Time.After(0, job.slice)
+		else
+			activeFinish, queuedFinish = queuedFinish, nil
+			if activeFinish then GM.Time.After(0, activeFinish.slice) end
 		end
 	end
-	GM.Time.After(0, Slice)
+	if activeFinish then
+		queuedFinish = job
+	else
+		activeFinish = job
+		GM.Time.After(0, job.slice)
+	end
+end
+
+local function PublishBook(job, book, scanT, kind)
+	job.committed = true
+	GM.AH.book, GM.AH.bookT, GM.AH.bookKind = book, scanT, kind
+	if GM.Intel then GM.Intel.marks = {} end
 end
 
 local function AppendBookSubscribers(stages, rows, book)
@@ -1420,7 +1433,7 @@ function GM.AH.CollectBook()
 		local scanT = time()
 		local prevBook, prevLots, prevT, items
 		local keys = GM.Mesh and GM.Mesh.OnBook and {}
-		local stages = { function(checkpoint)
+		local stages = { function(checkpoint, job)
 			local count
 			items, count = BookItems(book, checkpoint, keys)
 			for k, e in pairs(GM.AH.tlEst) do
@@ -1429,9 +1442,8 @@ function GM.AH.CollectBook()
 			end
 			GM.AH.cancelMute = GetTime() + 8
 			GM.AH.lastBookN = n
-			GM.AH.bookKind = "replicate"
 			prevBook, prevLots, prevT = GM.AH.book, GM.AH.bookLots, GM.AH.bookT
-			GM.AH.book, GM.AH.bookT = book, scanT
+			PublishBook(job, book, scanT, "replicate")
 			GM.AH.bookLots, GM.AH.bookLotsT = lots, scanT
 			if GM.db then GM.db.lastReplicateOK = scanT end
 			pcall(GM.AH.SaveBook, items)
@@ -1443,7 +1455,8 @@ function GM.AH.CollectBook()
 		end }
 		AppendBookSubscribers(stages, rows, book)
 		if keys then
-			stages[#stages + 1] = function(checkpoint)
+			stages[#stages + 1] = function(checkpoint, job)
+				job.committed = false
 				GM.Mesh.OnBook(items, lots, prevBook, prevLots, prevT, checkpoint, scanT, keys)
 			end
 		end
@@ -1685,12 +1698,14 @@ local function FinishBrowse(b)
 	GM.AH.browse = nil
 	GM.AH.cancelMute = GetTime() + 8
 	-- a fresh replicate book beats aggregate data — don't clobber it
-	if GM.AH.BookAge() < 60 and GM.AH.bookKind == "replicate" then return end
+	local function CanPublish()
+		return not (GM.AH.BookAge() < 60 and GM.AH.bookKind == "replicate")
+	end
+	if not CanPublish() then return end
 	local scanT = time()
-	local stages = { function(checkpoint)
+	local stages = { function(checkpoint, job)
 		local items, count = BookItems(b.book, checkpoint)
-		GM.AH.bookKind = "browse"
-		GM.AH.book, GM.AH.bookT = b.book, scanT
+		PublishBook(job, b.book, scanT, "browse")
 		-- Keep the last replicate's fingerprints on their own timestamp.
 		pcall(GM.AH.SaveBook, items)
 		GM.PlanQueue.Progress(nil)
@@ -1700,7 +1715,7 @@ local function FinishBrowse(b)
 	end }
 	AppendBookSubscribers(stages, b.rows, b.book)
 	stages[#stages + 1] = function() GM.View.Refresh("planner") end
-	FinishBook(stages)
+	FinishBook(stages, CanPublish)
 end
 
 function GM.AH.OnBrowseResults()

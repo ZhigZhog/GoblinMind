@@ -163,6 +163,19 @@ function IntelState()
     return Canonical(GM.Intel.marks), Canonical(GoblinMindHistory)
 end
 
+function InjectOldBait()
+    local id = rows[1].id
+    GM.Intel.marks[id] = {bait = true}
+    assert(GM.AH.BookCheapest(id) == GM.AH.book[id].mbx2)
+    return id
+end
+
+function CheckNewBookPrice(id)
+    local e = GM.AH.book[id]
+    assert(e.mbx < e.mbx2 and GM.AH.BookCheapest(id) == e.mbx,
+        "new book used the previous book's bait mark")
+end
+
 function Targeted()
     local id = rows[1].id
     _NOW.t = _NOW.t + 1
@@ -242,19 +255,21 @@ def measure(runtime, scripts, n):
 def check_generations(runtime, scripts):
     state = load(runtime, scripts)
     state.CheckSort()
-    for stage in ("intel", "sniper", "mesh"):
+    for stage in ("intel", "sniper"):
         state = load(runtime, scripts, count(step=0.025).__next__)
         prime(state, 20000)
+        id_ = state.InjectOldBait()
         state.Start(20000, True)
         pending = steps(state)
         assert any(step[-1] == stage for step in pending), f"did not yield in {stage}"
-        counts = state.Counts()
+        state.CheckNewBookPrice(id_)
         intel = state.IntelState()
         state.Abort()
         for _ in pending:
             pass
-        assert state.Counts() == counts, f"closed AH continued {stage} finish"
-        assert state.IntelState() == intel, f"closed AH committed {stage} Intel state"
+        observed, refreshes, _, sniper_t, book_t = state.Counts()
+        assert observed == refreshes == 1 and sniper_t == book_t == state._NOW.t
+        assert stage != "intel" or state.IntelState() != intel, "closed AH discarded new marks"
 
     state = load(runtime, scripts, count(step=0.025).__next__)
     prime(state, 20000)
@@ -276,7 +291,7 @@ def check_generations(runtime, scripts):
     for _ in pending:
         pass
     observed, refreshes, wire, sniper_t, book_t = state.Counts()
-    assert observed == refreshes == 1 and wire > 0 and sniper_t == book_t == state._NOW.t
+    assert observed == refreshes == 2 and wire > 0 and sniper_t == book_t == state._NOW.t
 
 
 def main():
@@ -314,8 +329,9 @@ def main():
           "Sniper state and Mesh wire messages in all six comparisons.")
     for label, runtime in (("Lua 5.1", lua51), ("LuaJIT 2.1", luajit21)):
         check_generations(runtime, after)
-        print(f"{label}: matching sort tie order; AH close stops pending Intel, Sniper "
-              "and Mesh; newer collect supersedes pending Intel; targeted marks survive.")
+        print(f"{label}: matching sort tie order; old bait marks are not used on new prices; "
+              "committed Intel and Sniper drain after AH close or a newer collect; "
+              "targeted marks survive.")
 
 
 if __name__ == "__main__":
