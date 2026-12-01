@@ -2,11 +2,15 @@
 """SavedVariables-to-backend drop upload tests."""
 import json
 import tempfile
+import threading
 import unittest
+from contextlib import closing, contextmanager
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import goblin_brain as gb
+import goblin_server as gs
 
 
 SCOPE = 'Normal-Alliance'
@@ -14,6 +18,11 @@ SCOPE = 'Normal-Alliance'
 
 class DropUploadTests(unittest.TestCase):
     def emit(self, accounts, *, error=None):
+        with self.uploader(accounts, error=error) as upload:
+            return upload()
+
+    @contextmanager
+    def uploader(self, accounts, *, error=None, url=None):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             for i, (scope, fields) in enumerate(accounts):
@@ -25,9 +34,36 @@ class DropUploadTests(unittest.TestCase):
                     f'{{ [101] = {{ mb = 100 }} }} }} }}, {fields} }}',
                     encoding='utf-8')
 
-            request = Mock(return_value={'items': 1}, side_effect=error)
+            backend_req = gb._backend_req
+            legacy = False
+
+            def post(*args):
+                response = backend_req(*args)
+                if legacy:
+                    response.pop('dropsAck', None)
+                return response
+
+            request = Mock(return_value={'items': 1},
+                           side_effect=post if url else error)
             write_db = Mock()
-            cfg = {'url': 'https://test.invalid'}
+            cfg = {'url': url or 'https://test.invalid', 'key': 'test-only',
+                   'upload_heartbeat_minutes': 0}
+
+            def upload(*, legacy_server=False):
+                nonlocal legacy
+                legacy = legacy_server
+                request.reset_mock()
+                sig = gb.cmd_book(str(root / 'AppData.lua'), ['Data.lua'],
+                                  root=d)
+                self.assertEqual(len(sig), len(accounts))
+                posts = {}
+                for call in request.call_args_list:
+                    _, route, body = call.args
+                    self.assertEqual(route, '/v1/upload')
+                    self.assertNotIn(body['scope'], posts)
+                    posts[body['scope']] = body
+                return posts, write_db.call_args.args[0]['dropsAck']
+
             with patch.multiple(
                     gb, _backend_cfg=lambda: cfg, _backend_req=request,
                     _install_uuid=lambda: 'test-install',
@@ -36,16 +72,7 @@ class DropUploadTests(unittest.TestCase):
                     HIST_PATH=str(root / 'history.json'),
                     FILED_PATH=str(root / 'filed.json'),
                     write_db=write_db):
-                sig = gb.cmd_book(str(root / 'AppData.lua'), ['Data.lua'],
-                                  root=d)
-            self.assertEqual(len(sig), len(accounts))
-            posts = {}
-            for call in request.call_args_list:
-                _, route, body = call.args
-                self.assertEqual(route, '/v1/upload')
-                self.assertNotIn(body['scope'], posts)
-                posts[body['scope']] = body
-            return posts, write_db.call_args.args[0]['dropsAck']
+                yield upload
 
     def test_combines_accounts_in_same_scope(self):
         posts, ack = self.emit([
@@ -102,6 +129,50 @@ class DropUploadTests(unittest.TestCase):
             ], error=OSError('offline'))
         self.assertIn('drops', posts[SCOPE])
         self.assertEqual(ack, {})
+
+    def test_upload_only_acks_rows_stored_under_the_caps(self):
+        class QuietHandler(gs.Handler):
+            def log_message(self, *args):
+                pass
+
+        with (tempfile.TemporaryDirectory() as d,
+              patch.multiple(gs, DB_PATH=str(Path(d) / 'test.db'),
+                             CFG_PATH=str(Path(d) / 'server.json'),
+                             _BOOK_CACHE={}),
+              ThreadingHTTPServer(('127.0.0.1', 0), QuietHandler) as server):
+            gs.init_db()
+            thread = threading.Thread(target=server.serve_forever,
+                                      daemon=True)
+            thread.start()
+            try:
+                fields = (
+                    f'dropsScope = "{SCOPE}", dropsN = {{' +
+                    ', '.join(f'c{i} = 1' for i in range(1, 502)) +
+                    '}, dropsName = {' +
+                    ', '.join(f'c{i} = "Source {i}"'
+                              for i in range(1, 502)) +
+                    '}, drops = {' +
+                    ', '.join(f'[{i}] = {{ c1 = {{ k = 1, q = 1 }} }}'
+                              for i in range(1, 2002)) + '}')
+                url = f'http://127.0.0.1:{server.server_port}'
+                with self.uploader([(SCOPE, fields)], url=url) as upload:
+                    for legacy_server in (False, True):
+                        posts, ack = upload(legacy_server=legacy_server)
+                        with closing(gs.db()) as conn:
+                            stored = gs.merged_drops(conn, SCOPE)
+                        for key, cap in [('d', 2000), ('n', 500),
+                                         ('names', 500)]:
+                            with self.subTest(key=key, legacy=legacy_server):
+                                self.assertEqual(
+                                    len(posts[SCOPE]['drops'][key]), cap + 1)
+                                self.assertEqual(len(stored[key]), cap)
+                                self.assertEqual(
+                                    len(ack[SCOPE][key]), cap,
+                                    f'{key}: dropsAck must match storage')
+                                self.assertEqual(ack[SCOPE][key], stored[key])
+            finally:
+                server.shutdown()
+                thread.join()
 
     def test_incomplete_drop_counts_do_not_replace_valid_counts(self):
         posts, _ = self.emit([
