@@ -68,6 +68,19 @@ check("pool memo follows rename without an xfer counter", balance("Purse"), -100
 check("old pool name is cleared", balance("Player"), 0)
 B.Add("Player", "ah", 0)
 audit("after reusing the pool name")
+
+assert(B.Add("Reagents", "craft", 0))
+assert(B.Rename(7, "Unused") and not B.List()[7].xfer)
+check("unfunded duplicate leaves the funded envelope's memo", balance("Reagents"), 500)
+check("unfunded duplicate brings no memo to the new name", balance("Unused"), 0)
+audit("after separating duplicate names")
+
+local sharedPoolName = B.Add("Purse", "ah", 0)
+assert(B.Transfer(4, 8, 100) and sharedPoolName.xfer == 100)
+assert(B.Rename(1, "Bank") == pool)
+check("pool rename leaves the shared envelope's transfer balance", balance("Purse"), 100)
+check("pool rename moves only the pool's balance", balance("Bank"), -100)
+audit("after separating a pool and envelope name")
 """
 
 
