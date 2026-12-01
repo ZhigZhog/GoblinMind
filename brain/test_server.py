@@ -9,6 +9,7 @@ staleness cutoff + direct GC, the client-t clamp, install uuid
 persistence + last_seen, crowd drop aggregation, and the rate limit.
 
     python brain/test_server.py        # exits nonzero on any failure
+    python brain/test_server.py --writ-inbox   # inbox history only
 """
 import json
 import os
@@ -63,7 +64,75 @@ def item(mb=100):
     return {'mb': mb, 'mbx': mb, 'sup': 2, 'n': 1}
 
 
-def main():
+def check_writ_inbox(base, key=None):
+    print('== writ inbox history budget ==')
+    _, buyer = req(base, '/v1/register', {'name': 'inbox-buyer', 'key': key})
+    _, crafter = req(base, '/v1/register', {'name': 'inbox-crafter', 'key': key})
+    now = time.time()
+
+    def seed(rows):
+        conn = gs.db()
+        try:
+            conn.executemany(
+                'INSERT INTO writs(id,from_install,to_install,created,'
+                'updated,expires,state) VALUES(?,?,?,?,?,?,?)',
+                [(wid, buyer['install_id'], crafter['install_id'],
+                  now - 90000, now + when, now + ttl, state)
+                 for wid, state, when, ttl in rows])
+            conn.commit()
+        finally:
+            conn.close()
+
+    def expect(label, expected):
+        for party, side, other in ((buyer, 'out', 'in'), (crafter, 'in', 'out')):
+            code, response = req(base, '/v1/writs', tok=party['token'])
+            actual = [w['id'] for w in response.get(side, [])]
+            missing = [wid for wid in expected if wid not in actual]
+            check(f'{label} ({side})',
+                  code == 200 and actual == expected and response[other] == [],
+                  f'HTTP {code}, got {len(actual)} rows, missing {missing}')
+
+    expect('empty inbox', [])
+    live = ['open', 'quoted', 'agreed', 'shipped']
+    finished = ['done', 'declined', 'cancelled', 'expired']
+    seed([(state, state, -100 - i, 3600) for i, state in enumerate(live)]
+         + [('old-history', 'done', -89000, -9000),
+            ('recent-history', 'done', -99, -100)])
+    expect('small inbox keeps recency order and day cutoff',
+           ['recent-history'] + live)
+
+    history = [f'history-{i}' for i in range(50)]
+    seed([(wid, finished[i % len(finished)], -i, -100)
+          for i, wid in enumerate(history)])
+    expect('open writs stay; newest finished writs fill to 48',
+           history[:44] + live)
+
+    extra = [f'open-{i}' for i in range(45)]
+    seed([(wid, 'open', -200 - i, 3600) for i, wid in enumerate(extra)])
+    expect('more than 48 open writs leave no room for history', live + extra)
+
+    # An overdue request is no longer live once the inbox expires it.
+    # Keep the shipped writ live even past its expiry timestamp.
+    conn = gs.db()
+    try:
+        conn.execute('UPDATE writs SET expires=? WHERE from_install=? '
+                     'AND id!=?', (now - 1, buyer['install_id'], 'agreed'))
+        conn.commit()
+    finally:
+        conn.close()
+    # All 47 overdue rows tie at the GET timestamp; their order is not
+    # specified, but only 46 can fit alongside the remaining live pair.
+    for party, side in ((buyer, 'out'), (crafter, 'in')):
+        code, response = req(base, '/v1/writs', tok=party['token'])
+        rows = response.get(side, [])
+        remaining = {w['id'] for w in rows if w['state'] != 'expired'}
+        check(f'lazy expiry frees slots; shipped stays live ({side})',
+              code == 200 and len(rows) == 48
+              and remaining == {'agreed', 'shipped'},
+              f'HTTP {code}, got {len(rows)} rows, remaining {sorted(remaining)}')
+
+
+def main(writ_inbox_only=False):
     tmp = tempfile.mkdtemp(prefix='goblin-server-test-')
     gs.DB_PATH = os.path.join(tmp, 'test.db')
     gs.CFG_PATH = os.path.join(tmp, 'goblin_server.json')
@@ -72,6 +141,22 @@ def main():
     srv = ThreadingHTTPServer(('127.0.0.1', 0), gs.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = 'http://127.0.0.1:%d' % srv.server_address[1]
+    try:
+        if writ_inbox_only:
+            check_writ_inbox(base)
+        else:
+            check_server(base, tmp)
+            check_writ_inbox(base, key='sekrit')
+    finally:
+        srv.shutdown()
+    print()
+    if FAILURES:
+        print('%d FAILURE(S): %s' % (len(FAILURES), FAILURES))
+        sys.exit(1)
+    print('all %d checks passed' % CHECKS[0])
+
+
+def check_server(base, tmp):
     S = 'Test-Realm-X'
 
     print('== registration (open mode) ==')
@@ -906,13 +991,6 @@ def main():
                {'price': 1, 'op': 'q9'}, tok_s)
     check('terminal writ rejects verbs -> 409', c == 409, c)
 
-    srv.shutdown()
-    print()
-    if FAILURES:
-        print('%d FAILURE(S): %s' % (len(FAILURES), FAILURES))
-        sys.exit(1)
-    print('all %d checks passed' % CHECKS[0])
-
 
 if __name__ == '__main__':
-    main()
+    main(writ_inbox_only='--writ-inbox' in sys.argv)

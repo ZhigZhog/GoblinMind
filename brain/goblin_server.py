@@ -1760,13 +1760,34 @@ def h_writs(conn, ctx):
     """Private inbox/outbox — AUTH keeps point-to-point writs from
     being public read data like the open boards."""
     now = ctx['now']
+    finished = ('done', 'declined', 'cancelled', 'expired')
+    history_budget = 48
+    install = ctx['install']
+
     def fetch(col):
+        # Collect all live rows and at most one page of recent history
+        # from the same snapshot. Lazy expiry can turn a live candidate
+        # into history, so apply the final budget after expiring rows.
         rows = conn.execute(
-            'SELECT * FROM writs WHERE %s=? AND (state NOT IN '
-            "('done','declined','cancelled','expired') OR updated>?-86400)"
-            ' ORDER BY updated DESC LIMIT 48' % col,
-            (ctx['install'], now)).fetchall()
-        return [_writ_dict(_expire_writ(conn, r, now)) for r in rows]
+            f'WITH history AS (SELECT * FROM writs WHERE {col}=? '
+            'AND state IN (?,?,?,?) AND updated>? '
+            'ORDER BY updated DESC LIMIT ?) '
+            f'SELECT * FROM writs WHERE {col}=? AND state NOT IN (?,?,?,?) '
+            'UNION ALL SELECT * FROM history',
+            (install, *finished, now - 86400, history_budget,
+             install, *finished)).fetchall()
+        rows = [_expire_writ(conn, r, now) for r in rows]
+        rows.sort(key=lambda r: r[20], reverse=True)
+        slots = history_budget - sum(r[22] not in finished for r in rows)
+        visible = []
+        for row in rows:
+            if row[22] in finished:
+                if slots <= 0:
+                    continue
+                slots -= 1
+            visible.append(_writ_dict(row))
+        return visible
+
     out = {'in': fetch('to_install'), 'out': fetch('from_install')}
     conn.commit()
     ctx['send'](200, out)
