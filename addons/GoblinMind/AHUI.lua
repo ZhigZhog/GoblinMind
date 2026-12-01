@@ -1563,7 +1563,7 @@ function AU.Refresh(vm)
 					row.act:Show()
 					row.act:SetScript("OnClick", function()
 						GM.Ops.Bid(r.ctx or id,
-							{ aid = aid, qty = r.qty, total = cur + 1 })
+							{ aid = aid, qty = r.qty, total = cur + 1, buyout = r.buyout })
 						GM.Time.After(0.5, AU.Refresh)
 					end)
 				else

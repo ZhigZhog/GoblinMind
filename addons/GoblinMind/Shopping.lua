@@ -430,7 +430,8 @@ function S.BidHit(h)
 		-- required minimum. Below it the call is rejected anyway.
 		local amt = (a.bid and a.bid > 0 and a.bid + 1) or a.minBid
 		if not GM.Ops.Bid(GM.Ctx(h.itemID, h.link),
-			{ auctionID = a.id, qty = a.qty, total = amt }) then return end
+			{ auctionID = a.id, qty = a.qty, total = amt,
+				buyout = not a.bidOnly and a.total or nil }) then return end
 		h.done = true
 		h.state = nil
 		h.wantBid = nil
