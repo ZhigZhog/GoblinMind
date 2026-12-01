@@ -52,9 +52,9 @@ function GM.History.Snapshot()
 	if now - (db.lastT or 0) < MIN_GAP then return end
 	local items = GM.EmittedItems()
 	if not items then return end
+	local startMs = NowMs()
 	PruneRemoved(db.items, items, now)
 	db.lastT = now
-	local startMs = NowMs()
 	local book = GM.AH and GM.AH.book
 	local keys, n = {}, 0
 	for id in pairs(items) do

@@ -128,6 +128,9 @@ class HistorySnapshotTests(unittest.TestCase):
         end
         items["v9001:12:45"] = { mkt = 4321.5 }
         book["v9001:12:45"] = { sup = 8, n = 2 }
+        -- Removed items (absent from emitted items): one expired, one still within MAX_AGE.
+        hist[99901] = (now - 9 * 86400) .. ".100.1.1"
+        hist[99902] = (now - 2 * 86400) .. ".200.1.1"
 
         GoblinMindDB = { realms = { ["Normal-Alliance"] = { items = items } } }
         GoblinMindHistory = { items = hist, lastT = now - 4 * 3600 }
@@ -308,6 +311,48 @@ class HistorySnapshotTests(unittest.TestCase):
             with self.subTest(runtime=runtime.__name__):
                 lua = make_session(runtime, history_ref=TARGET_REF)
                 self.assertEqual(lua.execute(script), 600)
+
+    def test_prune_removed_runs_once_across_slices(self):
+        script = """
+        local now = time()
+        local items = {}
+        for id = 1, 80 do
+            items[id] = { mkt = 500 + id }
+        end
+        local hist = {
+            [99901] = (now - 9 * 86400) .. ".100.1.1",
+            [99902] = (now - 2 * 86400) .. ".200.1.1",
+        }
+        GoblinMindDB = { realms = { ["Normal-Alliance"] = { items = items } } }
+        GoblinMindHistory = { items = hist, lastT = now - 4 * 3600 }
+        GM.History.db = GoblinMindHistory
+        GM.AH = { book = {}, BookLive = function() return false end }
+
+        local origPrice = GM.Price
+        GM.Price = function(k, id)
+            _FAKE_MS = _FAKE_MS + 0.5
+            return origPrice(k, id)
+        end
+
+        GM.History.Snapshot()
+        assert(#_Q > 0, "expected Snapshot to yield")
+        local prunedBeforeResume = (GoblinMindHistory.items[99901] == nil)
+        local keptBeforeResume = (GoblinMindHistory.items[99902] ~= nil)
+        -- Sentinel expired entry added between slices: would only be deleted
+        -- if PruneRemoved mistakenly ran again on a continuation slice.
+        GoblinMindHistory.items[99903] = (now - 9 * 86400) .. ".300.1.1"
+        local extraSlices = DrainQueue()
+        return prunedBeforeResume, keptBeforeResume,
+            GoblinMindHistory.items[99903] ~= nil, extraSlices
+        """
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                lua = make_session(runtime, history_ref=TARGET_REF)
+                pruned, kept, sentinel_untouched, extra_slices = lua.execute(script)
+                self.assertTrue(pruned)
+                self.assertTrue(kept)
+                self.assertTrue(sentinel_untouched)
+                self.assertGreater(extra_slices, 0)
 
     def test_small_snapshot_finishes_synchronously_and_respects_min_gap(self):
         script = """
