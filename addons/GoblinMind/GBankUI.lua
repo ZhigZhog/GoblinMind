@@ -283,9 +283,11 @@ local function FillTabs()
 			end)
 			ui.tabBtns[i] = b
 		end
-		local name, icon = GetGuildBankTabInfo and GetGuildBankTabInfo(i)
 		b.text:SetText(tostring(i))
-		if icon then b.icon:SetTexture(icon) end
+		if GetGuildBankTabInfo then
+			local _, icon = GetGuildBankTabInfo(i)
+			if icon then b.icon:SetTexture(icon) end
+		end
 		b.text:SetTextColor(GM.RGB(i == cur and "accent" or "textDim"))
 		b.icon:SetDesaturated(i ~= cur)
 	end
