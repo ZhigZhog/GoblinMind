@@ -1533,6 +1533,11 @@ def _fp_pref(fp):
     return fp.rsplit(':', 1)[0] if fp.count(':') >= 3 else fp
 
 
+def _split_fp_pref(p):
+    """Split iid:qty:unit, keeping colons inside a variant iid."""
+    return p.rsplit(':', 2)
+
+
 def _iid_key(s):
     """book item key: plain ids normalize to int; 'v<id>:<sfx>:<lvl>'
     variant keys stay strings. Both survive the JSON emit unchanged
@@ -1590,11 +1595,11 @@ def delta_record(books):
         gone_by_iid, appt_by_iid, prev_lots_iid = {}, {}, {}
         unit_lots_iid = {}
         for p, on in old_pref.items():
-            iid = p.rsplit(':', 2)[0]
+            iid, *fields = _split_fp_pref(p)
             prev_lots_iid[iid] = prev_lots_iid.get(iid, 0) + on
             try:
                 unit_lots_iid.setdefault(iid, []).append(
-                    (int(p.rsplit(':', 1)[1]), on))
+                    (int(fields[-1]), on))
             except (ValueError, IndexError):
                 pass
             gone = on - new_pref.get(p, 0)
@@ -1617,7 +1622,7 @@ def delta_record(books):
         for p, nn in new_pref.items():
             appt = nn - old_pref.get(p, 0)
             if appt > 0:
-                appt_by_iid.setdefault(p.split(':', 1)[0], {})[p] = appt
+                appt_by_iid.setdefault(_split_fp_pref(p)[0], {})[p] = appt
         scope_sales = sales.setdefault(scope, {})
         for iid, gone_map in gone_by_iid.items():
             # relist pools: appeared lots keyed by unit price (restack)
@@ -1626,12 +1631,12 @@ def delta_record(books):
             item_events = []
             by_unit, by_qty = {}, {}
             for ap, an in (appt_by_iid.get(iid) or {}).items():
-                _, aq, au = ap.rsplit(':', 2)
+                _, aq, au = _split_fp_pref(ap)
                 by_unit[au] = by_unit.get(au, 0) + an
                 by_qty[aq] = by_qty.get(aq, 0) + an
             for p, gone in gone_map.items():
                 try:
-                    iid_s, qty_s, unit_s = p.rsplit(':', 2)
+                    iid_s, qty_s, unit_s = _split_fp_pref(p)
                     iid, qty, unit = _iid_key(iid_s), int(qty_s), int(unit_s)
                 except ValueError:
                     continue
