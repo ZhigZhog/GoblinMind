@@ -789,12 +789,12 @@ end
 local function CatList()
 	if ui.catList and not ui.catDirty
 		and ui.catV == GM.Groups.Version() then
-		return ui.catList
+		return ui.catList, ui.catUngrouped
 	end
 	local q = strtrim((ui.search and ui.search:GetText() or "")):lower()
 	if q == NEWG_LBL then q = "" end
 	local owned = ui.ownedOnly and GM.BagItems() or nil
-	local out = {}
+	local out, ungrouped = {}, 0
 	local gidx = GM.Groups.ItemIndex()
 	if GoblinMindDB and GoblinMindDB.items then
 		for id in pairs(GoblinMindDB.items) do
@@ -804,6 +804,7 @@ local function CatList()
 				if q == "" or name:lower():find(q, 1, true)
 					or tostring(id):find(q, 1, true) then
 					out[#out + 1] = { id = id, name = name, grp = grp }
+					if not grp then ungrouped = ungrouped + 1 end
 				end
 			end
 		end
@@ -812,18 +813,21 @@ local function CatList()
 		if (a.grp ~= nil) ~= (b.grp ~= nil) then return a.grp == nil end
 		return a.name < b.name
 	end)
-	ui.catList = out
+	ui.catList, ui.catUngrouped = out, ungrouped
 	ui.catDirty = nil
 	ui.catV = GM.Groups.Version()
-	return out
+	return out, ungrouped
 end
 
 function GU.RefreshCatalogue(skipRebuild, vm)
-	local list = skipRebuild and ui.catList
-		or (vm and vm.catList) or CatList()
-	if not list then return end
-	local ungrouped = 0
-	for _, e in ipairs(list) do if not e.grp then ungrouped = ungrouped + 1 end end
+	local list, ungrouped
+	if skipRebuild and ui.catList then
+		list, ungrouped = ui.catList, ui.catUngrouped
+	elseif vm and vm.catList then
+		list, ungrouped = vm.catList, vm.ungrouped
+	else
+		list, ungrouped = CatList()
+	end
 	ui.catHint:SetText(format("%d shown · %d ungrouped · click adds",
 		#list, ungrouped))
 	local maxOff = math.max(0, #list - LIST_ROWS)
@@ -900,12 +904,7 @@ local function Data()
 	}
 	if ui.page == "items" then
 		vm.ids = MemberList()
-		vm.catList = CatList()
-		local ungrouped = 0
-		for _, e in ipairs(vm.catList or {}) do
-			if not e.grp then ungrouped = ungrouped + 1 end
-		end
-		vm.ungrouped = ungrouped
+		vm.catList, vm.ungrouped = CatList()
 	end
 	return vm
 end
