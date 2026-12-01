@@ -706,21 +706,22 @@ function B.Sample()
 	-- h=0 and dips every login
 	if GM.Inventory.MailLoaded
 		and not GM.Inventory.MailLoaded() then return end
-	if #w > 0 and t - w[#w].t <= MIN_SAMPLE_GAP then
-		local last = w[#w]
-		last.g, last.a, last.h, last.r, last.d, last.c =
-			gold, posted, held, rcbl, dep, GM.CharKey()
-	elseif #w == 0 or w[#w].g ~= gold or w[#w].a ~= posted
-		or w[#w].h ~= held or (w[#w].r or 0) ~= rcbl
-		or (w[#w].d or 0) ~= dep
-		or t - w[#w].t > 3600 then
+	local ck = GM.CharKey()
+	local last = w[#w]
+	local sameChar = last and last.c == ck
+	if sameChar and t - last.t <= MIN_SAMPLE_GAP then
+		last.g, last.a, last.h, last.r, last.d = gold, posted, held, rcbl, dep
+	elseif not sameChar or last.g ~= gold or last.a ~= posted
+		or last.h ~= held or (last.r or 0) ~= rcbl
+		or (last.d or 0) ~= dep
+		or t - last.t > 3600 then
 		-- c: the sampler char — wealth is per-char by nature and
 		-- untagged mixing drew alt logins as giant fake dips.
 		-- CharKey() not Qualified: the realm stays empty on this
 		-- client and a nil tag makes the chart filter toothless —
 		-- IsSelfCharKey matches a bare name fine
 		w[#w + 1] = { t = t, g = gold, a = posted, h = held,
-			r = rcbl, d = dep, c = GM.CharKey() }
+			r = rcbl, d = dep, c = ck }
 		if #w > HIST_CAP then tremove(w, 1) end
 	end
 end
