@@ -25,6 +25,7 @@ Groups.lua
 Pricing.lua
 Solver.lua
 Crafting.lua
+TradePlan.lua
 AH.lua
 Intel.lua
 Auctioning.lua

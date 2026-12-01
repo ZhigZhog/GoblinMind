@@ -229,6 +229,11 @@ src = open('addons/GoblinMind/Tradeskill.lua', encoding='utf-8').read()
 chunk = g.load(src, '@Tradeskill.lua')
 chunk('GoblinMind', g.GM)
 
+# the level solver — pure model, reads GM.Trade at call time
+src = open('addons/GoblinMind/TradePlan.lua', encoding='utf-8').read()
+chunk = g.load(src, '@TradePlan.lua')
+chunk('GoblinMind', g.GM)
+
 # load Gather.lua with the addon vararg contract
 src = open('addons/GoblinMind/Gather.lua', encoding='utf-8').read()
 chunk = g.load(src, '@Gather.lua')
@@ -2297,6 +2302,196 @@ check('auto flag survives the emit shape',
       g.GM.Trade.Bands(2657).auto is True
       and g.GM.Trade.Bands(2331).auto is False)
 check('unbanded spell stays nil', g.GM.Trade.Bands(99999) is None)
+
+print('== LevelPlan: band math + solver scenarios ==')
+lua.execute(r'''
+	_BAND = { skill = 164, req = 1, min = 25, max = 70 }
+''')
+pc = g.GM.Trade.PlanChance
+check('orange 100% below yellow', pc(g._BAND, 1) == 1.0 and pc(g._BAND, 24) == 1.0)
+check('yellow 75% at min edge', pc(g._BAND, 25) == 0.75 and pc(g._BAND, 46) == 0.75)
+check('green 25% at midpoint edge', pc(g._BAND, 47) == 0.25 and pc(g._BAND, 69) == 0.25)
+check('gray 0% at max edge', pc(g._BAND, 70) == 0 and pc(g._BAND, 100) == 0)
+
+lua.execute(r'''
+	function SetPlanFixture(cfg)
+		GoblinMindCrafting = { recipes = cfg.recipes }
+		GoblinMindDB = {
+			skillBands = cfg.bands or {},
+			recipeSources = cfg.sources or {},
+		}
+		local prices = cfg.prices or {}
+		local vels = cfg.vels or {}
+		GM.Price = function(key, id)
+			if key == "dbmarket" then return prices[id] end
+			if key == "dbregionsalerate" then return vels[id] end
+		end
+		GM.VendorSellPrice = function(id)
+			return cfg.vendor and cfg.vendor[id] or nil
+		end
+		if GM.Drops then GM.Drops.FarmCost = function() return nil end end
+		GM.Crafting = cfg.owned and {
+			Available = function(id) return cfg.owned[id] or 0 end,
+		} or nil
+	end
+	STOCK_RECIPES = {
+		[1001] = { name = "Copper Bracers", itemID = 2001,
+			prof = "Blacksmithing", numMade = 1,
+			mats = { { id = 3001, qty = 2 } } },
+		[1002] = { name = "Copper Sword", itemID = 2002,
+			prof = "Blacksmithing", numMade = 1,
+			mats = { { id = 3001, qty = 3 } } },
+		[1005] = { name = "Mystery Widget", itemID = 2005,
+			prof = "Blacksmithing", numMade = 1,
+			mats = { { id = 3001, qty = 1 } } },
+		[1006] = { name = "Silver Sword", itemID = 2006,
+			prof = "Blacksmithing", numMade = 1, unlearned = true,
+			srcTxt = "any trainer",
+			mats = { { id = 3002, qty = 2 } } },
+	}
+	STOCK_BANDS = {
+		[1001] = { skill = 164, req = 1, min = 25, max = 70 },
+		[1002] = { skill = 164, req = 1, min = 25, max = 70 },
+		[1005] = { skill = 164, req = 1, min = 25, max = 70 },
+		[1006] = { skill = 164, req = 1, min = 25, max = 70 },
+	}
+''')
+
+lua.execute(r'''
+	SetPlanFixture({
+		recipes = STOCK_RECIPES, bands = STOCK_BANDS,
+		prices = { [2001] = 150, [2002] = 400, [3001] = 100 },
+	})
+	_PLAN = GM.Trade.LevelPlan("blacksmithing", 1, 5)
+''')
+p = g._PLAN
+check('profitable recipe chosen over cheaper-loss',
+      p.steps[1].recipeID == 1002)
+check('consecutive levels merge into one step',
+      len(p.steps) == 1 and p.steps[1].qty == 4
+      and p.steps[1].skillups == 4)
+check('totals exact: rev 4x380, cost 4x300',
+      p.totals.revenue == 1520 and p.totals.cost == 1200
+      and p.totals.profit == 320)
+check('no honest flag on a profitable plan', p.honest is None)
+check('model flag records the chance model',
+      p._model == 'vmangos-stepped')
+check('walk reached the target', p.reached == 5)
+
+lua.execute(r'''
+	SetPlanFixture({
+		recipes = STOCK_RECIPES, bands = STOCK_BANDS,
+		prices = { [2001] = 150, [2002] = 400, [3001] = 100 },
+		vels = { [2002] = 0.5 },
+	})
+	_PLAN2 = GM.Trade.LevelPlan("blacksmithing", 1, 5)
+''')
+p2 = g._PLAN2
+check('velocity cap flips the marginal level to the loss recipe',
+      len(p2.steps) == 2 and p2.steps[1].recipeID == 1002
+      and p2.steps[1].qty == 3 and p2.steps[2].recipeID == 1001)
+
+lua.execute(r'''
+	local rec = {
+		[1003] = { name = "Cyclic A", itemID = 2003, prof = "Blacksmithing",
+			numMade = 1, mats = { { id = 2004, qty = 1 } } },
+		[1004] = { name = "Cyclic B", itemID = 2004, prof = "Blacksmithing",
+			numMade = 1, mats = { { id = 2003, qty = 1 } } },
+		[1007] = { name = "Cycle Consumer", itemID = 2007, prof = "Blacksmithing",
+			numMade = 1, mats = { { id = 2003, qty = 1 } } },
+	}
+	SetPlanFixture({
+		recipes = rec,
+		bands = {
+			[1003] = { skill = 164, req = 1, min = 25, max = 70 },
+			[1004] = { skill = 164, req = 1, min = 25, max = 70 },
+			[1007] = { skill = 164, req = 1, min = 25, max = 70 },
+		},
+		prices = { [2003] = 50, [2004] = 60, [2007] = 1000 },
+	})
+	_PLAN3 = GM.Trade.LevelPlan("blacksmithing", 1, 3)
+''')
+p3 = g._PLAN3
+check('cycle-guarded mat chain terminates and plans',
+      p3 is not None and p3.totals.crafts > 0)
+check('cyclic consumer wins with AH-leg mat pricing',
+      p3.steps[1].recipeID == 1007)
+
+lua.execute(r'''
+	SetPlanFixture({
+		recipes = { [1001] = STOCK_RECIPES[1001] },
+		bands = { [1001] = STOCK_BANDS[1001] },
+		prices = { [2001] = 150, [3001] = 100 },
+	})
+	_PLAN4 = GM.Trade.LevelPlan("blacksmithing", 1, 3)
+''')
+check('honest negative when no path profits',
+      g._PLAN4.honest == 'no profitable path'
+      and g._PLAN4.totals.profit < 0)
+
+lua.execute(r'''
+	SetPlanFixture({
+		recipes = { [1005] = STOCK_RECIPES[1005] },
+		bands = { [1005] = STOCK_BANDS[1005] },
+		prices = { [3001] = 100 },
+	})
+	_PLAN5 = GM.Trade.LevelPlan("blacksmithing", 1, 3)
+''')
+check('unpriced lane labels instead of fabricating revenue',
+      g._PLAN5.steps[1].note == 'unpriced — cheapest known level'
+      and g._PLAN5.totals.revenue == 0)
+
+lua.execute(r'''
+	SetPlanFixture({
+		recipes = { [1006] = STOCK_RECIPES[1006] },
+		bands = { [1006] = STOCK_BANDS[1006] },
+		sources = { [1006] = { { kind = "trainer", cost = 200 } } },
+		prices = { [2006] = 500, [3002] = 50 },
+	})
+	_PLAN6 = GM.Trade.LevelPlan("blacksmithing", 1, 3)
+''')
+p6 = g._PLAN6
+check('unlearned recipe enters the learn list with cost',
+      len(p6.learn) == 1 and p6.learn[1].recipeID == 1006
+      and p6.learn[1].cost == 200)
+check('trainer cost folds into totals once',
+      p6.totals.cost == 2 * 100 + 200)
+
+lua.execute(r'''
+	SetPlanFixture({
+		recipes = { [1002] = STOCK_RECIPES[1002] },
+		bands = { [1002] = STOCK_BANDS[1002] },
+		prices = { [2002] = 400, [3001] = 100 },
+		owned = { [3001] = 6 },
+	})
+	_PLAN7 = GM.Trade.LevelPlan("blacksmithing", 1, 3)
+	_PLAN8 = GM.Trade.LevelPlan("blacksmithing", 1, 4)
+''')
+check('owned mats make covered crafts free',
+      g._PLAN7.totals.cost == 0 and g._PLAN7.totals.profit == g._PLAN7.totals.revenue)
+check('coverage does not double-count past stock',
+      g._PLAN8.totals.cost == 300)
+
+lua.execute(r'''
+	SetPlanFixture({
+		recipes = { [1002] = STOCK_RECIPES[1002] },
+		bands = { [1002] = { skill = 164, req = 1, min = 25, max = 65 } },
+		prices = { [2002] = 400, [3001] = 100 },
+	})
+	_PLAN9 = GM.Trade.LevelPlan("blacksmithing", 60, 70)
+''')
+p9 = g._PLAN9
+check('gray-out stops the walk honestly',
+      p9.reached == 65 and p9.honest == 'no craftable recipe at skill 65')
+check('green-band levels cost 4 crafts each (5 levels merge to 20)',
+      p9.steps[1].qty == 20 and p9.steps[1].skillups == 5)
+
+lua.execute(r'''
+	_BAD1, _BAD1E = GM.Trade.LevelPlan("blacksmithing", 5, 5)
+	_BAD2, _BAD2E = GM.Trade.LevelPlan("hunt", 1, 5)
+''')
+check('inverted range rejected', g._BAD1 is None)
+check('pseudo-skill rejected as non-crafting', g._BAD2 is None)
 
 print()
 fails = [n for n, ok in CHECKS if not ok]
