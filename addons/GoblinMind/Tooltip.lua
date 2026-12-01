@@ -480,6 +480,7 @@ local function P_Purchase(t, id, stack)
 	local ctx = GM.Ctx and GM.Ctx(id)
 	local s = ctx and ctx.lstats
 	if not s or not s.buyQ or s.buyQ == 0 then return end
+	t.hasShiftTotals = true
 	if stack then
 		t:AddTextLine("You bought ×" .. s.buyQ,
 			MoneyFmt(s.buyT) .. " total")
@@ -502,6 +503,7 @@ local function P_Sale(t, id, stack)
 	local ctx = GM.Ctx and GM.Ctx(id)
 	local s = ctx and ctx.lstats
 	if not s or not s.sellQ or s.sellQ == 0 then return end
+	t.hasShiftTotals = true
 	if stack then
 		t:AddTextLine("You sold ×" .. s.sellQ,
 			MoneyFmt(s.sellT) .. " total")
@@ -940,13 +942,8 @@ local function Fill(itemID, tooltip)
 	-- Simple-mode teach moment: the shift-total rows exist but nothing
 	-- on screen says so. One textDim hint, only when a history row is
 	-- actually there to shift-expand
-	if TT.CurrentPreset and TT.CurrentPreset() == "simple" then
-		for _, ln in ipairs(b.lines) do
-			if ln.left and ln.left:match("^You (bought|sold)") then
-				tinsert(b.lines, { left = "Shift: lifetime totals" })
-				break
-			end
-		end
+	if b.hasShiftTotals and TT.CurrentPreset and TT.CurrentPreset() == "simple" then
+		b:AddTextLine("Shift: lifetime totals")
 	end
 
 	local lr, lg, lb = GM.RGB("textDim")
