@@ -604,6 +604,9 @@ HIST_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'book_history.json')
 HIST_KEEP = 14 * 86400   # days of book snapshots to retain
 VEL_DAYS = 7             # ledger window for sales/day
+_LUA_NUMBER = re.compile(r'-?\d+\.?\d*([eE][+-]?\d+)?')
+_LUA_WORD = re.compile(r'[A-Za-z_]\w*')
+_LUA_FIELD = re.compile(r'[A-Za-z_]\w*\s*=')
 
 
 def _lua_ws(s, i):
@@ -631,19 +634,19 @@ def _lua_value(s, i):
     if s.startswith('[[', i):
         j = s.find(']]', i + 2)
         return s[i + 2:j], j + 2
-    m = re.match(r'-?\d+\.?\d*([eE][+-]?\d+)?', s[i:])
+    m = _LUA_NUMBER.match(s, i)
     if m:
         txt = m.group(0)
         try:
             return (float(txt) if any(c in txt for c in '.eE')
-                    else int(txt)), i + m.end()
+                    else int(txt)), m.end()
         except ValueError:
             pass
-    m = re.match(r'[A-Za-z_]\w*', s[i:])
+    m = _LUA_WORD.match(s, i)
     if m:
         w = m.group(0)
         v = {'true': True, 'false': False, 'nil': None}.get(w, w)
-        return v, i + m.end()
+        return v, m.end()
     return None, i + 1
 
 
@@ -667,9 +670,9 @@ def _lua_table(s, i):
                     t[k] = v
                     continue
             i = j
-        m = re.match(r'[A-Za-z_]\w*\s*=', s[i:])
+        m = _LUA_FIELD.match(s, i)
         if m:
-            v, i = _lua_value(s, i + m.end())
+            v, i = _lua_value(s, m.end())
             t[m.group(0)[:-1].strip()] = v
         else:
             v, i = _lua_value(s, i)
