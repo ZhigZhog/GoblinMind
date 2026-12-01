@@ -112,6 +112,86 @@ function T.Bands(spellID)
 	return b and b[spellID]
 end
 
+-- ======================== profession state =======================
+-- THE GetProfessions walk — every caller that asked "what does
+-- this char know / at what level" enumerated this itself; they
+-- all delegate here now.
+--
+--   T._known  — RAW-name set ("Blacksmithing" -> true): the view
+--               "show all as local" contract (nil semantics =
+--               client can't answer)
+--   T._levels — RAW-name -> { lvl, max }
+--   craft.*   — registry fills on matched skills: known/lvl/max
+--               are the CURRENT char's — resynced every call
+--   GM.db.charProfs[me] — lower-name set, unchanged write shape:
+--               Writs' TrustedStamp matches against it; registry
+--               membership is a lookup, never a filter (a skill
+--               Blizzard adds before we register still stamps)
+function T.SyncProfs()
+	if not (GetProfessions and GetProfessionInfo) then return end
+	local known, levels = {}, {}
+	for _, sk in pairs(T.Skills) do
+		if sk.craft then
+			sk.craft.known, sk.craft.lvl, sk.craft.max =
+				nil, nil, nil
+		end
+	end
+	for _, idx in ipairs({ GetProfessions() }) do
+		local name, _, lvl, max, _, _, line =
+			GetProfessionInfo(idx)
+		if type(name) == "string" and name ~= "" then
+			known[name] = true
+			levels[name] = { lvl = lvl, max = max }
+			local sk = T.ByName[name:lower()]
+			if sk then
+				if sk.craft then
+					sk.craft.known = true
+					sk.craft.lvl = lvl or 0
+					sk.craft.max = max or 0
+					-- the client's line id is authoritative —
+					-- adopt it when undeclared on the record
+					if line and not sk.craft.line then
+						sk.craft.line = line
+						T.ByLine[line] = sk
+					end
+				else
+					-- gather-only and unfaceted records note
+					-- the client's line report — informational
+					sk.lineSeen = sk.lineSeen or line
+					sk.lvlSeen = lvl or 0
+				end
+			end
+		end
+	end
+	local me = GM.OwnName and GM.OwnName()
+	local key = me and GM.FirstName and GM.FirstName(me)
+	if key and key ~= "" and next(known) and GM.db then
+		local set = {}
+		for name in pairs(known) do
+			set[tostring(name):lower()] = true
+		end
+		GM.db.charProfs = GM.db.charProfs or {}
+		GM.db.charProfs[tostring(key):lower()] = set
+	end
+	T._known, T._levels = known, levels
+	return known
+end
+
+-- raw-name known set — nil when the client can't answer (the
+-- craft window's "show all as local" contract, unchanged)
+function T.MyProfs()
+	if not (GetProfessions and GetProfessionInfo) then return nil end
+	T.SyncProfs()
+	return T._known
+end
+
+-- raw-name -> { lvl, max } — nil when the client can't answer
+function T.ProfLevels()
+	if not (GetProfessions and GetProfessionInfo) then return nil end
+	T.SyncProfs()
+	return T._levels
+end
+
 -- ================================================================
 -- skill records — gather-facet skills first, in kind-registry
 -- order (herb/mine/fish/skin then the pseudo kinds), craft-only

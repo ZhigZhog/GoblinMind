@@ -2231,6 +2231,56 @@ check('pseudo-cook kind does not collide with cooking skill',
       g.GM.Trade.Skills.cooking.skillId == 185
       and g.GM.Trade.SkillForKind('cook').id == 'cook')
 
+print('== tradeskill registry: SyncProfs fills craft facet + charProfs ==')
+lua.execute(r'''
+	_PROFS = {
+		{ "Blacksmithing", nil, 180, 300, nil, nil, 164 },
+		{ "Mining",        nil, 75,  150, nil, nil, 186 },
+		{ "Fishing",       nil, 120, 150, nil, nil, 356 },
+	}
+	GetProfessions = function() return 1, 2, 3 end
+	-- explicit range — a nil at slot 2 short-circuits #t and
+	-- silently drops the line return
+	GetProfessionInfo = function(i)
+		return table.unpack(_PROFS[i], 1, 7)
+	end
+	GM.OwnName = function() return "Zyggo-Magmadar" end
+	GM.FirstName = function(n)
+		n = n:match("^([^%-]+)") or n
+		return (n:match("^(%S+)")) or n
+	end
+	GM.Trade.SyncProfs()
+''')
+bs = g.GM.Trade.Skills.blacksmithing.craft
+check('craft facet fills known/lvl/max',
+      bs.known is True and bs.lvl == 180 and bs.max == 300)
+check('gather-facet skill with a window fills too',
+      g.GM.Trade.Skills.mining.craft.known is True
+      and g.GM.Trade.Skills.mining.craft.lvl == 75)
+check('gather-only skill records the client line sighting',
+      g.GM.Trade.Skills.fishing.craft is None
+      and g.GM.Trade.Skills.fishing.lineSeen == 356
+      and g.GM.Trade.Skills.fishing.lvlSeen == 120)
+check('MyProfs returns the raw-name set',
+      g.GM.Trade.MyProfs()['Blacksmithing'] is True
+      and g.GM.Trade.MyProfs()['Fishing'] is True)
+check('ProfLevels keyed by display name',
+      g.GM.Trade.ProfLevels()['Mining'].lvl == 75)
+cp = g.GM.db.charProfs
+check('charProfs keeps the lower-name shape',
+      cp['zyggo']['blacksmithing'] is True
+      and cp['zyggo']['mining'] is True
+      and cp['zyggo']['Blacksmithing'] is None)
+
+lua.execute(r'''
+	-- second sync with a dropped profession: craft.known clears
+	GetProfessions = function() return 1, 3 end
+	GM.Trade.SyncProfs()
+''')
+check('resync clears a dropped profession',
+      g.GM.Trade.Skills.mining.craft.known is None
+      and g.GM.Trade.Skills.blacksmithing.craft.known is True)
+
 print()
 fails = [n for n, ok in CHECKS if not ok]
 if fails:

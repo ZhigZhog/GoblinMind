@@ -490,21 +490,12 @@ end
 -- a char's own GetProfessions list is the ONLY source that can't
 -- lie about who knows what — recipe toon-stamps can (foreign-
 -- session scans wrote them). Recorded per char for attribution.
+-- The enumeration itself lives on the tradeskill registry —
+-- same charProfs write shape, plus craft-facet level fills.
 local function RecordMyProfs()
-	if not (GetProfessions and GetProfessionInfo and GM.db) then return end
-	local me = GM.OwnName and GM.OwnName()
-	local key = me and GM.FirstName and GM.FirstName(me)
-	if not (key and key ~= "") then return end
-	local set = {}
-	for _, idx in ipairs({ GetProfessions() }) do
-		local name = GetProfessionInfo(idx)
-		if type(name) == "string" and name ~= "" then
-			set[name:lower()] = true
-		end
+	if GM.Trade and GM.Trade.SyncProfs then
+		GM.Trade.SyncProfs()
 	end
-	if not next(set) then return end
-	GM.db.charProfs = GM.db.charProfs or {}
-	GM.db.charProfs[key:lower()] = set
 end
 
 local function Scan()
@@ -787,11 +778,19 @@ local function ProfPump()
 		if p and p ~= "?" then seen[p] = true end
 	end
 	local missing = {}
-	for _, idx in ipairs({ GetProfessions() }) do
-		local name, _, lvl, _, _, _, line = GetProfessionInfo(idx)
-		if line and (lvl or 0) > 0 and name and not seen[name] then
-			tinsert(missing, line)
-		end
+	-- only craft-facet skills open a tradeskill window at all —
+	-- gather professions (Herbalism etc.) have no line to pump
+	-- and would flag missing forever. The registry's craft.lvl
+	-- was just synced by RecordMyProfs.
+	local T = GM.Trade
+	if T and T.Each then
+		T.Each(function(sk)
+			local c = sk.craft
+			if c and c.line and (c.lvl or 0) > 0
+				and not seen[sk.label] then
+				tinsert(missing, c.line)
+			end
+		end)
 	end
 	-- C_TradeSkillUI.OpenTradeSkill is hardware-gated on Forever —
 	-- pumping from a timer fires the "interface action failed"

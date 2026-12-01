@@ -724,30 +724,17 @@ end
 -- professions THIS character knows — the recipe DB is account-wide
 -- so an alt's tradeskills otherwise masquerade as local. nil when
 -- the client can't answer (Forever API gaps) → show all as local.
+-- The enumeration lives on the tradeskill registry — same raw-name
+-- set + nil contract.
 local function MyProfs()
-	if not (GetProfessions and GetProfessionInfo) then return nil end
-	local set = {}
-	for _, idx in ipairs({ GetProfessions() }) do
-		local name = GetProfessionInfo(idx)
-		if type(name) == "string" and name ~= "" then
-			set[name] = true
-		end
-	end
-	return set
+	return GM.Trade and GM.Trade.MyProfs and GM.Trade.MyProfs()
 end
 
 -- skill levels for professions THIS character knows, keyed by the
 -- display name recipes are tagged with (GetProfessionInfo return 3/4)
 local function ProfLevels()
-	if not (GetProfessions and GetProfessionInfo) then return nil end
-	local out = {}
-	for _, idx in ipairs({ GetProfessions() }) do
-		local name, _, lvl, max = GetProfessionInfo(idx)
-		if type(name) == "string" and name ~= "" then
-			out[name] = { lvl = lvl, max = max }
-		end
-	end
-	return out
+	return GM.Trade and GM.Trade.ProfLevels
+		and GM.Trade.ProfLevels()
 end
 
 local function ProfList()
