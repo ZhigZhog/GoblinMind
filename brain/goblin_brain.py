@@ -501,6 +501,9 @@ def _enc(v):
     return repr(v)
 
 
+_DB_PUBLISH_LOCK = threading.Lock()
+
+
 def write_db(db, out_path):
     """Atomically write GoblinMindDB to one destination."""
     _write_db_bytes(_encode_db(db), out_path)
@@ -516,7 +519,8 @@ def _write_db_bytes(data, out_path):
                                suffix='.tmp')
     with os.fdopen(fd, 'wb') as fh:
         fh.write(data)
-    _atomic_replace(tmp, out_path)
+    with _DB_PUBLISH_LOCK:
+        _atomic_replace(tmp, out_path)
 
 
 _IDENT_SCAN = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
@@ -1995,14 +1999,41 @@ def _book_sv_paths(sv_arg, root, account_paths=None):
     return sv_paths(sv_arg, root) if account_paths is None else account_paths
 
 
+def _merge_drop_stats(snapshot, gms):
+    windows = gms.get('dropsN')
+    if isinstance(windows, dict):
+        for src, n in windows.items():
+            if isinstance(n, (int, float)) and n > 0:
+                snapshot['n'][src] = snapshot['n'].get(src, 0) + n
+    for iid, sources in gms['drops'].items():
+        if not isinstance(sources, dict):
+            continue
+        for src, stats in sources.items():
+            if not isinstance(stats, dict):
+                continue
+            k, q = stats.get('k'), stats.get('q')
+            if not all(isinstance(v, (int, float)) and v >= 0
+                       for v in (k, q)):
+                continue
+            total = snapshot['d'].setdefault(iid, {}).setdefault(
+                src, {'k': 0, 'q': 0})
+            total['k'] += k
+            total['q'] += q
+    names = gms.get('dropsName')
+    if isinstance(names, dict):
+        snapshot['names'].update((src, name) for src, name in names.items()
+                                 if isinstance(name, str) and name)
+
+
 def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
              sources=None):
     """Emit GoblinMindDB from our own feeds. Merges every
     GoblinMind.lua on the account: newest book snapshot wins per
-    item, all snapshots feed the history, and ledger sells sum
-    across characters. Missing data stays nil — honest absence,
-    never fabricated. Returns the emitted SV signature, or None when
-    the clobber guard skips the emit."""
+    item, all snapshots feed the history, ledger sells sum across
+    characters, and drop counters sum across accounts per scope.
+    Missing data stays nil — honest absence, never fabricated.
+    Returns the emitted SV signature, or None when the clobber
+    guard skips the emit."""
     if sources is None:
         sources = _sv_sources(_book_sv_paths(sv_arg, root))
     sv_sig = {}
@@ -2028,11 +2059,11 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             (sv.get('GoblinMindLedger') or {}).get('byChar') or {})
         # crowd drop stats — unscoped in the SV; dropsScope carries
         # the realm the addon recorded them under
-        if gms.get('dropsScope') and gms.get('drops'):
-            drops_by_scope[str(gms['dropsScope'])] = {
-                'n': gms.get('dropsN') or {},
-                'd': gms.get('drops') or {},
-                'names': gms.get('dropsName') or {}}
+        drops = gms.get('drops')
+        if gms.get('dropsScope') and isinstance(drops, dict) and drops:
+            snapshot = drops_by_scope.setdefault(
+                str(gms['dropsScope']), {'n': {}, 'd': {}, 'names': {}})
+            _merge_drop_stats(snapshot, gms)
         # mesh staging — wire records the addon parked in the SV;
         # meshAck (emitted below) is the purge handshake. Lua arrays
         # parse as int-keyed dicts — take .values() for the records
@@ -3004,7 +3035,7 @@ def _patch_boards_emit(out_paths):
     ok = True
     for out in out_paths:
         try:
-            mt0 = os.path.getmtime(out)
+            original = os.stat(out)
             with open(out, encoding='utf-8') as fh:
                 text = fh.read()
         except OSError:
@@ -3016,24 +3047,23 @@ def _patch_boards_emit(out_paths):
                      out)
             ok = False
             continue
-        try:
-            # the merge thread can finish a 5-min emit between our
-            # read and write — a patch of the OLD file would clobber
-            # its brand-new merge. Skip instead: the next pull's
-            # patch splices the new file. Idempotent by design.
-            if os.path.getmtime(out) != mt0:
-                LOG.info('boards patch skipped — %s changed under us',
-                         out)
-                continue
-        except OSError:
-            continue
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(out),
                                    suffix='.tmp')
         with os.fdopen(fd, 'w', encoding='utf-8',
                        newline='\n') as fh:
             fh.write(patched)
-        _atomic_replace(tmp, out)
-        LOG.info('boards patch emit -> %s', out)
+        with _DB_PUBLISH_LOCK:
+            try:
+                current = os.stat(out)
+            except OSError:
+                current = None
+            if (current is not None and os.path.samestat(original, current)
+                    and original.st_mtime_ns == current.st_mtime_ns):
+                _atomic_replace(tmp, out)
+                LOG.info('boards patch emit -> %s', out)
+                continue
+        os.unlink(tmp)
+        LOG.info('boards patch skipped — %s changed under us', out)
     return ok
 
 
