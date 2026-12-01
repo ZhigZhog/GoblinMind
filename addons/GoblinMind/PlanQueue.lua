@@ -818,6 +818,17 @@ function PQ.Enqueue(plan)
 	-- an open protect dialog still points at the replaced plan's step —
 	-- its POST ANYWAY would spend the confirm on the new plan's step
 	if protD then protD._step = nil protD:Hide() end
+	-- surface on emit: the user just produced this plan — the planner
+	-- must never stay hidden behind whatever they were looking at.
+	-- Show routes AH-context plans into the market terminal; the
+	-- standalone frame additionally raises above same-strata windows
+	-- (Show alone doesn't reorder an already-visible frame)
+	-- pcall: surfacing is best-effort — a fault in the window
+	-- routing must never break the arm itself
+	pcall(PQ.Show)
+	if ui and ui.frame and ui.frame.Raise then
+		pcall(ui.frame.Raise, ui.frame)
+	end
 	PQ.Refresh()
 	return true
 end
