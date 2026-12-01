@@ -33,7 +33,13 @@ function CreateFrame(kind, name, parent)
     function frame:SetText(text)
         if self:GetText() == text then return end
         self.textValue = text
-        self:Fire("OnTextChanged", false)
+        self.pendingTextChange = true
+    end
+    function frame:FlushTextChanged()
+        if self.pendingTextChange then
+            self.pendingTextChange = false
+            self:Fire("OnTextChanged", false)
+        end
     end
     function frame:Type(text)
         self.textValue = text
@@ -65,6 +71,8 @@ local function enter(amount, text)
 end
 
 local amount, add = accountRow("New envelope")
+amount:FlushTextChanged()
+check("initial hint survives deferred SetText notification", amount.GetCopper(), nil)
 add:Fire("OnClick")
 check("untouched 0g hint creates no account", #B.List(), 0)
 check("budget parser already rejects negative bare copper", B.ParseMoney("-1"), nil)
@@ -89,6 +97,8 @@ add:Fire("OnClick")
 check("zero creates an unfunded account", B.List()[1] and B.List()[1].alloc, 0)
 check("successful add restores the 0g hint", amount:GetText(), "0g")
 check("restored 0g hint reads as blank", amount.GetCopper(), nil)
+amount:FlushTextChanged()
+check("restored hint survives deferred SetText notification", amount.GetCopper(), nil)
 enter(amount, "5")
 check("account bare numbers are gold", amount.GetCopper(), 50000)
 

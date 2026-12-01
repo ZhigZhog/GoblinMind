@@ -140,8 +140,8 @@ function W.MoneyEdit(parent, w, hint, bareUnit)
 		showingHint = lh ~= nil
 		eb:SetTextColor(GM.RGB(showingHint and "textDim" or "text"))
 	end
-	eb:SetScript("OnTextChanged", function()
-		showingHint = false
+	eb:SetScript("OnTextChanged", function(_, userInput)
+		if userInput then showingHint = false end
 	end)
 	eb:SetScript("OnEditFocusGained", function()
 		if showingHint then
@@ -1286,8 +1286,7 @@ function W.XferOpen(row, fromIdx)
 		W.PopupMenu(pop.dest, entries, { raw = true, w = 150 })
 	end)
 	PaintDest()
-	pop.amt:SetText("")
-	pop.amt:SetTextColor(GM.RGB("text"))
+	pop.amt.SetCopper(nil)
 	pop:ClearAllPoints()
 	pop:SetPoint("TOPRIGHT", row, "BOTTOMRIGHT", 0, -4)
 	pop:Show()
