@@ -12,6 +12,8 @@ local B = GM.Banking
 
 local PickupItem = C_Container and C_Container.PickupContainerItem
 	or PickupContainerItem
+local SplitItem = C_Container and C_Container.SplitContainerItem
+	or SplitContainerItem
 
 local function Dbg(fmt, ...)
 	if not B.debug then return end
@@ -279,7 +281,9 @@ end
 local function DropTarget(itemID, scope)
 	local max = select(8, (C_Item and C_Item.GetItemInfo or GetItemInfo)(itemID))
 	for _, s in ipairs(Slots(scope)) do
-		if s.itemID == itemID and max and s.count < max then return s end
+		if s.itemID == itemID and max and s.count < max then
+			return s, max - s.count
+		end
 	end
 	for _, s in ipairs(Slots(scope)) do
 		if not s.itemID and ItemWillGoInBag(itemID, s.bag) then
@@ -288,17 +292,28 @@ local function DropTarget(itemID, scope)
 	end
 end
 
--- pick srcSlot {bag,slot,itemID,count} up and drop it into `toScope`.
--- Shared by plan moves and BankUI's manual per-stack moves. Returns
--- true when the drop was made.
-local function MoveStack(srcSlot, toScope)
+-- Move up to limit units, or the whole stack for a manual move or fetch.
+local function MoveStack(srcSlot, toScope, limit)
 	Dbg("src: bag=%d slot=%d count=%d → %s",
 		srcSlot.bag, srcSlot.slot, srcSlot.count, toScope)
-	local dstSlot = DropTarget(srcSlot.itemID, toScope)
+	local dstSlot, room = DropTarget(srcSlot.itemID, toScope)
 	if not dstSlot then return nil, "no room in " .. toScope end
-	PickupItem(srcSlot.bag, srcSlot.slot)
+	local qty = srcSlot.count
+	if limit then
+		qty = math.min(qty, limit, room or qty)
+		if GetCursorInfo and GetCursorInfo() then return nil, "cursor is occupied" end
+	end
+	if qty < srcSlot.count then
+		if not SplitItem then return nil, "stack splitting is unavailable" end
+		SplitItem(srcSlot.bag, srcSlot.slot, qty)
+	else
+		PickupItem(srcSlot.bag, srcSlot.slot)
+	end
+	if limit and GetCursorInfo and not GetCursorInfo() then
+		return nil, "could not pick up stack"
+	end
 	PickupItem(dstSlot.bag, dstSlot.slot)
-	return true
+	return qty
 end
 
 -- public single-stack move for the bank window's manual rows
@@ -308,7 +323,7 @@ function B.MoveTo(srcSlot, toScope)
 	if not ok then
 		GM.Print(GM.CC("warn") .. "[bank] " .. tostring(err) .. "|r")
 	end
-	return ok
+	return ok and true
 end
 
 function B.BankSlots()
@@ -361,12 +376,14 @@ function B.FetchBank(step)
 	return FetchDone(step) >= (step.qty or 1) or nil
 end
 
--- move: pick up one stack of itemID from `from`, drop in a free `to`
--- slot. Advances when the step's total moved reaches qty.
+-- move: move at most one stack per click, stopping at the planned qty.
 local function DoMove(step)
 	if not BankOpen() then
 		return "bounce", "bank is closed"
 	end
+	local moved = step.moved or 0
+	local remaining = step.qty - moved
+	if remaining <= 0 then return true end
 	DumpRanges()
 	Dbg("move %s %s→%s qty=%s moved=%s", tostring(step.itemID), step.from,
 		step.to, tostring(step.qty), tostring(step.moved))
@@ -378,9 +395,9 @@ local function DoMove(step)
 		Dbg("no source stack found — done")
 		return true -- nothing left → done
 	end
-	local ok, err = MoveStack(srcSlot, step.to)
-	if not ok then
-		if (step.moved or 0) > 0 then return true end
+	local qty, err = MoveStack(srcSlot, step.to, remaining)
+	if not qty then
+		if moved > 0 then return true end
 		return "bounce", err or "no legal drop slot"
 	end
 	-- report the src slot state; the move itself is server-confirmed —
@@ -389,8 +406,8 @@ local function DoMove(step)
 		and C_Container.GetContainerItemInfo(srcSlot.bag, srcSlot.slot)
 	Dbg("src slot now: %s", after and ("still " .. tostring(after.itemID)
 		.. " x" .. tostring(after.stackCount)) or "EMPTY (landed)")
-	step.moved = (step.moved or 0) + srcSlot.count
-	return (step.moved or 0) >= step.qty
+	step.moved = moved + qty
+	return step.moved >= step.qty
 end
 
 -- ============ guild bank ============
