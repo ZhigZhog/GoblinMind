@@ -248,6 +248,41 @@ local function BuildUI()
 		ui.profOff = math.max(0, (ui.profOff or 0) - d * 4)
 		CU.Refresh()
 	end)
+	-- LEVEL PLAN: the P5 surface — solve the selected profession's
+	-- profit path to its cap and preview it in the queue panel
+	local planBtn = Btn(profP, "▲ PLAN", 70, 16)
+	planBtn:SetPoint("BOTTOMRIGHT", -8, 6)
+	planBtn.text:SetTextColor(GM.RGB("secondary"))
+	GM.Widgets.Tip(planBtn, function()
+		return { "level plan",
+			"solve the cheapest profitable craft path",
+			"from your current skill to the rank cap —",
+			"preview it here, then queue the steps" }
+	end)
+	planBtn:SetScript("OnClick", function()
+		local prof = ui.selProf or ui.selCatProf
+		if not prof then
+			Footer("select a profession first", true) return
+		end
+		local lv = ui.levels and ui.levels[prof]
+		if not (lv and lv.lvl and lv.max and lv.max > lv.lvl) then
+			Footer("no skill range to plan — at cap or unknown", true)
+			return
+		end
+		if not (GM.Trade and GM.Trade.LevelPlan) then
+			Footer("tradeskill planner unavailable", true) return
+		end
+		local plan, err = GM.Trade.LevelPlan(prof, lv.lvl, lv.max)
+		if not plan then
+			Footer("plan failed: " .. tostring(err), true) return
+		end
+		ui.plan, ui.planProf = plan, prof
+		CU.Refresh()
+		Footer((plan.honest and (plan.honest .. " — ") or "")
+			.. format("plan: %d crafts · est %s",
+				plan.totals.crafts, GM.Signed(plan.totals.profit)))
+	end)
+
 	local addCat = Btn(profP, "+ CATEGORY", 92, 16)
 	addCat:SetPoint("BOTTOMLEFT", 8, 6)
 	addCat.text:SetTextColor(GM.RGB("secondary"))
@@ -672,11 +707,48 @@ local function BuildUI()
 	end)
 	local clear = Btn(qP, "CLEAR", 60)
 	clear:SetPoint("RIGHT", emit, "LEFT", -6, 0)
+	ui.emitBtn, ui.clearBtn = emit, clear
 	clear:SetScript("OnClick", function()
 		GM.Crafting.QueueClear()
 		CU.Refresh()
 		Footer("queue cleared")
 	end)
+	-- plan mode actions — shown only while a level plan previews
+	local qplan = Btn(qP, "QUEUE PLAN", 90)
+	qplan:SetPoint("BOTTOMRIGHT", -8, 6)
+	GM.Panel(qplan, "accent")
+	qplan.text:SetTextColor(GM.RGB("contLowest"))
+	qplan:SetScript("OnClick", function()
+		local plan = ui.plan
+		if not plan then return end
+		local res, err = GM.Trade.QueuePlan(plan)
+		ui.plan, ui.planProf = nil, nil
+		if not res then
+			Footer("queue failed: " .. tostring(err), true)
+		else
+			local farmTxt = ""
+			for _, fm in ipairs(res.farm or {}) do
+				farmTxt = farmTxt .. (#farmTxt > 0 and ", " or "")
+					.. (GM.ItemName(fm.itemID) or ("item " .. fm.itemID))
+					.. " ×" .. fm.qty
+			end
+			Footer(format("%d steps queued%s%s", res.queued,
+				res.skipped > 0
+					and format(" · %d unlearned (see trainer)", res.skipped)
+					or "",
+				#farmTxt > 0 and (" · farm: " .. farmTxt) or ""))
+		end
+		CU.Refresh()
+	end)
+	local xplan = Btn(qP, "✕", 22)
+	xplan:SetPoint("RIGHT", qplan, "LEFT", -6, 0)
+	xplan:SetScript("OnClick", function()
+		ui.plan, ui.planProf = nil, nil
+		CU.Refresh()
+	end)
+	ui.qplanBtn, ui.xplanBtn = qplan, xplan
+	qplan:Hide() xplan:Hide()
+
 	ui.qTotals = GM.MakeFontString(qP, GM.FONT, 9, "secondary")
 	ui.qTotals:SetPoint("BOTTOMLEFT", 8, 10)
 	ui.qTotals:SetWidth(qw - 160)
@@ -1155,9 +1227,81 @@ function CU.Refresh(vm)
 	local qs = vm.qs
 	local totCost, totProfit, matsN = 0, 0, 0
 	for _ in pairs(GM.Crafting.QueueMissing()) do matsN = matsN + 1 end
-	ui.qOff = math.min(ui.qOff or 0, math.max(0, #qs - #ui.qRows))
-	W.ScrollText(ui.qP.count, ui.qOff, #ui.qRows, #qs)
+
+	-- LEVEL PLAN preview mode: the panel renders solver steps
+	-- instead of the craft queue. Rows are read-only — the plan is
+	-- a recommendation, not yet a queue; QUEUE PLAN commits it
+	-- through T.QueuePlan (unlearned steps drop there, farm mats
+	-- report in the footer)
+	local plan = ui.plan
+	if ui.qplanBtn then
+		ui.qplanBtn:SetShown(plan ~= nil)
+		ui.xplanBtn:SetShown(plan ~= nil)
+	end
+	if ui.emitBtn then
+		ui.emitBtn:SetShown(plan == nil)
+		ui.clearBtn:SetShown(plan == nil)
+	end
+	if plan then
+		local steps = plan.steps or {}
+		ui.qOff = math.min(ui.qOff or 0,
+			math.max(0, #steps - #ui.qRows))
+		W.ScrollText(ui.qP.count, ui.qOff, #ui.qRows, #steps)
+		for i, r in ipairs(ui.qRows) do
+			local st = steps[(ui.qOff or 0) + i]
+			if st then
+				r:Show()
+				r._q, r._id = nil, nil
+				r.name:SetText((st.name or "?"))
+				r.name:SetTextColor(GM.RGB(
+					st.unlearned and "warn" or "text"))
+				if not r.qty:HasFocus() then
+					r.qty:SetText("×" .. (st.qty or 1))
+				end
+				r.profit:SetText(format("%d→%d",
+					(st.learnAt or 0), (st.toLvl or 0)))
+				r.profit:SetTextColor(GM.RGB("textDim"))
+				r.plus:Hide() r.minus:Hide()
+				r.del:Hide() r.craft:Hide()
+				r:SetScript("OnClick", nil)
+				local step = st
+				Tip(r, function()
+					local lines = { (step.name or "recipe")
+						.. format("  ×%d", step.qty or 1),
+						format("skill %d → %d (%d level%s)",
+							step.learnAt or 0, step.toLvl or 0,
+							step.skillups or 1,
+							(step.skillups or 1) > 1 and "s" or "") }
+					if step.unlearned then
+						tinsert(lines, GM.CC("warn")
+							.. "unlearned — trainer first|r")
+					end
+					if step.note then
+						tinsert(lines, GM.CC("textDim")
+							.. step.note .. "|r")
+					end
+					return lines
+				end)
+			else
+				r._q, r._id = nil, nil
+				r:Hide()
+			end
+		end
+		local tt = plan.totals or {}
+		local learnN = #(plan.learn or {})
+		ui.qTotals:SetText(format(
+			"%s %s plan · %d crafts · cost %s · rev %s · est %s%s",
+			ui.planProf or "", "",
+			tt.crafts or 0,
+			GM.Money(tt.cost or 0), GM.Money(tt.revenue or 0),
+			GM.Signed(tt.profit or 0),
+			learnN > 0 and format(" · %d to learn", learnN) or ""))
+	else
+		ui.qOff = math.min(ui.qOff or 0, math.max(0, #qs - #ui.qRows))
+		W.ScrollText(ui.qP.count, ui.qOff, #ui.qRows, #qs)
+	end
 	for i, r in ipairs(ui.qRows) do
+		if plan then break end
 		local q = qs[(ui.qOff or 0) + i]
 		if q then
 			r:Show()
@@ -1172,6 +1316,7 @@ function CU.Refresh(vm)
 			if q.cost then totCost = totCost + q.cost * q.qty end
 			if p then totProfit = totProfit + p end
 			local id = q.recipeID
+			r.plus:Show() r.minus:Show() r.del:Show() r.craft:Show()
 			r.plus:SetScript("OnClick", function()
 				GM.Crafting.QueueAdd(id, 1) CU.Refresh()
 			end)
@@ -1224,10 +1369,12 @@ function CU.Refresh(vm)
 				prof, lv.lvl, lv.max, GM.CC("warn"))
 			or format("%s %d/%d", prof, lv.lvl, lv.max)
 	end
-	ui.qTotals:SetText((skill and (skill .. "  ·  ") or "") .. (#qs > 0
-		and format("%d recipes · cost %s · est %s · %d mats short",
-			#qs, GM.Money(totCost), GM.Money(totProfit), matsN)
-		or "queue empty — +N on a recipe adds it"))
+	if not plan then
+		ui.qTotals:SetText((skill and (skill .. "  ·  ") or "") .. (#qs > 0
+			and format("%d recipes · cost %s · est %s · %d mats short",
+				#qs, GM.Money(totCost), GM.Money(totProfit), matsN)
+			or "queue empty — +N on a recipe adds it"))
+	end
 
 	-- selected-recipe detail — Blizzard's right pane
 	local dr = ui.sel and GoblinMindCrafting.recipes

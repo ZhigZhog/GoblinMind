@@ -2505,6 +2505,46 @@ lua.execute(r'''
 check('inverted range rejected', g._BAD1 is None)
 check('pseudo-skill rejected as non-crafting', g._BAD2 is None)
 
+print('== LevelPlan queue hand-off (P5) ==')
+lua.execute("""
+	_QADD = {}
+	GM.Crafting = GM.Crafting or {}
+	GM.Crafting.QueueAdd = function(id, n)
+		_QADD[#_QADD + 1] = { id = id, n = n }
+	end
+	_QP_RES, _QP_ERR = GM.Trade.QueuePlan({
+		steps = {
+			{ recipeID = 2657, name = "Smelt Copper", qty = 4 },
+			{ recipeID = 2658, name = "Smelt Silver", qty = 3,
+				unlearned = true },
+		},
+		mats = {
+			{ itemID = 2840, qty = 10, have = 4, src = "farm",
+				price = 100 },
+			{ itemID = 3575, qty = 6, have = 9, src = "farm",
+				price = 100 },
+			{ itemID = 2592, qty = 5, have = 0, src = "ah",
+				price = 50 },
+		},
+	})
+""")
+check('hand-off returns a summary', g._QP_RES is not None)
+if g._QP_RES is not None:
+    check('learned step queued', g._QP_RES.queued == 1)
+    check('unlearned step skipped not queued', g._QP_RES.skipped == 1)
+    qa = g._QADD
+    check('queue write well-formed',
+          len(qa) == 1 and qa[1].id == 2657 and qa[1].n == 4)
+    farm = g._QP_RES.farm
+    check('farm shortfall minus ownership',
+          len(farm) == 1 and farm[1].itemID == 2840 and farm[1].qty == 6)
+lua.execute("GM.Crafting.QueueAdd = nil")
+lua.execute("""
+	_QP_NIL, _QP_NILERR = GM.Trade.QueuePlan({
+		steps = { { recipeID = 1, qty = 1 } } })
+""")
+check('no crafting queue = honest error not crash',
+      g._QP_NIL is None and g._QP_NILERR is not None)
 print('== fishing pools: static spawn import ==')
 lua.execute("""
 	GoblinMindDB = { fishPools = {
