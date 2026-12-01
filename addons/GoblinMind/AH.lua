@@ -21,6 +21,16 @@ GM.AH = {
 }
 
 local EMPTY_SORTS = {}
+local finishGen = 0
+local finishPending
+
+local function CancelFinish()
+	finishGen = finishGen + 1
+	if finishPending then
+		finishPending = nil
+		GM.PlanQueue.Progress(nil)
+	end
+end
 
 -- cancel-ledger dedupe: the owned-enum snapshot can rekey or duplicate
 -- a listing between the cancel scan and the click, so the same real
@@ -117,6 +127,7 @@ f:SetScript("OnEvent", function(_, event, ...)
 		GM.AH.RestoreBook()
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		GM.AH.open = false
+		CancelFinish()
 		GM.AH.asks = nil
 		GM.AH.pendingConfirm = nil
 		-- peers stay open and degrade to their AH-closed states —
@@ -693,6 +704,91 @@ GM.AH.bookT = 0
 GM.AH.bookSubs = {}
 GM.AH.bookLots = nil -- iid:qty:unit lot fingerprints (others' listings)
 
+-- Yieldable version of Lua 5.1's median-of-three sort. Keep its
+-- partition order: equal-weight records can straddle Mesh's wire cap.
+function GM.AH.SortBookRows(rows, less, checkpoint)
+	if not checkpoint or #rows <= 128 then
+		table.sort(rows, less)
+		return
+	end
+	local function Sort(lo, hi)
+		while lo < hi do
+			checkpoint()
+			if less(rows[hi], rows[lo]) then
+				rows[lo], rows[hi] = rows[hi], rows[lo]
+			end
+			if hi - lo == 1 then return end
+			local mid = math.floor((lo + hi) / 2)
+			if less(rows[mid], rows[lo]) then
+				rows[mid], rows[lo] = rows[lo], rows[mid]
+			elseif less(rows[hi], rows[mid]) then
+				rows[mid], rows[hi] = rows[hi], rows[mid]
+			end
+			if hi - lo == 2 then return end
+			local pivot = rows[mid]
+			rows[mid], rows[hi - 1] = rows[hi - 1], pivot
+			local i, j = lo, hi - 1
+			while true do
+				repeat i = i + 1; checkpoint() until not less(rows[i], pivot)
+				repeat j = j - 1; checkpoint() until not less(pivot, rows[j])
+				if j < i then break end
+				rows[i], rows[j] = rows[j], rows[i]
+			end
+			rows[hi - 1], rows[i] = rows[i], pivot
+			if i - lo < hi - i then
+				Sort(lo, i - 1)
+				lo = i + 1
+			else
+				Sort(i + 1, hi)
+				hi = i - 1
+			end
+		end
+	end
+	Sort(1, #rows)
+end
+
+local function FinishBook(stages)
+	finishGen = finishGen + 1
+	finishPending = true
+	local gen = finishGen
+	local function Current() return gen == finishGen end
+	local index, worker, deadline, checks = 1, nil, 0, 0
+	local function Checkpoint()
+		checks = checks + 1
+		if checks == 32 then
+			checks = 0
+			if Now() >= deadline then coroutine.yield() end
+		end
+	end
+	local function Slice()
+		if not Current() then return end
+		deadline = Now() + 5
+		repeat
+			worker = worker or coroutine.create(stages[index])
+			local ok = coroutine.resume(worker, Checkpoint)
+			if not Current() then return end
+			-- Each stage used to be a protected callback; keep a
+			-- failing subscriber from swallowing the rest.
+			if ok and coroutine.status(worker) ~= "dead" then break end
+			worker, index = nil, index + 1
+		until not stages[index] or Now() >= deadline
+		if stages[index] then
+			GM.Time.After(0.03, Slice)
+		else
+			finishPending = nil
+		end
+	end
+	GM.Time.After(0.03, Slice)
+end
+
+local function AppendBookSubscribers(stages, rows, book)
+	for _, cb in ipairs(GM.AH.bookSubs) do
+		stages[#stages + 1] = function(checkpoint)
+			cb(rows, book, checkpoint)
+		end
+	end
+end
+
 -- rebuild a display ladder from the persisted book's lot
 -- fingerprints when a targeted scan delivers empty — the replicate
 -- endpoint and SendSearchQuery fail independently, so a fresh book
@@ -887,15 +983,23 @@ end
 -- session-only — the sniper diff wants live listings anyway.
 -- math.huge (the "no non-own listing" sentinel) can't survive
 -- serialization, so it round-trips through -1.
-function GM.AH.SaveBook()
-	if not (GM.db and GM.AH.book) then return end
-	local items = {}
-	for id, e in pairs(GM.AH.book) do
+local function BookItems(book, checkpoint, keys)
+	local items, count = {}, 0
+	for id, e in pairs(book) do
 		items[id] = { mb = e.mb,
 			mbx = e.mbx == math.huge and -1 or e.mbx,
 			mbx2 = e.mbx2 == math.huge and -1 or e.mbx2,
 			sup = e.sup, n = e.n }
+		count = count + 1
+		if keys then keys[count] = id end
+		if checkpoint then checkpoint() end
 	end
+	return items, count
+end
+
+function GM.AH.SaveBook(items)
+	if not (GM.db and GM.AH.book) then return end
+	items = items or BookItems(GM.AH.book)
 	-- books are keyed by realm-faction scope — a char on another
 	-- realm must not clobber this realm's AH picture
 	GM.db.books = GM.db.books or {}
@@ -967,6 +1071,7 @@ function GM.AH.FullScan()
 			"last full scan was %dm ago — the server usually throttles "
 			.. "for ~15m; this may fall back to browse|r", ago / 60))
 	end
+	CancelFinish()
 	local msg = GM.CC("textDim") .. "starting full scan…|r"
 	GM.PlanQueue.ScanStatus(msg)
 	if GM.Shopping and GM.Shopping.Status then GM.Shopping.Status(msg) end
@@ -1292,6 +1397,7 @@ function GM.AH.CollectBook()
 	if n == GM.AH.lastBookN and GM.AH.BookAge() < 30 then return end
 	GM.AH.collecting = true
 	GM.AH.browse = nil -- replicate data wins over an in-flight browse build
+	CancelFinish()
 	collectGen = collectGen + 1
 	local gen = collectGen
 	-- own-listing keys so "cheapest" never counts ourselves
@@ -1311,32 +1417,38 @@ function GM.AH.CollectBook()
 	local function Finish()
 		GM.AH.collecting = nil
 		GM.AH.wantBook = nil
-		GM.AH.cancelMute = GetTime() + 8
-		GM.AH.lastBookN = n
-		GM.AH.bookKind = "replicate"
-		-- mesh broadcast diffs against the PREVIOUS snapshot — grab
-		-- it before the swap
-		local prevBook, prevLots, prevT =
-			GM.AH.book, GM.AH.bookLots, GM.AH.bookT
-		GM.AH.book, GM.AH.bookT = book, time()
-		GM.AH.bookLots, GM.AH.bookLotsT = lots, GM.AH.bookT
-		if GM.db then GM.db.lastReplicateOK = time() end
-		pcall(GM.AH.SaveBook) -- persistence failure must not kill completion
-		-- drop expiry estimates for listings that left this scan —
-		-- dead or relisted, either way the anchor is stale
-		for k, e in pairs(GM.AH.tlEst) do
-			if (e.seen or 0) < gen then GM.AH.tlEst[k] = nil end
+		local scanT = time()
+		local prevBook, prevLots, prevT, items
+		local keys = GM.Mesh and GM.Mesh.OnBook and {}
+		local stages = { function(checkpoint)
+			local count
+			items, count = BookItems(book, checkpoint, keys)
+			for k, e in pairs(GM.AH.tlEst) do
+				if (e.seen or 0) < gen then GM.AH.tlEst[k] = nil end
+				checkpoint()
+			end
+			GM.AH.cancelMute = GetTime() + 8
+			GM.AH.lastBookN = n
+			GM.AH.bookKind = "replicate"
+			prevBook, prevLots, prevT = GM.AH.book, GM.AH.bookLots, GM.AH.bookT
+			GM.AH.book, GM.AH.bookT = book, scanT
+			GM.AH.bookLots, GM.AH.bookLotsT = lots, scanT
+			if GM.db then GM.db.lastReplicateOK = scanT end
+			pcall(GM.AH.SaveBook, items)
+			GM.PlanQueue.Progress(nil)
+			local msg = GM.CC("textDim") .. format(
+				"full scan complete — %d auctions · %d items priced|r", n, count)
+			GM.PlanQueue.ScanStatus(msg)
+			GM.Print(msg)
+		end }
+		AppendBookSubscribers(stages, rows, book)
+		if keys then
+			stages[#stages + 1] = function(checkpoint)
+				GM.Mesh.OnBook(items, lots, prevBook, prevLots, prevT, checkpoint, scanT, keys)
+			end
 		end
-		local items = 0
-		for _ in pairs(book) do items = items + 1 end
-		GM.PlanQueue.Progress(nil)
-		GM.PlanQueue.ScanStatus(GM.CC("textDim") .. format("full scan complete — %d auctions · %d items priced|r", n, items))
-		GM.Print(GM.CC("textDim") .. format("full scan complete — %d auctions · %d items priced|r", n, items))
-		for _, cb in ipairs(GM.AH.bookSubs) do pcall(cb, rows, book) end
-		if GM.Mesh and GM.Mesh.OnBook then
-			pcall(GM.Mesh.OnBook, book, lots, prevBook, prevLots, prevT)
-		end
-		GM.View.Refresh("planner")
+		stages[#stages + 1] = function() GM.View.Refresh("planner") end
+		FinishBook(stages)
 	end
 	local function ProcessRow(idx)
 		local link = C_AuctionHouse.GetReplicateItemLink(idx)
@@ -1574,21 +1686,21 @@ local function FinishBrowse(b)
 	GM.AH.cancelMute = GetTime() + 8
 	-- a fresh replicate book beats aggregate data — don't clobber it
 	if GM.AH.BookAge() < 60 and GM.AH.bookKind == "replicate" then return end
-	GM.AH.bookKind = "browse"
-	GM.AH.book, GM.AH.bookT = b.book, time()
-	-- browse has no per-lot rows, but the last replicate's fingerprint
-	-- map stays valid on its own timestamp — keep bookLots/bookLotsT
-	-- riding persists or the brain's sale-delta engine starves (SV
-	-- flushes nearly always caught the post-browse lots=nil book)
-	pcall(GM.AH.SaveBook) -- persistence failure must not kill completion
-	local items = 0
-	for _ in pairs(b.book) do items = items + 1 end
-	GM.PlanQueue.Progress(nil)
-	local msg = GM.CC("textDim") .. format("scan complete — %d items priced (browse mode)|r", items)
-	GM.PlanQueue.ScanStatus(msg)
-	GM.Print(msg)
-	for _, cb in ipairs(GM.AH.bookSubs) do pcall(cb, b.rows, b.book) end
-	GM.View.Refresh("planner")
+	local scanT = time()
+	local stages = { function(checkpoint)
+		local items, count = BookItems(b.book, checkpoint)
+		GM.AH.bookKind = "browse"
+		GM.AH.book, GM.AH.bookT = b.book, scanT
+		-- Keep the last replicate's fingerprints on their own timestamp.
+		pcall(GM.AH.SaveBook, items)
+		GM.PlanQueue.Progress(nil)
+		local msg = GM.CC("textDim") .. format("scan complete — %d items priced (browse mode)|r", count)
+		GM.PlanQueue.ScanStatus(msg)
+		GM.Print(msg)
+	end }
+	AppendBookSubscribers(stages, b.rows, b.book)
+	stages[#stages + 1] = function() GM.View.Refresh("planner") end
+	FinishBook(stages)
 end
 
 function GM.AH.OnBrowseResults()

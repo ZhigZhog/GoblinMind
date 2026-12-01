@@ -215,32 +215,44 @@ end
 -- "v<id>:<sfx>:<lvl>", so fields 2+ parse from the right side
 local TL_FP = "^(.-):(%d+):(%d+):?(%w*)$"
 local function Pref(fp)
-	local a, b, c = fp:match(TL_FP)
-	return a and (a .. ":" .. b .. ":" .. c) or fp, a, b, c
+	local a, b, c, t
+	if fp:sub(1, 1) == "v" then
+		a, b, c, t = fp:match("^(v%d+:%-?%d+:%d+):(%d+):(%d+):(%w*)$")
+	else
+		a, b, c, t = fp:match("^(%d+):(%d+):(%d+):(%w*)$")
+	end
+	if not a then a, b, c, t = fp:match(TL_FP) end
+	return a and (a .. ":" .. b .. ":" .. c) or fp, t
 end
 
 -- called by AH.Finish after bookLots/book are swapped in. Computes
 -- the same prefix-diff the brain does on the server side — S events
 -- for disappeared lots, M beacons for mb changes.
-function M.OnBook(book, lots, prevBook, prevLots, prevT)
+local function ByWeight(a, b) return a.w > b.w end
+
+function M.OnBook(book, lots, prevBook, prevLots, prevT, checkpoint, scanT, keys)
 	if ChanID(CH_A) == 0 then return end
-	local now = time()
+	local now = scanT or time()
 	local elapsed = math.max(0, now - (prevT or now))
+	local sales, changes = {}, {}
 
 	-- sale events — replicate scans only (browse carries no lots)
 	if lots and prevLots then
-		local newPref, oldPref, oldTlb = {}, {}, {}
+		local newPref, oldPref, oldLower = {}, {}, {}
 		for fp, n in pairs(lots) do
 			local p = Pref(fp)
 			newPref[p] = (newPref[p] or 0) + n
+			if checkpoint then checkpoint() end
 		end
 		for fp, n in pairs(prevLots) do
-			local p = Pref(fp)
-			local t = select(4, fp:match(TL_FP))
+			local p, t = Pref(fp)
 			oldPref[p] = (oldPref[p] or 0) + n
-			local l = oldTlb[p]
-			if not l then l = {} oldTlb[p] = l end
-			l[#l + 1] = t
+			local b = tonumber(t)
+			local lower = b and TL_LOWER[b + 1]
+			if lower and (not oldLower[p] or lower < oldLower[p]) then
+				oldLower[p] = lower
+			end
+			if checkpoint then checkpoint() end
 		end
 		local ev = {}
 		for p, on in pairs(oldPref) do
@@ -255,15 +267,7 @@ function M.OnBook(book, lots, prevBook, prevLots, prevT)
 					and GM.AH.BookID(key) or tonumber(key))
 				qty, unit = tonumber(qty), tonumber(unit)
 				local cls = "u"
-				local minL
-				for _, t in ipairs(oldTlb[p] or {}) do
-					local b = tonumber(t)
-					if b and TL_LOWER[b + 1] then
-						if not minL or TL_LOWER[b + 1] < minL then
-							minL = TL_LOWER[b + 1]
-						end
-					end
-				end
+				local minL = oldLower[p]
 				if minL then cls = elapsed < minL and "s" or "i" end
 				if iid and qty and unit then
 					ev[#ev + 1] = { i = iid, u = qty * gone, p = unit,
@@ -271,21 +275,21 @@ function M.OnBook(book, lots, prevBook, prevLots, prevT)
 						w = qty * gone * unit }
 				end
 			end
+			if checkpoint then checkpoint() end
 		end
-		table.sort(ev, function(a, b) return a.w > b.w end)
-		local recs = {}
+		if checkpoint then GM.AH.SortBookRows(ev, ByWeight, checkpoint)
+		else table.sort(ev, ByWeight) end
 		for i = 1, math.min(#ev, MAX_BCAST) do
 			local e = ev[i]
-			recs[i] = e.i .. ":" .. e.u .. ":" .. e.p
+			sales[i] = e.i .. ":" .. e.u .. ":" .. e.p
 				.. ":" .. e.c .. ":" .. e.l
 		end
-		if #recs > 0 then Broadcast(recs, "S") end
 	end
 
 	-- mb beacons — items whose min-buyout moved since the last book
 	if book and prevBook then
 		local ch = {}
-		for id, e in pairs(book) do
+		local function Add(id, e)
 			-- variant keys stay out: the wire's field-1 %d+ anchor
 			-- can't carry them and N variants beaconed under one
 			-- base iid would fight each other's mb
@@ -296,14 +300,23 @@ function M.OnBook(book, lots, prevBook, prevLots, prevT)
 					w = math.abs(e.mb - (o and o.mb or 0)) }
 			end
 		end
-		table.sort(ch, function(a, b) return a.w > b.w end)
-		local recs = {}
+		if keys then
+			for _, id in ipairs(keys) do
+				Add(id, book[id])
+				checkpoint()
+			end
+		else
+			for id, e in pairs(book) do Add(id, e) end
+		end
+		if checkpoint then GM.AH.SortBookRows(ch, ByWeight, checkpoint)
+		else table.sort(ch, ByWeight) end
 		for i = 1, math.min(#ch, MAX_BCAST) do
 			local c = ch[i]
-			recs[i] = c.i .. ":" .. c.m .. ":" .. c.s
+			changes[i] = c.i .. ":" .. c.m .. ":" .. c.s
 		end
-		if #recs > 0 then Broadcast(recs, "M") end
 	end
+	if #sales > 0 then Broadcast(sales, "S") end
+	if #changes > 0 then Broadcast(changes, "M") end
 end
 
 -- ============ receive path ============

@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Benchmark the real replicate finish with WoW APIs and frame timers stubbed.
+
+Run: python brain/sim/bench_ah_finish.py 92c7929
+Requires lupa with Lua 5.1 and LuaJIT 2.1.
+"""
+
+import argparse
+from itertools import count
+from pathlib import Path
+from statistics import median
+import subprocess
+from time import perf_counter
+
+from lupa import lua51, luajit21
+
+
+ROOT = Path(__file__).resolve().parents[2]
+ADDON = Path("addons/GoblinMind")
+FILES = ("Time.lua", "AH.lua", "Intel.lua", "Sniper.lua", "Mesh.lua")
+STUB = Path(__file__).with_name("wow_stub.lua").read_text(encoding="utf-8")
+
+FIXTURE = """
+GoblinMind = GM
+local function Noop() end
+GM.Inventory = { auctions = {} }
+GM.PlanQueue.Progress = Noop
+GM.PlanQueue.ScanStatus = Noop
+GM.Shopping = { Status = Noop }
+GM.Cmd = Noop
+GM.Groups = { GetOps = function() return {} end, EvalOp = Noop }
+GM.ItemEntry = function() return {} end
+GM.Price = function() return 500000 end
+GM.LinkID = function(link) return tonumber(link:match("item:(%d+)")) end
+GM.LinkName = function(link) return link:match("%[(.-)%]") end
+function GetTime() return _NOW.t end
+
+local queue, sim, phase = {}, 0, nil
+local rows, refreshing, consumed, observed = {}, 0, 0, {}
+_JOINED.goblinmindx = true
+C_Timer = { After = function(delay, fn)
+    queue[#queue + 1] = {due = sim + delay, delay = delay, fn = fn}
+end }
+C_AuctionHouse = {
+    GetNumReplicateItems = function() return #rows end,
+    GetReplicateItemLink = function(i) return rows[i + 1].link end,
+    GetReplicateItemInfo = function(i)
+        local r = rows[i + 1]
+        return 1, 1, r.qty, 1, 1, 1, r.bucket, 1, 1, r.price, 0,
+            1, 1, r.seller, 1, 1, r.id
+    end,
+    MakeItemKey = function(id, lvl, suffix)
+        return {itemID = id, itemLevel = lvl, itemSuffix = suffix}
+    end,
+}
+
+local function Seed(n, newer)
+    rows = {}
+    local kinds = math.floor(n / 40)
+    for i = 1, n do
+        local id = i % kinds + 1000
+        local suffix = i % 157 == 0 and 9 or 0
+        local price = 1000 + i * 17
+        if newer and i % 5 ~= 0 then price = price + 3 end
+        rows[i] = { id = id, qty = 1, price = price, bucket = 1 + i % 3,
+            link = ("|Hitem:%d:0:0:0:0:0:%d|h[Item %d]|h"):format(id, suffix, id),
+            seller = "Seller" .. id .. "Suffix" .. suffix }
+    end
+    GM.Inventory.auctions = { { itemID = rows[1].id, qty = 1, buyout = rows[1].price } }
+end
+
+local function MarkStage(name, fn)
+    return function(...)
+        phase = name
+        fn(...)
+        phase = nil
+    end
+end
+
+function InstallObservers()
+    GM.View.Refresh = function(key)
+        if key == "planner" then refreshing = refreshing + 1 end
+    end
+    local subs = GM.AH.bookSubs
+    subs[1] = MarkStage("intel", subs[1])
+    subs[2] = MarkStage("sniper", subs[2])
+    GM.Mesh.OnBook = MarkStage("mesh", GM.Mesh.OnBook)
+    subs[#subs + 1] = function(scanned)
+        observed = scanned
+        assert(scanned[1].wall and next(GM.Intel.marks), "consumer ran without Intel marks")
+        consumed = consumed + 1
+    end
+end
+
+function Start(n, newer)
+    Seed(n, newer)
+    _WIRE, refreshing, consumed, observed = {}, 0, 0, {}
+    sim = 0
+    GM.AH.open = true
+    GM.AH.CollectBook()
+end
+
+function Step()
+    local index
+    for i, task in ipairs(queue) do
+        if not index or task.due < queue[index].due then index = i end
+    end
+    if not index then return end
+    local task = table.remove(queue, index)
+    sim = task.due
+    local collecting = GM.AH.collecting
+    local start = debugprofilestop()
+    task.fn()
+    local duration = debugprofilestop() - start
+    return duration, not not collecting, not not GM.AH.collecting, task.delay, sim, phase
+end
+
+local function Canonical(t)
+    if type(t) == "number" then return ("%.17g"):format(t) end
+    if type(t) ~= "table" then return ("%q"):format(tostring(t)) end
+    local parts = {}
+    for k, v in pairs(t) do
+        parts[#parts + 1] = type(k):sub(1, 1) .. Canonical(k) .. "=" .. Canonical(v)
+    end
+    table.sort(parts)
+    return "{" .. table.concat(parts, ",") .. "}"
+end
+
+function Result()
+    local nS, nM = 0, 0
+    local flags = {}
+    for i, r in ipairs(observed) do
+        if r.bait or r.wall or r.step or r.solver then
+            flags[i] = {r.bait, r.wall, r.step, r.solver}
+        end
+    end
+    for _, msg in ipairs(_WIRE) do
+        if msg.msg:match("^1|S|") then nS = nS + 1 end
+        if msg.msg:match("^1|M|") then nM = nM + 1 end
+    end
+    assert(nS > 0 and nM > 0 and #GM.Sniper.hits == 50 and consumed == 1 and refreshing == 1,
+        ("incomplete finish: S=%d M=%d hits=%d consumers=%d planner=%d"):
+            format(nS, nM, #GM.Sniper.hits, consumed, refreshing))
+    local sniper = GM.Sniper
+    return Canonical(GM.db.books), Canonical(GM.AH.tlEst), Canonical(flags),
+        Canonical(GM.Intel.marks), Canonical(GoblinMindHistory),
+        Canonical({sniper.snapshot, sniper.hits, sniper.lastT}), Canonical(_WIRE)
+end
+
+function Abort()
+    fire_event("AUCTION_HOUSE_CLOSED")
+end
+
+function Counts()
+    return consumed, refreshing, #_WIRE, GM.Sniper.lastT, GM.AH.bookT
+end
+
+function IntelState()
+    return Canonical(GM.Intel.marks), Canonical(GoblinMindHistory)
+end
+
+function Targeted()
+    local id = rows[1].id
+    _NOW.t = _NOW.t + 1
+    GM.Intel.AnalyzeItem(id, { {unit = 500} }, _NOW.t)
+    return id, GM.Intel.marks[id]
+end
+
+function CheckTargeted(id, mark)
+    assert(GM.Intel.marks[id] == mark and not mark.walls,
+        "full scan overwrote the newer targeted mark")
+end
+
+function CheckSort()
+    local a, b = {}, {}
+    for i = 1, 2500 do
+        local row = {weight = i % 19, id = i}
+        a[i], b[i] = row, row
+    end
+    local function less(x, y) return x.weight > y.weight end
+    table.sort(a, less)
+    GM.AH.SortBookRows(b, less, Noop)
+    for i, row in ipairs(a) do assert(row == b[i], "different equal-weight order") end
+end
+"""
+
+
+def sources(ref=None):
+    if ref:
+        return [subprocess.check_output(
+            ["git", "show", f"{ref}:{(ADDON / name).as_posix()}"],
+            cwd=ROOT, encoding="utf-8",
+        ) for name in FILES]
+    return [(ROOT / ADDON / name).read_text(encoding="utf-8") for name in FILES]
+
+
+def load(runtime, scripts, clock=None):
+    lua = runtime.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(STUB)
+    lua.execute(FIXTURE)
+    lua.globals().debugprofilestop = clock or (lambda: perf_counter() * 1000)
+    for name, source in zip(FILES, scripts):
+        lua.eval("loadstring")(source, "@" + name)("GoblinMind", lua.globals().GM)
+    lua.globals().InstallObservers()
+    return lua.globals()
+
+
+def steps(state):
+    while (step := state.Step()) is not None:
+        yield step
+
+
+def prime(state, n):
+    state.Start(n, False)
+    for _ in steps(state):
+        pass
+    state._NOW.t += 1200
+
+
+def measure(runtime, scripts, n):
+    state = load(runtime, scripts)
+    prime(state, n)
+    state.Start(n, True)
+    work = []
+    first = last = None
+    for elapsed, was_collecting, collecting, delay, due, _ in steps(state):
+        if was_collecting and not collecting:
+            first = due
+        if first is not None and delay == 0.03:
+            work.append(elapsed)
+            last = due
+    assert work, "scan did not reach finish"
+    return (max(work), sum(work), sum(work) + 1000 * (last - first)), state.Result()
+
+
+def check_generations(runtime, scripts):
+    state = load(runtime, scripts)
+    state.CheckSort()
+    for stage in ("intel", "sniper", "mesh"):
+        state = load(runtime, scripts, count(step=0.025).__next__)
+        prime(state, 20000)
+        state.Start(20000, True)
+        pending = steps(state)
+        assert any(step[-1] == stage for step in pending), f"did not yield in {stage}"
+        counts = state.Counts()
+        intel = state.IntelState()
+        state.Abort()
+        for _ in pending:
+            pass
+        assert state.Counts() == counts, f"closed AH continued {stage} finish"
+        assert state.IntelState() == intel, f"closed AH committed {stage} Intel state"
+
+    state = load(runtime, scripts, count(step=0.025).__next__)
+    prime(state, 20000)
+    state.Start(20000, True)
+    pending = steps(state)
+    assert any(step[-1] == "intel" for step in pending)
+    target = state.Targeted()
+    for _ in pending:
+        pass
+    state.CheckTargeted(*target)
+
+    state = load(runtime, scripts, count(step=0.025).__next__)
+    prime(state, 20000)
+    state.Start(20000, True)
+    pending = steps(state)
+    assert any(step[-1] == "intel" for step in pending)
+    state._NOW.t += 1200
+    state.Start(10000, True)
+    for _ in pending:
+        pass
+    observed, refreshes, wire, sniper_t, book_t = state.Counts()
+    assert observed == refreshes == 1 and wire > 0 and sniper_t == book_t == state._NOW.t
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("baseline", nargs="?", default="92c7929")
+    parser.add_argument("--samples", type=int, default=3)
+    args = parser.parse_args()
+    if args.samples < 1:
+        parser.error("--samples must be positive")
+    before, after = sources(args.baseline), sources()
+    print(f"Median of {args.samples} runs; real replicate finish through the last "
+          "Sniper/Mesh computation (not paced Mesh sends).")
+    print("| Runtime | Auctions | Longest callback before / after (ms) | "
+          "Total callback time before / after (ms) | Paced completion before / after (ms)* |")
+    print("| --- | ---: | ---: | ---: | ---: |")
+    for label, runtime in (("Lua 5.1", lua51), ("LuaJIT 2.1", luajit21)):
+        for n in (10_000, 50_000, 100_000):
+            times = [[], []]
+            for sample in range(args.samples):
+                outputs = {}
+                for i in (sample % 2, 1 - sample % 2):
+                    timing, outputs[i] = measure(runtime, (before, after)[i], n)
+                    times[i].append(timing)
+                for part, old, new in zip(
+                    ("saved book", "expiry anchors", "consumer flags", "Intel marks",
+                     "Intel history", "Sniper", "Mesh wire"), outputs[0], outputs[1],
+                ):
+                    assert old == new, f"{label} {n:,}: different {part}"
+            timings = [list(map(median, zip(*samples))) for samples in times]
+            pairs = " | ".join(f"{old:.2f} / {new:.2f}" for old, new in zip(*timings))
+            print(f"| {label} | {n:,} | {pairs} |", flush=True)
+    print("* Estimated wall time: real callback durations plus simulated timer delays.")
+    print("Identical saved book, expiry anchors, row flags, Intel marks/history, "
+          "Sniper state and Mesh wire messages in all six comparisons.")
+    for label, runtime in (("Lua 5.1", lua51), ("LuaJIT 2.1", luajit21)):
+        check_generations(runtime, after)
+        print(f"{label}: matching sort tie order; AH close stops pending Intel, Sniper "
+              "and Mesh; newer collect supersedes pending Intel; targeted marks survive.")
+
+
+if __name__ == "__main__":
+    main()
