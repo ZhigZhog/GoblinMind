@@ -22,6 +22,16 @@ end
 
 local snapGen = 0
 
+local function PruneRemoved(history, items, now)
+	local cutoff = now - MAX_AGE
+	for id, s in pairs(history) do
+		if items[id] == nil then
+			local latest = tonumber(s:match("^.*,(%d+)%.") or s:match("^(%d+)%."))
+			if not latest or latest < cutoff then history[id] = nil end
+		end
+	end
+end
+
 function GM.History.Init()
 	snapGen = snapGen + 1
 	GoblinMindHistory = GoblinMindHistory or { items = {}, lastT = 0 }
@@ -42,6 +52,7 @@ function GM.History.Snapshot()
 	if now - (db.lastT or 0) < MIN_GAP then return end
 	local items = GM.EmittedItems()
 	if not items then return end
+	PruneRemoved(db.items, items, now)
 	db.lastT = now
 	local startMs = NowMs()
 	local book = GM.AH and GM.AH.book
