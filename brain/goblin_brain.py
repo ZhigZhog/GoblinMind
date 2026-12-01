@@ -20,6 +20,7 @@ import argparse
 import base64
 import glob
 import hashlib
+import heapq
 import json
 import logging
 import math
@@ -1579,6 +1580,208 @@ def _iid_key(s):
     return int(s) if s.isdigit() else s
 
 
+def _match_relists(gone_items, app_items):
+    """Best-fit count-capacitated relist matching for one item.
+
+    gone_items: canonically sorted [(unit, qty, count), ...]
+    app_items:  canonically sorted [(unit, qty, count), ...]
+    Returns remaining unmatched count per entry in gone_items.
+
+    Maximizes total matched lots (each gone/appeared lot used at most
+    once), breaking ties by maximizing same-price (restack) matches over
+    same-qty (reprice) matches. Price and quantity hubs keep the flow
+    network linear in distinct shapes even on common-price walls.
+    """
+    m = len(gone_items)
+    left = [c for _, _, c in gone_items]
+    if not app_items:
+        return left
+
+    g_by_u, a_by_u = defaultdict(list), defaultdict(list)
+    g_by_q, a_by_q = defaultdict(list), defaultdict(list)
+    for i, (u, q, _) in enumerate(gone_items):
+        g_by_u[u].append(i)
+        g_by_q[q].append(i)
+    for j, (u, q, _) in enumerate(app_items):
+        a_by_u[u].append(j)
+        a_by_q[q].append(j)
+
+    shared_u = sorted(g_by_u.keys() & a_by_u.keys())
+    shared_q = sorted(g_by_q.keys() & a_by_q.keys())
+    if not shared_u and not shared_q:
+        return left
+
+    # Only quantity overlaps exist: each quantity is an independent star.
+    if not shared_u:
+        for q in shared_q:
+            rem_a = sum(app_items[j][2] for j in a_by_q[q])
+            for i in g_by_q[q]:
+                take = left[i] if left[i] < rem_a else rem_a
+                left[i] -= take
+                rem_a -= take
+                if not rem_a:
+                    break
+        return left
+
+    # Phase 1: saturate all 0-cost price matches in O(m + n).
+    n = len(app_items)
+    matched_g = [0] * m
+    matched_a = [0] * n
+    total_matched = 0
+    for u in shared_u:
+        gi_list = g_by_u[u]
+        aj_list = a_by_u[u]
+        gi_idx = aj_idx = 0
+        rem_g = gone_items[gi_list[0]][2]
+        rem_a = app_items[aj_list[0]][2]
+        while True:
+            take = rem_g if rem_g < rem_a else rem_a
+            gi = gi_list[gi_idx]
+            aj = aj_list[aj_idx]
+            matched_g[gi] += take
+            matched_a[aj] += take
+            total_matched += take
+            rem_g -= take
+            rem_a -= take
+            if not rem_g:
+                gi_idx += 1
+                if gi_idx == len(gi_list):
+                    break
+                rem_g = gone_items[gi_list[gi_idx]][2]
+            if not rem_a:
+                aj_idx += 1
+                if aj_idx == len(aj_list):
+                    break
+                rem_a = app_items[aj_list[aj_idx]][2]
+
+    total_gone = sum(c for _, _, c in gone_items)
+    total_app = sum(c for _, _, c in app_items)
+    if not shared_q or total_matched == total_gone or total_matched == total_app:
+        return [gone_items[i][2] - matched_g[i] for i in range(m)]
+
+    # Phase 2: min-cost max-flow on the hub graph (price hubs cost 0,
+    # quantity hubs cost 1), starting from the Phase 1 residual flow.
+    src, snk = 0, 1
+    g_off = 2
+    a_off = g_off + m
+    u_off = a_off + n
+    q_off = u_off + len(shared_u)
+    num_v = q_off + len(shared_q)
+    u_node = {u: u_off + k for k, u in enumerate(shared_u)}
+    q_node = {q: q_off + k for k, q in enumerate(shared_q)}
+
+    adj = [[] for _ in range(num_v)]
+
+    def add_edge(u, v, cap, cost, rev_cap=0):
+        fwd = [v, len(adj[v]), cap, cost]
+        rev = [u, len(adj[u]), rev_cap, -cost]
+        adj[u].append(fwd)
+        adj[v].append(rev)
+        return fwd
+
+    src_edges = []
+    for i, (u, q, c) in enumerate(gone_items):
+        mg = matched_g[i]
+        gn = g_off + i
+        src_edges.append(add_edge(src, gn, c - mg, 0, rev_cap=mg))
+        un = u_node.get(u)
+        if un is not None:
+            add_edge(gn, un, c - mg, 0, rev_cap=mg)
+        qn = q_node.get(q)
+        if qn is not None:
+            add_edge(gn, qn, c, 1)
+
+    for j, (u, q, c) in enumerate(app_items):
+        ma = matched_a[j]
+        an = a_off + j
+        add_edge(an, snk, c - ma, 0, rev_cap=ma)
+        un = u_node.get(u)
+        if un is not None:
+            add_edge(un, an, c - ma, 0, rev_cap=ma)
+        qn = q_node.get(q)
+        if qn is not None:
+            add_edge(qn, an, c, 0)
+
+    inf = 1 << 60
+    pi = [0] * num_v
+    while True:
+        dist = [inf] * num_v
+        dist[src] = 0
+        heap = [(0, src)]
+        while heap:
+            d, u = heapq.heappop(heap)
+            if d != dist[u]:
+                continue
+            pu = pi[u]
+            for v, _, cap, cost in adj[u]:
+                if cap > 0:
+                    nd = d + cost + pu - pi[v]
+                    if nd < dist[v]:
+                        dist[v] = nd
+                        heapq.heappush(heap, (nd, v))
+        if dist[snk] == inf:
+            break
+        for v in range(num_v):
+            if dist[v] < inf:
+                pi[v] += dist[v]
+
+        # Push blocking flows on tight edges (reduced cost == 0).
+        while True:
+            level = [-1] * num_v
+            level[src] = 0
+            bfs = deque([src])
+            while bfs:
+                u = bfs.popleft()
+                if level[snk] >= 0 and level[u] >= level[snk]:
+                    continue
+                pu = pi[u]
+                lu = level[u] + 1
+                for v, _, cap, cost in adj[u]:
+                    if cap > 0 and level[v] < 0 and cost + pu - pi[v] == 0:
+                        level[v] = lu
+                        if v != snk:
+                            bfs.append(v)
+            if level[snk] < 0:
+                break
+            it = [0] * num_v
+            while True:
+                path = []
+                u = src
+                while u != snk:
+                    au = adj[u]
+                    pu = pi[u]
+                    lu = level[u] + 1
+                    found = False
+                    while it[u] < len(au):
+                        e = au[it[u]]
+                        v, _, cap, cost = e
+                        if cap > 0 and level[v] == lu and cost + pu - pi[v] == 0:
+                            path.append((u, it[u]))
+                            u = v
+                            found = True
+                            break
+                        it[u] += 1
+                    if not found:
+                        if not path:
+                            break
+                        level[u] = -1
+                        u, _ = path.pop()
+                        it[u] += 1
+                if u != snk:
+                    break
+                pushed = inf
+                for pu_node, ei in path:
+                    c = adj[pu_node][ei][2]
+                    if c < pushed:
+                        pushed = c
+                for pu_node, ei in path:
+                    e = adj[pu_node][ei]
+                    e[2] -= pushed
+                    adj[e[0]][e[1]][2] += pushed
+
+    return [e[2] for e in src_edges]
+
+
 def delta_record(books):
     """books = {scope: book}. Diffs each book's `lots` against the last
     snapshot for that scope and appends sale events to api_state.json.
@@ -1658,30 +1861,33 @@ def delta_record(books):
                 appt_by_iid.setdefault(_split_fp_pref(p)[0], {})[p] = appt
         scope_sales = sales.setdefault(scope, {})
         for iid, gone_map in gone_by_iid.items():
-            # Both relist indexes share the same remaining count per
-            # appeared fingerprint, exhausted entries are skipped lazily.
+            # Best-fit relist matching per item: maximize matched lots
+            # (price matches preferred on ties) on canonically sorted
+            # shapes so the result never depends on dict storage order.
             item_events = []
-            appeared = appt_by_iid.get(iid) or {}
-            by_unit, by_qty = defaultdict(deque), defaultdict(deque)
-            for ap in appeared:
-                _, aq, au = _split_fp_pref(ap)
-                by_unit[au].append(ap)
-                by_qty[aq].append(ap)
+            gone_entries = []
             for p, gone in gone_map.items():
                 try:
                     iid_s, qty_s, unit_s = _split_fp_pref(p)
-                    iid, qty, unit = _iid_key(iid_s), int(qty_s), int(unit_s)
+                    qty, unit = int(qty_s), int(unit_s)
                 except ValueError:
                     continue
-                left = gone
-                for pool in (by_unit.get(unit_s), by_qty.get(qty_s)):
-                    while left and pool:
-                        ap = pool[0]
-                        take = min(left, appeared[ap])
-                        appeared[ap] -= take
-                        left -= take
-                        if not appeared[ap]:
-                            pool.popleft()
+                gone_entries.append((unit, qty, p, iid_s, gone))
+            gone_entries.sort()
+            app_entries = []
+            for ap, appt in (appt_by_iid.get(iid) or {}).items():
+                try:
+                    _, aq_s, au_s = _split_fp_pref(ap)
+                    aq, au = int(aq_s), int(au_s)
+                except ValueError:
+                    continue
+                app_entries.append((au, aq, ap, appt))
+            app_entries.sort()
+            lefts = _match_relists(
+                [(u, q, c) for u, q, _, _, c in gone_entries],
+                [(u, q, c) for u, q, _, c in app_entries],
+            )
+            for (unit, qty, p, iid_s, _), left in zip(gone_entries, lefts):
                 if left <= 0:
                     continue  # fully explained by relisting
                 tlbs = [int(t) for t in old_tlbs.get(p) or []
@@ -1704,7 +1910,7 @@ def delta_record(books):
                 # for the same physical disappearance also demotes.
                 # (qty per lot = units/lots_gone; gone=0 -> qty=units)
                 if cls in ('s', 'u'):
-                    for e in scope_sales.get(str(iid), ()):
+                    for e in scope_sales.get(iid_s, ()):
                         if (e[2] == unit
                                 and e[1] % (e[3] or 1) == 0
                                 and e[1] // (e[3] or 1) == qty):
