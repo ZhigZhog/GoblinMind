@@ -102,12 +102,19 @@ local function Slots(scope)
 	return out
 end
 
-local function CountIn(scope, itemID)
-	local n = 0
-	for _, s in ipairs(Slots(scope)) do
-		if s.itemID == itemID then n = n + s.count end
+local function ScanCounter(scope)
+	local counts
+	return function(itemID)
+		if not counts then
+			counts = {}
+			for _, s in ipairs(Slots(scope)) do
+				if s.itemID ~= nil then
+					counts[s.itemID] = (counts[s.itemID] or 0) + s.count
+				end
+			end
+		end
+		return counts[itemID] or 0
 	end
-	return n
 end
 
 -- first bag stack of itemID → {bag,slot,count}; shared with
@@ -158,13 +165,14 @@ function B.WarehousingScan()
 		return
 	end
 	local steps = {}
+	local bagCount, bankCount = ScanCounter("bags"), ScanCounter("bank")
 	for _, g in ipairs(GM.Groups.List()) do
 		if HasOp(g.path, "warehousing") then
 			local ops = GM.Groups.GetOpsForPath(g.path, "warehousing")
 			local keep = tonumber(ops.keepQty) or 0
 			local moveTo = ops.moveTo or "bags"
 			for id in GM.Groups.IterateItems(g.path) do
-				local inBags, inBank = CountIn("bags", id), CountIn("bank", id)
+				local inBags, inBank = bagCount(id), bankCount(id)
 				local need = keep - inBags
 				if moveTo == "bags" and need > 0 and inBank > 0 then
 					tinsert(steps, { kind = "move", itemID = id,
@@ -194,7 +202,7 @@ end
 -- window's GROUPS preview. Only groups where the path (or an
 -- ancestor) explicitly defines a mailing op participate; merged
 -- defaults would otherwise try to mail every grouped item.
-local function MailPreview(path)
+local function MailPreview(path, bagCount)
 	if not HasOp(path, "mailing") then return end
 	local ops = GM.Groups.GetOpsForPath(path, "mailing")
 	local to = ops.sendTo
@@ -203,7 +211,7 @@ local function MailPreview(path)
 	local keep = tonumber(ops.keepQty) or 0
 	local items, pend = {}, 0
 	for id in GM.Groups.IterateItems(path) do
-		local have = CountIn("bags", id)
+		local have = bagCount(id)
 		local qty = math.min(have - keep, maxQ > 0 and maxQ or math.huge)
 		if qty > 0 then
 			pend = pend + qty
@@ -218,8 +226,9 @@ end
 -- op, its resolved recipient/rule and how much is pending now
 function B.MailableGroups()
 	local out = {}
+	local bagCount = ScanCounter("bags")
 	for _, g in ipairs(GM.Groups.List()) do
-		local p = MailPreview(g.path)
+		local p = MailPreview(g.path, bagCount)
 		if p then
 			out[#out + 1] = { path = g.path,
 				name = GM.Groups.Leaf(g.path), to = p.to,
@@ -240,9 +249,10 @@ function B.MailingScan(onlyPath)
 		return
 	end
 	local steps = {}
+	local bagCount = ScanCounter("bags")
 	for _, g in ipairs(GM.Groups.List()) do
 		if not onlyPath or g.path == onlyPath then
-			local p = MailPreview(g.path)
+			local p = MailPreview(g.path, bagCount)
 			if p then
 				for _, it in ipairs(p.items) do
 					tinsert(steps, { kind = "mail", itemID = it.id,
