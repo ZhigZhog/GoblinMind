@@ -38,6 +38,11 @@ import urllib.request
 import uuid
 from collections import defaultdict, deque
 
+if __package__:
+    from .goblin_server import drop_ack, drop_rows
+else:
+    from goblin_server import drop_ack, drop_rows
+
 LOG = logging.getLogger('goblin_brain')
 
 
@@ -1533,9 +1538,11 @@ def backend_upload_books(books_by_scope, drops_by_scope=None,
             last_up[scope] = newest['t']
             last_at[scope] = now
             if drops:
-                # what the server now knows about us — the addon
-                # subtracts this from local counts when merging
-                pending_acks[scope] = drops
+                ack = r.get('dropsAck')
+                if ack is None:
+                    # Older servers use the same caps but return no receipt.
+                    ack = drop_ack(*drop_rows(drops))
+                pending_acks[scope] = ack
             _backend_health('up', True, r.get('items', 0))
             LOG.info('backend upload %s: %d items%s', scope,
                      r.get('items', 0),
