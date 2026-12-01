@@ -1538,10 +1538,11 @@ function GM.AH.CollectBook()
 				and rawTl <= 4 and rawTl % 1 == 0 and rawTl or nil
 			local gennow = GetTime()
 			local est = GM.AH.tlEst[key]
-			if tlb then
+			if tlb and (not est or est.seen ~= gen) then
 				if not est or est.seen ~= gen - 1 then
+					local midpoint = TL_MID[tlb + 1]
 					est = { lastB = tlb, seen = gen,
-						est = gennow + TL_MID[tlb + 1] }
+						est = midpoint and gennow + midpoint }
 					GM.AH.tlEst[key] = est
 				else
 					if tlb < est.lastB then
@@ -1555,7 +1556,8 @@ function GM.AH.CollectBook()
 			end
 			rows[#rows + 1] = { id = id, bk = bk, link = link, qty = stackSize, unit = unit,
 				buyout = buyout, bid = bid, tl = tl,
-				tlex = est and (est.exp or est.est) or nil,
+				tlex = est and (not tlb or est.lastB == tlb)
+					and (est.exp or est.est) or nil,
 				key = key, own = own, seller = seller }
 			if id then
 				local e = book[bk]
