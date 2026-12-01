@@ -323,6 +323,40 @@ function S.BuyRow(row)
 	end
 end
 
+local function ArmBid(h, asks)
+	-- Replicate lots have no auctionID. Within the queried variant,
+	-- match stack size and per-item buyout, not scan order.
+	local match, aggregate, available, ambiguous
+	for _, a in ipairs(asks) do
+		if not a.own then
+			available = true
+			if not a.id then
+				aggregate = aggregate or a
+			elseif not a.bidOnly and a.qty == h.qty and a.unit == h.unit then
+				if match then
+					ambiguous = true
+					break
+				end
+				match = a
+			end
+		end
+	end
+	if ambiguous then match, aggregate = nil, nil end
+	h.live = match or aggregate
+	h.state = h.live and "ready" or nil
+	h.wantBid = match and true or nil
+	if match then
+		GM.Print(GM.CC("textDim") .. "bid armed — click the BID cell to place +1c|r")
+	elseif aggregate then
+		GM.Print(GM.CC("textDim") .. "aggregate row — no bid path, click buys out|r")
+	elseif available then
+		GM.Print(format("sniper: cannot identify the selected %s lot", h.name or h.itemID))
+	else
+		GM.Print(format("sniper: %s gone", h.name or h.itemID))
+		h.done = true
+	end
+end
+
 -- sniper hit: click 1 re-queries the item's book; click 2 buys the
 -- matching listing — the two clicks keep purchases hardware-driven.
 -- The row click fires this directly (no defer): PlaceBid is a
@@ -390,6 +424,11 @@ function S.BuyHit(h)
 	-- the hit's link carries the variant — without it a suffixed item
 	-- re-queries the suffix-0 base and comes back "gone"
 	GM.Auctioning.QueueScan(h.itemID, function(asks)
+		if h.wantBid then
+			ArmBid(h, asks)
+			S.Refresh()
+			return
+		end
 		h.state = nil
 		local cheapest
 		for _, a in ipairs(asks) do
@@ -412,8 +451,8 @@ end
 
 -- sniper bid: the BID cell places a +1c bid over the current bid (or
 -- the listing's minimum when nobody's bid yet). auctionID needs the
--- live re-query — without h.live the first cell click arms the row
--- and scans; the next fires PlaceBid (protected calls stay on
+-- live re-query — the first cell click arms the row and scans;
+-- the next fires PlaceBid (protected calls stay on
 -- hardware clicks).
 function S.BidHit(h)
 	if h.done then return end
@@ -424,7 +463,7 @@ function S.BidHit(h)
 	-- a staged commodity quote keeps its confirm path — a double-click
 	-- here confirms, it doesn't arm a bid that could never fire
 	if h.state == "staged" then S.BuyHit(h) return end
-	if h.state == "ready" and h.live and h.live.id then
+	if h.state == "ready" and h.wantBid and h.live and h.live.id then
 		local a = h.live
 		-- +1c above the current lot bid; no bids yet → the server's
 		-- required minimum. Below it the call is rejected anyway.
@@ -446,37 +485,15 @@ function S.BidHit(h)
 		S.BuyHit(h)
 		return
 	end
-	-- arm the bid intent even while a BuyHit scan is in flight — its
-	-- completion lands h.live and the next click bids
+	-- An in-flight buy scan can arm a bid with its results; a buy
+	-- already armed on the cheapest lot must not supply the bid ID.
 	h.wantBid = true
-	if h.state then return end
+	if h.state == "scanning" then return end
+	h.live = nil
 	h.state = "scanning"
 	S.Refresh()
 	GM.Auctioning.QueueScan(h.itemID, function(asks)
-		h.state = nil
-		local cheapest
-		for _, a in ipairs(asks) do
-			if not a.own then cheapest = a break end
-		end
-		if cheapest then
-			h.live = { id = cheapest.id, qty = cheapest.qty,
-				unit = cheapest.unit, total = cheapest.total or cheapest.unit * cheapest.qty,
-				bid = cheapest.bid, minBid = cheapest.minBid,
-				tl = cheapest.tl, bidOnly = cheapest.bidOnly }
-			h.state = "ready"
-			if cheapest.id then
-				GM.Print(GM.CC("textDim") .. "bid armed — click the BID cell to place +1c|r")
-			else
-				-- aggregate rows have no bid endpoint — don't arm a
-				-- +1c that can never fire
-				h.wantBid = nil
-				GM.Print(GM.CC("textDim") .. "aggregate row — no bid path, click buys out|r")
-			end
-		else
-			GM.Print(format("sniper: %s gone", h.name or h.itemID))
-			h.done = true
-			h.wantBid = nil
-		end
+		ArmBid(h, asks)
 		S.Refresh()
 	end, GM.AH.ItemKeyFromLink(h.link))
 end

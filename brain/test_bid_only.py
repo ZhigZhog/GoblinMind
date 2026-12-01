@@ -151,16 +151,10 @@ return {
 		GM.Shopping.BuyHit(hit)
 		return placed and placed[1], placed and placed[2]
 	end,
-	armed_bid = function()
-		local hit = { itemID = id, name = name, unit = 60 }
+	sniper_bid = function()
+		local hit = { itemID = id, name = name, qty = 1, unit = 46 }
 		scan(false, function() GM.Shopping.BidHit(hit) end)
-		assert(hit.state == "ready")
-		GM.Shopping.BuyHit(hit)
-		local bought = placed and placed[1]
-		placed = nil
-		GM.Shopping.BidHit(hit)
-		acceptBid()
-		return bought, placed and placed[1], ledgerKind
+		return hit.state, hit.done, placed and placed[1]
 	end,
 	browse = function(zeroBuyout)
 		GM.AH.shop.searchedAt = time()
@@ -199,7 +193,7 @@ class BidOnlyTest(unittest.TestCase):
             ("shop", True, (1, 103)),
             ("hit", False, (None, None)),
             ("hit", True, (103, 60)),
-            ("armed_bid", None, (None, 101, "bid")),
+            ("sniper_bid", None, (None, None, None)),
             ("browse", False, ("BID", 101, 46, "bid")),
             ("browse", True, ("BID", 102, 47, "bid")),
         )
