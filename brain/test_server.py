@@ -190,6 +190,38 @@ def main():
     c, b = req(base, '/v1/book?scope=' + S)
     check('newest upload wins again', b['items']['7']['mb'] == 50)
 
+    print('== cold merge with shadowed uploads and timestamp ties ==')
+    tied_scope = 'Tied-Realm-X'
+    winner_items = {signed_variant: item(80), '123': item(90),
+                    variant: item(65), '456': item(66)}
+    winner_lots = {signed_variant + ':2:80:2': 4, '123:2:90:2': 5,
+                   '123:1:95:1': 1, '456:2:66:2': 6}
+    snapshots = [
+        (t1, {signed_variant: item(40)}, {signed_variant + ':2:40:2': 1}),
+        (t2, {variant: item(65), '123': item(60), '456': item(66)},
+         {'123:2:60:2': 1, '456:2:66:2': 6}),
+        (t2, {'123': item(90), signed_variant: item(80)},
+         {'123:2:90:2': 5, '123:1:95:1': 1, signed_variant + ':2:80:2': 4,
+          variant + ':2:70:2': 1, 'v123:2': 1}),
+        (t1, {'123': item(99)}, {'123:2:99:2': 1}),
+    ]
+    conn = gs.db()
+    conn.executemany(
+        'INSERT INTO uploads(install_id,scope,t,items,lots) VALUES(?,?,?,?,?)',
+        [(install, tied_scope, t, json.dumps(its), json.dumps(lts))
+         for install, (t, its, lts) in enumerate(snapshots, 1)])
+    conn.commit()
+    conn.close()
+    c, b = req(base, '/v1/book?scope=' + tied_scope)
+    check('higher upload id wins ties; older timestamps lose regardless of id',
+          c == 200 and b['t'] == int(t2) and b['items'] == winner_items,
+          b)
+    check('only owner lots survive for numeric and signed variant keys',
+          b['lots'] == winner_lots, b['lots'])
+    check('cold merge preserves item and lot order in HTTP JSON',
+          list(b['items']) == list(winner_items)
+          and list(b['lots']) == list(winner_lots), b)
+
     print('== upload during cold book merge ==')
     race_scope = 'Race-Realm-X'
     race_book = '/v1/book?scope=' + race_scope

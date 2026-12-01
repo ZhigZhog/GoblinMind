@@ -569,18 +569,22 @@ def book_json(conn, scope):
 
 def merged_book(conn, scope):
     """Newest-upload-wins per item across all contributors, plus the
-    lots map from the upload that provided each item."""
+    lots map from the upload that provided each item. Resolve owners
+    oldest-first to preserve item order in the serialized book."""
     rows = conn.execute(
         'SELECT t, items, lots FROM uploads WHERE scope=? AND t>? '
         'ORDER BY t ASC, id ASC',
         (scope, time.time() - MERGE_MAX_AGE)).fetchall()
-    items, newest = {}, 0
-    lots_by_iid = {}   # iid -> {fp: n} from the newest upload owning it
-    for t, items_j, lots_j in rows:
+    items, owners, newest = {}, {}, 0
+    for row, (t, items_j, _) in enumerate(rows):
         its = json.loads(items_j)
-        lts = json.loads(lots_j or '{}')
         newest = max(newest, t)
-        up_by_iid = {}
+        items.update(its)
+        owners.update(dict.fromkeys(its, row))
+
+    lots_by_iid = {}
+    for row in set(owners.values()):
+        lts = json.loads(rows[row][2] or '{}')
         for f, n in lts.items():
             if f.startswith('v'):
                 parts = f.split(':', 3)
@@ -589,12 +593,12 @@ def merged_book(conn, scope):
                 iid = ':'.join(parts[:3])
             else:
                 iid = f.split(':', 1)[0]
-            up_by_iid.setdefault(iid, {})[f] = n
-        for iid in its:
-            items[iid] = its[iid]          # later rows overwrite
-            lots_by_iid[iid] = up_by_iid.get(iid, {})
-    lots = {f: n for grp in lots_by_iid.values()
-            for f, n in grp.items()}
+            if owners.get(iid) == row:
+                lots_by_iid.setdefault(iid, {})[f] = n
+    lots = {}
+    for iid in items:
+        if iid in lots_by_iid:
+            lots.update(lots_by_iid[iid])
     return {'scope': scope, 't': int(newest) if newest else None,
             'items': items, 'lots': lots,
             'drops': merged_drops(conn, scope)}
