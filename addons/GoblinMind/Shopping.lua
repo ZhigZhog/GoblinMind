@@ -428,7 +428,7 @@ function S.BidHit(h)
 			return
 		end
 		GM.AH.Execute({ kind = "bid", itemID = h.itemID,
-			auctionID = a.id, total = amt })
+			qty = a.qty, auctionID = a.id, total = amt })
 		h.done = true
 		h.state = nil
 		h.wantBid = nil
