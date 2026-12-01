@@ -177,22 +177,28 @@ end
 
 -- dump the raw GetItemInfo fields DisenchantDrops gates on, plus its
 -- result — isolates client return-shape quirks vs table bugs
+local function PrintDeprobeInfo(id, ...)
+	local n, _, q, il, _, _, _, _, eq, _, _, cid = ...
+	GM.Print(format("deprobe %d: name=%s q=%s ilvl=%s equipLoc=%s classID=%s (ret=%d)",
+		id, tostring(n), tostring(q), tostring(il), tostring(eq), tostring(cid), select("#", ...)))
+end
+
 local function CmdDeprobe(arg)
 	local id = tonumber(arg:match("(%d+)"))
 	if not id then
-		local _, link = GameTooltip and GameTooltip:GetItem()
-		id = GM.LinkID(link) or GM.lastTooltipItemID
+		if GameTooltip then
+			local _, link = GameTooltip:GetItem()
+			id = GM.LinkID(link)
+		end
+		id = id or GM.lastTooltipItemID
 	end
 	if not id then GM.Print("usage: /goblin deprobe [itemID] (or hover an item)") return end
 	local info = C_Item and C_Item.GetItemInfo or GetItemInfo
-	local n, l, q, il, rl, cl, sc, ms, eq, tx, sp, cid = info and info(id)
-	local cnt = info and select('#', info(id)) or 0
+	if info then PrintDeprobeInfo(id, info(id)) else PrintDeprobeInfo(id) end
 	local qfn = C_Item and C_Item.GetItemQualityByID
 	local lfn = C_Item and C_Item.GetDetailedItemLevelInfo
 	local tfn = C_Item and C_Item.GetItemInventoryTypeByID
 	local efn = _G.IsEquippableItem
-	GM.Print(format("deprobe %d: name=%s q=%s ilvl=%s equipLoc=%s classID=%s (ret=%d)",
-		id, tostring(n), tostring(q), tostring(il), tostring(eq), tostring(cid), cnt))
 	GM.Print(format("  alt: qByID=%s dlv=%s invType=%s equippable=%s",
 		tostring(qfn and qfn(id)), tostring(lfn and lfn(id)),
 		tostring(tfn and tfn(id)), tostring(efn and efn(id))))

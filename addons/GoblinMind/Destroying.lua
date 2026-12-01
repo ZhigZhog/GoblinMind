@@ -15,12 +15,6 @@ local D = GM.Destroying
 local UseItem = C_Container and C_Container.UseContainerItem
 	or UseContainerItem
 
-local function VendorSell(itemID)
-	local info = C_Item and C_Item.GetItemInfo or GetItemInfo
-	local _, _, _, _, _, _, _, _, _, _, sell = info and info(itemID)
-	return sell and sell > 0 and sell or nil
-end
-
 -- ============ disenchant EV ============
 -- Vanilla-era disenchant outcomes by ilvl bracket, inline like
 -- Gathering's node tables. {maxIlvl, dust, dustLo, dustHi, essence,
@@ -65,9 +59,11 @@ function D.DisenchantDrops(itemID)
 	local equipLoc, classID
 	if not (quality and ilvl and invType) then
 		local info = C_Item and C_Item.GetItemInfo or GetItemInfo
-		local _, _, q, il, _, _, _, _, eq, _, _, cid = info and info(itemID)
-		quality, ilvl, equipLoc, classID =
-			quality or q, ilvl or il, eq, cid
+		if info then
+			local _, _, q, il, _, _, _, _, eq, _, _, cid = info(itemID)
+			quality, ilvl, equipLoc, classID =
+				quality or q, ilvl or il, eq, cid
+		end
 	end
 	if not quality or quality < 2 or quality > 4 then return end
 	local isWeapon
@@ -75,7 +71,7 @@ function D.DisenchantDrops(itemID)
 		isWeapon = WEAPON_INV[invType] == true
 	elseif equipLoc and equipLoc ~= "" then
 		isWeapon = WEAPON_LOC[equipLoc] == true
-	elseif classID then
+	elseif classID == 2 or classID == 4 then
 		isWeapon = classID == 2
 	elseif _G.IsEquippableItem and IsEquippableItem(itemID) then
 		isWeapon = false
@@ -126,7 +122,7 @@ end
 -- the operator disenchants/mills it themselves. Our bracket EV is the
 -- base; TSM's per-item table wins when it's installed and higher
 function D.Split(itemID)
-	local vendor = VendorSell(itemID)
+	local vendor = GM.VendorSellPrice(itemID)
 	local proc = D.DisenchantEV(itemID)
 	if TSMAPI_FOUR and TSMAPI_FOUR.CustomPrice then
 		local ok, v = pcall(TSMAPI_FOUR.CustomPrice.GetValue, "destroy",
@@ -190,7 +186,7 @@ local DEMO_ITEMS = {
 function D.SeedDemo()
 	local rows = {}
 	for i, id in ipairs(DEMO_ITEMS) do
-		local vendor = VendorSell(id) or (5000 + i * 3737)
+		local vendor = GM.VendorSellPrice(id) or (5000 + i * 3737)
 		local mkt = math.floor(vendor * (0.4 + (i % 3) * 0.15))
 		local proc = i % 2 == 0 and math.floor(vendor * 1.6) or nil
 		local deWins = proc and proc > vendor
