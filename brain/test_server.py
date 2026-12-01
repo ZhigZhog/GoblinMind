@@ -562,6 +562,31 @@ def main():
     check('crafter stat commits_expired',
           cm['crafterStats']['commits_expired'] == 1, cm['crafterStats'])
 
+    print('== writ: partial cancel after commit TTL expiry ==')
+    orders_path = '/v1/boards/%s/orders' % B
+    for get_first in (False, True):
+        case = 'get-first' if get_first else 'direct'
+        c, r = req(base, orders_path,
+                   {'itemID': 12345, 'qtyTotal': 10, 'pricePerUnit': 500,
+                    'op': 'post-' + case}, tok_p)
+        cancel_path = '%s/%s' % (orders_path, r['order']['id'])
+        c, r = req(base, cancel_path + '/claim',
+                   {'units': 8, 'op': 'claim-' + case}, tok_c)
+        with sqlite3.connect(gs.DB_PATH) as conn:
+            conn.execute('UPDATE commits SET expires=0 WHERE id=?',
+                         (r['commit']['id'],))
+        conn.close()
+        if get_first:
+            req(base, orders_path)
+        c, r = req(base, cancel_path + '/cancel',
+                   {'units': 3, 'op': 'cancel-' + case}, tok_p)
+        order = r.get('order', {})
+        actual = (c, order.get('state'), order.get('qtyTotal'),
+                  order.get('remaining'),
+                  [cm['state'] for cm in order.get('commits', [])])
+        check('expired hold: 3-unit cancel leaves 7 open (%s)' % case,
+              actual == (200, 'open', 7, 7, ['released']), actual)
+
     print('== writ: ignore ==')
     c, r = req(base, '/v1/ignore', {'uuid': 'uu-c', 'on': True}, tok_p)
     check('ignore on', c == 200 and r.get('ok'), r)

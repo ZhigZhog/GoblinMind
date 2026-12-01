@@ -1271,9 +1271,9 @@ def o_verb(conn, ctx):
     if not row or row[1] != ctx['b'] or row[13] != 'open':
         ctx['send'](404, {'error': 'order'})
         return None
-    if _expire_order(conn, ctx['oid'], ctx['now']):
-        # expired under us — ops on dead orders must not apply
-        # (was a live claim/fill window between expires and GC)
+    expired = _expire_order(conn, ctx['oid'], ctx['now'])
+    row = None if expired else _order_row(conn, ctx['oid'])
+    if not row or row[1] != ctx['b'] or row[13] != 'open':
         ctx['send'](404, {'error': 'order'})
         return None
     if spec[0] == 'poster' and row[14] != ctx['install']:
