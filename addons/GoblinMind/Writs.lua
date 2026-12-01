@@ -2249,11 +2249,12 @@ end
 -- foreign-capsule pricing: our DB only knows OUR recipes, so an
 -- advertised enchant's mats come from the link's own tooltip —
 -- the Reagents: section lists "Name (n)" chunks until a line
--- stops resolving to items. Any chunk that won't resolve to a
--- priced item kills the suggestion — a partial sum understates.
+-- starts with non-item text. Once a reagent line starts, any
+-- missing item or price kills the suggestion — a partial sum understates.
 -- Same 25% service margin as W.Suggest's mat-only fallback.
 local reagTT
 local function ReagentCost(link)
+	local info = C_Item and C_Item.GetItemInfo or GetItemInfo
 	if reagTT == nil then
 		local ok, tt = pcall(CreateFrame, "GameTooltip",
 			"GMReagProbe", UIParent, "GameTooltipTemplate")
@@ -2272,19 +2273,25 @@ local function ReagentCost(link)
 			if s:find("^Reagents:") then
 				on = i
 			elseif on then
-				local resolved = true
+				local started, stop
 				for chunk in s:gmatch("[^,]+") do
 					local nm, cnt = chunk:match(
 						"^%s*(.-)%s*%(%s*(%d+)%s*%)%s*$")
 					nm = nm or chunk:match("^%s*(.-)%s*$")
-					local _, lk = GetItemInfo and GetItemInfo(nm)
+					local lk = info and select(2, info(nm))
 					local id = lk and GM.LinkID(lk)
-					if not id then resolved = nil break end
-					cost = cost + (tonumber(cnt) or 1)
-						* (GM.Price("dbmarket", id)
-							or (GM.ItemEntry(id) or {}).mb or 0)
+					if not id then
+						if started then return nil end
+						stop = true
+						break
+					end
+					started = true
+					local price = GM.Price("dbmarket", id)
+						or (GM.ItemEntry(id) or {}).mb
+					if not price then return nil end
+					cost = cost + (tonumber(cnt) or 1) * price
 				end
-				if not resolved then break end
+				if stop then break end
 			end
 		end
 	end
