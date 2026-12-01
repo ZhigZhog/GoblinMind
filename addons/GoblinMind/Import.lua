@@ -174,9 +174,7 @@ local function ImportTsmGroups()
 					if opType and first then
 						local importedNames = importedTsmOpNames[opType]
 						local target = importedNames and importedNames[first]
-						if target then
-							GM.Groups.AssignOp(path, opType, target)
-						else
+						if not (target and GM.Groups.AssignOp(path, opType, target)) then
 							local name = first == "#Default" and "Default" or first
 							if not GM.Groups.AssignOp(path, opType, name) then
 								GM.Groups.AssignOp(path, opType, "TSM " .. name)
