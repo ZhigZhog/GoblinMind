@@ -17,7 +17,7 @@ local guildCache = {}     -- [itemID] = qty, current gbank tab only
 -- post phantoms every refresh. The fingerprint is stable for the
 -- life of a listing; `n` tracks how many identical listings share it.
 local auctionCache = {}   -- [fp] = {fp, aid, idx, itemID, qty, buyout, tLeft, at, n}
-local auctionCounts = {}  -- [itemID] = qty across distinct fingerprints
+local auctionCounts = {}  -- [itemID] = qty across active listings
 local soldRows = {}       -- status~=0 enum rows — sold, proceeds inbound
 local aidIndex = {}       -- [raw auctionID or enum index] = fp — resolves
                           -- cancel callers' raw ids back to their entry
@@ -323,7 +323,7 @@ local function SetOwnedAuctions(rows)
 	local counts = {}
 	for _, a in pairs(rows) do
 		if a.itemID then
-			counts[a.itemID] = (counts[a.itemID] or 0) + (a.qty or 0)
+			counts[a.itemID] = (counts[a.itemID] or 0) + (a.qty or 0) * (a.n or 1)
 		end
 	end
 	auctionCache, auctionCounts = rows, counts
