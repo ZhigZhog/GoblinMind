@@ -42,6 +42,7 @@ GM.Ledger = { Record = function(kind) ledgerKind = kind end }
 
 local key = { itemID = id }
 local requested
+Enum = { AuctionHouseNotification = { BidPlaced = 0 } }
 C_AuctionHouse = {
 	MakeItemKey = function() return key end,
 	SendSearchQuery = function(k) requested = k end,
@@ -112,6 +113,12 @@ local function planResult(plan)
 	return step and step.kind or "none", plan and plan.spend or 0,
 		step and step.auctionID, plan and #plan.steps or 0
 end
+local function acceptBid()
+	if placed then
+		fire_event("AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION",
+			Enum.AuctionHouseNotification.BidPlaced, "Bid placed", placed[1])
+	end
+end
 
 return {
 	solver = function(mixed)
@@ -152,6 +159,7 @@ return {
 		local bought = placed and placed[1]
 		placed = nil
 		GM.Shopping.BidHit(hit)
+		acceptBid()
 		return bought, placed and placed[1], ledgerKind
 	end,
 	browse = function(zeroBuyout)
@@ -163,6 +171,7 @@ return {
 		end)
 		local button = ui.askRows[1].act
 		button:OnClick()
+		acceptBid()
 		return button.text.value, placed and placed[1], placed and placed[2], ledgerKind
 	end,
 }
