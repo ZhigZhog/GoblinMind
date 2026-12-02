@@ -281,6 +281,42 @@ class SubcraftSurplusTest(unittest.TestCase):
                 self.assertEqual(plan_for(runtime, fixture)(True), "CRAFT post buy mailcollect")
                 self.assertEqual(plan_for(runtime, fixture)(False), "CRAFT")
 
+    def test_open_mailbox_does_not_route_collection_before_purchase(self):
+        fixture = r"""
+        return function(itinerary)
+            MailFrame = { IsShown = function() return true end }
+            stock = { [10] = { bags = 2 } }
+            GoblinMindCrafting = { queue = {}, recipes = {
+                [101] = { itemID = 99, mats = { { id = 10, qty = 2 } } },
+                [102] = { itemID = 98, mats = { { id = 10, qty = 2 } } },
+            } }
+            if itinerary then
+                GM.Trade.QueuePlan({ steps = {
+                    { recipeID = 101, qty = 1 }, { recipeID = 102, qty = 1 },
+                } })
+                assert(GM.Crafting.QueueEmit())
+            else
+                GM.Crafting.Queue(102, 2)
+            end
+            local order = {}
+            for _, s in ipairs(plan.steps) do
+                order[#order + 1] = s.verb and s.verb .. ":" .. s.recipeID
+                    or s.kind .. ":" .. s.qty
+            end
+            return table.concat(order, " ")
+        end
+        """
+        for runtime in (lua51, luajit21):
+            build = plan_for(runtime, fixture)
+            for itinerary, label, expected in (
+                (False, "single recipe", "buy:2 mailcollect:2 CRAFT:102"),
+                (True, "itinerary", "CRAFT:101 post:1 buy:2 mailcollect:2 CRAFT:102 post:1"),
+            ):
+                with self.subTest(runtime=runtime.__name__, plan=label):
+                    actual = build(itinerary)
+                    print(f"{runtime.__name__} open mailbox ({label}): {actual}")
+                    self.assertEqual(actual, expected)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(add_help=False)

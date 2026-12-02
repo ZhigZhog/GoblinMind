@@ -1405,7 +1405,8 @@ end
 -- keep their post-order dependency chain inside the final leg. A
 -- location that's ALREADY open goes first (adaptive start — the
 -- player standing at the bank shouldn't be walked to the AH for
--- step 1). Stable: intra-leg order is emit order.
+-- step 1). The mailbox is not promoted: collecting winnings depends
+-- on the AH buy. Stable: intra-leg order is emit order.
 local LEG_RANK = {
 	buy = 10, post = 10, cancel = 10, bid = 10,    -- AH leg
 	fetch = 20, move = 20,                       -- bank leg
@@ -1418,7 +1419,6 @@ local function OpenLeg()
 	if GM.AH and GM.AH.open then return 10 end
 	if BankFrame and BankFrame:IsShown() then return 20 end
 	if MerchantFrame and MerchantFrame:IsShown() then return 30 end
-	if MailFrame and MailFrame:IsShown() then return 40 end
 end
 
 local function RouteSteps(steps, projected)
