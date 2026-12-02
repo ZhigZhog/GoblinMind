@@ -2013,6 +2013,7 @@ function C.QueueSet(recipeID, qty)
 	-- unlearned recipes never queue — they render as info rows and
 	-- clicking them shows where-to-get text instead
 	if r.unlearned and (qty or 0) > 0 then return end
+	local previous = GoblinMindCrafting.queue[recipeID]
 	if qty and qty > 0 then
 		GoblinMindCrafting.queue[recipeID] = floor(qty)
 		GoblinMindCrafting.queueOrder = GoblinMindCrafting.queueOrder or {}
@@ -2024,21 +2025,8 @@ function C.QueueSet(recipeID, qty)
 		local i = OrderIndex(recipeID)
 		if i then tremove(GoblinMindCrafting.queueOrder, i) end
 	end
-	-- the sequence stamp only survives exact membership: any hand
-	-- edit means the queue is no longer the plan's program
-	local seq = GoblinMindCrafting.queueSeq
-	if seq then
-		if qty and qty > 0 then
-			local inSeq
-			for _, v in ipairs(seq) do
-				if v == recipeID then inSeq = true break end
-			end
-			if not inSeq then GoblinMindCrafting.queueSeq = nil end
-		else
-			for i, v in ipairs(seq) do
-				if v == recipeID then tremove(seq, i) break end
-			end
-		end
+	if previous ~= GoblinMindCrafting.queue[recipeID] then
+		GoblinMindCrafting.queueSeq = nil
 	end
 end
 
@@ -2130,8 +2118,11 @@ function C.QueueEmit()
 	if stamped then
 		local listed = {}
 		for _, e in ipairs(entries) do listed[e.recipeID] = true end
-		for _, rid in ipairs(seq) do
-			if not listed[rid] then stamped = false break end
+		for _, batch in ipairs(seq) do
+			if type(batch) ~= "table" or not listed[batch.recipeID] then
+				stamped = false
+				break
+			end
 		end
 	end
 	local steps
@@ -2139,7 +2130,8 @@ function C.QueueEmit()
 		steps = {}
 		local byId = {}
 		for _, e in ipairs(entries) do byId[e.recipeID] = e end
-		for _, rid in ipairs(seq) do
+		for _, batch in ipairs(seq) do
+			local rid = batch.recipeID
 			local e = byId[rid]
 			local r = GoblinMindCrafting.recipes[rid]
 			if not e and r and r.unlearned then
@@ -2161,7 +2153,7 @@ function C.QueueEmit()
 				-- double-buys at click time (bags gained since
 				-- emit satisfy the later leg without spending)
 				for _, st in ipairs(BuildPlanSteps({ {
-					recipeID = rid, qty = e.qty,
+					recipeID = rid, qty = batch.qty,
 					itemID = r and r.itemID,
 					name = r and r.name, prof = r and r.prof } })) do
 					tinsert(steps, st)
@@ -2181,7 +2173,7 @@ function C.QueueEmit()
 							name = (GM.ItemName
 								and GM.ItemName(r.itemID))
 								or r.name or "item",
-							qty = (r.numMade or 1) * e.qty,
+							qty = (r.numMade or 1) * batch.qty,
 							unit = unit,
 							desc = "sell the craft — proceeds fund"
 								.. " the next segment" })

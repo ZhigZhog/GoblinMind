@@ -442,7 +442,7 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 end
 
 -- QueuePlan(plan) — the P5 hand-off: every craft step into the
--- crafting queue through C.QueueAdd (its own gate drops unlearned
+-- crafting queue through C.QueueSet (its own gate drops unlearned
 -- recipes — those stay informational in the plan's learn list).
 -- Returns a summary: queued/skipped counts + the consolidated
 -- farm-sourced mats (src == "farm") minus current ownership — the
@@ -459,24 +459,19 @@ function T.QueuePlan(plan)
 		return nil, "crafting queue unavailable"
 	end
 	local queued, skipped = 0, 0
-	local seq = {}
+	local seq, totals, order = {}, {}, {}
 	for _, st in ipairs(plan.steps) do
+		local rid = st.recipeID
 		if st.unlearned then
 			skipped = skipped + 1
 		else
-			-- QueueSet not Add: a level plan is a complete program,
-			-- not a top-up — re-running QUEUE PLAN must reproduce the
-			-- same queue, not stack another copy of the path on it
-			GM.Crafting.QueueSet(st.recipeID, st.qty)
+			if not totals[rid] then tinsert(order, rid) end
+			totals[rid] = (totals[rid] or 0) + st.qty
 			queued = queued + 1
 		end
-		-- sequence covers every plan step in order — even skipped
-		-- unlearned ones, so a recipe the user then goes and learns
-		-- still slots into its correct position when queued by hand
-		if not seq[#seq] or seq[#seq] ~= st.recipeID then
-			seq[#seq + 1] = st.recipeID
-		end
+		tinsert(seq, { recipeID = rid, qty = st.qty })
 	end
+	for _, rid in ipairs(order) do GM.Crafting.QueueSet(rid, totals[rid]) end
 	-- the ordering stamp: a level plan is a SEQUENCE — later recipes
 	-- require the skill the earlier ones earn. QueueEmit reads this
 	-- to emit per-recipe segments instead of one consolidated batch

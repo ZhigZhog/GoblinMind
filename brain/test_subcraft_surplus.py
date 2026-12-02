@@ -97,7 +97,7 @@ def plan_for(runtime, fixture=FIXTURE):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute(SETUP)
-    for name in ("Pricing", "Crafting"):
+    for name in ("Pricing", "Tradeskill", "TradePlan", "Crafting"):
         lua.execute((ADDON / f"{name}.lua").read_text(encoding="utf-8"),
                     "GoblinMind", lua.globals().GM)
     return lua.execute(fixture)
@@ -133,6 +133,27 @@ class SubcraftSurplusTest(unittest.TestCase):
             with self.subTest(runtime=runtime.__name__):
                 first, expected_first, second, expected_second = plan_for(runtime, LOOKUP_FIXTURE)()
                 self.assertEqual((first, second), (expected_first, expected_second))
+
+    def test_repeated_level_recipe_keeps_each_batch_quantity(self):
+        fixture = r"""
+        GoblinMindCrafting = { queue = {}, recipes = {
+            [101] = { itemID = 99 }, [102] = { itemID = 98 },
+        } }
+        local p = { steps = {
+            { recipeID = 101, qty = 2 }, { recipeID = 102, qty = 4 },
+            { recipeID = 101, qty = 3 },
+        } }
+        GM.Trade.QueuePlan(p)
+        GM.Trade.QueuePlan(p)
+        assert(GM.Crafting.QueueEmit())
+        local casts = {}
+        for _, s in ipairs(plan.steps) do
+            if s.verb == "CRAFT" then casts[#casts + 1] = s.recipeID .. ":" .. s.qty end
+        end
+        return GoblinMindCrafting.queue[101], table.concat(casts, ",")
+        """
+        for runtime in (lua51, luajit21):
+            self.assertEqual(plan_for(runtime, fixture), (5, "101:2,102:4,101:3"))
 
 
 if __name__ == "__main__":
