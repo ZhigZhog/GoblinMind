@@ -147,7 +147,7 @@ function GetNumLootItems() return #_LOOT end
 function GetLootSlotInfo(i)
 	local r = _LOOT[i]
 	-- pos 6 = locked (roll-pending); pos 7 = isQuest
-	return nil, r.name, r.qty, nil, nil, r.locked, nil
+	return nil, r.name, r.qty, nil, nil, r.locked, r.isQuest
 end
 function GetLootSlotLink(i)
 	return _LOOT[i].link
@@ -2400,6 +2400,36 @@ ev('CHAT_MSG_LOOT', loot_self % '|cnIQ2:|Hitem:1234h[Compact Link]|h|r')
 recs = lua.eval('_LOOTREC')
 check(f'compact loot link: expected one receipt, got {len(recs)}',
       len(recs) == 1 and recs[1].id == 1234 and recs[1].q == 1)
+
+lua.execute(r'''
+	_NOW.t = _NOW.t + 10
+	_LOOTREC = {}
+	_PREV_C_ITEM = C_Item
+	C_Item = {
+		GetItemInfoInstant = function(id)
+			if id == 2794 then return id, "Quest", "", "", 1, 12 end
+		end,
+		GetItemInfo = function(id)
+			if id == 2795 then
+				return "Book", nil, 1, 1, 1, "Quest", "", 1, "", 1, 0, 12
+			end
+		end,
+	}
+	SetLoot({
+		{ name = "Book", qty = 1, isQuest = true,
+		  link = "|Hitem:2794|h[Book]|h" },
+		{ name = "Book", qty = 1, isQuest = true,
+		  link = "|Hitem:2795|h[Book]|h" },
+	})
+''')
+ev('LOOT_OPENED')
+ev('CHAT_MSG_LOOT', loot_self % '|Hitem:2794|h[Book]|h')
+ev('LOOT_CLOSED')
+ev('CHAT_MSG_LOOT', loot_self % '|Hitem:2795|h[Book]|h')
+recs = lua.eval('_LOOTREC')
+check(f'quest loot: expected no ledger receipts, got {len(recs)}',
+      len(recs) == 0)
+lua.execute('C_Item, _PREV_C_ITEM = _PREV_C_ITEM, nil')
 
 print('== import seed: foreign co-loot stays out ==')
 lua.execute(r'''

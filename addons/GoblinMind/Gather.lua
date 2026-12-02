@@ -3272,6 +3272,17 @@ end
 
 local lootSelf = LootReceiptPattern(LOOT_ITEM_SELF)
 local lootSelfMultiple = LootReceiptPattern(LOOT_ITEM_SELF_MULTIPLE)
+local QUEST_ITEM_CLASS = 12
+
+local function IsQuestLoot(id)
+	local instant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+	local classID = instant and select(6, instant(id))
+	if not classID then
+		local info = C_Item and C_Item.GetItemInfo or GetItemInfo
+		classID = info and select(12, info(id))
+	end
+	return classID == QUEST_ITEM_CLASS
+end
 
 -- Only the player's loot receipt confirms an item entered bags.
 -- Window snapshots still feed the yield model, not the ledger.
@@ -3285,7 +3296,7 @@ local function LootLedger(msg)
 	local link = tonumber(a) and b or a
 	local id = tonumber(link:match("|Hitem:(%d+)[:|]")
 		or link:match("|Hitem:(%d+)h%["))
-	if id and qty > 0 then
+	if id and qty > 0 and not IsQuestLoot(id) then
 		GM.Ledger.Record("loot", { itemID = id, qty = qty })
 	end
 end
