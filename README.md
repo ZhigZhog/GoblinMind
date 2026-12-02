@@ -6,9 +6,9 @@ buy-order boards, crafting planner + profit-seeking level solver,
 ledger, gathering routes + map overlays, group/operation system,
 market terminal, session takeovers — TSM-styled dark UI, **no TSM required**.
 
-**0.4.0-beta** — live on
-[CurseForge](https://www.curseforge.com/wow/addons/goblinmind) and
-[Releases](https://github.com/ZhigZhog/GoblinMind/releases).
+**0.4.0-beta** — see [GitHub Releases](https://github.com/ZhigZhog/GoblinMind/releases)
+for downloads and the [changelog](CHANGELOG.md) for what's new.
+See the [roadmap](ROADMAP.md) for what's next.
 Expect rough edges; bug reports file themselves to the issue
 tracker (see Bug reports).
 
@@ -22,9 +22,9 @@ tracker (see Bug reports).
 
 ## Install
 
-1. Extract the zip into `Interface/AddOns/` — you should end up with
-   `Interface/AddOns/GoblinMind/` and `Interface/AddOns/GoblinMind_Data/`.
-2. Enable both addons at the character select screen.
+1. Extract the zip into `Interface/AddOns/` so it contains three sibling
+   folders: `GoblinMind/`, `GoblinMind_Data/`, and `GoblinUI/`.
+2. Enable all three addons at the character select screen.
 3. **Start the brain** — double-click
    `Interface/AddOns/GoblinMind/brain/goblin_brain.py` once while
    you play (needs Python 3.x). On first run it self-registers to
@@ -188,10 +188,9 @@ positioned where the path needs a new schematic.
 Node and farm tracking that learns as you play. Herb, mine, and fish
 nodes record as exact spawn points — fishing schools come pre-seeded
 from 1,436 static spawn records, so catches near a school mint a
-named node at the school's position (`Oily Blackmouth School`,
-`pool=true`) instead of anonymous open water; killing mobs builds
-**farm zones**
-with observed drop rates, kill rates, and expected value per hour
+named node at the school's position (for example, Oily Blackmouth
+School) instead of anonymous open water. Killing mobs builds
+**farm zones** with observed drop rates, kill rates, and expected value per hour
 (sustained GPM — spawn capacity and respawn bounds included, not just
 raw yield). The leaderboard ranks camps by real money rate; click a
 row to inspect, double-click to plant a waypoint.
@@ -199,11 +198,15 @@ row to inspect, double-click to plant a waypoint.
 **BUILD** solves the most profitable loop in the scoped zone and
 starts running it immediately — an in-world **marker** (pulse ring +
 distance readout) chases you stop to stop, advancing as you arrive.
-Routes save/load per zone. The map pane inside the window shows real
+Routes save and load per zone and stay within the zone they were
+recorded in. The map pane inside the window shows real
 terrain (MapWise when installed, parchment + explored tiles
 otherwise); world map and minimap overlays show node pins, camp
 blobs, and the route loop, each on its own opacity channel in
-settings. `/goblin gatherimport` pulls in GatherLite data.
+settings. Shift-click or right-click a gathering leaderboard row
+to share its map pin in chat. Recipients can click the link to place
+a waypoint; GoblinMind users also learn shared gathering spots.
+`/goblin gatherimport` pulls in GatherLite data.
 
 ### Groups & operations (`/goblin groups`, `/goblin ops`)
 
@@ -320,9 +323,7 @@ over the mesh when the backend is unreachable.
 Settings → BUG REPORT (or `/goblin bug`) opens the report window —
 diagnostics block + screenshot shortcut. FILE REPORT stages the report
 in SavedVariables; the watcher files it to the **GitHub issue
-tracker** on the next flush and the addon clears it once filed. The
-full beta test protocol lives in
-[`WoWVault/beta-test-plan.md`](WoWVault/beta-test-plan.md).
+tracker** on the next flush and the addon clears it once filed.
 
 ## Rules of the road
 
@@ -338,12 +339,11 @@ full beta test protocol lives in
 ```
 addons/GoblinMind/        the in-game addon (Lua)
 addons/GoblinMind_Data/   generated price database addon (Data.lua is emitted)
+addons/GoblinUI/          shared UI toolkit (required)
 brain/goblin_brain.py     SV watcher + book emitter + bug filer + backend client
 brain/goblin_server.py    crowdsource backend (optional, self-hostable)
 brain/install.py          watcher/server Startup registration + --host setup
 scripts/                  deploy helpers (sync-addons.bat, package-release.py)
-WoWVault/                 design notes — architecture, Forever API surface,
-                          TSM theme palette, code notes, API reference
 AGENTS.md                 project conventions + client quirks
 ```
 
