@@ -2119,7 +2119,9 @@ function C.QueueEmit()
 		local listed = {}
 		for _, e in ipairs(entries) do listed[e.recipeID] = true end
 		for _, batch in ipairs(seq) do
-			if type(batch) ~= "table" or not listed[batch.recipeID] then
+			local rid = type(batch) == "table" and batch.recipeID
+			local r = GoblinMindCrafting.recipes[rid]
+			if not listed[rid] and not (r and r.unlearned) then
 				stamped = false
 				break
 			end

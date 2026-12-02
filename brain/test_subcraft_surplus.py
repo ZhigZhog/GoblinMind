@@ -155,6 +155,26 @@ class SubcraftSurplusTest(unittest.TestCase):
         for runtime in (lua51, luajit21):
             self.assertEqual(plan_for(runtime, fixture), (5, "101:2,102:4,101:3"))
 
+    def test_level_itinerary_keeps_training_note_between_crafts(self):
+        fixture = r"""
+        GoblinMindCrafting = { queue = {}, recipes = {
+            [101] = { itemID = 99 }, [102] = { itemID = 98, unlearned = true },
+            [103] = { itemID = 97 },
+        } }
+        GM.Trade.QueuePlan({ steps = {
+            { recipeID = 101, qty = 2 }, { recipeID = 102, qty = 4, unlearned = true },
+            { recipeID = 103, qty = 3 },
+        } })
+        assert(GM.Crafting.QueueEmit())
+        local notes = {}
+        for _, s in ipairs(plan.steps) do
+            if s.kind == "note" then notes[#notes + 1] = s.verb .. ":" .. s.recipeID end
+        end
+        return table.concat(notes, ","), GoblinMindCrafting.queue[102]
+        """
+        for runtime in (lua51, luajit21):
+            self.assertEqual(plan_for(runtime, fixture), ("CRAFT:101,TRAIN:102,CRAFT:103", None))
+
 
 if __name__ == "__main__":
     unittest.main()
