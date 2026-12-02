@@ -3,7 +3,7 @@
 ## IconTexture: Interface\AddOns\GoblinMind\Media\chrome-gear.tga
 ## Notes: Model-driven price estimates in tooltips and a guided, click-per-step auction plan queue. Standalone — in-house book feed via the GoblinMind brain.
 ## Author: ZhigZhog
-## Version: 0.3.2-beta
+## Version: 0.4.0-beta
 ## SavedVariables: GoblinMindSettings, GoblinMindPrices, GoblinMindLedger, GoblinMindGroups, GoblinMindHistory, GoblinMindCrafting, GoblinMindGather
 ## Dependencies: GoblinMind_Data, GoblinUI
 
