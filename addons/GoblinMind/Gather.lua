@@ -98,8 +98,11 @@ end
 -- one declarative record per gather kind drives every consumer:
 -- cast attribution, item-family verdicts, GatherLite imports,
 -- node-vs-zone behavior, display colors/labels, layer toggles,
--- route gating. Blizzard (or Forever) adding a gather type =
--- one G.RegisterKind call — the rest of the system never sees it.
+-- route gating. The defs themselves live on the tradeskill
+-- registry (Tradeskill.lua, loaded before this file): skills
+-- declare a gather facet; pseudo kinds are gather-only records.
+-- Blizzard (or Forever) adding a gather type = a gather facet
+-- on a skill record — nothing below changes.
 --
 -- fields:
 --   node      — point-spawn kind (routes); false/nil = zone kind
@@ -146,54 +149,49 @@ function G.RegisterKind(def)
 	for _, c in ipairs(def.cats or {}) do CAT_KIND[c] = id end
 end
 
-G.RegisterKind{ id = "herb", label = "HERB",
-	color = { 0.2, 0.9, 0.3 }, node = true,
-	cats = { "herb" }, castIds = { 2383 },
-	castNames = { "herb gathering" }, glCats = { "herbalism" } }
-G.RegisterKind{ id = "mine", label = "MINE",
-	color = { 0.95, 0.7, 0.2 }, node = true,
-	cats = { "ore" }, castIds = { 2580 },
-	castNames = { "mining" }, glCats = { "mining" } }
-G.RegisterKind{ id = "fish", label = "FISH",
-	color = { 0.35, 0.65, 0.95 }, node = true,
-	cats = { "fish" }, corpse = true, keepArm = true,
-	-- fishing is a channel, not a tap: the catch lands ~21s past
-	-- cast-succeed — WINDOW_SEC's 3s arm expired before every
-	-- splash. armSec covers the channel as a SUCCEEDED fallback;
-	-- CHANNEL_START arms to the channel's own endTime instead
-	armSec = 24,
-	-- a fishing farm IS the one spot: no loop exists to solve.
-	-- cycleSec is the cast+loot cadence — the ~21s channel plus
-	-- recast latency — so a lone spot still gets an honest gpm
-	spot = true, cycleSec = 22,
-	castIds = { 7620 }, castNames = { "fishing" },
-	glCats = { "fishing" } }
-G.RegisterKind{ id = "skin", label = "SKIN",
-	color = { 0.7, 0.45, 0.25 }, area = true,
-	cats = { "leather" }, tailKill = true, keepArm = true,
-	castIds = { 8613 }, castNames = { "skinning" } }
-G.RegisterKind{ id = "hunt", label = "HUNT",
-	color = { 0.9, 0.4, 0.2 }, area = true }
-G.RegisterKind{ id = "cloth", label = "CLOTH",
-	color = { 0.85, 0.85, 0.95 }, area = true,
-	cats = { "cloth" }, corpse = true }
-G.RegisterKind{ id = "cook", label = "COOK",
-	color = { 0.95, 0.55, 0.55 },
-	cats = { "flesh" }, corpse = true }
-G.RegisterKind{ id = "chest", label = "CHEST",
-	color = { 0.85, 0.75, 0.45 }, node = true,
-	-- object taps: Forever loots most chests instantly with no
-	-- SUCCEEDED, so recording rides the no-corpse catch-all below;
-	-- the cast IDs arm it when the client reports one. keepArm
-	-- because the cast IS the evidence — a dead target standing
-	-- beside the chest must not drop it to a hunt kill
-	keepArm = true,
-	-- the open cast names the object type — a chest holding
-	-- ore-family items is still a chest, so the item verdict
-	-- can't re-classify the window
-	armWins = true,
-	castIds = { 3365, 5108, 22810, 22811 },
-	castNames = { "opening" } }
+-- every skill record's gather facet registers a kind — T.Order
+-- is declared to produce KINDS = herb, mine, fish, skin, hunt,
+-- cloth, cook, chest exactly as before
+GM.Trade.Each(function(sk)
+	local d = sk.gather and sk.gather.def
+	if d then G.RegisterKind(d) end
+end)
+
+-- imported GatherLite loot lists seeded whole co-loot tables into
+-- node yields — a Copper Vein's Shiny Red Apple at "0%". Named
+-- yields and bare gather-kind keys keep only family items +
+-- non-foreign unknowns; hunt/skin/chest keys legitimately hold
+-- co-loot and stay untouched
+function G.HealYields()
+	local reg = GM.Gathering and GM.Gathering.nodes
+	local IC = GM.Gathering and GM.Gathering.ItemCat
+	local vetoed = GM.Gathering and GM.Gathering.ItemVetoed
+	for key, y in pairs(db.yields or {}) do
+		-- fam for a bare kind key is its own family; a node name
+		-- resolves through the registry table's first item
+		local fam
+		local def = G.KindDefs[key]
+		if def and def.cats and def.cats[1] then
+			fam = def.cats[1]
+		elseif reg and reg[key] and reg[key][1] then
+			fam = IC and IC(reg[key][1].id)
+		end
+		if fam and y.items then
+			for id in pairs(y.items) do
+				local c = IC and IC(id)
+				if (c and c ~= fam) or (not c and vetoed
+						and vetoed(id)) then
+					y.items[id] = nil
+				end
+			end
+		end
+	end
+end
+local YIELD_V = 1
+if (db.yieldV or 0) < YIELD_V and db.yields then
+	G.HealYields()
+	db.yieldV = YIELD_V
+end
 
 
 -- hunt = the mob-farm kind — no cast; every non-gather loot window
@@ -1635,24 +1633,33 @@ local function GLImportOne(e, kind)
 		end
 	end
 	if items then
-		UpdateYield(YieldRec(nd.name or kind), items)
-		-- GatherLite tags the node type — an unmapped custom id
-		-- riding a mining node IS ore; learn it once here. But the
-		-- table must PROVE the family first: GatherLite loot lists
-		-- also hold whatever junk sat beside the node (mob drops,
-		-- apples) — teaching those "ore"/"herb" turns later corpse
-		-- windows into gather verdicts. No already-known family
-		-- item in the table = don't teach the unknowns
+		-- GatherLite loot lists hold whatever sat beside the node
+		-- (a mob's apple isn't vein loot): seed + learn only what
+		-- the table itself PROVES — known family members, plus
+		-- unknowns that aren't provably foreign, and only when a
+		-- family item vouches for the list. A loot list with no
+		-- family item is co-located junk: seeds nothing, teaches
+		-- nothing
 		local def = G.KindDefs[kind]
 		local fam = def and def.cats and def.cats[1] or kind
 		local IC = GM.Gathering and GM.Gathering.ItemCat
-		if GM.Gathering.LearnCat and IC then
-			local proof
-			for id in pairs(items) do
-				if IC(id) == fam then proof = true break end
+		local vetoed = GM.Gathering and GM.Gathering.ItemVetoed
+		local seed, proof
+		if IC then
+			for id, q in pairs(items) do
+				local c = IC(id)
+				if c == fam or (not c and not (vetoed
+						and vetoed(id))) then
+					seed = seed or {}
+					seed[id] = q
+					if c == fam then proof = true end
+				end
 			end
-			if proof then
-				for id in pairs(items) do
+		end
+		if seed and proof then
+			UpdateYield(YieldRec(nd.name or kind), seed)
+			if GM.Gathering.LearnCat then
+				for id in pairs(seed) do
 					if not IC(id) then
 						GM.Gathering.LearnCat(id, fam)
 					end
@@ -3122,6 +3129,47 @@ tick:SetScript("OnUpdate", function(_, dt)
 	end
 end)
 
+-- ======================== static pool spawns ========================
+-- vmangos gameobject type-25 rows, emitted as GoblinMindDB.fishPools
+-- — the school/open-water split's known-spawn half. Pool names never
+-- surface through any client API (the gatherdebug probe settled it:
+-- nothing at cast, channel, loot, or hover), but spawn points are
+-- static world truth — imported exactly like recipe/drop sources.
+-- Coordinate frame verified against live UnitPosition captures:
+-- x->n, y->w, map->c (a recorded Westfall catch zone centered 11yd
+-- off an Oily Blackmouth School row).
+local poolIdx, poolIdxSrc
+local function PoolNear(pos, yd)
+	if not (pos and pos.n and pos.w) then return nil end
+	-- keyed on the source table identity: the brain re-emits
+	-- GoblinMindDB wholesale, and a reference-stable cache would
+	-- keep serving the pre-emit rows forever
+	local rows = GoblinMindDB and GoblinMindDB.fishPools
+	-- not-poolIdx guard: with no fishPools in the DB rows is nil and
+	-- poolIdxSrc starts nil — nil==nil would skip the build and leave
+	-- poolIdx nil forever (the live error at the index below; the sim
+	-- never caught it because its fixture DB always carries pools)
+	if poolIdxSrc ~= rows or not poolIdx then
+		poolIdxSrc = rows
+		poolIdx = {}
+		for _, r in ipairs(rows or {}) do
+			local c = r.c or 0
+			poolIdx[c] = poolIdx[c] or {}
+			poolIdx[c][#poolIdx[c] + 1] = r
+		end
+	end
+	local best, bd
+	for _, r in ipairs(poolIdx[pos.c or 0] or {}) do
+		local dn = r.n - pos.n
+		local dw = r.w - pos.w
+		local d = (dn * dn + dw * dw) ^ 0.5
+		if d <= yd and (not bd or d < bd) then
+			best, bd = r, d
+		end
+	end
+	return best
+end
+
 -- ======================== loot capture ========================
 
 local arm -- { kind, pos, until_ }
@@ -3145,6 +3193,63 @@ local function ArmWindow(kind, until_)
 		items = format("%.1fs", arm.until_ - GetTime()) })
 end
 
+-- ======================== object-name probe ========================
+-- THE P2 question: does a fishing pool's name surface anywhere the
+-- addon can read? Herb/mine nodes sometimes report through unit
+-- APIs; pools aren't units — the candidate channels are the mouse
+-- tooltip (classic clients name world objects on hover), the unit
+-- belts, and the mouse focus. ProbeSnap captures all of them into
+-- a small ring at gather-relevant moments; /goblin gatherdebug
+-- prints the ring plus a LIVE probe, so mousing over a school and
+-- running the command settles the question in one screenshot.
+local dbgRing = {}
+
+local function ProbeSnap(tag)
+	local s = { t = GetTime(), tag = tag }
+	if GameTooltip and GameTooltip.IsShown
+		and pcall(GameTooltip.IsShown, GameTooltip)
+		and GameTooltip:IsShown() then
+		-- secret strings throw on ANY comparison — the read, the
+		-- emptiness test, and the secrecy probe all live inside
+		-- pcalls (the Skinnable precedent). A secret tooltip line
+		-- is itself probe evidence: names that can't be read
+		-- can't drive detection
+		local ok, txt = pcall(function()
+			local fs = _G["GameTooltipTextLeft1"]
+			local t = fs and fs:GetText()
+			if not t then return nil end
+			if not pcall(function()
+				return t ~= "" and t == t
+			end) then
+				return "(secret)"
+			end
+			if t == "" then return nil end
+			return t
+		end)
+		if ok and txt then s.tt = txt end
+	end
+	if UnitName then
+		local okM, mo = pcall(UnitName, "mouseover")
+		if okM and mo then s.mo = mo end
+		local okT, tg = pcall(UnitName, "target")
+		if okT and tg then s.tgt = tg end
+	end
+	if GetMouseFocus then
+		local okF, f = pcall(GetMouseFocus)
+		if okF and f then
+			local okN, nm = pcall(function()
+				return f.GetName and f:GetName()
+			end)
+			if okN and nm then s.focus = nm end
+		end
+	end
+	dbgRing[#dbgRing + 1] = s
+	if #dbgRing > 8 then tremove(dbgRing, 1) end
+	return s
+end
+G.DbgProbe = ProbeSnap
+function G.DbgRing() return dbgRing end
+
 -- loot window -> itemID->qty. Drops.lua owns THE decode — every
 -- loot consumer derives from GM.Drops.ReadWindow so the yield
 -- records and the drop-rate store can never disagree on what a
@@ -3153,10 +3258,48 @@ local function LootItems()
 	local w = GM.Drops and GM.Drops.ReadWindow
 		and GM.Drops.ReadWindow()
 	if not w then return nil end
-	return w.items, w.firstID
+	return w.items, w.firstID, w.locked
 end
 
 local lastLootSig, lastLootT
+-- roll-pending parks: locked slots aren't receipt — they park
+-- until a later fire shows them unlocked, so a won roll counts
+-- ONCE at resolve, not at window-open + resolve (the ×2 bug).
+-- TTL-bounded so a dead park can't merge a fresh corpse's
+-- identical drop into a stale roll window
+local pendRoll           -- { [id] = parkTime }
+local ROLL_TTL = 90      -- parked rolls die with the roll window
+
+-- the ONE ledger insertion path for loot (PinAdd's shape): every
+-- receipt write flows through LootLedger. resolve=true means this
+-- fire is the roll resolving — only parked items record; the
+-- window's other items already counted when it opened
+local function LootLedger(items, locked, resolve)
+	if not (GM.Ledger and GM.Ledger.Record) then return end
+	local t = GetTime()
+	for id, q in pairs(items) do
+		if locked and locked[id] then
+			pendRoll = pendRoll or {}
+			pendRoll[id] = pendRoll[id] or t
+		elseif resolve then
+			if pendRoll and pendRoll[id] then
+				pendRoll[id] = nil
+				Journal("rollwin", { i = id })
+				GM.Ledger.Record("loot",
+					{ itemID = id, qty = q })
+			end
+			-- unparked items in a resolve re-fire: recorded at
+			-- window-open — the double-write was the ×2
+		else
+			if pendRoll and pendRoll[id] then
+				-- the roll resolved without a witness fire — this
+				-- normal record covers it
+				pendRoll[id] = nil
+			end
+			GM.Ledger.Record("loot", { itemID = id, qty = q })
+		end
+	end
+end
 
 -- ======================== loot journal ========================
 -- rolling forensic record of every loot window and what we did
@@ -3275,9 +3418,21 @@ local function ItemStr(items)
 	return #p > 0 and table.concat(p, "·") or "none"
 end
 
+-- bagged-container state hoisted above OnLoot: Waterlogged
+-- Footlockers, clams, lockboxes opened FROM BAGS produce a corpse-less
+-- cast-less instant window byte-identical to a world-chest tap — the
+-- use-path hook below is the only distinguishing signal. The locals
+-- must precede OnLoot in source or the catch-all's reference compiles
+-- as a nil global (Lua upvalue scope is lexical, not runtime)
+local bagOpenT = -10
+local function MarkBagOpen() bagOpenT = GetTime() end
+local function BagOpenRecent()
+	return GetTime() - bagOpenT < 1.5
+end
+
 local function OnLoot()
 	if not (GetNumLootItems and GetLootSlotInfo) then return end
-	local items, first = LootItems()
+	local items, first, locked = LootItems()
 	if not items then
 		-- an open window with zero item slots = money-only or
 		-- truly empty — still a kill event for hunt zones
@@ -3293,16 +3448,26 @@ local function OnLoot()
 		Journal("dup", { sig = sig })
 		return
 	end
+	-- same-sig fire past the instant pair with a live park = the
+	-- roll resolving on THIS window — the parked item marks the
+	-- episode; a fresh corpse with identical loot has no park and
+	-- records normally
+	local resolve
+	if lastLootSig == sig and pendRoll then
+		for id, pt in pairs(pendRoll) do
+			if t - pt > ROLL_TTL then pendRoll[id] = nil end
+		end
+		if not next(pendRoll) then pendRoll = nil end
+		resolve = pendRoll ~= nil
+		if resolve then Journal("rollfire", { sig = sig }) end
+	end
 	lastLootSig, lastLootT = sig, t
 
 	-- ledger: everything that enters bags passes through — loot rows
 	-- carry provenance with zero cost basis (a later sale reads as
-	-- pure profit, which is what found value IS)
-	if GM.Ledger and GM.Ledger.Record then
-		for id, q in pairs(items) do
-			GM.Ledger.Record("loot", { itemID = id, qty = q })
-		end
-	end
+	-- pure profit, which is what found value IS). ONE insertion
+	-- path — roll-pending slots park until they resolve
+	LootLedger(items, locked, resolve)
 
 	-- the window's own target — node objects can report names on
 	-- some clients; the corpse scan below may reassign srcName to
@@ -3442,8 +3607,29 @@ local function OnLoot()
 				-- fishing: a fishable AREA zoned like a hunt camp —
 				-- catches are the camp's "kills", pockets are the
 				-- spots fished inside it
-				nd = MergeNode(pos, gKind, nm,
-					{ mergeOnly = true, mergeYd = 36 })
+				-- pool-FIRST: the static spawn is the school's truth.
+				-- The merge branch re-stamps pool.name on every hit —
+				-- necessary because MergeNode renames on merge and the
+				-- hit-test below must pass nil (an early revision passed
+				-- the fish's item name and every catch overwrote the
+				-- school node's name with "Oily Blackmouth")
+				local pool = PoolNear(pos, 30)
+				if pool then
+					local pp = { map = pos.map,
+						n = pool.n, w = pool.w, c = pool.c }
+					if GM.MapPos then
+						pp.x, pp.y = GM.MapPos(
+							pool.c, pool.n, pool.w, pos.map)
+					end
+					nd = MergeNode(pp, "fish", pool.name,
+						{ mergeYd = 36 })
+					if nd then nd.pool = true end
+				else
+					-- hit-test only, no name: merging into a recorded
+					-- non-pool node (shared/legacy) must not rename it
+					nd = MergeNode(pos, gKind, nil,
+						{ mergeOnly = true, mergeYd = 36 })
+				end
 				if not nd then
 					local zn, tail = MergeZone(pos, "fish", items)
 					UpdateYield(YieldRec("fish"), items, tail)
@@ -3536,7 +3722,7 @@ local function OnLoot()
 				if IC(id) == "fish" then fishy = true break end
 			end
 		end
-		if next(items) and not fishy then
+		if next(items) and not fishy and not BagOpenRecent() then
 			local pos = PosNow()
 			if pos then
 				MergeNode(pos, "chest", "Chest")
@@ -3550,10 +3736,27 @@ local function OnLoot()
 			end
 		else
 			Journal("skip", { mob = srcName,
-				items = ItemStr(items), why = "no-corpse" })
+				items = ItemStr(items), why = BagOpenRecent()
+					and not fishy and "bag-container" or "no-corpse" })
 		end
 	end
 	return
+end
+
+-- ======================== bagged-container guard ========================
+-- Waterlogged Footlockers, clams, lockboxes: opened FROM BAGS they
+-- produce a corpse-less cast-less instant window — byte-identical
+-- to a world-chest tap at window time, and the catch-all planted a
+-- fake respawning chest node wherever the user stood. The only
+-- distinguishing signal is the use path itself: hook it.
+if hooksecurefunc then
+	if UseContainerItem then
+		pcall(hooksecurefunc, "UseContainerItem", MarkBagOpen)
+	end
+	if C_Container and C_Container.UseContainerItem then
+		pcall(hooksecurefunc, C_Container, "UseContainerItem",
+			MarkBagOpen)
+	end
 end
 
 -- ======================== events ========================
@@ -3582,6 +3785,7 @@ evf:SetScript("OnEvent", function(_, e, ...)
 				end
 			end
 		end
+		ProbeSnap("cast:" .. (kind or tostring(spellID or "?")))
 		if kind then ArmWindow(kind) end
 		return
 	end
@@ -3624,6 +3828,7 @@ evf:SetScript("OnEvent", function(_, e, ...)
 				endS = et
 			end
 		end
+		ProbeSnap("chan:" .. (kind or tostring(cnm or spellID or "?")))
 		if kind then
 			ArmWindow(kind, endS and endS + 1.5)
 		else
@@ -3644,6 +3849,9 @@ evf:SetScript("OnEvent", function(_, e, ...)
 		return
 	end
 	if e == "LOOT_OPENED" or e == "LOOT_READY" then
+		-- only the open is interesting — READY is the same window
+		-- fractions later; one probe per window keeps the ring readable
+		if e == "LOOT_OPENED" then ProbeSnap("loot") end
 		local ok, err = pcall(OnLoot)
 		if not ok then
 			GM.Print(GM.CC("err") .. "gather capture: "
@@ -3706,6 +3914,36 @@ GM.Cmd({ "gatherlog", "farmlog" }, function(arg)
 			e.k and (" k=" .. e.k) or ""))
 	end
 end, true)
+
+-- the P2 probe dump: live object-name state + the capture ring.
+-- Mouse over a fishing school, run it — if tt= carries the pool
+-- name, pools are one mouseover-memory hook away from first-class
+GM.Cmd("gatherdebug", function()
+	local function row(s)
+		local parts = {}
+		for _, k in ipairs({ "tt", "mo", "tgt", "focus" }) do
+			if s[k] then
+				parts[#parts + 1] = k .. "=" .. tostring(s[k])
+			end
+		end
+		return ("%s: %s"):format(tostring(s.tag),
+			parts[1] and table.concat(parts, " ") or "(nothing surfaced)")
+	end
+	local live = ProbeSnap("live")
+	GM.Print("gatherdebug — live probe: " .. row(live))
+	if arm then
+		GM.Print(format("  arm: %s, %.1fs left", tostring(arm.kind),
+			arm.until_ - GetTime()))
+	else
+		GM.Print("  arm: none")
+	end
+	if #dbgRing > 1 then
+		for i = 1, #dbgRing - 1 do
+			local s = dbgRing[i]
+			GM.Print(format("  %.1fs ago %s", live.t - s.t, row(s)))
+		end
+	end
+end, { help = "probe what object names a gather surfaces" })
 
 GM.Cmd("navdebug", function()
 	local d = G.NavDiag and G.NavDiag()

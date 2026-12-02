@@ -94,7 +94,7 @@ local evCache   -- SrcEV cache, defined with the farm-cost section
 -- from (this module's drop store AND Gather's yield records), so a
 -- window can never produce two disagreeing item maps. Returns:
 --   { n, items = {itemID -> qty}, hits = {itemID -> {qty, srcs}},
---     winSrc, winName, firstID }
+--     locked = {itemID -> true} | nil, winSrc, winName, firstID }
 -- items is the flat per-item map (quest items filtered);
 -- hits keeps the per-slot source attribution the rate store needs.
 function D.ReadWindow()
@@ -102,13 +102,21 @@ function D.ReadWindow()
 	local n = GetNumLootItems()
 	if not n or n < 1 then return end
 	local winSrc, winName = WinSource()
-	local items, hits, firstID = {}, {}, nil
+	local items, hits, firstID, lockIds = {}, {}, nil, nil
 	for i = 1, n do
 		-- slot 2 is the item NAME on this client, not a link
-		local _, lName, lQty, _, _, _, isQuest = GetLootSlotInfo(i)
+		local _, lName, lQty, _, q5, lock6, isQuest
+			= GetLootSlotInfo(i)
 		local link = GetLootSlotLink and GetLootSlotLink(i) or lName
 		local id = ItemOfLink(link) or ItemOfLink(lName)
 		if id and not isQuest then
+			-- roll-pending slot: shown, not yet received — modern
+			-- ordering puts locked at 6, 1.12-era builds at 5;
+			-- a literal true at either marks it
+			if q5 == true or lock6 == true then
+				lockIds = lockIds or {}
+				lockIds[id] = true
+			end
 			firstID = firstID or id
 			local q = tonumber(lQty) or 1
 			items[id] = (items[id] or 0) + q
@@ -125,7 +133,7 @@ function D.ReadWindow()
 		end
 	end
 	if not firstID then return end
-	return { n = n, items = items, hits = hits,
+	return { n = n, items = items, hits = hits, locked = lockIds,
 		winSrc = winSrc, winName = winName, firstID = firstID }
 end
 

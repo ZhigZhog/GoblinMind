@@ -64,7 +64,7 @@ function MM.ZoneFit(view, zn)
 		.. #(zn.pockets or {}) .. ":" .. (view.fitScale or 0)
 	local fit = view.fit[zn]
 	if fit and fit.sig == sig then
-		return fit.poly, fit.cx, fit.cy
+		return fit.poly, fit.cx, fit.cy, fit.reach
 	end
 	local pts = view:ptsRel(zn)
 	if #pts < 3 then
@@ -80,12 +80,23 @@ function MM.ZoneFit(view, zn)
 				y = sin(a) * r0 }
 		end
 	end
+	-- reach = farthest pocket px + pad — the blob's true extent,
+	-- which DispR's 220yd cap under-reports for wide camps. The
+	-- cull slack needs it: a pocket reaching the radar draws even
+	-- with the anchor past the edge
+	local reach = 0
+	for _, p in ipairs(pts) do
+		local d = p.x * p.x + p.y * p.y
+		if d > reach then reach = d end
+	end
+	reach = sqrt(reach) + view:rPx(Z.POCKET_PAD_YD)
 	local poly, cx, cy = Z.ZonePoly(pts,
 		view:rPx(Z.POCKET_PAD_YD), view:rPx(Z.ZONE_MIN_YD),
 		view:rPx(Z.ZONE_DRAW_MAX_YD))
-	fit = { sig = sig, poly = poly, cx = cx, cy = cy }
+	fit = { sig = sig, poly = poly, cx = cx, cy = cy,
+		reach = reach }
 	view.fit[zn] = fit
-	return poly, cx, cy
+	return poly, cx, cy, reach
 end
 
 -- ======================= object draws ========================
@@ -139,12 +150,27 @@ function MM.Draw.zone(view, zn, st, tags)
 	local ax, ay = view:proj(zn)
 	if not ax then return end
 	local Z = GM.GatherMap
-	-- extent-aware cull: a blob still touches the radar when its
-	-- anchor sits a DispR past the edge (flat views ignore slack)
-	if view:cull(ax, ay, view:rPx(Z.DispR(zn))) then return end
 	local col = st.col
+	local poly, pcx, pcy, reach = MM.ZoneFit(view, zn)
+	-- extent-aware cull on the blob's TRUE reach: a pocket reaching
+	-- the view draws even with the anchor off the edge. Beyond the
+	-- reach the radar rim-pins the icon like a node cluster — the
+	-- camp keeps pointing at itself instead of vanishing
+	if view:cull(ax, ay, reach or view:rPx(Z.DispR(zn))) then
+		if not (view.feats.rim and st.iconID) then return end
+		ax, ay = view:rim(ax, ay)
+		local sz = (st.iconSz or GM.Widgets.MapStyle.ZONE_ICON)
+			* 0.7
+		view.L:icon(ax, ay, sz, GM.ItemIcon(st.iconID),
+			col[1], col[2], col[3],
+			(st.iconA or 1) * view:fade(ax, ay))
+		if view.feats.click then
+			view:Click(ax, ay, ShareFn(zn, GM.Gather.ZoneMobs
+				and GM.Gather.ZoneMobs(zn), st.mapID))
+		end
+		return ax, ay
+	end
 	local cx, cy = ax, ay
-	local poly, pcx, pcy = MM.ZoneFit(view, zn)
 	if poly then
 		local spoly = {}
 		for i, p in ipairs(poly) do
@@ -428,8 +454,11 @@ function MM.Paint(view, ctx, stream)
 	-- first visible member's anchor, so nothing is lost on screen
 	local function drawZone(zn)
 		local ax, ay = view:proj(zn)
-		if not ax or view:cull(ax, ay,
-			view:rPx(GM.GatherMap.DispR(zn))) then return end
+		if not ax then return end
+		local _, _, _, reach = MM.ZoneFit(view, zn)
+		if view:cull(ax, ay, reach or view:rPx(
+				GM.GatherMap.DispR(zn)))
+				and not view.feats.rim then return end
 		local ok, st = pcall(function()
 			if ctx.zoneSt then return ctx.zoneSt(zn) end
 			return {}

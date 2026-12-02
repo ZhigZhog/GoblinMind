@@ -804,8 +804,13 @@ function M.IsWorldy(mapID)
 	if not mapID then return false end
 	local hit = worldyCache[mapID]
 	if hit ~= nil then return hit end
+	-- the ids are load-bearing, not just hints: the hierarchy walk
+	-- below is the client's word and Forever's continent parents
+	-- don't always resolve (the terrain fallback already keys on
+	-- the same pair — live evidence showed full detail drawing at
+	-- continent scale, which only happens when this check misses)
 	local wy = false
-	if mapID == 947 then
+	if mapID == 947 or mapID == 1414 or mapID == 1415 then
 		wy = true
 	else
 		local GetInfo = C_Map and C_Map.GetMapInfo

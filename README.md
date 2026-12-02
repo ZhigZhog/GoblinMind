@@ -2,11 +2,11 @@
 
 A standalone auction-house intelligence addon for **World of Warcraft:
 Forever** (interface `16001`). Price model, execution planner, player
-buy-order boards, crafting planner, ledger, gathering routes +
-map overlays, group/operation system, market terminal, session
-takeovers — TSM-styled dark UI, **no TSM required**.
+buy-order boards, crafting planner + profit-seeking level solver,
+ledger, gathering routes + map overlays, group/operation system,
+market terminal, session takeovers — TSM-styled dark UI, **no TSM required**.
 
-**0.3.2-beta** — live on
+**0.4.0-beta** — live on
 [CurseForge](https://www.curseforge.com/wow/addons/goblinmind) and
 [Releases](https://github.com/ZhigZhog/GoblinMind/releases).
 Expect rough edges; bug reports file themselves to the issue
@@ -170,10 +170,27 @@ full cost vs effective cost (mats you already own), profit vs buying
 the mats. QUEUE builds a stock plan; the plan executes through the
 tradeskill session with click-per-step crafts.
 
+**LEVEL PLAN** (the ▲ PLAN button on a profession) solves the
+profit-seeking path from your current skill to the rank cap — a
+per-level argmax over every recipe you know, priced against live
+mat costs, output values, and the real skill-up chance curve
+(orange/yellow/green). Unlearned recipes are gap-fill: when a
+world schematic would materially beat your known path (1.5× bar),
+the totals line names it and where it comes from — trainer, vendor,
+or drop source. QUEUE PLAN writes exact quantities (re-runnable,
+never stacking), and EMIT produces the full economic loop per
+recipe in crafting order: fetch mats → buy → collect mail →
+craft → **post the output** → next recipe, with TRAIN errands
+positioned where the path needs a new schematic.
+
 ### Gathering (`/goblin gather`)
 
 Node and farm tracking that learns as you play. Herb, mine, and fish
-nodes record as exact spawn points; killing mobs builds **farm zones**
+nodes record as exact spawn points — fishing schools come pre-seeded
+from 1,436 static spawn records, so catches near a school mint a
+named node at the school's position (`Oily Blackmouth School`,
+`pool=true`) instead of anonymous open water; killing mobs builds
+**farm zones**
 with observed drop rates, kill rates, and expected value per hour
 (sustained GPM — spawn capacity and respawn bounds included, not just
 raw yield). The leaderboard ranks camps by real money rate; click a

@@ -146,7 +146,8 @@ function SetLoot(rows) _LOOT = rows end
 function GetNumLootItems() return #_LOOT end
 function GetLootSlotInfo(i)
 	local r = _LOOT[i]
-	return nil, r.name, r.qty
+	-- pos 6 = locked (roll-pending); pos 7 = isQuest
+	return nil, r.name, r.qty, nil, nil, r.locked, nil
 end
 function GetLootSlotLink(i)
 	return _LOOT[i].link
@@ -202,6 +203,19 @@ GM.Gathering.LearnCat = function(id, cat)
 	GoblinMindGather.itemCats[id] = cat
 	_CAT[id] = cat
 end
+-- mirrors the real veto: unclassified items whose item class
+-- proves they aren't node loot
+local _VETO = { Consumable = true, Food = true,
+	["Food & Drink"] = true, Junk = true,
+	Miscellaneous = true, Weapon = true, Armor = true }
+GM.Gathering.ItemVetoed = function(id)
+	if GM.Gathering.ItemCat(id) then return false end
+	local ok, cls, sub = pcall(function()
+		local _, _, _, _, _, a, b = GetItemInfo(id)
+		return a, b
+	end)
+	return ok and (_VETO[cls] or _VETO[sub]) or false
+end
 ''')
 
 # map-projection helpers: the harness skips Core.lua, so pull the
@@ -243,6 +257,29 @@ GM.ItemIcon = function(id) return id and GetItemIcon(id) end
 # decode to GM.Drops.ReadWindow (the shared loot parser)
 src = addon_source('Drops')
 chunk = g.load(src, '@Drops.lua')
+chunk('GoblinMind', g.GM)
+
+lua.execute("""
+	UseContainerItem = function() end
+	_HOOKS = {}
+	hooksecurefunc = function(a, b, c)
+		if type(a) == \"string\" then
+			_HOOKS[a] = b
+		else
+			_HOOKS[b] = c
+		end
+	end
+""")
+
+# the tradeskill registry must exist before Gather — its
+# RegisterKind calls read gather-facet defs at chunk eval
+src = open('addons/GoblinMind/Tradeskill.lua', encoding='utf-8').read()
+chunk = g.load(src, '@Tradeskill.lua')
+chunk('GoblinMind', g.GM)
+
+# the level solver — pure model, reads GM.Trade at call time
+src = open('addons/GoblinMind/TradePlan.lua', encoding='utf-8').read()
+chunk = g.load(src, '@TradePlan.lua')
 chunk('GoblinMind', g.GM)
 
 # load Gather.lua with the addon vararg contract
@@ -1159,8 +1196,27 @@ xs = [pt[4] for r in regs for pt in r._pts.values()
 ys = [pt[5] for r in regs for pt in r._pts.values()
       if pt[1] == 'CENTER']
 check('foreign-continent records culled',
+
       xs and all(0 <= x <= 1000 for x in xs)
       and all(-500 <= y <= 0 for y in ys))
+
+# continent ids are worldy even when the hierarchy walk can't prove
+# it — Forever's GetMapInfo doesn't always resolve continent parents,
+# and a miss means thousands of detail icons at continent scale
+lua.execute("""
+	GetMapInfo_BAK = C_Map and C_Map.GetMapInfo
+	if C_Map then C_Map.GetMapInfo = function() return nil end end
+	-- IsWorldy memoizes per map id — the broken-hierarchy probe
+	-- must run before any successful walk caches these ids, so it
+	-- sits ahead of the continent tests in file order
+""")
+wy = lua.eval('GM.GatherMap.IsWorldy(1415)')
+check('EK continent worldy without hierarchy proof', wy is True)
+wy2 = lua.eval('GM.GatherMap.IsWorldy(1414)')
+check('Kalimdor continent worldy without hierarchy proof', wy2 is True)
+lua.execute("""
+	if C_Map and GetMapInfo_BAK then C_Map.GetMapInfo = GetMapInfo_BAK end
+""")
 
 
 print('== custom-ore window: unknown item rides the verdict ==')
@@ -2255,6 +2311,673 @@ if args.benchmark:
                 samples[tick].append((perf_counter() - t0) * 1000)
         old, new = median(samples[before]), median(samples[after])
         print(f'| {count} | {old:.2f} | {new:.2f} | {old / 80:.3f} | {new / 80:.3f} |')
+
+print('== roll-pending loot: one ledger path, counts once ==')
+lua.execute(r'''
+	GM.Ledger = { Record = function(k, e)
+		_LOOTREC[#_LOOTREC + 1] = { k = k, id = e.itemID,
+			q = e.qty }
+	end }
+	_LOOTREC = {}
+	SetLoot({
+		{ name = "Crate", qty = 1, locked = true,
+		  link = "|Hitem:9999::::::::|h[Waylaid Crate]|h" },
+		{ name = "Eye", qty = 1,
+		  link = "|Hitem:730::::::::|h[Murloc Eye]|h" },
+	})
+''')
+# window opens with the crate still locked under a roll — only
+# the unlocked item is receipt; the crate parks
+ev('LOOT_OPENED')
+recs = lua.eval('_LOOTREC')
+check('locked slot parks at open', len(recs) == 1
+      and recs[1].id == 730)
+# the roll resolves 5s later — the window re-fires with the
+# crate unlocked: parked item records, the window's other items
+# must NOT record a second time
+lua.execute(r'''
+	_NOW.t = _NOW.t + 5
+	SetLoot({
+		{ name = "Crate", qty = 1,
+		  link = "|Hitem:9999::::::::|h[Waylaid Crate]|h" },
+		{ name = "Eye", qty = 1,
+		  link = "|Hitem:730::::::::|h[Murloc Eye]|h" },
+	})
+''')
+ev('LOOT_READY')
+recs = lua.eval('_LOOTREC')
+check('resolve records the parked item once', len(recs) == 2
+      and recs[2].id == 9999 and recs[2].q == 1)
+# and nothing else doubled
+eyes = [recs[i] for i in range(1, len(recs) + 1)
+        if recs[i].id == 730]
+check('unparked items not double-counted', len(eyes) == 1)
+# a FRESH corpse dropping the identical pair is a new window —
+# no live park, records normally
+lua.execute('_NOW.t = _NOW.t + 10')
+ev('LOOT_OPENED')
+recs = lua.eval('_LOOTREC')
+check('identical new corpse still counts', len(recs) == 4)
+
+print('== import seed: foreign co-loot stays out ==')
+lua.execute(r'''
+	-- the apple's item class proves it isn't node loot
+	local _GII = GetItemInfo
+	GetItemInfo = function(id)
+		if id == 4536 then
+			return "Shiny Red Apple",
+				"|Hitem:4536::::::::|h[Apple]|h",
+				0, 1, 1, "Consumable", "Food & Drink"
+		end
+		return _GII and _GII(id)
+	end
+	GoblinMindGather.yields = {}
+	GatherLiteSettings = { global = { nodes = {
+		mining = {
+			{ type="mining", mapID=1419, posX=0.22, posY=0.22,
+			  object=1731,
+			  loot={ { name="Copper Ore", count=2,
+			    link="|Hitem:2770::::::::|h[Copper Ore]|h" },
+			  { name="Apple", count=1,
+			    link="|Hitem:4536::::::::|h[Apple]|h" } } },
+		},
+	} } }
+''')
+st = G.ImportGatherLite()
+y = g.GoblinMindGather.yields['Copper Vein']
+check('family item seeded', y is not None
+      and y['items'][2770] == 2)
+check('apple kept out of the yield', y['items'][4536] is None)
+cats = g.GoblinMindGather.itemCats
+check('apple not taught as ore', cats is None or 4536 not in cats)
+
+# the heal purges already-poisoned yields — apple + cloth are
+# foreign to an ore yield; hunt yields keep their co-loot
+lua.execute(r'''
+	-- registry lookup for named yields (Gathering.lua NODES)
+	GM.Gathering.nodes = { ["Copper Vein"] = { { id = 2770 } } }
+	GoblinMindGather.yields = {
+		["Copper Vein"] = { cnt = 3,
+			items = { [2770] = 6, [4536] = 1, [2589] = 1 } },
+		["hunt:Murloc"] = { cnt = 5, items = { [4536] = 3 } },
+	}
+	GM.Gather.HealYields()
+''')
+yv = lua.eval('GoblinMindGather.yields["Copper Vein"].items')
+check('heal dropped the apple', yv[4536] is None)
+check('heal dropped foreign family', yv[2589] is None)
+check('heal kept the ore', yv[2770] == 6)
+hv = lua.eval('GoblinMindGather.yields["hunt:Murloc"].items')
+check('hunt yields untouched', hv[4536] == 3)
+
+print('== radar view: reach-cull draws reaching blobs, rim-pins far ==')
+lua.execute(r'''
+	GM.Gather.pinFlash = nil
+	local R = {
+		id = "radar-test",
+		feats = { click = true, rim = true },
+		fit = setmetatable({}, { __mode = "k" }),
+		hw = 60, hh = 60,
+		drawn = {}, clicks = {},
+	}
+	_RADAR = R
+	R.L = {
+		icon = function(_, x, y, sz, tex)
+			R.drawn[#R.drawn + 1] = { k = "icon", x = x,
+				y = y, sz = sz, tex = tex }
+		end,
+		blob = function(_, poly, cx, cy)
+			R.drawn[#R.drawn + 1] = { k = "blob",
+				cx = cx, cy = cy }
+		end,
+		disc = function(_, x, y)
+			R.drawn[#R.drawn + 1] = { k = "disc", x = x, y = y }
+		end,
+		hot = function() end,
+	}
+	function R:proj(rec) return rec._px, rec._py end
+	function R:ptsRel(zn)
+		local pts = {}
+		for _, pk in ipairs(zn.pockets or {}) do
+			if pk._px then
+				pts[#pts + 1] = { x = pk._px - zn._px,
+					y = pk._py - zn._py }
+			end
+		end
+		return pts
+	end
+	function R:rPx(yd) return yd end
+	function R:cull(x, y, slack)
+		local dx, dy = x - self.hw, y - self.hh
+		return dx * dx + dy * dy
+			> (self.hw * 0.9 + (slack or 0)) ^ 2
+	end
+	function R:rim(x, y)
+		local dx, dy = x - self.hw, y - self.hh
+		local d2 = dx * dx + dy * dy
+		local lim = self.hw * 0.9
+		if d2 <= lim * lim then return x, y end
+		local s = lim * 0.96 / math.sqrt(d2)
+		return self.hw + dx * s, self.hh + dy * s, true
+	end
+	function R:fade() return 1 end
+	function R:Click(x, y, fn)
+		self.clicks[#self.clicks + 1] =
+			{ x = x, y = y, fn = fn }
+	end
+	function R:clusters() return {} end
+	function R:iconSz() return 10 end
+
+	-- zIn: anchor inside the disc — normal blob
+	-- zReach: anchor past the rim but pockets reaching in —
+	--   reach-slack (not DispR's 220 cap) keeps the blob
+	-- zFar: anchor + extent both beyond reach — rim-pin
+	local zIn = { _px = 60, _py = 60, name = "In",
+		map = 1419, kills = 5, r = 60, kind = "hunt",
+		pockets = { { _px = 80, _py = 60 },
+			{ _px = 40, _py = 60 }, { _px = 60, _py = 80 } } }
+	local zReach = { _px = 140, _py = 60, name = "Reach",
+		map = 1419, kills = 5, r = 60, kind = "hunt",
+		pockets = { { _px = 110, _py = 40 },
+			{ _px = 110, _py = 80 }, { _px = 150, _py = 40 },
+			{ _px = 150, _py = 80 } } }
+	local zFar = { _px = 500, _py = 60, name = "Far",
+		map = 1419, kills = 5, r = 60, kind = "hunt",
+		pockets = { { _px = 480, _py = 60 },
+			{ _px = 500, _py = 80 }, { _px = 520, _py = 60 } } }
+	GM.MapMgr.Paint(R, {
+		mapID = 1419,
+		zones = { zIn, zReach, zFar },
+		nodes = {},
+		zoneSt = function(zn) return {
+			col = { 0.9, 0.7, 0.2 }, iconID = 2772,
+			iconSz = 12, iconA = 1, fillA = 0.2,
+			ringA = 0.9, ringPx = 3, mapID = 1419,
+			tip = false,
+		} end,
+		oa = { z = 1, n = 1, i = 1 },
+	})
+''')
+rd = list(lua.table_from(lua.eval('_RADAR.drawn')).values())
+blobs = [e for e in rd if e['k'] == 'blob']
+check('in-range camp draws blob', any(
+	abs(e['cx'] - 60) < 2 for e in blobs))
+check('off-rim camp with reaching pockets still draws',
+	any(e['cx'] > 54 for e in blobs))
+icons = [e for e in rd if e['k'] == 'icon']
+check('far camp rim-pins its icon',
+	any(e['x'] > 105 and e['sz'] < 12 for e in icons))
+check('far camp never drew a blob', not any(
+	e['cx'] > 300 for e in blobs))
+cks = list(lua.table_from(lua.eval('_RADAR.clicks')).values())
+check('rim-pinned camp still shares', len(cks) >= 1
+	and any(abs(c['x'] - i['x']) < 1 and c['fn'] is not None
+		for c in cks for i in icons if i['sz'] < 12))
+
+print('== tradeskill registry: kind fold preserves the contract ==')
+kinds = list(lua.table_from(g.GM.Gather.KINDS).values())
+check('KINDS order unchanged', kinds == [
+      'herb', 'mine', 'fish', 'skin', 'hunt',
+      'cloth', 'cook', 'chest'])
+check('kind defs carry skill backrefs',
+      g.GM.Gather.KindDefs.mine.skill == 'mining'
+      and g.GM.Gather.KindDefs.herb.skill == 'herbalism'
+      and g.GM.Gather.KindDefs.hunt.skill == 'hunt')
+check('skillId marks the real-skill boundary',
+      g.GM.Trade.Skills.mining.skillId == 186
+      and g.GM.Trade.Skills.herbalism.skillId == 182
+      and g.GM.Trade.Skills.hunt.skillId is None
+      and g.GM.Trade.Skills.chest.skillId is None)
+check('ByName resolves like charProfs normalization',
+      g.GM.Trade.SkillForName('Mining').id == 'mining'
+      and g.GM.Trade.SkillForName('alchemy').id == 'alchemy')
+check('SkillForKind routes gather kinds to skills',
+      g.GM.Trade.SkillForKind('mine').id == 'mining'
+      and g.GM.Trade.SkillForKind('fish').id == 'fishing'
+      and g.GM.Trade.SkillForKind('bogus') is None)
+check('SkillForLine hits craft and skill ids',
+      g.GM.Trade.SkillForLine(164).id == 'blacksmithing'
+      and g.GM.Trade.SkillForLine(356).id == 'fishing')
+check('Bands nil-safe before the emit lands',
+      g.GM.Trade.Bands(2657) is None)
+check('pseudo-cook kind does not collide with cooking skill',
+      g.GM.Trade.Skills.cooking.skillId == 185
+      and g.GM.Trade.SkillForKind('cook').id == 'cook')
+
+print('== tradeskill registry: SyncProfs fills craft facet + charProfs ==')
+lua.execute(r'''
+	_PROFS = {
+		{ "Blacksmithing", nil, 180, 300, nil, nil, 164 },
+		{ "Mining",        nil, 75,  150, nil, nil, 186 },
+		{ "Fishing",       nil, 120, 150, nil, nil, 356 },
+	}
+	GetProfessions = function() return 1, 2, 3 end
+	-- explicit range — a nil at slot 2 short-circuits #t and
+	-- silently drops the line return
+	GetProfessionInfo = function(i)
+		return table.unpack(_PROFS[i], 1, 7)
+	end
+	GM.OwnName = function() return "Zyggo-Magmadar" end
+	GM.FirstName = function(n)
+		n = n:match("^([^%-]+)") or n
+		return (n:match("^(%S+)")) or n
+	end
+	GM.Trade.SyncProfs()
+''')
+bs = g.GM.Trade.Skills.blacksmithing.craft
+check('craft facet fills known/lvl/max',
+      bs.known is True and bs.lvl == 180 and bs.max == 300)
+check('gather-facet skill with a window fills too',
+      g.GM.Trade.Skills.mining.craft.known is True
+      and g.GM.Trade.Skills.mining.craft.lvl == 75)
+check('gather-only skill records the client line sighting',
+      g.GM.Trade.Skills.fishing.craft is None
+      and g.GM.Trade.Skills.fishing.lineSeen == 356
+      and g.GM.Trade.Skills.fishing.lvlSeen == 120)
+check('MyProfs returns the raw-name set',
+      g.GM.Trade.MyProfs()['Blacksmithing'] is True
+      and g.GM.Trade.MyProfs()['Fishing'] is True)
+check('ProfLevels keyed by display name',
+      g.GM.Trade.ProfLevels()['Mining'].lvl == 75)
+cp = g.GM.db.charProfs
+check('charProfs keeps the lower-name shape',
+      cp['zyggo']['blacksmithing'] is True
+      and cp['zyggo']['mining'] is True
+      and cp['zyggo']['Blacksmithing'] is None)
+
+lua.execute(r'''
+	-- second sync with a dropped profession: craft.known clears
+	GetProfessions = function() return 1, 3 end
+	GM.Trade.SyncProfs()
+''')
+check('resync clears a dropped profession',
+      g.GM.Trade.Skills.mining.craft.known is None
+      and g.GM.Trade.Skills.blacksmithing.craft.known is True)
+
+print('== skillBands: emit-fed bands reach T.Bands ==')
+lua.execute(r'''
+	GoblinMindDB = {
+		skillBands = {
+			[2657] = { skill = 186, req = 1, min = 25, max = 70, auto = true },
+			[2331] = { skill = 171, req = 30, min = 65, max = 105, auto = false },
+		},
+	}
+''')
+b = g.GM.Trade.Bands(2657)
+check('T.Bands reads the emit table',
+      b is not None and b.skill == 186 and b['min'] == 25 and b.max == 70)
+check('auto flag survives the emit shape',
+      g.GM.Trade.Bands(2657).auto is True
+      and g.GM.Trade.Bands(2331).auto is False)
+check('unbanded spell stays nil', g.GM.Trade.Bands(99999) is None)
+
+print('== LevelPlan: band math + solver scenarios ==')
+lua.execute(r'''
+	_BAND = { skill = 164, req = 1, min = 25, max = 70 }
+''')
+pc = g.GM.Trade.PlanChance
+check('orange 100% below yellow', pc(g._BAND, 1) == 1.0 and pc(g._BAND, 24) == 1.0)
+check('yellow 75% at min edge', pc(g._BAND, 25) == 0.75 and pc(g._BAND, 46) == 0.75)
+check('green 25% at midpoint edge', pc(g._BAND, 47) == 0.25 and pc(g._BAND, 69) == 0.25)
+check('gray 0% at max edge', pc(g._BAND, 70) == 0 and pc(g._BAND, 100) == 0)
+
+lua.execute(r'''
+	function SetPlanFixture(cfg)
+		GoblinMindCrafting = { recipes = cfg.recipes }
+		GoblinMindDB = {
+			skillBands = cfg.bands or {},
+			recipeSources = cfg.sources or {},
+		}
+		local prices = cfg.prices or {}
+		local vels = cfg.vels or {}
+		GM.Price = function(key, id)
+			if key == "dbmarket" then return prices[id] end
+			if key == "dbregionsalerate" then return vels[id] end
+		end
+		GM.VendorSellPrice = function(id)
+			return cfg.vendor and cfg.vendor[id] or nil
+		end
+		if GM.Drops then GM.Drops.FarmCost = function() return nil end end
+		GM.Crafting = cfg.owned and {
+			Available = function(id) return cfg.owned[id] or 0 end,
+		} or nil
+	end
+	STOCK_RECIPES = {
+		[1001] = { name = "Copper Bracers", itemID = 2001,
+			prof = "Blacksmithing", numMade = 1,
+			mats = { { id = 3001, qty = 2 } } },
+		[1002] = { name = "Copper Sword", itemID = 2002,
+			prof = "Blacksmithing", numMade = 1,
+			mats = { { id = 3001, qty = 3 } } },
+		[1005] = { name = "Mystery Widget", itemID = 2005,
+			prof = "Blacksmithing", numMade = 1,
+			mats = { { id = 3001, qty = 1 } } },
+		[1006] = { name = "Silver Sword", itemID = 2006,
+			prof = "Blacksmithing", numMade = 1, unlearned = true,
+			srcTxt = "any trainer",
+			mats = { { id = 3002, qty = 2 } } },
+	}
+	STOCK_BANDS = {
+		[1001] = { skill = 164, req = 1, min = 25, max = 70 },
+		[1002] = { skill = 164, req = 1, min = 25, max = 70 },
+		[1005] = { skill = 164, req = 1, min = 25, max = 70 },
+		[1006] = { skill = 164, req = 1, min = 25, max = 70 },
+	}
+''')
+
+lua.execute(r'''
+	SetPlanFixture({
+		recipes = STOCK_RECIPES, bands = STOCK_BANDS,
+		prices = { [2001] = 150, [2002] = 400, [3001] = 100 },
+	})
+	_PLAN = GM.Trade.LevelPlan("blacksmithing", 1, 5)
+''')
+p = g._PLAN
+check('profitable recipe chosen over cheaper-loss',
+      p.steps[1].recipeID == 1002)
+check('consecutive levels merge into one step',
+      len(p.steps) == 1 and p.steps[1].qty == 4
+      and p.steps[1].skillups == 4)
+check('totals exact: rev 4x380, cost 4x300',
+      p.totals.revenue == 1520 and p.totals.cost == 1200
+      and p.totals.profit == 320)
+check('no honest flag on a profitable plan', p.honest is None)
+check('model flag records the chance model',
+      p._model == 'vmangos-stepped')
+check('walk reached the target', p.reached == 5)
+
+lua.execute(r'''
+	SetPlanFixture({
+		recipes = STOCK_RECIPES, bands = STOCK_BANDS,
+		prices = { [2001] = 150, [2002] = 400, [3001] = 100 },
+		vels = { [2002] = 0.5 },
+	})
+	_PLAN2 = GM.Trade.LevelPlan("blacksmithing", 1, 5)
+''')
+p2 = g._PLAN2
+check('velocity cap flips the marginal level to the loss recipe',
+      len(p2.steps) == 2 and p2.steps[1].recipeID == 1002
+      and p2.steps[1].qty == 3 and p2.steps[2].recipeID == 1001)
+
+lua.execute(r'''
+	local rec = {
+		[1003] = { name = "Cyclic A", itemID = 2003, prof = "Blacksmithing",
+			numMade = 1, mats = { { id = 2004, qty = 1 } } },
+		[1004] = { name = "Cyclic B", itemID = 2004, prof = "Blacksmithing",
+			numMade = 1, mats = { { id = 2003, qty = 1 } } },
+		[1007] = { name = "Cycle Consumer", itemID = 2007, prof = "Blacksmithing",
+			numMade = 1, mats = { { id = 2003, qty = 1 } } },
+	}
+	SetPlanFixture({
+		recipes = rec,
+		bands = {
+			[1003] = { skill = 164, req = 1, min = 25, max = 70 },
+			[1004] = { skill = 164, req = 1, min = 25, max = 70 },
+			[1007] = { skill = 164, req = 1, min = 25, max = 70 },
+		},
+		prices = { [2003] = 50, [2004] = 60, [2007] = 1000 },
+	})
+	_PLAN3 = GM.Trade.LevelPlan("blacksmithing", 1, 3)
+''')
+p3 = g._PLAN3
+check('cycle-guarded mat chain terminates and plans',
+      p3 is not None and p3.totals.crafts > 0)
+check('cyclic consumer wins with AH-leg mat pricing',
+      p3.steps[1].recipeID == 1007)
+
+lua.execute(r'''
+	SetPlanFixture({
+		recipes = { [1001] = STOCK_RECIPES[1001] },
+		bands = { [1001] = STOCK_BANDS[1001] },
+		prices = { [2001] = 150, [3001] = 100 },
+	})
+	_PLAN4 = GM.Trade.LevelPlan("blacksmithing", 1, 3)
+''')
+check('honest negative when no path profits',
+      g._PLAN4.honest == 'no profitable path'
+      and g._PLAN4.totals.profit < 0)
+
+lua.execute(r'''
+	SetPlanFixture({
+		recipes = { [1005] = STOCK_RECIPES[1005] },
+		bands = { [1005] = STOCK_BANDS[1005] },
+		prices = { [3001] = 100 },
+	})
+	_PLAN5 = GM.Trade.LevelPlan("blacksmithing", 1, 3)
+''')
+check('unpriced lane labels instead of fabricating revenue',
+      g._PLAN5.steps[1].note == 'unpriced — cheapest known level'
+      and g._PLAN5.totals.revenue == 0)
+
+lua.execute(r'''
+	SetPlanFixture({
+		recipes = { [1006] = STOCK_RECIPES[1006] },
+		bands = { [1006] = STOCK_BANDS[1006] },
+		sources = { [1006] = { { kind = "trainer", cost = 200 } } },
+		prices = { [2006] = 500, [3002] = 50 },
+	})
+	_PLAN6 = GM.Trade.LevelPlan("blacksmithing", 1, 3)
+''')
+p6 = g._PLAN6
+check('unlearned recipe enters the learn list with cost',
+      len(p6.learn) == 1 and p6.learn[1].recipeID == 1006
+      and p6.learn[1].cost == 200)
+check('trainer cost folds into totals once',
+      p6.totals.cost == 2 * 100 + 200)
+
+lua.execute(r'''
+	SetPlanFixture({
+		recipes = { [1002] = STOCK_RECIPES[1002] },
+		bands = { [1002] = STOCK_BANDS[1002] },
+		prices = { [2002] = 400, [3001] = 100 },
+		owned = { [3001] = 6 },
+	})
+	_PLAN7 = GM.Trade.LevelPlan("blacksmithing", 1, 3)
+	_PLAN8 = GM.Trade.LevelPlan("blacksmithing", 1, 4)
+''')
+check('owned mats make covered crafts free',
+      g._PLAN7.totals.cost == 0 and g._PLAN7.totals.profit == g._PLAN7.totals.revenue)
+check('coverage does not double-count past stock',
+      g._PLAN8.totals.cost == 300)
+
+lua.execute(r'''
+	SetPlanFixture({
+		recipes = { [1002] = STOCK_RECIPES[1002] },
+		bands = { [1002] = { skill = 164, req = 1, min = 25, max = 65 } },
+		prices = { [2002] = 400, [3001] = 100 },
+	})
+	_PLAN9 = GM.Trade.LevelPlan("blacksmithing", 60, 70)
+''')
+p9 = g._PLAN9
+check('gray-out stops the walk honestly',
+      p9.reached == 65 and p9.honest == 'no craftable recipe at skill 65')
+check('green-band levels cost 4 crafts each (5 levels merge to 20)',
+      p9.steps[1].qty == 20 and p9.steps[1].skillups == 5)
+
+lua.execute(r'''
+	_BAD1, _BAD1E = GM.Trade.LevelPlan("blacksmithing", 5, 5)
+	_BAD2, _BAD2E = GM.Trade.LevelPlan("hunt", 1, 5)
+''')
+check('inverted range rejected', g._BAD1 is None)
+check('pseudo-skill rejected as non-crafting', g._BAD2 is None)
+
+print('== LevelPlan queue hand-off (P5) ==')
+lua.execute("""
+	_QADD = {}
+	GM.Crafting = GM.Crafting or {}
+	GM.Crafting.QueueSet = function(id, n)
+		_QADD[#_QADD + 1] = { id = id, n = n }
+	end
+	_QP_RES, _QP_ERR = GM.Trade.QueuePlan({
+		steps = {
+			{ recipeID = 2657, name = "Smelt Copper", qty = 4 },
+			{ recipeID = 2658, name = "Smelt Silver", qty = 3,
+				unlearned = true },
+		},
+		mats = {
+			{ itemID = 2840, qty = 10, have = 4, src = "farm",
+				price = 100 },
+			{ itemID = 3575, qty = 6, have = 9, src = "farm",
+				price = 100 },
+			{ itemID = 2592, qty = 5, have = 0, src = "ah",
+				price = 50 },
+		},
+	})
+""")
+check('hand-off returns a summary', g._QP_RES is not None)
+if g._QP_RES is not None:
+    check('learned step queued', g._QP_RES.queued == 1)
+    check('unlearned step skipped not queued', g._QP_RES.skipped == 1)
+    qa = g._QADD
+    check('queue write well-formed',
+          len(qa) == 1 and qa[1].id == 2657 and qa[1].n == 4)
+    farm = g._QP_RES.farm
+    check('farm shortfall minus ownership',
+          len(farm) == 1 and farm[1].itemID == 2840 and farm[1].qty == 6)
+lua.execute("GM.Crafting.QueueSet = nil")
+lua.execute("""
+	_QP_NIL, _QP_NILERR = GM.Trade.QueuePlan({
+		steps = { { recipeID = 1, qty = 1 } } })
+""")
+check('no crafting queue = honest error not crash',
+      g._QP_NIL is None and g._QP_NILERR is not None)
+print('== fishing pools: static spawn import ==')
+lua.execute("""
+	GoblinMindDB = { fishPools = {
+		{ name = \"Oily Blackmouth School\", c = 0,
+			n = 1000, w = 2000, rs = 180 },
+	} }
+	GM.Gathering.LearnCat(6358, \"fish\")
+	_POS.map, _POS.c = 1419, 0
+	_POS.n, _POS.w = 1010, 2005
+	SetLoot({ { name = \"Oily Blackmouth\", qty = 1,
+		link = \"|Hitem:6358::::::::|h[Oily Blackmouth]|h\" } })
+""")
+ev('UNIT_SPELLCAST_SUCCEEDED', 'player', 'c1', 7731)
+ev('LOOT_OPENED')
+found = None
+nd_list = g.GoblinMindGather.nodes[1419]
+for i in range(1, len(nd_list) + 1):
+    nd = nd_list[i]
+    if nd.name == 'Oily Blackmouth School':
+        found = nd
+check('catch near a pool mints a NAMED fish node', found is not None)
+if found is not None:
+    check('node sits at the POOL position not the player spot',
+          abs(found.n - 1000) < 0.5 and abs(found.w - 2000) < 0.5)
+    check('pool flag marks static-spawn provenance', found.pool is True)
+
+lua.execute("""
+	_NOW.t = _NOW.t + 30
+	_POS.n, _POS.w = 5000, 5000
+	SetLoot({ { name = \"Oily Blackmouth\", qty = 1,
+		link = \"|Hitem:6358::::::::|h[Oily Blackmouth]|h\" } })
+	_ZB = 0
+	for i = 1, #(GoblinMindGather.zones and GoblinMindGather.zones[1419] or {}) do
+		_ZB = _ZB + 1
+	end
+""")
+ev('UNIT_SPELLCAST_SUCCEEDED', 'player', 'c2', 7731)
+ev('LOOT_OPENED')
+lua.execute("""
+	_OWZ = GoblinMindGather.zones and GoblinMindGather.zones[1419]
+	_FAR_NODE = nil
+	for i = 1, #(GoblinMindGather.nodes[1419] or {}) do
+		local nd = GoblinMindGather.nodes[1419][i]
+		if nd.kind == \"fish\" and nd.n and nd.n > 4000
+			and nd.n < 6000 then _FAR_NODE = nd end
+	end
+""")
+check('open-water catch still zones when no pool is near',
+      g._OWZ is not None and len(g._OWZ) > g._ZB)
+check('no fish node minted far from pools', g._FAR_NODE is None)
+
+# regression: repeat catches must not rename the school node to the
+# fish's item name — MergeNode's merge branch renames on merge, and
+# the fish hit-test used to carry nm ("Oily Blackmouth") into it
+lua.execute("""
+	_NOW.t = _NOW.t + 30
+	_POS.n, _POS.w = 1010, 2005
+	SetLoot({ { name = \"Oily Blackmouth\", qty = 1,
+		link = \"|Hitem:6358::::::::|h[Oily Blackmouth]|h\" } })
+""")
+ev('UNIT_SPELLCAST_SUCCEEDED', 'player', 'crn', 7731)
+ev('LOOT_OPENED')
+nd_list2 = g.GoblinMindGather.nodes[1419]
+renamed = None
+for i in range(1, len(nd_list2) + 1):
+    nd = nd_list2[i]
+    if nd.pool and abs((nd.n or 0) - 1000) < 1:
+        renamed = nd
+check('repeat catch keeps the school name',
+      renamed is not None and renamed.name == 'Oily Blackmouth School')
+check('repeat catch merged into the same pool node',
+      renamed is not None and (renamed.hits or 0) >= 2)
+
+# regression: a DB with NO fishPools (pre-emit client) must neither
+# error nor match — poolIdx must build empty instead of staying nil
+lua.execute("""
+	_NOPOOL_SAVE = GoblinMindDB.fishPools
+	GoblinMindDB.fishPools = nil
+	_POS.map, _POS.c = 1419, 0
+	_POS.n, _POS.w = 1010, 2005
+	SetLoot({ { name = \"Oily Blackmouth\", qty = 1,
+		link = \"|Hitem:6358::::::::|h[Oily Blackmouth]|h\" } })
+	_NOPOOL_NODES = 0
+	for i = 1, #GoblinMindGather.nodes[1419] do
+		local nd = GoblinMindGather.nodes[1419][i]
+		if nd.pool then _NOPOOL_NODES = _NOPOOL_NODES + 1 end
+	end
+""")
+ev('UNIT_SPELLCAST_SUCCEEDED', 'player', 'cnp', 7731)
+ev('LOOT_OPENED')
+lua.execute("""
+	_NOPOOL_AFTER = 0
+	for i = 1, #GoblinMindGather.nodes[1419] do
+		local nd = GoblinMindGather.nodes[1419][i]
+		if nd.pool then _NOPOOL_AFTER = _NOPOOL_AFTER + 1 end
+	end
+	GoblinMindDB.fishPools = _NOPOOL_SAVE
+""")
+check('no-pools DB: capture survives, no pool node minted',
+      g._NOPOOL_AFTER == g._NOPOOL_NODES)
+
+
+print('== bagged containers never plant chest nodes ==')
+lua.execute("""
+	_POS.n, _POS.w = 7000, 7000
+	_NAME = nil
+	SetLoot({ { name = \"Medium Leather\", qty = 2,
+		link = \"|Hitem:2319::::::::|h[Medium Leather]|h\" } })
+	if _HOOKS.UseContainerItem then _HOOKS.UseContainerItem() end
+""")
+ev('LOOT_OPENED')
+lua.execute("""
+	_BAGTEST = nil
+	for i = 1, #(GoblinMindGather.nodes[1419] or {}) do
+		local nd = GoblinMindGather.nodes[1419][i]
+		if nd.kind == \"chest\" and nd.n and nd.n > 6900
+			and nd.n < 7100 then _BAGTEST = nd end
+	end
+""")
+check('bagged-container window plants no node at all',
+      g._BAGTEST is None)
+lua.execute("""
+	SetLoot({ { name = \"Wool Cloth\", qty = 2,
+		link = \"|Hitem:2592::::::::|h[Wool Cloth]|h\" } })
+	_NOW.t = _NOW.t + 5
+""")
+ev('LOOT_OPENED')
+lua.execute("""
+	_CTL = nil
+	for i = 1, #(GoblinMindGather.nodes[1419] or {}) do
+		local nd = GoblinMindGather.nodes[1419][i]
+		if nd.kind == \"chest\" and nd.n and nd.n > 6900
+			and nd.n < 7100 then _CTL = nd end
+	end
+""")
+check('control: unhooked corpse-less window still plants a chest',
+      g._CTL is not None)
 
 print()
 fails = [n for n, ok in CHECKS if not ok]
