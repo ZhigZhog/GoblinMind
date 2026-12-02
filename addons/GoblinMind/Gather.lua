@@ -3258,46 +3258,34 @@ local function LootItems()
 	local w = GM.Drops and GM.Drops.ReadWindow
 		and GM.Drops.ReadWindow()
 	if not w then return nil end
-	return w.items, w.firstID, w.locked
+	return w.items, w.firstID
 end
 
 local lastLootSig, lastLootT
--- roll-pending parks: locked slots aren't receipt — they park
--- until a later fire shows them unlocked, so a won roll counts
--- ONCE at resolve, not at window-open + resolve (the ×2 bug).
--- TTL-bounded so a dead park can't merge a fresh corpse's
--- identical drop into a stale roll window
-local pendRoll           -- { [id] = parkTime }
-local ROLL_TTL = 90      -- parked rolls die with the roll window
 
--- the ONE ledger insertion path for loot (PinAdd's shape): every
--- receipt write flows through LootLedger. resolve=true means this
--- fire is the roll resolving — only parked items record; the
--- window's other items already counted when it opened
-local function LootLedger(items, locked, resolve)
-	if not (GM.Ledger and GM.Ledger.Record) then return end
-	local t = GetTime()
-	for id, q in pairs(items) do
-		if locked and locked[id] then
-			pendRoll = pendRoll or {}
-			pendRoll[id] = pendRoll[id] or t
-		elseif resolve then
-			if pendRoll and pendRoll[id] then
-				pendRoll[id] = nil
-				Journal("rollwin", { i = id })
-				GM.Ledger.Record("loot",
-					{ itemID = id, qty = q })
-			end
-			-- unparked items in a resolve re-fire: recorded at
-			-- window-open — the double-write was the ×2
-		else
-			if pendRoll and pendRoll[id] then
-				-- the roll resolved without a witness fire — this
-				-- normal record covers it
-				pendRoll[id] = nil
-			end
-			GM.Ledger.Record("loot", { itemID = id, qty = q })
-		end
+local function LootReceiptPattern(fmt)
+	if not fmt then return end
+	return "^" .. fmt:gsub("%%[12]%$", "%%")
+		:gsub("([%.%(%)%[%]%+%-%?%^%$%*%%])", "%%%1")
+		:gsub("%%%%s", "(.+)"):gsub("%%%%d", "(%%d+)") .. "$"
+end
+
+local lootSelf = LootReceiptPattern(LOOT_ITEM_SELF)
+local lootSelfMultiple = LootReceiptPattern(LOOT_ITEM_SELF_MULTIPLE)
+
+-- Only the player's loot receipt confirms an item entered bags.
+-- Window snapshots still feed the yield model, not the ledger.
+local function LootLedger(msg)
+	if type(msg) ~= "string" or not (GM.Ledger and GM.Ledger.Record) then return end
+	local a, b
+	if lootSelfMultiple then a, b = msg:match(lootSelfMultiple) end
+	if not a and lootSelf then a = msg:match(lootSelf) end
+	if not a then return end
+	local qty = tonumber(a) or tonumber(b) or 1
+	local link = tonumber(a) and b or a
+	local id = tonumber(link:match("|Hitem:(%d+)[:|]"))
+	if id and qty > 0 then
+		GM.Ledger.Record("loot", { itemID = id, qty = qty })
 	end
 end
 
@@ -3432,7 +3420,7 @@ end
 
 local function OnLoot()
 	if not (GetNumLootItems and GetLootSlotInfo) then return end
-	local items, first, locked = LootItems()
+	local items, first = LootItems()
 	if not items then
 		-- an open window with zero item slots = money-only or
 		-- truly empty — still a kill event for hunt zones
@@ -3448,26 +3436,7 @@ local function OnLoot()
 		Journal("dup", { sig = sig })
 		return
 	end
-	-- same-sig fire past the instant pair with a live park = the
-	-- roll resolving on THIS window — the parked item marks the
-	-- episode; a fresh corpse with identical loot has no park and
-	-- records normally
-	local resolve
-	if lastLootSig == sig and pendRoll then
-		for id, pt in pairs(pendRoll) do
-			if t - pt > ROLL_TTL then pendRoll[id] = nil end
-		end
-		if not next(pendRoll) then pendRoll = nil end
-		resolve = pendRoll ~= nil
-		if resolve then Journal("rollfire", { sig = sig }) end
-	end
 	lastLootSig, lastLootT = sig, t
-
-	-- ledger: everything that enters bags passes through — loot rows
-	-- carry provenance with zero cost basis (a later sale reads as
-	-- pure profit, which is what found value IS). ONE insertion
-	-- path — roll-pending slots park until they resolve
-	LootLedger(items, locked, resolve)
 
 	-- the window's own target — node objects can report names on
 	-- some clients; the corpse scan below may reassign srcName to
@@ -3766,6 +3735,7 @@ for _, e in ipairs({
 	"UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_START",
 	"UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED",
 	"LOOT_OPENED", "LOOT_READY",
+	"CHAT_MSG_LOOT",
 	"PLAYER_LOGIN", "ZONE_CHANGED_NEW_AREA",
 }) do pcall(evf.RegisterEvent, evf, e) end
 
@@ -3846,6 +3816,10 @@ evf:SetScript("OnEvent", function(_, e, ...)
 				arm = nil
 			end
 		end
+		return
+	end
+	if e == "CHAT_MSG_LOOT" then
+		LootLedger(...)
 		return
 	end
 	if e == "LOOT_OPENED" or e == "LOOT_READY" then
