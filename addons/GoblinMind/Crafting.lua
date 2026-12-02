@@ -1212,7 +1212,7 @@ local function MatSteps(steps, s)
 			desc = desc .. " · " .. s.bagged .. " already in bags"
 		end
 		tinsert(steps, { kind = "fetch", verb = "FETCH", itemID = s.id,
-			qty = s.fetch, name = nm, bagBase = GM.BagCount(s.id),
+			qty = s.fetch, name = nm, bagBase = s.bagBase,
 			desc = desc })
 	end
 	if s.alt > 0 then
@@ -1228,6 +1228,19 @@ local function MatSteps(steps, s)
 	end
 end
 
+local function MaterialStock(pool, id)
+	local p = pool[id]
+	if not p then
+		local c = GM.Inventory.Count(id)
+		p = { bags = c.bags or 0, made = 0,
+			retr = (c.bank or 0) + (c.mail or 0)
+				+ (c.guild or 0) + (c.auction or 0),
+			alts = c.alts or 0 }
+		pool[id] = p
+	end
+	return p
+end
+
 -- shared resolution for a set of {recipeID, qty[, itemID, name,
 -- prof]} entries — single-recipe Queue AND whole-queue QueueEmit run
 -- the same math: aggregate mat coverage, recurse buy-shortfalls into
@@ -1235,12 +1248,14 @@ end
 -- C.Economics' effCost, the single math path). Returns the aggregated
 -- coverage map, craft order (subs before dependents), sub-craft
 -- counts, and the queued-entry index.
-local function ResolveSources(entries)
+local function ResolveSources(entries, sharedStock, orderedBatch)
 	local agg = {}        -- itemID → {fetch,alt,buy} across everything
 	local craftOrder = {} -- recipeIDs, subs appended before dependents
 	local orderSet = {}
 	local subCrafts = {}  -- rid → crafts needed (non-queued recipes)
 	local queuedQty = {}  -- rid → entry (queued demand)
+	local bagged = {}
+	local bagBase = sharedStock and {}
 
 	local function AddAgg(id, f, a, b)
 		local t = agg[id] or { fetch = 0, alt = 0, buy = 0 }
@@ -1257,16 +1272,11 @@ local function ResolveSources(entries)
 	-- `made` is sub-craft output beyond the demand that triggered it
 	-- (casts round up to whole numMade batches); the next demand row
 	-- for that item spends it before fetching or buying more.
-	local pool = {}
+	local pool = sharedStock or {}
 	local function Pool(id)
-		local p = pool[id]
-		if not p then
-			local c = GM.Inventory.Count(id)
-			p = { bags = c.bags or 0, bagged = 0, made = 0,
-				retr = (c.bank or 0) + (c.mail or 0)
-					+ (c.guild or 0) + (c.auction or 0),
-				alts = c.alts or 0 }
-			pool[id] = p
+		local p = MaterialStock(pool, id)
+		if bagBase and not bagBase[id] then
+			bagBase[id] = p.bags + p.made
 		end
 		return p
 	end
@@ -1275,7 +1285,7 @@ local function ResolveSources(entries)
 	AllocMat = function(itemID, need, inPath)
 		local p = Pool(itemID)
 		local spend = min(need, p.bags)
-		p.bags, p.bagged = p.bags - spend, p.bagged + spend
+		p.bags, bagged[itemID] = p.bags - spend, (bagged[itemID] or 0) + spend
 		local made = min(need - spend, p.made)
 		p.made = p.made - made
 		local rem = need - spend - made
@@ -1367,7 +1377,7 @@ local function ResolveSources(entries)
 	for _, q in ipairs(ordered) do
 		queuedQty[q.recipeID] = q
 		local r = GoblinMindCrafting.recipes[q.recipeID]
-		if r and q.itemID then
+		if not orderedBatch and r and q.itemID then
 			local p = Pool(q.itemID)
 			p.bags = p.bags + q.qty * (r.numMade or 1)
 		end
@@ -1383,7 +1393,7 @@ local function ResolveSources(entries)
 			tinsert(craftOrder, q.recipeID)
 		end
 	end
-	return agg, craftOrder, subCrafts, queuedQty, pool
+	return agg, craftOrder, subCrafts, queuedQty, bagged, bagBase
 end
 
 -- itinerary routing: acquisition steps carry an implicit location —
@@ -1395,7 +1405,8 @@ end
 -- keep their post-order dependency chain inside the final leg. A
 -- location that's ALREADY open goes first (adaptive start — the
 -- player standing at the bank shouldn't be walked to the AH for
--- step 1). Stable: intra-leg order is emit order.
+-- step 1). The mailbox is not promoted: collecting winnings depends
+-- on the AH buy. Stable: intra-leg order is emit order.
 local LEG_RANK = {
 	buy = 10, post = 10, cancel = 10, bid = 10,    -- AH leg
 	fetch = 20, move = 20,                       -- bank leg
@@ -1408,10 +1419,9 @@ local function OpenLeg()
 	if GM.AH and GM.AH.open then return 10 end
 	if BankFrame and BankFrame:IsShown() then return 20 end
 	if MerchantFrame and MerchantFrame:IsShown() then return 30 end
-	if MailFrame and MailFrame:IsShown() then return 40 end
 end
 
-local function RouteSteps(steps)
+local function RouteSteps(steps, projected)
 	-- AH purchases arrive by mail: one targeted collect step per bought
 	-- item, ranked into the mailbox leg — without it the plan silently
 	-- depended on the player remembering to check the box mid-run
@@ -1438,29 +1448,33 @@ local function RouteSteps(steps)
 	local out, acquired = {}, {}
 	for _, i in ipairs(order) do
 		local s = steps[i]
-		if s.kind == "fetch" or s.kind == "vendbuy" then
+		local delivers = s.kind == "fetch" or s.kind == "vendbuy"
+			or (projected and s.kind == "mailcollect")
+		if delivers or (projected and s.kind == "buy") then
 			-- Reserve the earlier leg's units; either location can go first.
 			local prior = acquired[s.itemID] or 0
 			s.bagBase = s.bagBase + prior
-			acquired[s.itemID] = prior + s.qty
+			if delivers then acquired[s.itemID] = prior + s.qty end
 		end
 		out[#out + 1] = s
 	end
 	return out
 end
 
-local function BuildPlanSteps(entries)
+local function BuildPlanSteps(entries, sharedStock, orderedBatch)
 	local steps = {}
-	local agg, craftOrder, subCrafts, queuedQty, pool =
-		ResolveSources(entries)
+	local agg, craftOrder, subCrafts, queuedQty, bagged, bagBase =
+		ResolveSources(entries, sharedStock, orderedBatch)
+	local function Baseline(id)
+		return bagBase and bagBase[id] or GM.BagCount(id)
+	end
 	local ids = {}
 	for id in pairs(agg) do ids[#ids + 1] = id end
 	-- plan order: all fetches first (bank trip), then buys (AH trip)
 	for _, id in ipairs(ids) do
-		local p = pool and pool[id]
 		MatSteps(steps, { id = id, fetch = agg[id].fetch,
 			alt = agg[id].alt, buy = 0,
-			bagged = p and p.bagged or 0 })
+			bagged = bagged[id], bagBase = agg[id].fetch > 0 and Baseline(id) })
 	end
 	sort(ids, function(a, b)
 		return ((C.MatPrice(a) or 0) * agg[a].buy)
@@ -1477,14 +1491,14 @@ local function BuildPlanSteps(entries)
 			if vb and vb > 0 and (ahU <= 0 or vb < ahU) then
 				tinsert(steps, { kind = "vendbuy", itemID = id,
 					qty = s.buy, unit = vb, name = nm,
-					bagBase = GM.BagCount(id),
+					bagBase = Baseline(id),
 					desc = format("vendor %s/ea · AH %s",
 						GM.Money(vb), GM.Money(ahU > 0 and ahU or nil)),
 					btag = "craft" })
 			else
 				tinsert(steps, { kind = "buy", itemID = id, qty = s.buy,
 					name = nm, unit = ahU, commodity = true,
-					bagBase = GM.BagCount(id), btag = "craft" })
+					bagBase = Baseline(id), btag = "craft" })
 			end
 		end
 	end
@@ -1511,7 +1525,7 @@ local function BuildPlanSteps(entries)
 			qty = crafts, recipeID = rid, name = nm,
 			desc = prof or "tradeskill" })
 	end
-	return RouteSteps(steps)
+	return RouteSteps(steps, bagBase ~= nil)
 end
 
 
@@ -2130,6 +2144,7 @@ function C.QueueEmit()
 	local steps
 	if stamped then
 		steps = {}
+		local stock = {}
 		local byId, emitted = {}, {}
 		for _, e in ipairs(entries) do byId[e.recipeID] = e end
 		for _, batch in ipairs(seq) do
@@ -2150,15 +2165,11 @@ function C.QueueEmit()
 			end
 			if e then
 				emitted[rid] = true
-				-- one segment: this recipe's own fetch/buy/craft
-				-- chain. Overlapping mats reprice per segment —
-				-- the executor's bagBase dedupe already covers
-				-- double-buys at click time (bags gained since
-				-- emit satisfy the later leg without spending)
 				for _, st in ipairs(BuildPlanSteps({ {
 					recipeID = rid, qty = batch.qty,
 					itemID = r and r.itemID,
-					name = r and r.name, prof = r and r.prof } })) do
+					name = r and r.name, prof = r and r.prof } },
+					stock, true)) do
 					tinsert(steps, st)
 				end
 				-- post leg: the level plan's thesis is profit —
@@ -2181,6 +2192,9 @@ function C.QueueEmit()
 							unit = unit,
 							desc = "sell the craft — proceeds fund"
 								.. " the next segment" })
+					else
+						local p = MaterialStock(stock, r.itemID)
+						p.made = p.made + (r.numMade or 1) * batch.qty
 					end
 				end
 			end
@@ -2190,7 +2204,9 @@ function C.QueueEmit()
 			if not emitted[entry.recipeID] then tinsert(remaining, entry) end
 		end
 		if #remaining > 0 then
-			for _, step in ipairs(BuildPlanSteps(remaining)) do tinsert(steps, step) end
+			for _, step in ipairs(BuildPlanSteps(remaining, stock)) do
+				tinsert(steps, step)
+			end
 		end
 	else
 		steps = BuildPlanSteps(entries)
