@@ -1811,30 +1811,36 @@ function GM.AH.OnBrowseResults()
 end
 
 -- Posting needs a real ItemLocation from the bags, not a link.
-function GM.AH.FindInBags(itemID)
+function GM.AH.FindInBags(itemID, auctionableOnly)
 	if not ItemLocation then return end
 	local loc, count
+	local available = 0
 	GM.EachBagSlot(GM.CarriedContainerList(),
-		function(bag, slot, id, n, locked)
-			if id == itemID and not locked then
-				loc = ItemLocation:CreateFromBagAndSlot(bag, slot)
-				count = n
-				return true
+		function(bag, slot, id, n, locked, bound)
+			if id ~= itemID or locked then return end
+			if auctionableOnly and bound then return end
+			local candidate = ItemLocation:CreateFromBagAndSlot(bag, slot)
+			if auctionableOnly and bound == nil and C_Item and C_Item.IsBound then
+				local ok, isBound = pcall(C_Item.IsBound, candidate)
+				if ok and isBound then return end
 			end
+			if not loc then loc, count = candidate, n end
+			if not auctionableOnly then return true end
+			available = available + n
 		end)
-	return loc, count
+	return loc, count, auctionableOnly and available or nil
 end
 
 -- Listing fee for posting `qty` of itemID (24h listing, duration=2).
 -- Commodities resolve by itemID alone; items need a real bag stack, so a
 -- pure flip falls back to a vendor-value estimate.
-function GM.AH.DepositCost(itemID, qty)
+function GM.AH.DepositCost(itemID, qty, loc)
 	if not (itemID and qty and C_AuctionHouse) then return 0 end
 	if GM.AH.IsCommodity(itemID) and C_AuctionHouse.CalculateCommodityDeposit then
 		local ok, cost = pcall(C_AuctionHouse.CalculateCommodityDeposit, itemID, 2, qty)
 		if ok and cost then return cost end
 	end
-	local loc = GM.AH.FindInBags(itemID)
+	loc = loc or GM.AH.FindInBags(itemID)
 	if loc and C_AuctionHouse.CalculateItemDeposit then
 		local ok, cost = pcall(C_AuctionHouse.CalculateItemDeposit, loc, 2, qty)
 		if ok and cost then return cost end
@@ -1922,22 +1928,24 @@ function GM.AH.Execute(step)
 			GM.Print("waiting for the previous listing to be confirmed")
 			return false
 		end
-		local loc, stackCount = GM.AH.FindInBags(step.itemID)
+		local loc, stackCount, available = GM.AH.FindInBags(step.itemID, step.batchPost)
 		if not loc then
-			GM.Print("no unlocked stack of that item in bags")
+			GM.Print(step.batchPost and "no unlocked, unbound stack of that item in bags"
+				or "no unlocked stack of that item in bags")
 			return false
 		end
 		-- post only what bags actually hold — bought lots sit in the mailbox
 		-- until fetched, and skipped buys shrink the plan
 		local left = step.qty - (step.posted or 0)
-		local have = GM.BagCount(step.itemID)
+		local have = available or GM.BagCount(step.itemID)
 		local qty = math.min(left, have)
 		if qty < 1 then
 			GM.Print("nothing in bags to post — collect the mailbox first")
 			return false
 		end
 		if qty < left then
-			GM.Print(format("posting %d of %d (rest still in mail/bank)", qty, left))
+			GM.Print(format(step.batchPost and "posting %d of %d (unbound stock available)"
+				or "posting %d of %d (rest still in mail/bank)", qty, left))
 		end
 		-- Ask the client itself: commodity status from the real ItemLocation,
 		-- exactly like TSM's PostAuction. Fall back to the maxStack heuristic.
@@ -1955,7 +1963,7 @@ function GM.AH.Execute(step)
 		-- enum would journal an estimate — hand the true number
 		-- forward by fingerprint so post/sell/cancel legs close
 		local dep = GM.AH.DepositCost
-			and GM.AH.DepositCost(step.itemID, postQty) or 0
+			and GM.AH.DepositCost(step.itemID, postQty, loc) or 0
 		if dep > 0 and GM.Inventory.NotePostedDep then
 			GM.Inventory.NotePostedDep(step.itemID .. ":" .. postQty
 				.. ":" .. (step.unit or 0), dep)

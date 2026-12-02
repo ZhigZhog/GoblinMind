@@ -22,7 +22,7 @@ GM.Inventory = {
 '''
 SCENARIO = r'''
 local id = 123
-local slots, posts, request, events
+local slots, posts, request, events, bound, boundByItemAPI
 local commodity
 local PQ = GM.PlanQueue
 PQ.Refresh = function() end
@@ -38,11 +38,12 @@ GM.BagCount = function()
 end
 GM.EachBagSlot = function(_, visit)
 	for slot = 1, 6 do
-		if slots[slot] and visit(0, slot, id, slots[slot]) then return end
+		if slots[slot] and visit(0, slot, id, slots[slot], false, bound[slot]) then return end
 	end
 end
 GM.CarriedContainerList = function() return { 0 } end
 ItemLocation = { CreateFromBagAndSlot = function(_, _, slot) return slot end }
+C_Item = { IsBound = function(slot) return boundByItemAPI[slot] or false end }
 Enum = { ItemCommodityStatus = { Commodity = 2 } }
 local function submit(slot, qty, total)
 	posts[#posts + 1] = qty .. "@" .. total
@@ -52,6 +53,11 @@ C_AuctionHouse = {
 	GetItemCommodityStatus = function() return commodity and 2 or 1 end,
 	PostItem = function(slot, _, qty, _, total)
 		assert(qty <= slots[slot], "PostItem exceeds the selected stack")
+		if bound[slot] or C_Item.IsBound(slot) then
+			posts[#posts + 1] = "rejected bound"
+			fire_event("AUCTION_HOUSE_POST_ERROR")
+			return
+		end
 		submit(slot, qty, total)
 	end,
 	PostCommodity = function(slot, _, qty, unit) submit(slot, qty, unit) end,
@@ -59,6 +65,7 @@ C_AuctionHouse = {
 
 local function start(bags, qty, isCommodity)
 	slots, posts, request, events = bags, {}, nil, 0
+	bound, boundByItemAPI = {}, {}
 	commodity = isCommodity
 	GoblinMindCrafting = {
 		recipes = { [1] = { itemID = id, name = "Bracers", mats = {} } },
@@ -129,6 +136,21 @@ start({ 3, 3 }, 6, true)
 PQ.ExecuteNext()
 check("commodity still posts the batch in one call",
 	table.concat(posts, ",") .. "; " .. PQ.stepIndex, "6@100; 3")
+
+start({ 1, 1, 1, 1 }, 2)
+bound[2], boundByItemAPI[3] = true, true
+PQ.ExecuteNext()
+accept()
+PQ.ExecuteNext()
+accept()
+check("posts skip both bound copies (requests; bags; final index)",
+	table.concat(posts, ",") .. "; " .. GM.BagCount() .. "; " .. PQ.stepIndex,
+	"1@100,1@100; 2; 3")
+
+start({ 3, 3 }, 6, true)
+bound[2] = true
+PQ.ExecuteNext()
+check("batch stock excludes bound copies", table.concat(posts, ","), "3@100")
 '''
 
 
