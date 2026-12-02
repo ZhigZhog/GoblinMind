@@ -74,7 +74,11 @@ def make_env(runtime, ref):
         end
         _set_prof_info()
     """)
-    for mod in ("Crafting", "CraftingUI"):
+    toc = read_source("addons/GoblinMind/GoblinMind.toc", ref)
+    mods = ("Crafting", "CraftingUI")
+    if "Tradeskill.lua" in toc:
+        mods = ("Tradeskill", *mods)
+    for mod in mods:
         src = read_source(f"addons/GoblinMind/{mod}.lua", ref)
         lua.execute(src, "GoblinMind", lua.globals().GM, name=f"@{mod}.lua")
     lua.execute("GM.Crafting.Init()")
@@ -106,10 +110,14 @@ def check_login_pump(runtime, ref):
         local dNames, dHint = run_case(function() return 1, 2, 3 end)
         return sNames, sHint, secNames, secHint, dNames, dHint
     """)
+    # The registry excludes gather-only professions from the open-window hint.
+    craft_only = lua.globals().GM.Trade is not None
+    all_hint = "2 profession" if craft_only else "3 profession"
+    secondary_hint = "1 profession" if craft_only else "2 profession"
     expected = (
-        "alchemy,cooking,fishing", "3 profession",
-        "cooking,fishing", "2 profession",
-        "alchemy,cooking,fishing", "3 profession",
+        "alchemy,cooking,fishing", all_hint,
+        "cooking,fishing", secondary_hint,
+        "alchemy,cooking,fishing", all_hint,
     )
     assert res == expected, f"got {res!r}, expected {expected!r}"
     return f"sparse=({res[0]}, {res[1]}), secondary_only=({res[2]}, {res[3]}), dense=({res[4]}, {res[5]})"

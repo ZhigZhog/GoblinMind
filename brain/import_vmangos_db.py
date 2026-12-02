@@ -45,9 +45,9 @@ BUILD = 5875  # vanilla 1.12 — matches Forever's recipe/skill-line ids
 # skills are class spells, not recipes, and would only add noise
 SKILL_NAMES = {
     129: 'First Aid', 164: 'Blacksmithing', 165: 'Leatherworking',
-    171: 'Alchemy', 182: 'Herbalism', 185: 'Cooking', 197: 'Tailoring',
-    202: 'Engineering', 333: 'Enchanting', 356: 'Fishing',
-    393: 'Skinning',
+    171: 'Alchemy', 182: 'Herbalism', 185: 'Cooking', 186: 'Mining',
+    197: 'Tailoring', 202: 'Engineering', 333: 'Enchanting',
+    356: 'Fishing', 393: 'Skinning',
 }
 # cap named-source fan-out per spell — a schematic sold by 40 vendors
 # reads the same as 3 in the pane; world drops come off hundreds of
@@ -377,6 +377,48 @@ def skill_rows(c):
     return rows, auto
 
 
+def band_rows(c):
+    """skill_line_ability skill-up bands per recipe spell — the curve
+    the level solver interpolates on. Semantics verified against
+    vmangos Player.cpp (SkillGainChance callsite): color edges are
+      yellow = min_value   green = (min+max)//2   gray = max_value
+    with stepped chances orange 100 / yellow 75 / green 25 / gray 0.
+    max_value=0 rows are no-cap specials (poisons/lockpicking) and
+    class spells ride unrelated skill ids — both excluded by the
+    named-skill + max>0 filter. First row wins on in-build dups."""
+    bands = {}
+    q = ("select spell_id, skill_id, req_skill_value, min_value,"
+         " max_value, learn_on_get_skill from skill_line_ability"
+         " where build=? and max_value > 0")
+    for spell, skill, req, mn, mx, auto in c.execute(q, (BUILD,)):
+        if skill not in SKILL_NAMES:
+            continue
+        bands.setdefault(spell, {
+            "skill": skill, "req": req, "min": mn, "max": mx,
+            "auto": bool(auto)})
+    return bands
+
+
+def pool_rows(c):
+    """fishing-pool spawn points — gameobject type 25 (FISHINGHOLE)
+    on the open-world maps. Coordinate frame verified against live
+    UnitPosition captures: position_x = n, position_y = w, map =
+    continent c (a recorded Westfall catch zone centered 11yd off
+    an Oily Blackmouth School row). Multiple templates share spawn
+    points (the point cycles school types) — rows stay per-spawn;
+    the client's node merge dedupes proximity naturally."""
+    q = ("select t.name, g.map, g.position_x, g.position_y,"
+         " g.spawntimesecsmin from gameobject g"
+         " join gameobject_template t on t.entry = g.id"
+         " where t.type = 25 and g.map in (0, 1)")
+    out = []
+    for name, mp, x, y, rs in c.execute(q):
+        out.append({"name": name, "c": mp,
+                    "n": round(x, 1), "w": round(y, 1),
+                    "rs": rs or None})
+    return out
+
+
 def merge(into, *row_maps, generic_ok=True):
     """union source lists per spell, dedupe by (kind, name); generic
     'any <Prof> trainer' only when no specific trainer row exists."""
@@ -456,6 +498,30 @@ def main():
                    encoding="utf8")
     print(f"{len(out)} spells -> {OUT}")
     print("8895:", out.get(8895))
+    # skill-up bands — separate artifact: the sources map is a flat
+    # spell->sources table and must stay one. _bands_doc carries the
+    # verified semantics so the consumer never re-derives them
+    bands = band_rows(c)
+    bands["_bands_doc"] = (
+        "color edges: yellow=min green=(min+max)//2 gray=max; "
+        "stepped chances orange 100 / yellow 75 / green 25 / gray 0 "
+        "(vmangos Player.cpp SkillGainChance); req = learn level")
+    bands_out = OUT.with_name("recipe_bands.json")
+    bands_out.write_text(json.dumps(bands, separators=(",", ":")),
+                         encoding="utf8")
+    cov = {}
+    for v in bands.values():
+        if isinstance(v, dict):
+            cov[v["skill"]] = cov.get(v["skill"], 0) + 1
+    print(f"{len(bands) - 1} band rows -> {bands_out}")
+    print("coverage:", {SKILL_NAMES.get(k, k): n
+                        for k, n in sorted(cov.items(),
+                                           key=lambda kv: -kv[1])})
+    pools = pool_rows(c)
+    pools_out = OUT.with_name("fish_pools.json")
+    pools_out.write_text(json.dumps(pools, separators=(",", ":")),
+                         encoding="utf8")
+    print(f"{len(pools)} pool spawns -> {pools_out}")
 
 
 if __name__ == "__main__":

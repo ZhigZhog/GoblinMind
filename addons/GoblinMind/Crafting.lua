@@ -98,29 +98,6 @@ local function JoinPack(t)
 	return table.concat(parts, ", ")
 end
 
--- Known professions for THIS character. GetProfessions returns
--- positional slots with nil in unlearned slots, so walking 1..n
--- avoids ipairs stopping before secondary professions. Returns nil
--- when the client API is absent (distinct from {} when none known).
-function C.MyProfs()
-	if not (GetProfessions and GetProfessionInfo) then return nil end
-	local raw = PackVarargs(GetProfessions())
-	local out = {}
-	for i = 1, raw.n do
-		local idx = raw[i]
-		if idx ~= nil then
-			local name, _, lvl, max, _, _, line = GetProfessionInfo(idx)
-			if type(name) == "string" and name ~= "" then
-				out[#out + 1] = {
-					idx = idx, name = name,
-					lvl = lvl, max = max, line = line,
-				}
-			end
-		end
-	end
-	return out
-end
-
 -- /goblin craftdebug — dump every profession API + category walks
 function C.Debug(matchName)
 	GM.dbgCap = {}
@@ -525,20 +502,12 @@ end
 -- a char's own GetProfessions list is the ONLY source that can't
 -- lie about who knows what — recipe toon-stamps can (foreign-
 -- session scans wrote them). Recorded per char for attribution.
-local function RecordMyProfs(profs)
-	if not GM.db then return end
-	local me = GM.OwnName and GM.OwnName()
-	local key = me and GM.FirstName and GM.FirstName(me)
-	if not (key and key ~= "") then return end
-	profs = profs or C.MyProfs()
-	if not profs then return end
-	local set = {}
-	for _, p in ipairs(profs) do
-		set[p.name:lower()] = true
+-- The enumeration itself lives on the tradeskill registry —
+-- same charProfs write shape, plus craft-facet level fills.
+local function RecordMyProfs()
+	if GM.Trade and GM.Trade.SyncProfs then
+		return GM.Trade.SyncProfs()
 	end
-	if not next(set) then return end
-	GM.db.charProfs = GM.db.charProfs or {}
-	GM.db.charProfs[key:lower()] = set
 end
 
 local function Scan()
@@ -813,19 +782,26 @@ end
 -- in the normal TRADE_SKILL_SHOW path — C._pumping just suppresses
 -- the UI takeover so the window doesn't flash once per line.
 local function ProfPump()
-	local profs = C.MyProfs()
-	if not profs then return end
-	RecordMyProfs(profs)
+	if not RecordMyProfs() then return end
 	local seen = {}
 	for id in pairs(GoblinMindCrafting.recipes) do
 		local p = C.Prof(id)
 		if p and p ~= "?" then seen[p] = true end
 	end
 	local missing = {}
-	for _, p in ipairs(profs) do
-		if p.line and (p.lvl or 0) > 0 and not seen[p.name] then
-			tinsert(missing, p.line)
-		end
+	-- only craft-facet skills open a tradeskill window at all —
+	-- gather professions (Herbalism etc.) have no line to pump
+	-- and would flag missing forever. The registry's craft.lvl
+	-- was just synced by RecordMyProfs.
+	local T = GM.Trade
+	if T and T.Each then
+		T.Each(function(sk)
+			local c = sk.craft
+			if c and c.line and (c.lvl or 0) > 0
+				and not seen[sk.label] then
+				tinsert(missing, c.line)
+			end
+		end)
 	end
 	-- C_TradeSkillUI.OpenTradeSkill is hardware-gated on Forever —
 	-- pumping from a timer fires the "interface action failed"
@@ -2037,6 +2013,7 @@ function C.QueueSet(recipeID, qty)
 	-- unlearned recipes never queue — they render as info rows and
 	-- clicking them shows where-to-get text instead
 	if r.unlearned and (qty or 0) > 0 then return end
+	local previous = GoblinMindCrafting.queue[recipeID]
 	if qty and qty > 0 then
 		GoblinMindCrafting.queue[recipeID] = floor(qty)
 		GoblinMindCrafting.queueOrder = GoblinMindCrafting.queueOrder or {}
@@ -2047,6 +2024,9 @@ function C.QueueSet(recipeID, qty)
 		GoblinMindCrafting.queue[recipeID] = nil
 		local i = OrderIndex(recipeID)
 		if i then tremove(GoblinMindCrafting.queueOrder, i) end
+	end
+	if previous ~= GoblinMindCrafting.queue[recipeID] then
+		GoblinMindCrafting.queueSeq = nil
 	end
 end
 
@@ -2060,6 +2040,7 @@ end
 function C.QueueClear()
 	wipe(GoblinMindCrafting.queue)
 	wipe(GoblinMindCrafting.queueOrder or {})
+	GoblinMindCrafting.queueSeq = nil
 end
 
 function C.QueueCount()
@@ -2125,7 +2106,94 @@ end
 -- single math path), the plan recurses into ITS mats and emits a
 -- sub-craft step instead of a buy.
 function C.QueueEmit()
-	local steps = BuildPlanSteps(C.QueueList())
+	local entries = C.QueueList()
+	if #entries == 0 then return nil, "queue is empty" end
+	-- sequenced queue (level plan): emit per-recipe SEGMENTS in plan
+	-- order — mats-then-craft per step — because later recipes
+	-- require the skill the earlier ones earn. One consolidated
+	-- batch can't express that; the user reads a flattened craft
+	-- list as broken because it IS broken for a progression.
+	local seq = GoblinMindCrafting.queueSeq
+	local stamped = seq and #seq > 0
+	if stamped then
+		local listed = {}
+		for _, e in ipairs(entries) do listed[e.recipeID] = true end
+		for _, batch in ipairs(seq) do
+			local rid = type(batch) == "table" and batch.recipeID
+			local r = GoblinMindCrafting.recipes[rid]
+			if not listed[rid] and not (r and r.unlearned) then
+				stamped = false
+				break
+			end
+		end
+	end
+	local steps
+	if stamped then
+		steps = {}
+		local byId, emitted = {}, {}
+		for _, e in ipairs(entries) do byId[e.recipeID] = e end
+		for _, batch in ipairs(seq) do
+			local rid = batch.recipeID
+			local e = byId[rid]
+			local r = GoblinMindCrafting.recipes[rid]
+			if not e and r and r.unlearned then
+				-- train leg: the plan's sequence passes through a
+				-- recipe the user hasn't learned — position the
+				-- errand honestly in the flow. Its mats/crafts
+				-- can't emit (nothing queues unlearned) — learn
+				-- it, re-queue, and the segment appears
+				tinsert(steps, { kind = "note", verb = "TRAIN",
+					recipeID = rid, qty = 1,
+					name = r.name or ("recipe " .. rid),
+					desc = "learn this schematic — "
+						.. (r.srcTxt or "see trainer") })
+			end
+			if e then
+				emitted[rid] = true
+				-- one segment: this recipe's own fetch/buy/craft
+				-- chain. Overlapping mats reprice per segment —
+				-- the executor's bagBase dedupe already covers
+				-- double-buys at click time (bags gained since
+				-- emit satisfy the later leg without spending)
+				for _, st in ipairs(BuildPlanSteps({ {
+					recipeID = rid, qty = batch.qty,
+					itemID = r and r.itemID,
+					name = r and r.name, prof = r and r.prof } })) do
+					tinsert(steps, st)
+				end
+				-- post leg: the level plan's thesis is profit —
+				-- the output only becomes gold when it sells.
+				-- Completing the loop per item means the capital
+				-- comes back before the next segment spends it
+				if r and r.itemID then
+					local unit = GM.Price
+						and GM.Price("dbmarket", r.itemID)
+					if unit and unit > 0 then
+						tinsert(steps, { kind = "post",
+							itemID = r.itemID,
+							item = GM.ItemLink
+								and GM.ItemLink(r.itemID) or nil,
+							name = (GM.ItemName
+								and GM.ItemName(r.itemID))
+								or r.name or "item",
+							qty = (r.numMade or 1) * batch.qty,
+							unit = unit,
+							desc = "sell the craft — proceeds fund"
+								.. " the next segment" })
+					end
+				end
+			end
+		end
+		local remaining = {}
+		for _, entry in ipairs(entries) do
+			if not emitted[entry.recipeID] then tinsert(remaining, entry) end
+		end
+		if #remaining > 0 then
+			for _, step in ipairs(BuildPlanSteps(remaining)) do tinsert(steps, step) end
+		end
+	else
+		steps = BuildPlanSteps(entries)
+	end
 	if #steps == 0 then return nil, "queue is empty" end
 	GM.PlanQueue.SetScanPlan({ steps = steps, mode = "craft",
 		source = "craft:queue" })

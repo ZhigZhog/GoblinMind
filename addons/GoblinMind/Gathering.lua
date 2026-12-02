@@ -772,6 +772,34 @@ function G.ItemCat(id)
 	return c
 end
 
+-- provably-not-node-loot classes/subtypes: GatherLite loot lists
+-- hold whatever sat beside the node — a mob's apple isn't vein
+-- loot. The import seed path and the yield heal both gate on this
+local VETO_SUB = {
+	["Food"] = true, ["Food & Drink"] = true,
+	["Consumable"] = true, ["Junk"] = true,
+	["Miscellaneous"] = true, ["Quest"] = true,
+	["Key"] = true, ["Recipe"] = true, ["Book"] = true,
+	["Weapon"] = true, ["Armor"] = true,
+	["Potion"] = true, ["Elixir"] = true,
+	["Scroll"] = true, ["Bandage"] = true,
+	["Ammo"] = true, ["Projectile"] = true,
+}
+
+-- provably not gather loot: a classified family is meaningful to
+-- the caller, so this only fires on UNCLASSIFIED items whose item
+-- class proves they aren't node drops. Uncached items can't be
+-- proven foreign and pass
+function G.ItemVetoed(id)
+	if G.ItemCat(id) then return false end
+	if not GetItemInfo then return false end
+	local ok, cls, sub = pcall(function()
+		local _, _, _, _, _, a, b = GetItemInfo(id)
+		return a, b
+	end)
+	return ok and (VETO_SUB[cls] or VETO_SUB[sub]) or false
+end
+
 -- a gather window's unknown items inherit the verdict: the first
 -- Mithril+Bauxite tap classifies through the mithril, then Bauxite
 -- stays learned so a solo tap is still a node, not a corpse.
