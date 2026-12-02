@@ -1171,6 +1171,12 @@ local function CurrentVendorBuy()
 	pendingVendorBuy = nil
 end
 
+function PQ.OnPostConfirmed(step)
+	if PQ.ActiveStep() == step and step.posted >= step.qty then
+		AdvanceExecutedStep(step)
+	end
+end
+
 local function CheckVendorBuy(buy, expired)
 	if not buy or CurrentVendorBuy() ~= buy then return end
 	local step = buy.step
