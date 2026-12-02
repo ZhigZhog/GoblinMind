@@ -257,6 +257,27 @@ check('SetScanPlan rejects malformed', ok is None)
 # valid-plan acceptance exercises the same validation gate;
 # the arm path builds the planner window, verified live
 
+print('== skip keeps unrelated listings intact ==')
+craft_qty, craft_index, trade_qty, trade_index = lua.execute("""
+    local pq = GM.PlanQueue
+    pq.Refresh = function() end
+    GM.AH = {}
+    local function skip(mode)
+        local post = { kind = 'post', itemID = 2, qty = 3, unit = 100 }
+        pq.plan = { mode = mode, qty = 3, spend = 50, steps = {
+            { kind = 'buy', itemID = mode and 1 or 2, qty = 5, unit = 10 }, post,
+        } }
+        pq.stepIndex = 1
+        pq.SkipStep()
+        return post.qty, pq.stepIndex
+    end
+    local qty, index = skip('craft')
+    local tradeQty, tradeIndex = skip(nil)
+    return qty, index, tradeQty, tradeIndex
+""")
+check('skipping reagents keeps the craft output quantity', (craft_qty, craft_index) == (3, 2))
+check('skipping trade stock still reduces its listing', (trade_qty, trade_index) == (0, 2))
+
 print()
 fails = [n for n, ok in CHECKS if not ok]
 if fails:

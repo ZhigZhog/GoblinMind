@@ -1434,7 +1434,7 @@ function PQ.SkipStep()
 	PQ.budgetWarn = nil
 	local plan = PQ.plan
 	local step = plan and plan.steps[PQ.stepIndex]
-	if step and step.kind == "buy" then
+	if step and step.kind == "buy" and not plan.mode then
 		-- declined to buy: the post leg shrinks by this lot, and
 		-- spend/EV/days-to-clear get re-derived so the summary stays honest
 		plan.qty = math.max(0, (plan.qty or 0) - step.qty)
