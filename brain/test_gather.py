@@ -2801,6 +2801,18 @@ lua.execute(r'''
 check('inverted range rejected', g._BAD1 is None)
 check('pseudo-skill rejected as non-crafting', g._BAD2 is None)
 
+lua.execute(r'''
+	SetPlanFixture({
+		recipes = { [3275] = { itemID = 1251, prof = "First Aid",
+			mats = { { id = 2589, qty = 1 } } } },
+		bands = { [3275] = { skill = 129, req = 1, min = 30, max = 60 } },
+		prices = { [1251] = 50, [2589] = 5 },
+	})
+	_FA_PLAN = GM.Trade.LevelPlan("firstaid", 1, 5)
+''')
+check('First Aid display name resolves to the bandage leveling skill',
+      g._FA_PLAN.reached == 5 and g._FA_PLAN.steps[1].recipeID == 3275)
+
 print('== LevelPlan queue hand-off (P5) ==')
 lua.execute("""
 	_QADD = {}

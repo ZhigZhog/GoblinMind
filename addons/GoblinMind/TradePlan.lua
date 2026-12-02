@@ -170,8 +170,9 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 	-- ---- universe: captured recipes for this prof ----
 	local uni, noBand, noMats = {}, 0, 0
 	for id, r in pairs(Recipes()) do
-		if type(r.prof) == "string" and r.prof:lower() == sk.id
-			and r.itemID then
+		local recipeSkill = type(r.prof) == "string"
+			and (T.Skills[r.prof:lower()] or T.SkillForName(r.prof))
+		if recipeSkill == sk and r.itemID then
 			local b = T.Bands(id)
 			if not b then
 				noBand = noBand + 1
