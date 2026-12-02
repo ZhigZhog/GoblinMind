@@ -2395,6 +2395,12 @@ eye_qty = sum(recs[i].q for i in range(1, len(recs) + 1)
               if recs[i].id == 731)
 check(f'later corpse receipt: expected 4 eyes total, got {eye_qty}', eye_qty == 4)
 
+lua.execute('_LOOTREC = {}')
+ev('CHAT_MSG_LOOT', loot_self % '|cnIQ2:|Hitem:1234h[Compact Link]|h|r')
+recs = lua.eval('_LOOTREC')
+check(f'compact loot link: expected one receipt, got {len(recs)}',
+      len(recs) == 1 and recs[1].id == 1234 and recs[1].q == 1)
+
 print('== import seed: foreign co-loot stays out ==')
 lua.execute(r'''
 	-- the apple's item class proves it isn't node loot

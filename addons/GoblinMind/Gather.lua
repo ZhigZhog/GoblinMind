@@ -3283,7 +3283,8 @@ local function LootLedger(msg)
 	if not a then return end
 	local qty = tonumber(a) or tonumber(b) or 1
 	local link = tonumber(a) and b or a
-	local id = tonumber(link:match("|Hitem:(%d+)[:|]"))
+	local id = tonumber(link:match("|Hitem:(%d+)[:|]")
+		or link:match("|Hitem:(%d+)h%["))
 	if id and qty > 0 then
 		GM.Ledger.Record("loot", { itemID = id, qty = qty })
 	end
