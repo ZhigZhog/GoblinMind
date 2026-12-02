@@ -2171,6 +2171,7 @@ function C.QueueEmit()
 					if unit and unit > 0 then
 						tinsert(steps, { kind = "post",
 							itemID = r.itemID,
+							batchPost = true,
 							item = GM.ItemLink
 								and GM.ItemLink(r.itemID) or nil,
 							name = (GM.ItemName
