@@ -2130,7 +2130,7 @@ function C.QueueEmit()
 	local steps
 	if stamped then
 		steps = {}
-		local byId = {}
+		local byId, emitted = {}, {}
 		for _, e in ipairs(entries) do byId[e.recipeID] = e end
 		for _, batch in ipairs(seq) do
 			local rid = batch.recipeID
@@ -2149,6 +2149,7 @@ function C.QueueEmit()
 						.. (r.srcTxt or "see trainer") })
 			end
 			if e then
+				emitted[rid] = true
 				-- one segment: this recipe's own fetch/buy/craft
 				-- chain. Overlapping mats reprice per segment —
 				-- the executor's bagBase dedupe already covers
@@ -2182,6 +2183,13 @@ function C.QueueEmit()
 					end
 				end
 			end
+		end
+		local remaining = {}
+		for _, entry in ipairs(entries) do
+			if not emitted[entry.recipeID] then tinsert(remaining, entry) end
+		end
+		if #remaining > 0 then
+			for _, step in ipairs(BuildPlanSteps(remaining)) do tinsert(steps, step) end
 		end
 	else
 		steps = BuildPlanSteps(entries)
