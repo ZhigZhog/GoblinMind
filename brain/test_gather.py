@@ -147,7 +147,7 @@ function GetNumLootItems() return #_LOOT end
 function GetLootSlotInfo(i)
 	local r = _LOOT[i]
 	-- pos 6 = locked (roll-pending); pos 7 = isQuest
-	return nil, r.name, r.qty, nil, nil, r.locked, nil
+	return nil, r.name, r.qty, nil, nil, r.locked, r.isQuest
 end
 function GetLootSlotLink(i)
 	return _LOOT[i].link
@@ -283,6 +283,9 @@ chunk = g.load(src, '@TradePlan.lua')
 chunk('GoblinMind', g.GM)
 
 # load Gather.lua with the addon vararg contract
+loot_self = 'You receive loot: %s.'
+g.LOOT_ITEM_SELF = loot_self
+g.LOOT_ITEM_SELF_MULTIPLE = 'You receive loot: (%2$d) %1$s.'
 src = addon_source('Gather')
 chunk = g.load(src, '@Gather.lua')
 chunk('GoblinMind', g.GM)
@@ -2326,15 +2329,20 @@ lua.execute(r'''
 		  link = "|Hitem:730::::::::|h[Murloc Eye]|h" },
 	})
 ''')
-# window opens with the crate still locked under a roll — only
-# the unlocked item is receipt; the crate parks
+# Only the common item is received while the crate roll is pending.
+crate = '|cffffffff|Hitem:9999::::::::|h[Waylaid Crate]|h|r'
+eye = '|Hitem:730::::::::|h[Murloc Eye]|h'
 ev('LOOT_OPENED')
+ev('CHAT_MSG_LOOT', loot_self % eye)
 recs = lua.eval('_LOOTREC')
 check('locked slot parks at open', len(recs) == 1
       and recs[1].id == 730)
-# the roll resolves 5s later — the window re-fires with the
-# crate unlocked: parked item records, the window's other items
-# must NOT record a second time
+# The same window re-fires after the half-second window dedup limit.
+lua.execute('_NOW.t = _NOW.t + 2')
+ev('LOOT_READY')
+ev('CHAT_MSG_LOOT', 'Party-Member receives loot: ' + crate + '.')
+check('re-fire and another player receipt add nothing', len(recs) == 1)
+# The roll resolves and the crate receipt arrives.
 lua.execute(r'''
 	_NOW.t = _NOW.t + 5
 	SetLoot({
@@ -2345,6 +2353,7 @@ lua.execute(r'''
 	})
 ''')
 ev('LOOT_READY')
+ev('CHAT_MSG_LOOT', loot_self % crate)
 recs = lua.eval('_LOOTREC')
 check('resolve records the parked item once', len(recs) == 2
       and recs[2].id == 9999 and recs[2].q == 1)
@@ -2356,8 +2365,71 @@ check('unparked items not double-counted', len(eyes) == 1)
 # no live park, records normally
 lua.execute('_NOW.t = _NOW.t + 10')
 ev('LOOT_OPENED')
+ev('CHAT_MSG_LOOT', loot_self % crate)
+ev('CHAT_MSG_LOOT', loot_self % eye)
 recs = lua.eval('_LOOTREC')
 check('identical new corpse still counts', len(recs) == 4)
+
+print('== pending loot roll followed by an identical corpse ==')
+eye = '|Hitem:731::::::::|h[Second Eye]|h'
+lua.execute(r'''
+	_NOW.t = _NOW.t + 10
+	_LOOTREC = {}
+	SetLoot({
+		{ name = "Crate", qty = 1, locked = true,
+		  link = "|Hitem:9998::::::::|h[Second Crate]|h" },
+		{ name = "Eye", qty = 2,
+		  link = "|Hitem:731::::::::|h[Second Eye]|h" },
+	})
+''')
+ev('LOOT_OPENED')
+ev('CHAT_MSG_LOOT', f'You receive loot: (2) {eye}.')
+ev('LOOT_CLOSED')
+# The first roll is still pending when a second corpse opens
+# with the same items, first slot and slot count.
+lua.execute('_NOW.t = _NOW.t + 5')
+ev('LOOT_OPENED')
+ev('CHAT_MSG_LOOT', f'You receive loot: (2) {eye}.')
+recs = lua.eval('_LOOTREC')
+eye_qty = sum(recs[i].q for i in range(1, len(recs) + 1)
+              if recs[i].id == 731)
+check(f'later corpse receipt: expected 4 eyes total, got {eye_qty}', eye_qty == 4)
+
+lua.execute('_LOOTREC = {}')
+ev('CHAT_MSG_LOOT', loot_self % '|cnIQ2:|Hitem:1234h[Compact Link]|h|r')
+recs = lua.eval('_LOOTREC')
+check(f'compact loot link: expected one receipt, got {len(recs)}',
+      len(recs) == 1 and recs[1].id == 1234 and recs[1].q == 1)
+
+lua.execute(r'''
+	_NOW.t = _NOW.t + 10
+	_LOOTREC = {}
+	_PREV_C_ITEM = C_Item
+	C_Item = {
+		GetItemInfoInstant = function(id)
+			if id == 2794 then return id, "Quest", "", "", 1, 12 end
+		end,
+		GetItemInfo = function(id)
+			if id == 2795 then
+				return "Book", nil, 1, 1, 1, "Quest", "", 1, "", 1, 0, 12
+			end
+		end,
+	}
+	SetLoot({
+		{ name = "Book", qty = 1, isQuest = true,
+		  link = "|Hitem:2794|h[Book]|h" },
+		{ name = "Book", qty = 1, isQuest = true,
+		  link = "|Hitem:2795|h[Book]|h" },
+	})
+''')
+ev('LOOT_OPENED')
+ev('CHAT_MSG_LOOT', loot_self % '|Hitem:2794|h[Book]|h')
+ev('LOOT_CLOSED')
+ev('CHAT_MSG_LOOT', loot_self % '|Hitem:2795|h[Book]|h')
+recs = lua.eval('_LOOTREC')
+check(f'quest loot: expected no ledger receipts, got {len(recs)}',
+      len(recs) == 0)
+lua.execute('C_Item, _PREV_C_ITEM = _PREV_C_ITEM, nil')
 
 print('== import seed: foreign co-loot stays out ==')
 lua.execute(r'''
@@ -2555,7 +2627,7 @@ lua.execute(r'''
 	-- explicit range — a nil at slot 2 short-circuits #t and
 	-- silently drops the line return
 	GetProfessionInfo = function(i)
-		return table.unpack(_PROFS[i], 1, 7)
+		return (table.unpack or unpack)(_PROFS[i], 1, 7)
 	end
 	GM.OwnName = function() return "Zyggo-Magmadar" end
 	GM.FirstName = function(n)
