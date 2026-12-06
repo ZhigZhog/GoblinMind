@@ -3228,6 +3228,20 @@ nds = pool_nodes(13500, 3000)
 check('debris streak never re-types to a tier that cannot drop it',
       len(nds) == 1 and nds[0].name == 'Oil Spill')
 
+# distinct spawns 25yd apart: Blackmouth catches beside a recorded
+# Tastyfish school mint their own node instead of folding into it
+TY0, TC0 = yld('School of Tastyfish', OILY)
+catch(19807, 'Speckled Tastyfish', 14990, 3005)
+for _ in range(3):
+    catch(OILY, 'Oily Blackmouth', 15030, 3005)
+tn = pool_nodes(15000, 3000)
+names = sorted(nd.name for nd in tn)
+check('a neighbouring spawn row gets its own node',
+      names == ['Oily Blackmouth School', 'School of Tastyfish'])
+ty, tc = yld('School of Tastyfish', OILY)
+check('neighbour catches stay off the other school',
+      ty == TY0 and tc - TC0 == 1)
+
 lua.execute("""
 	GoblinMindDB.fishPools = _RT_SAVE
 	GM.Gathering.nodes = _RT_NODES

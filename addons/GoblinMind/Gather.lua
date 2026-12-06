@@ -3848,8 +3848,25 @@ local function OnLoot()
 						pp.x, pp.y = GM.MapPos(
 							pool.c, pool.n, pool.w, pos.map)
 					end
+					-- nodes anchored at THIS row merge first; the
+					-- 36yd reach is only for legacy player-spot
+					-- records — a node sitting on a different spawn
+					-- row (a Tastyfish school 25yd off) is that
+					-- spawn's, so mint ours instead of folding in
 					nd = MergeNode(pp, "fish", nil,
-						{ mergeYd = 36 })
+						{ mergeOnly = true, mergeYd = POOL_COLOC_YD })
+					if not nd then
+						local near, nd2
+						for _, o in ipairs(NodeList(pp.map) or {}) do
+							local d = o.kind == "fish" and DistYd(o, pp)
+							if d and d <= 36 and (not nd2 or d < nd2) then
+								near, nd2 = o, d
+							end
+						end
+						local other = near and PoolsAt(near, 1)[1]
+						nd = MergeNode(pp, "fish", nil, { mergeYd =
+							other and POOL_COLOC_YD or 36 })
+					end
 					if nd then
 						nd.pool = true
 						local known
