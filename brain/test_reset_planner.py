@@ -153,6 +153,13 @@ assert(R.Abort(id))
 check("abort before any buy clears the sweep, nothing to unwind",
 	tostring(PQ.plan) .. " " .. tostring(GoblinMindHistory.resets[id]), "nil nil")
 check("abort drops the sweep's staged quote", GM.AH.pendingConfirm, nil)
+GM.Intel.AnalyzeItem(id, ladder(), _NOW.t)
+R.Emit(id)
+local sent = { itemID = id, qty = 10, quote = 3100, sent = true }
+GM.AH.pendingConfirm = sent
+assert(R.Abort(id))
+check("abort keeps a confirmed quote awaiting the server", GM.AH.pendingConfirm == sent, true)
+GM.AH.pendingConfirm = nil
 
 -- detection rides Intel's ladder walk
 reset()

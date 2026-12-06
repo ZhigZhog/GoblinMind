@@ -1922,6 +1922,9 @@ function GM.AH.Execute(step)
 	elseif step.kind == "confirm" then
 		if not GM.AH.pendingConfirm then return false end
 		GM.Print("confirming purchase…")
+		-- sent = awaiting the server: the success event books the buy
+		-- from this stage, so nothing may drop it any more
+		GM.AH.pendingConfirm.sent = true
 		C_AuctionHouse.ConfirmCommoditiesPurchase(GM.AH.pendingConfirm.itemID, GM.AH.pendingConfirm.qty)
 		return true
 	elseif step.kind == "post" then

@@ -346,10 +346,13 @@ function R.Abort(id)
 	-- stay one click from spending on an untracked item
 	local PQ = GM.PlanQueue
 	if PQ.plan and PQ.plan.reset == id then
-		-- a staged quote belongs to the dropped buy (it expires
-		-- server-side, as on Skip)
+		-- an unconfirmed quote belongs to the dropped buy (it expires
+		-- server-side, as on Skip); a confirmed one is a purchase in
+		-- flight that the success event still has to book
 		local pc = GM.AH.pendingConfirm
-		if pc and pc.itemID == id then GM.AH.pendingConfirm = nil end
+		if pc and pc.itemID == id and not pc.sent then
+			GM.AH.pendingConfirm = nil
+		end
 		PQ.Dequeue("clear")
 	end
 	local held = Held(pos)
