@@ -1175,6 +1175,17 @@ Primary data = the in-house book feed below.
     `UnitPosition` → (north,west); north = +y screen, west = +x.
     `minimapZoom` cvar MATCHING `GetMinimapZoom()` = outdoor zoom
     table (mismatch = indoor — the check inverts easily).
+  - **Fish pool re-typing** (`RetypePool`, Gather.lua): vmangos
+    spawn points cycle pool types — school + debris/wreckage rows
+    sit 0yd apart in `fishPools`, so the row `PoolNear` returns is
+    arbitrary. Catch content types the node: species item (≥50%
+    fish-family drop of a non-debris pool) vs trunk/rum (any
+    Wreckage/Debris pool drop); neutral loot neither counts nor
+    breaks a streak. 3 CONSECUTIVE catches the current type can't
+    produce re-type the node to a co-located (≤15yd) row that fits,
+    and the streak's yields move with it. Pool merges no longer
+    re-stamp the row name; a fresh point mints the type its first
+    catch fits.
   - **Forever custom items have no family entry** — itemID
     space ~249k (e.g., 249391 Pyrite, 249425 Bauxite). The loot
     window verdict can't require EVERY item to classify:

@@ -3027,6 +3027,155 @@ check('no-pools DB: capture survives, no pool node minted',
       g._NOPOOL_AFTER == g._NOPOOL_NODES)
 
 
+print('== fishing pools: re-type from catch content ==')
+# spawn points cycle pool types: an Oily Blackmouth School row and a
+# Floating Debris row share coordinates. The node's type must follow
+# what the point actually yields, not which row PoolNear hit first
+_CATCH_N = [0]
+
+
+def catch(item_id, name, n, w):
+    _CATCH_N[0] += 1
+    lua.execute("""
+	_NOW.t = _NOW.t + 30
+	_POS.map, _POS.c = 1419, 0
+	_POS.n, _POS.w = %d, %d
+	SetLoot({ { name = "%s", qty = 1,
+		link = "|Hitem:%d::::::::|h[%s]|h" } })
+""" % (n, w, name, item_id, name))
+    ev('UNIT_SPELLCAST_SUCCEEDED', 'player', 'rt%d' % _CATCH_N[0], 7731)
+    ev('LOOT_OPENED')
+
+
+def pool_nodes(n, w):
+    out = []
+    lst = g.GoblinMindGather.nodes[1419]
+    for i in range(1, len(lst) + 1):
+        nd = lst[i]
+        if nd.kind == 'fish' and nd.pool and nd.n is not None \
+                and abs(nd.n - n) < 40 and abs(nd.w - w) < 40:
+            out.append(nd)
+    return out
+
+
+def yld(name, item_id):
+    y = g.GoblinMindGather.yields[name]
+    if y is None:
+        return 0, 0
+    return (y['items'][item_id] or 0), (y['cnt'] or 0)
+
+
+OILY, TRUNK, WATER = 6358, 20708, 7070
+lua.execute("""
+	_RT_SAVE = GoblinMindDB.fishPools
+	GoblinMindDB.fishPools = {
+		{ name = "Oily Blackmouth School", c = 0, n = 3000, w = 3000 },
+		{ name = "Floating Debris", c = 0, n = 3000, w = 3000 },
+		{ name = "Oily Blackmouth School", c = 0, n = 6000, w = 3000 },
+		{ name = "Floating Debris", c = 0, n = 6000, w = 3000 },
+		{ name = "Oily Blackmouth School", c = 0, n = 9000, w = 3000 },
+	}
+	-- the sim doesn't load Gathering.lua: carry its pool tables
+	_RT_NODES = GM.Gathering.nodes
+	GM.Gathering.nodes = {
+		["Floating Debris"] = {
+			{ id = 20708, lo = 1, hi = 1, pct = 85 },
+			{ id = 20709, lo = 1, hi = 1, pct = 15 },
+		},
+		["Oily Blackmouth"] = {
+			{ id = 6358, lo = 1, hi = 2, pct = 90 },
+			{ id = 20708, lo = 1, hi = 1, pct = 10 },
+		},
+		["Patch of Elemental Water"] = {
+			{ id = 7070, lo = 1, hi = 2, pct = 70 },
+		},
+	}
+	GM.Gathering.LearnCat(6358, "fish")
+	-- a learned trunk must not turn into a school's species
+	GM.Gathering.LearnCat(20708, "fish")
+""")
+check('catch classes: species / debris / neutral',
+      lua.eval('GM.Gather.CatchClass({[6358]=1})') == 'f6358'
+      and lua.eval('GM.Gather.CatchClass({[20708]=1})') == 'debris'
+      and lua.eval('GM.Gather.CatchClass({[7070]=1})') is None)
+
+# yield records are keyed by pool name and the static-spawn section
+# above already fed the school's — measure deltas from here
+OQ0, OC0 = yld('Oily Blackmouth School', TRUNK)
+FQ0, _ = yld('Oily Blackmouth School', OILY)
+catch(OILY, 'Oily Blackmouth', 3010, 3005)
+nds = pool_nodes(3000, 3000)
+check('fish catch at a shared point mints the school',
+      len(nds) == 1 and nds[0].name == 'Oily Blackmouth School')
+catch(TRUNK, 'Tightly Sealed Trunk', 3010, 3005)
+nds = pool_nodes(3000, 3000)
+check('a single odd trunk does not flip the school',
+      len(nds) == 1 and nds[0].name == 'Oily Blackmouth School')
+catch(OILY, 'Oily Blackmouth', 3010, 3005)
+catch(TRUNK, 'Tightly Sealed Trunk', 3010, 3005)
+catch(TRUNK, 'Tightly Sealed Trunk', 3010, 3005)
+nds = pool_nodes(3000, 3000)
+check('two trunks in a row still do not flip',
+      len(nds) == 1 and nds[0].name == 'Oily Blackmouth School')
+catch(WATER, 'Elemental Water', 3010, 3005)
+nds = pool_nodes(3000, 3000)
+check('a neutral catch neither flips nor breaks the streak',
+      len(nds) == 1 and nds[0].name == 'Oily Blackmouth School'
+      and nds[0].catchEv.n == 2)
+catch(TRUNK, 'Tightly Sealed Trunk', 3010, 3005)
+nds = pool_nodes(3000, 3000)
+check('third consecutive trunk re-types to the co-located debris',
+      len(nds) == 1 and nds[0].name == 'Floating Debris')
+check('re-type keeps one node (no duplicate mint)', len(nds) == 1)
+check('re-type is journaled',
+      g.GoblinMindGather.journal[len(g.GoblinMindGather.journal) - 1].w
+      == 'retype')
+if nds:
+    check('re-typed node keeps its hit history',
+          (nds[0].hits or 0) == 7 and nds[0].retyped == 1)
+# yields: the streak's three trunks move to the debris record; the
+# isolated odd trunk stays with the school it came from
+tq, tc = yld('Floating Debris', TRUNK)
+check('streak catches land under the new type', tq == 3 and tc == 3)
+oq, oc = yld('Oily Blackmouth School', TRUNK)
+fq, _ = yld('Oily Blackmouth School', OILY)
+# school events: fish, odd trunk, fish, neutral water = 4
+check('school keeps its fish + the lone odd trunk',
+      oq - OQ0 == 1 and fq - FQ0 == 2 and oc - OC0 == 4)
+
+catch(TRUNK, 'Tightly Sealed Trunk', 3010, 3005)
+nds = pool_nodes(3000, 3000)
+check('a merge no longer re-stamps the spawn row name',
+      len(nds) == 1 and nds[0].name == 'Floating Debris')
+catch(OILY, 'Oily Blackmouth', 3010, 3005)
+nds = pool_nodes(3000, 3000)
+check('a lone fish does not flip debris back',
+      len(nds) == 1 and nds[0].name == 'Floating Debris')
+catch(OILY, 'Oily Blackmouth', 3010, 3005)
+catch(OILY, 'Oily Blackmouth', 3010, 3005)
+nds = pool_nodes(3000, 3000)
+check('consistent fish re-types the point back to the school',
+      len(nds) == 1 and nds[0].name == 'Oily Blackmouth School'
+      and nds[0].retyped == 2)
+
+# fresh point, debris row listed SECOND: a trunk first catch mints the
+# debris type rather than whichever row sorts first
+catch(TRUNK, 'Tightly Sealed Trunk', 6010, 3005)
+nds = pool_nodes(6000, 3000)
+check('fresh point mints the type its first catch fits',
+      len(nds) == 1 and nds[0].name == 'Floating Debris')
+
+# no co-located debris row: consistent trunks can't re-type
+for _ in range(4):
+    catch(TRUNK, 'Tightly Sealed Trunk', 9010, 3005)
+nds = pool_nodes(9000, 3000)
+check('no debris spawn at the point = no re-type',
+      len(nds) == 1 and nds[0].name == 'Oily Blackmouth School')
+lua.execute("""
+	GoblinMindDB.fishPools = _RT_SAVE
+	GM.Gathering.nodes = _RT_NODES
+""")
+
 print('== bagged containers never plant chest nodes ==')
 lua.execute("""
 	_POS.n, _POS.w = 7000, 7000

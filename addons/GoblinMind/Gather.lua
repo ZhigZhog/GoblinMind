@@ -3139,8 +3139,7 @@ end)
 -- x->n, y->w, map->c (a recorded Westfall catch zone centered 11yd
 -- off an Oily Blackmouth School row).
 local poolIdx, poolIdxSrc
-local function PoolNear(pos, yd)
-	if not (pos and pos.n and pos.w) then return nil end
+local function PoolRows(pos)
 	-- keyed on the source table identity: the brain re-emits
 	-- GoblinMindDB wholesale, and a reference-stable cache would
 	-- keep serving the pre-emit rows forever
@@ -3158,8 +3157,13 @@ local function PoolNear(pos, yd)
 			poolIdx[c][#poolIdx[c] + 1] = r
 		end
 	end
+	return poolIdx[pos.c or 0] or {}
+end
+
+local function PoolNear(pos, yd)
+	if not (pos and pos.n and pos.w) then return nil end
 	local best, bd
-	for _, r in ipairs(poolIdx[pos.c or 0] or {}) do
+	for _, r in ipairs(PoolRows(pos)) do
 		local dn = r.n - pos.n
 		local dw = r.w - pos.w
 		local d = (dn * dn + dw * dw) ^ 0.5
@@ -3174,6 +3178,207 @@ end
 
 local arm -- { kind, pos, until_ }
 local Journal -- forward decl: ArmWindow runs before its definition
+
+-- every spawn row sharing a point, nearest first. Spawn points
+-- cycle pool types (an Oily Blackmouth School row and a Floating
+-- Debris row sit at the same coordinates — 0yd apart in the
+-- vmangos rows), so the row PoolNear picks is a coin flip between
+-- co-located types
+local POOL_COLOC_YD = 15
+local function PoolsAt(pos, yd)
+	if not (pos and pos.n and pos.w) then return {} end
+	yd = yd or POOL_COLOC_YD
+	local out = {}
+	for _, r in ipairs(PoolRows(pos)) do
+		local dn, dw = r.n - pos.n, r.w - pos.w
+		local d = (dn * dn + dw * dw) ^ 0.5
+		if d <= yd then out[#out + 1] = { r = r, d = d } end
+	end
+	table.sort(out, function(a, b) return a.d < b.d end)
+	return out
+end
+
+-- pool type signature from the static drop table: a school carries
+-- its species (fish-family items), wreckage/debris carries trunks
+-- and rum and no fish at all. Spawn names don't key the drop table
+-- directly ("Oily Blackmouth School" -> "Oily Blackmouth")
+local poolSig = {}
+-- wreckage/debris pools are named for it; their trunks never count
+-- as a species even after LearnCat has taught a trunk "fish"
+local function DebrisPool(name)
+	return name and (name:find("Wreckage") or name:find("Debris"))
+		and true or false
+end
+-- a species drop is a fish-family item a non-debris pool yields on
+-- most casts: the pct floor keeps a school's ~10% trunk out of its
+-- signature
+local function SpeciesDrop(name, d)
+	local IC = GM.Gathering and GM.Gathering.ItemCat
+	return IC and not DebrisPool(name) and (d.pct or 0) >= 50
+		and IC(d.id) == "fish"
+end
+local function PoolDrops(name)
+	local N = GM.Gathering and GM.Gathering.nodes
+	if not (N and name) then return nil end
+	return N[name]
+		or N[(name:gsub(" School$", ""):gsub(" Swarm$", ""))]
+		or N[(name:gsub("^School of ", ""))]
+end
+
+-- both caches key on the drop registry's identity (the PoolIdx
+-- rule): a swapped GM.Gathering.nodes must rebuild, not serve the
+-- signatures of the table it replaced
+local sigSrc
+local function PoolSig(name)
+	local N = GM.Gathering and GM.Gathering.nodes
+	if sigSrc ~= N then sigSrc, poolSig = N, {} end
+	local sig = poolSig[name or ""]
+	if sig ~= nil then return sig or nil end
+	local drops = PoolDrops(name)
+	local IC = GM.Gathering and GM.Gathering.ItemCat
+	if drops and IC then
+		local species, items = {}, {}
+		for _, d in ipairs(drops) do
+			items[d.id] = true
+			if SpeciesDrop(name, d) then species[d.id] = true end
+		end
+		if next(species) then
+			sig = { school = true, species = species }
+		elseif DebrisPool(name) then
+			sig = { debris = true, items = items }
+		end
+	end
+	poolSig[name or ""] = sig or false
+	return sig
+end
+
+-- discriminator sets, built once from every pool table: a SPECIES
+-- item is a fish some pool yields on most casts (clams/bycatch stay
+-- neutral), a DEBRIS item is anything a Wreckage/Debris pool yields
+-- (trunks, rum). Name-keyed on purpose: herb/ore tables carry no
+-- fish either and must never read as debris
+local catchSets, catchSrc
+local function CatchSets()
+	local N = GM.Gathering and GM.Gathering.nodes
+	if catchSets and catchSrc == N then return catchSets end
+	local IC = GM.Gathering and GM.Gathering.ItemCat
+	if not (N and IC) then return nil end
+	catchSrc = N
+	local sp, deb = {}, {}
+	for name, drops in pairs(N) do
+		for _, d in ipairs(drops) do
+			if SpeciesDrop(name, d) then sp[d.id] = true end
+		end
+	end
+	for name, drops in pairs(N) do
+		if DebrisPool(name) then
+			for _, d in ipairs(drops) do
+				if not sp[d.id] then deb[d.id] = true end
+			end
+		end
+	end
+	catchSets = { species = sp, debris = deb }
+	return catchSets
+end
+
+-- one catch -> one evidence class: "f<itemID>" for a school's
+-- species, "debris" for trunks/rum, nil for neutral loot
+-- (elemental water, clams, unmodeled customs). A species item
+-- outranks a trunk in the same window — schools DO yield the odd
+-- trunk, wreckage never yields fish
+local function CatchClass(items)
+	local cs = CatchSets()
+	if not (cs and items) then return nil end
+	local fish, deb
+	for id in pairs(items) do
+		if cs.species[id] then
+			if not fish or id < fish then fish = id end
+		elseif cs.debris[id] then
+			deb = true
+		end
+	end
+	if fish then return "f" .. fish end
+	return deb and "debris" or nil
+end
+
+local function PoolFits(name, cls)
+	local sig = PoolSig(name)
+	if not (sig and cls) then return false end
+	if cls == "debris" then return sig.debris == true end
+	local id = tonumber(cls:sub(2))
+	return sig.school == true and id ~= nil and sig.species[id] == true
+end
+
+-- re-type threshold: this many CONSECUTIVE classified catches of one
+-- class that the node's current type can't produce. Schools yield a
+-- trunk ~10% of casts, so a stray trunk (or two) never flips a
+-- school; three in a row from a 10% source is ~0.1%
+local RETYPE_STREAK = 3
+
+local function ShiftYield(from, to, items)
+	for id, q in pairs(items) do
+		from.items[id] = max(0, (from.items[id] or 0) - q)
+		if from.items[id] == 0 then from.items[id] = nil end
+		if from.hits then
+			from.hits[id] = max(0, (from.hits[id] or 0) - 1)
+			if from.hits[id] == 0 then from.hits[id] = nil end
+		end
+	end
+	from.cnt = max(0, (from.cnt or 0) - 1)
+	UpdateYield(to, items)
+end
+
+-- fold one catch into a pool node's evidence streak and re-type the
+-- node when the streak proves another co-located spawn type. Runs
+-- BEFORE the catch's yield is recorded, so the flipping catch lands
+-- under the new name; earlier streak catches (recorded under the
+-- old name) move with it. Neutral catches neither extend nor break
+-- a streak. Returns true when the node re-typed
+local function RetypePool(nd, items)
+	local cls = CatchClass(items)
+	if not cls then return false end
+	local ev = nd.catchEv
+	if not ev or ev.k ~= cls then
+		ev = { k = cls, n = 0, w = {} }
+		nd.catchEv = ev
+	end
+	ev.n = ev.n + 1
+	ev.w = ev.w or {}
+	local snap = {}
+	for id, q in pairs(items) do snap[id] = q end
+	ev.w[#ev.w + 1] = snap
+	while #ev.w > RETYPE_STREAK do tremove(ev.w, 1) end
+	if PoolFits(nd.name, cls) or ev.n < RETYPE_STREAK then
+		return false
+	end
+	local to
+	for _, c in ipairs(PoolsAt(nd)) do
+		if c.r.name ~= nd.name and PoolFits(c.r.name, cls) then
+			to = c.r
+			break
+		end
+	end
+	if not to then return false end
+	local from = nd.name
+	if from then
+		local old, new = YieldRec(from), YieldRec(to.name)
+		for i = 1, #ev.w - 1 do ShiftYield(old, new, ev.w[i]) end
+	end
+	nd.name = to.name
+	nd.n, nd.w, nd.c = to.n, to.w, to.c
+	if GM.MapPos then
+		local x, y = GM.MapPos(to.c, to.n, to.w, nd.map)
+		if x then nd.x, nd.y = x, y end
+	end
+	nd.retyped = (nd.retyped or 0) + 1
+	ev.w = {}
+	Bump()
+	Journal("retype", { kind = "fish", mob = to.name,
+		items = from or "-", k = ev.n })
+	return true
+end
+G.CatchClass = CatchClass
+G.RetypePool = RetypePool
 
 local function ArmWindow(kind, until_)
 	local prev = arm
@@ -3594,17 +3799,41 @@ local function OnLoot()
 				-- hit-test below must pass nil (an early revision passed
 				-- the fish's item name and every catch overwrote the
 				-- school node's name with "Oily Blackmouth")
+				-- Co-located spawn types (school + debris at one
+				-- point) make the nearest row arbitrary: a fresh node
+				-- mints as the co-located type its first catch fits,
+				-- and a merged node keeps its typed name while that
+				-- name is a spawn at the point — catch content
+				-- re-types it (RetypePool), never the row order
 				local pool = PoolNear(pos, 30)
 				if pool then
+					local cls = CatchClass(items)
+					for _, c in ipairs(PoolsAt(pool)) do
+						if PoolFits(c.r.name, cls) then
+							pool = c.r
+							break
+						end
+					end
 					local pp = { map = pos.map,
 						n = pool.n, w = pool.w, c = pool.c }
 					if GM.MapPos then
 						pp.x, pp.y = GM.MapPos(
 							pool.c, pool.n, pool.w, pos.map)
 					end
-					nd = MergeNode(pp, "fish", pool.name,
+					nd = MergeNode(pp, "fish", nil,
 						{ mergeYd = 36 })
-					if nd then nd.pool = true end
+					if nd then
+						nd.pool = true
+						local known
+						for _, c in ipairs(PoolsAt(nd)) do
+							if c.r.name == nd.name then
+								known = true
+								break
+							end
+						end
+						if not known then nd.name = pool.name end
+						RetypePool(nd, items)
+					end
 				else
 					-- hit-test only, no name: merging into a recorded
 					-- non-pool node (shared/legacy) must not rename it
