@@ -726,8 +726,9 @@ local function Build()
 			{ width = "fill", height = "fill" })
 	end
 	if ui.rs then
-		root:Add(u:Adopt(ui.rs, { height = GM.ResetUI.HEIGHT }),
-			{ width = "fill", height = GM.ResetUI.HEIGHT })
+		ui.rsHeight = ui.rs:GetHeight()
+		ui.rsLeaf = root:Add(u:Adopt(ui.rs, {}),
+			{ width = "fill", height = ui.rsHeight })
 	end
 	ui.shopRow = shopRow
 	-- pin the starting page before the first arrange — Refresh owns
@@ -1360,7 +1361,13 @@ function AU.Refresh(vm)
 	ui.shopRow:SetVisible(ui.page == "shop")
 	ui.mineCol:SetVisible(ui.page == "mine")
 	if ui.mpLeaf then ui.mpLeaf:SetVisible(ui.page == "market") end
-	if ui.rs then GM.ResetUI.Refresh(vm.reset) end
+	if ui.rsLeaf then
+		local h = GM.ResetUI.Refresh(vm.reset)
+		if h and h ~= ui.rsHeight then
+			ui.rsHeight = h
+			ui.rsLeaf:SetLayout({ width = "fill", height = h })
+		end
+	end
 
 	if ui.page == "shop" then
 		ui.lHead:SetText(GM.AH.shop.label
