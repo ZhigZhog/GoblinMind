@@ -505,6 +505,14 @@ local function BindAskRow(row, a, idx)
 		row.act:SetEnabled(GM.AH.open and not blocked)
 		row.act:SetScript("OnClick", function()
 			if not mp:IsVisible() or a ~= row.a then return end
+			-- shift: buy out every lot from the cheapest up to this one
+			if IsShiftKeyDown() then
+				local ok, err = GM.Ladder.Emit(M.itemID, M.asks,
+					{ maxUnit = a.unit, key = M.itemKey })
+				if not ok then GM.Print(GM.CC("warn") .. err .. "|r") end
+				MU.Refresh()
+				return
+			end
 			if a.id then
 				GM.Ops.Buy(M.ctx or M.itemID, a)
 			else
@@ -958,6 +966,13 @@ function MU.Build(f, ahui)
 			GM.Panel(act, "contHigh")
 			act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "accent")
 			act.text:SetPoint("CENTER")
+			act:SetScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:SetText(GM.L("Buy this lot"))
+				GameTooltip:AddLine(GM.L("Shift-click: buy out every lot up to this price"), 1, 1, 1)
+				GameTooltip:Show()
+			end)
+			act:SetScript("OnLeave", function() GameTooltip:Hide() end)
 			row.act = act
 			GM.ui:HoverTint(rf, { a = 0.07 })
 		end,

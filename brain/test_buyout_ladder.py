@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Standalone buyout ladder: lot selection, bag batching, skip, rescan,
-and the executor handoff — the real
-Reset/Ladder/PlanQueue/AH Lua under the WoW stub.
+the executor handoff, /goblin ladder and the Ask Book shift-click — the
+real Reset/Ladder/PlanQueue/AH/MarketUI Lua under the WoW stub.
 
     python brain/test_buyout_ladder.py [--ref <git-ref>]
 """
@@ -12,6 +12,7 @@ import subprocess
 
 from lupa import lua51, luajit21
 
+import test_market_commodity_quote as market
 import test_reset_planner as reset
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -131,6 +132,56 @@ check("rescan re-emits what is still listed, minus units already bought",
 	done .. " " .. legs(PQ.plan), "ok buy:10=3300,mailcollect:10@0,buy:5=1650,mailcollect:5@10")
 '''
 
+COMMAND_SCENARIO = r'''
+local PQ = GM.PlanQueue
+GM.Budget = { ParseMoney = function(s) return s == "3s20c" and 320 or tonumber(s) end }
+GoblinMindSettings._money = 100000
+FREE = 99
+local scanned
+GM.AH.ScanItem = function(i, _, done)
+	scanned = i
+	done({ { unit = 300, qty = 10 }, { unit = 320, qty = 10 }, { unit = 400, qty = 3 } })
+end
+GM.AH.open = true
+PQ.itemID = 123
+COMMANDS["ladder"]("3s20c 12")
+check("/goblin ladder scans the planner item and emits the capped ladder",
+	scanned .. " " .. PQ.plan.mode .. " " .. PQ.plan.steps[1].qty .. " " .. PQ.plan.steps[1].total,
+	"123 ladder 12 3640")
+local prints = #_PRINTS
+COMMANDS["ladder"]("")
+check("/goblin ladder with no price prints usage", _PRINTS[prints + 1],
+	"usage: /goblin ladder <max unit price, e.g. 12g50s> [qty]")
+'''
+
+MARKET_SCENARIO = r'''
+local market, ah, PQ = GM.MarketUI, GM.AH, GM.PlanQueue
+local queued
+PQ.Enqueue = function(plan) queued = plan return true end
+GM.Ledger = { Expect = function() end, Unexpect = function() end }
+C_AuctionHouse = { StartCommoditiesPurchase = function() error("shift-click must not buy") end }
+GM.ItemEntry = function() end
+GetMoney = function() return 100000 end
+GM.CarriedContainerList = function() return { 0 } end
+C_Container = { GetContainerNumSlots = function() return 99 end,
+	GetContainerItemInfo = function() return nil end }
+ah.open = true
+ah.ScanItem = function() end
+IsShiftKeyDown = function() return SHIFT end
+local page = market.Build(CreateFrame("Frame"), {})
+market.SetItem(123)
+page:Show()
+market.M.asks = { { qty = 5, unit = 1500 }, { qty = 7, unit = 1600 }, { qty = 9, unit = 1700 } }
+market.Refresh()
+SHIFT = true
+page.askList.rows[2].act._scripts.OnClick()
+SHIFT = false
+CHECK("shift-click BUY emits a ladder through that row's price",
+	queued and (queued.mode .. " " .. queued.steps[1].qty .. " " .. queued.steps[1].total), "ladder 12 18700")
+CHECK("shift-click stages no quote", ah.pendingConfirm, nil)
+'''
+
+
 def git_source(ref, path):
     if not ref:
         return (ROOT / path).read_text(encoding="utf-8")
@@ -165,8 +216,22 @@ def run(label, runtime, ref):
             load(lua, module)
         lua.globals().check = check
         lua.execute(SCENARIO)
+        lua.execute("GM.Widgets = { Btn = function(...) return {} end }")
+        for module in ("ViewMgr.lua", "AHUI.lua"):
+            load(lua, module)
+        lua.execute(COMMAND_SCENARIO)
+
+    def page():
+        lua = runtime()
+        lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
+        lua.execute(market.SETUP)
+        for module in ("Theme", "Core", "ViewMgr", "AH", "Ops", "Reset", "Ladder", "MarketUI"):
+            load(lua, f"{module}.lua")
+        lua.globals().CHECK = check
+        lua.execute(MARKET_SCENARIO)
 
     guarded(model)
+    guarded(page)
     print(f"{label}: {sum(results)}/{len(results)} checks passed")
     return bool(results) and all(results)
 
