@@ -1662,8 +1662,18 @@ W.MatsFp = matsFp
 W.SendItemCSV = sendItemCSV
 
 local function mailCounterparty(sender, expected)
-	return sender and sender ~= "" and expected and expected ~= ""
-		and GM.SameChar(sender, expected)
+	if not (sender and sender ~= "" and expected and expected ~= "") then
+		return false
+	end
+	local function full(name)
+		if Ambiguate then name = Ambiguate(name, "mail") end
+		return strtrim(name:match("^([^%-]+)") or name)
+	end
+	local actualName, expectedName = full(sender), full(expected)
+	if actualName:find("%s") and expectedName:find("%s") then
+		return actualName:lower() == expectedName:lower()
+	end
+	return GM.SameChar(sender, expected)
 end
 
 -- a parsed reply wire lands on whichever store owns the wid:

@@ -73,6 +73,20 @@ CASES = (
             and sellerWrit.price == 325)
         return "only counterparties route replies"
     ''', 'only counterparties route replies'),
+    ('mail reply distinguishes surnames', r'''
+        local row = { state = "mailed", toChar = "Smith Surname", t = time() }
+        GM.db.writMail = { outgoing = row }
+        local sender = "Smith Other-SimRealm"
+        function GetInboxNumItems() return 1 end
+        function GetInboxHeaderInfo()
+            return nil, nil, sender, "Re: [GM Writ] fixture", 0, 0, nil, 0
+        end
+        function GetInboxText() return "GMW1R;outgoing;325;Smith" end
+        assert(not W.ScanInbox(true)[1] and row.state == "mailed")
+        sender = "sMiTh sUrNaMe-SimRealm"
+        assert(W.ScanInbox(true)[1] and row.state == "quoted" and row.quote == 325)
+        return "full names must match when both are available"
+    ''', 'full names must match when both are available'),
 )
 
 
