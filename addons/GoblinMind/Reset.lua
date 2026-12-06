@@ -43,6 +43,14 @@ local function StoredOpps()
 	return byScope and byScope[GM.Scope()]
 end
 
+local function MeetsMargin(opp)
+	return opp.margin >= (Pref("minProfitMargin") or 0)
+end
+
+local function LadderFresh(opp)
+	return not opp.fromBook or GM.AH.BookSnapshotFresh(opp.t)
+end
+
 function R.RestoreOpps()
 	local saved = StoredOpps()
 	if not saved then return end
@@ -50,7 +58,10 @@ function R.RestoreOpps()
 	local book = GM.AH.book or {}
 	for id, opp in pairs(saved) do
 		if not positions[id] and book[id] and GM.AH.BookSnapshotFresh(opp.t) then
-			R.opps[id] = opp
+			if MeetsMargin(opp) then
+				opp.fromBook = true
+				R.opps[id] = opp
+			end
 		else
 			saved[id] = nil
 		end
@@ -219,6 +230,7 @@ function R.OnLadder(id, l, scanT, fromBook)
 	end
 	local sig = Signal(id)
 	local opp, why = Qualify(id, l, sig, { t = scanT })
+	if opp then opp.fromBook = fromBook end
 	R.opps[id] = opp
 	SaveOpp(id, fromBook and opp or nil)
 	R.rejects[id] = not opp and sig and next(sig) and why or nil
@@ -349,8 +361,10 @@ end
 function R.Emit(id)
 	local opp = R.opps[id]
 	if not opp then return nil, "no qualified reset for this item" end
+	if not LadderFresh(opp) then return nil, "reset ladder expired — scan again" end
 	if R.Positions()[id] then return nil, "already tracking this reset" end
 	if opp.cost > R.Headroom() then return nil, "over exposure headroom" end
+	if not MeetsMargin(opp) then return nil, "under margin floor" end
 	local free = FreeCarry()
 	if free == 0 then
 		return nil, "bags full — the sweep collects into your bags; free a slot"
@@ -512,7 +526,9 @@ end
 -- view model: opportunities by profit, positions with live state
 function R.Data()
 	local opps, rows = {}, {}
-	for _, o in pairs(R.opps) do opps[#opps + 1] = o end
+	for _, o in pairs(R.opps) do
+		if LadderFresh(o) and MeetsMargin(o) then opps[#opps + 1] = o end
+	end
 	table.sort(opps, function(a, b) return a.profit > b.profit end)
 	for _, p in pairs(StoredPositions() or {}) do
 		local row = {}

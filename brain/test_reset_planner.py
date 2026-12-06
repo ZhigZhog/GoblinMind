@@ -315,6 +315,29 @@ check("login restores qualified opportunity for the current fresh book",
 check("queuing a reset removes its stored opportunity", R.Emit(id) ~= nil and saved() == nil, true)
 
 reset()
+PQ.plan = nil
+GM.AH.bookSubs[1](rows, book)
+R.opps = {}
+GoblinMindSettings.minProfitMargin = 3
+fire_event("PLAYER_LOGIN")
+check("login rejects a saved opportunity below the new margin floor", R.opps[id] == nil, true)
+
+reset()
+GM.AH.bookSubs[1](rows, book)
+R.opps = {}
+fire_event("PLAYER_LOGIN")
+GoblinMindSettings.minProfitMargin = 3
+R.opps[124] = { itemID = 124, margin = 1, profit = 1000 }
+R.opps[125] = { itemID = 125, margin = 2, profit = 500 }
+R.opps[126] = { itemID = 126, margin = 3, profit = 100 }
+local visible = R.Data().opps
+check("raised margin keeps the only eligible reset above the three-row cutoff",
+	visible[1].itemID .. ":" .. #visible, "126:1")
+local marginPlan, marginErr = R.Emit(id)
+check("sweep rechecks margin raised after restore",
+	marginPlan and "queued" or marginErr, "under margin floor")
+
+reset()
 GM.AH.bookSubs[1](rows, book)
 R.opps = {}
 GM.db.books[scope].t = bookT + 1
@@ -330,6 +353,18 @@ fire_event("PLAYER_LOGIN")
 check("login prunes opportunity past the book ask horizon",
 	R.opps[id] == nil and saved() == nil, true)
 _NOW.t = now
+
+GM.AH.bookSubs[1](rows, book)
+R.opps = {}
+fire_event("PLAYER_LOGIN")
+check("fresh restored book opportunity is visible", #R.Data().opps, 1)
+_NOW.t = bookT + 901
+check("restored opportunity leaves the view when its book expires", #R.Data().opps, 0)
+local stalePlan, staleErr = R.Emit(id)
+check("restored opportunity cannot queue after its book expires",
+	stalePlan and "queued" or staleErr, "reset ladder expired — scan again")
+_NOW.t = now
+GoblinMindHistory.resets = {}
 
 GM.AH.bookSubs[1](rows, book)
 GM.Intel.AnalyzeItem(id, ladder(), bookT)
