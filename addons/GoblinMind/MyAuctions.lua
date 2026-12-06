@@ -29,7 +29,7 @@ local function Build()
 	ui = { scroll = 0 }
 	local f = GM.Widgets.Window({
 		name = "GoblinMindMyAuctions", title = "MY AUCTIONS",
-		w = 800, h = 500, x = 60, y = 10, tab = "auctions",
+		w = 800, h = 480, x = 60, y = 10, tab = "auctions",
 	})
 	ui.frame = f
 
@@ -66,6 +66,9 @@ local function Build()
 	end)
 	ui.summary = GM.MakeFontString(f, GM.FONT, 9, "textDim")
 	ui.summary:SetJustifyH("LEFT")
+	ui.freshness = GM.MakeFontString(f, GM.FONT, 10, "textDim")
+	ui.freshness:SetJustifyH("RIGHT")
+	ui.freshness:SetWordWrap(false)
 
 	-- column header + scroll host (BAGS page only — POSTED builds its
 	-- own headers into the two panes below)
@@ -330,6 +333,7 @@ local function Build()
 	Bar(refresh, 66, 18) Bar(post, 78, 18)
 	bar:Add(u:Adopt(ui.summary, { width = 320, height = 14 }),
 		{ width = "fill", height = 14, align = "center" })
+	Bar(ui.freshness, 180, 14)
 
 	-- scroll-position affordance: ▲/▼ at the host's edges, shown
 	-- only when more rows exist in that direction
@@ -346,17 +350,16 @@ local function Build()
 	ui.bUp, ui.bDn = ScrollHints(bp)
 	ui.gUp, ui.gDn = ScrollHints(host)
 
-	-- explicit heights everywhere — two fill siblings would split
-	-- the page space while both are visible at first arrange
 	ui.postedPage = u:Column(root, { gap = 8 })
-	root:Add(ui.postedPage, { height = PANE_H * 2 + 8 })
+	root:Add(ui.postedPage, { height = "fill" })
 	ui.postedPage:Add(u:Adopt(fp, { width = 776, height = PANE_H }),
 		{ height = PANE_H })
 	ui.postedPage:Add(u:Adopt(bp, { width = 776, height = PANE_H }),
 		{ height = PANE_H })
 
 	ui.bagsPage = u:Column(root, { gap = "sm" })
-	root:Add(ui.bagsPage, { height = 16 + 4 + VISIBLE * ROW_H + 4 })
+	root:Add(ui.bagsPage, { height = "fill" })
+	ui.bagsPage:SetVisible(false)
 	ui.bagsPage:Add(u:Adopt(hdr, { width = 776, height = 16 }),
 		{ height = 16 })
 	ui.bagsPage:Add(u:Adopt(host, { width = 776,
@@ -372,11 +375,19 @@ end
 local BAGS_COLS = { { "", 4 }, { "ITEM", 24 }, { "QTY", 232 },
 	{ "GROUP", 290 }, { "UNIT", 444 }, { "VERDICT", 520 } }
 
+local function Freshness()
+	local age = GM.Time.Age(GM.Model.OwnedAt())
+	if age == nil then return GM.L("Not yet refreshed") end
+	if GM.AH.open then return GM.L("Live") end
+	return format(GM.L("Last refreshed %s ago"), GM.FmtAge(math.max(0, age)))
+end
+
 -- view-model for the registry's Data() pass — only the ACTIVE
 -- page's rows get computed (PreviewPost over every bag is the
 -- expensive side; computing both would waste it)
 local function Data(page)
 	page = page or ui.page
+	local freshness = Freshness()
 	if page == "posted" then
 		local rows = GM.Inventory.MineRows()
 		local uc, totalVal = 0, 0
@@ -384,16 +395,8 @@ local function Data(page)
 			uc = uc + (r.undercut and 1 or 0)
 			totalVal = totalVal + (r.unit or 0) * (r.qty or 1)
 		end
-		local snapAt = GM.Inventory.OwnedAt and GM.Inventory.OwnedAt()
-		local age = snapAt and (time() - snapAt)
-		local stale = age and not GM.AH.open and (age > 90
-			and format(" · snapshot %s ago", age >= 3600
-				and format("%dh%02dm",
-					floor(age / 3600), floor(age % 3600 / 60))
-				or format("%dm", floor(age / 60) + 1))
-			or " · live")
 		return { rows = rows, uc = uc, totalVal = totalVal,
-			stale = stale }
+			freshness = freshness }
 	end
 	local bags = GM.Auctioning.BagItems()
 	local rows, nPost, nChk = {}, 0, 0
@@ -420,7 +423,7 @@ local function Data(page)
 		return (GM.ItemName(a.id) or "") < (GM.ItemName(b.id) or "")
 	end)
 	return { rows = rows, nPost = nPost, nChk = nChk,
-		bookFresh = GM.AH.BookLive() }
+		bookFresh = GM.AH.BookLive(), freshness = freshness }
 end
 
 function MA.Refresh(vm)
@@ -432,10 +435,7 @@ function MA.Refresh(vm)
 		b.text:SetTextColor(GM.RGB(sel and "accent" or "textDim"))
 	end
 	local posted = ui.page == "posted"
-	-- POSTED's two fixed panes end ~442px down; BAGS' scroll host
-	-- needs ~446 — size the frame to the page so neither sits on a
-	-- dead band of empty chrome
-	ui.frame:SetHeight(posted and 456 or 462)
+	ui.freshness:SetText(vm.freshness)
 	-- page hosts collapse through node visibility — hidden pages
 	-- release their layout space instead of just hiding frames
 	ui.postedPage:SetVisible(posted)
@@ -471,8 +471,8 @@ function MA.RefreshPosted(vm)
 	ui.fUp:SetShown(ui.scroll > 0)
 	ui.fDn:SetShown(ui.scroll < maxScroll)
 	W.ScrollText(ui.mCount, ui.scroll, #ui.mRows, #rows)
-	ui.summary:SetText(format("%d auctions · %s listed%s",
-		#rows, GM.Money(vm.totalVal), vm.stale or ""))
+	ui.summary:SetText(format("%d auctions · %s listed",
+		#rows, GM.Money(vm.totalVal)))
 	for i = 1, #ui.mRows do
 		local row, r = ui.mRows[i], rows[i + ui.scroll]
 		if r then
@@ -658,6 +658,7 @@ function GM.Inventory.RefreshBids(...)
 end
 
 GM.View.Register("auctions", { class = "peer",
+	events = { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED" },
 	Show = MA.Show, Hide = MA.Hide, Toggle = MA.Toggle,
 	Data = Data,
 	Refresh = MA.Refresh,
