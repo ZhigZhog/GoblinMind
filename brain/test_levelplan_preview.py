@@ -39,7 +39,16 @@ function methods:SetShown(shown) self.shown = shown end
 function methods:Show() self.shown = true end
 function methods:Hide() self.shown = false end
 function methods:IsShown() return self.shown end
-function methods:HasFocus() return false end
+function methods:HasFocus() return self.focused end
+function methods:SetFocus()
+	self.focused = true
+	self.scripts.OnEditFocusGained(self)
+end
+function methods:ClearFocus()
+	if not self.focused then return end
+	self.focused = false
+	self.scripts.OnEditFocusLost(self)
+end
 function methods:EnableMouse(on) self.mouse = on end
 function methods:SetScript(k, fn) self.scripts[k] = fn end
 function methods:HookScript(k, fn) self:SetScript(k, fn) end
@@ -50,7 +59,7 @@ function methods:CreateTexture() return CreateFrame("Texture", nil, self) end
 for method in string.gmatch([[
 	SetAllPoints SetAutoFocus SetClipsChildren SetColorTexture SetFont
 	SetTextInsets SetTexture SetMaxLetters EnableMouseWheel RegisterForClicks
-	RegisterEvent UnregisterEvent SetNumeric SetJustifyV
+	RegisterEvent UnregisterEvent SetNumeric SetJustifyV HighlightText
 ]], "%S+") do methods[method] = noop end
 FRAMES = {}
 function CreateFrame(kind, _, parent)
@@ -204,10 +213,26 @@ local expectedCost = 0
 for _, q in ipairs(C.QueueList()) do expectedCost = expectedCost + (q.cost or 0) * q.qty end
 check("queue totals include steps outside the visible queue rows",
 	queueTotals:GetText():find("cost " .. GM.Money(expectedCost), 1, true) ~= nil)
+
+local firstQty
+for _, f in ipairs(FRAMES) do
+	if f.parent == pane and f.qty and f.qty._id == 1 then
+		firstQty = f.qty
+		break
+	end
+end
+assert(firstQty):SetFocus()
+firstQty:SetText("0")
+pane.scripts.OnMouseWheel(pane, -1)
+if firstQty:HasFocus() then firstQty.scripts.OnEnterPressed(firstQty) end
+check("scrolling a ten-recipe queue never deletes a different recipe",
+	GoblinMindCrafting.queue[2] == 10 and GoblinMindCrafting.queue[4] == 1)
+
 for id = 4, 11 do
 	C.QueueSet(id, 0)
 	recipes[id] = nil
 end
+C.QueueSet(1, 10)
 GM.Trade.ProfLevels = oldLevels
 GM.CraftingUI.Refresh()
 

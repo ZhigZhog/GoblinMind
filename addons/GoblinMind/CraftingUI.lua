@@ -1355,18 +1355,21 @@ function CU.Refresh(vm)
 		r._step = nil
 		r.skipped:Hide()
 		local q = i <= queueRows and qs[(ui.qOff or 0) + i]
+		local id = q and q.recipeID or nil
+		if r.qty._id ~= id and r.qty:HasFocus() then
+			r.qty:ClearFocus()
+		end
 		if q then
 			r:Show()
 			r._q, r._id = q, q.recipeID -- the creation-time tip reads these
 			r.name:SetText((q.name or "?") )
 			r.name:SetTextColor(GM.NameColor(q.itemID))
-			r.qty._id, r.qty._q = q.recipeID, q.qty
+			r.qty._id, r.qty._q = id, q.qty
 			r.qty:EnableMouse(true)
 			if not r.qty:HasFocus() then r.qty:SetText("×" .. q.qty) end
 			local p = q.profit and q.profit * q.qty
 			r.profit:SetText(p and GM.Signed(p) or "—")
 			r.profit:SetTextColor(GM.RGB("textDim"))
-			local id = q.recipeID
 			r.plus:Show() r.minus:Show() r.del:Show() r.craft:Show()
 			r.plus:SetScript("OnClick", function()
 				GM.Crafting.QueueAdd(id, 1) CU.Refresh()
@@ -1404,6 +1407,7 @@ function CU.Refresh(vm)
 			end)
 		else
 			r._q, r._id = nil, nil
+			r.qty._id, r.qty._q = nil, nil
 			r:Hide()
 		end
 	end
