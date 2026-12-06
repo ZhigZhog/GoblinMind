@@ -278,7 +278,7 @@ chunk = g.load(src, '@Tradeskill.lua')
 chunk('GoblinMind', g.GM)
 
 # the level solver — pure model, reads GM.Trade at call time
-src = open('addons/GoblinMind/TradePlan.lua', encoding='utf-8').read()
+src = addon_source('TradePlan')
 chunk = g.load(src, '@TradePlan.lua')
 chunk('GoblinMind', g.GM)
 
@@ -2694,6 +2694,7 @@ check('green 25% at midpoint edge', pc(g._BAND, 47) == 0.25 and pc(g._BAND, 69) 
 check('gray 0% at max edge', pc(g._BAND, 70) == 0 and pc(g._BAND, 100) == 0)
 
 lua.execute(r'''
+	local RealItemEntry = GM.ItemEntry
 	function SetPlanFixture(cfg)
 		GoblinMindCrafting = { recipes = cfg.recipes }
 		GoblinMindDB = {
@@ -2706,6 +2707,10 @@ lua.execute(r'''
 			if key == "dbmarket" then return prices[id] end
 			if key == "dbregionsalerate" then return vels[id] end
 		end
+		local velns = cfg.velns
+		GM.ItemEntry = velns and function(id)
+			return { veln = velns[id] }
+		end or RealItemEntry
 		GM.VendorSellPrice = function(id)
 			return cfg.vendor and cfg.vendor[id] or nil
 		end
@@ -2770,6 +2775,53 @@ p2 = g._PLAN2
 check('velocity cap flips the marginal level to the loss recipe',
       len(p2.steps) == 2 and p2.steps[1].recipeID == 1002
       and p2.steps[1].qty == 3 and p2.steps[2].recipeID == 1001)
+
+lua.execute(r'''
+	local rec = {
+		[1002] = STOCK_RECIPES[1002],
+		[1008] = { name = "Rare Pet Carrier", itemID = 2008,
+			prof = "Blacksmithing", numMade = 1,
+			mats = { { id = 3001, qty = 3 } } },
+	}
+	local bands = {
+		[1002] = STOCK_BANDS[1002],
+		[1008] = { skill = 164, req = 1, min = 25, max = 70 },
+	}
+	local function Plan(velns)
+		SetPlanFixture({
+			recipes = rec, bands = bands,
+			prices = { [2002] = 400, [2008] = 600, [3001] = 100 },
+			vels = { [2008] = 234 },
+			velns = velns,
+		})
+		return GM.Trade.LevelPlan("blacksmithing", 1, 5)
+	end
+	_THIN = Plan({ [2008] = 1 })
+	_DEEP = Plan({ [2008] = 40 })
+	_NOCOUNT = Plan(nil)
+''')
+thin, deep, nocount = g._THIN, g._DEEP, g._NOCOUNT
+check('one-event 234/day pet no longer dominates the plan',
+      len(thin.steps) == 2 and thin.steps[1].recipeID == 1008
+      and thin.steps[1].qty == 1 and thin.steps[2].recipeID == 1002
+      and thin.steps[2].qty == 3)
+check('40-event velocity keeps the pet for every level',
+      len(deep.steps) == 1 and deep.steps[1].recipeID == 1008
+      and deep.steps[1].qty == 4)
+check('velocity with no event count is unchanged',
+      len(nocount.steps) == 1 and nocount.steps[1].recipeID == 1008
+      and nocount.steps[1].qty == 4)
+
+lua.execute(r'''
+	SetPlanFixture({ vels = { [2008] = 234 }, velns = { [2008] = 1 } })
+	_THINV = { GM.Trade.PlanVelocity(2008, 5) }
+	SetPlanFixture({ vels = { [2008] = 234 }, velns = { [2008] = 40 } })
+	_DEEPV = { GM.Trade.PlanVelocity(2008, 5) }
+''')
+check('thin-sample velocity caps to the event rate',
+      abs(g._THINV[1] - 1 / 7) < 1e-9 and g._THINV[2] is True)
+check('confident velocity passes through untouched',
+      g._DEEPV[1] == 234 and g._DEEPV[2] is False)
 
 lua.execute(r'''
 	local rec = {
