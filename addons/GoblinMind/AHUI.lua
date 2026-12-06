@@ -12,6 +12,7 @@ local _, GM = ...
 --          item auctions; commodities stage a StartCommoditiesPurchase
 --          quote, then CONFIRM commits (the plan queue's two-click flow).
 --   MINE — owned auctions from Inventory's cache, CANCEL per row.
+--   MARKET — the targeted item's price history, live depth and intel.
 --
 -- Toolbar keeps the plan-queue surfaces one click away: FULL SCAN
 -- (ReplicateItems book), POST SCAN, CANCEL SCAN. BLIZZARD UI hands the
@@ -74,12 +75,15 @@ end
 local function DoSearch()
 	local q = strtrim(ui.search:GetText() or "")
 	if q == "" or q == "search…" then return end
+	local changedPage = ui.page ~= "shop"
+	ui.page = "shop"
 	if not (C_AuctionHouse.SendBrowseQuery and C_AuctionHouse.GetBrowseResults) then
 		ui.status = "browse query unavailable on this client"
 		AU.Refresh()
 		return
 	end
 	GM.AH.ShopSearch(q)
+	if changedPage then AU.Refresh() end
 end
 
 -- the SHOP pane's row source: GM.AH.ShopState() owns the whole query
@@ -276,6 +280,9 @@ local function Build()
 			end
 			AU.Refresh()
 		end)
+	Tip(ui.pageTabs.btns.shop, "Search and buy Auction House listings.")
+	Tip(ui.pageTabs.btns.mine, "Manage your listings and active bids.")
+	Tip(ui.pageTabs.btns.market, "Inspect price history, live depth and intel for the targeted item.")
 	local full = Btn(f, 68, "FULL SCAN", function() GM.AH.FullScan() end)
 	Tip(full, function()
 		return { "Full book scan",
@@ -1602,11 +1609,10 @@ function AU.Refresh(vm)
 			#rows, #rows == 1 and "" or "s",
 			uc > 0 and format(" · %s%d undercut|r", GM.CC("warn"), uc) or ""))
 	elseif ui.page == "market" then
-		ui.foot:SetText("market terminal — every ask, every seller, "
-			.. "every manipulation signal")
+		ui.foot:SetText("MARKET — price history, live listings and intel for the selected item")
 		if GM.MarketUI then GM.MarketUI.Refresh() end
 	end
-	-- scan progress mirrors into the footer on both pages — live while
+	-- scan progress mirrors into the footer on all pages — live while
 	-- a scan is moving, then the completion line for ~15s (it arrives
 	-- after the busy flag drops, so gating on busy alone never shows it)
 	if ui.scanMsg and (ScanBusy()
@@ -1748,7 +1754,6 @@ local function LinkHook(link)
 	if not id then return false end
 	local name = GM.ItemDisplayName(id, link)
 	if not name then return false end
-	ui.page = "shop"
 	ui.search:SetText(name)
 	ui.search:SetTextColor(GM.RGB("text"))
 	ui.scroll = 0

@@ -1,6 +1,6 @@
 local _, GM = ...
 
--- Part 6a: the market window. SHOP mode lists the targeted item's asks
+-- Part 6a: the Shopping window. SHOP mode lists the targeted item's asks
 -- (unit price, % of market, seller, own rows dimmed); the sniper feed
 -- lives in SniperUI.lua — the SNIPER button here just launches it.
 -- Every buy is one protected call
@@ -125,34 +125,22 @@ end
 
 local function Build()
 	if ui then return end
-	ui = { mode = S.mode } -- nil → shop labels over craft rows
-	local f, title = GM.Widgets.Window({
-		name = "GoblinMindMarketUI", title = "GOBLINMIND MARKET",
+	local W = GM.Widgets
+	ui = { mode = S.mode }
+	local f = W.Window({
+		name = "GoblinMindMarketUI", title = "GOBLINMIND SHOPPING",
 		w = 680, h = 436, x = 100, tab = "market",
 	})
 	ui.frame = f
 
-	-- mode + action buttons ride the title row
-	local function TitleBtn(label, w, onclick)
-		local b = CreateFrame("Button", nil, f)
-		b:SetSize(w, 16)
-		GM.Panel(b, "contMedium")
-		b.text = GM.MakeFontString(b, GM.FONT_MED, 9, "secondary")
-		b.text:SetAllPoints()
-		b.text:SetText(label)
-		b:SetScript("OnClick", onclick)
-		return b
-	end
-	-- mode buttons ride a second row under the title (like the main
-	-- window's action strip) — the title row is title + module tabs
-	ui.shopBtn = TitleBtn("SHOP", 52, function() S.SetMode("shop") end)
-	ui.snipeBtn = TitleBtn("SNIPER", 60, function()
+	local modeHost = CreateFrame("Frame", nil, f)
+	ui.modeTabs = W.PageTabs(modeHost,
+		{ { "shop", "SHOP" }, { "craft", "CRAFT" } }, S.SetMode)
+	local snipeBtn = W.Btn(f, 60, "SNIPER", function()
 		GM.View.Toggle("sniper")
 	end)
-	ui.craftBtn = TitleBtn("CRAFT", 52, function() S.SetMode("craft") end)
-	-- primary action lives at the bottom-right — the title row is
-	-- title + mode buttons + module tabs, no room for it up there
-	ui.action = TitleBtn("SCAN", 80, function() S.Action() end)
+	W.Tip(snipeBtn, "Open the Sniper deal panel.")
+	ui.action = W.Btn(f, 80, "SCAN", function() S.Action() end)
 
 	ui.status = GM.MakeFontString(f, GM.FONT, 10, "textDim")
 
@@ -198,13 +186,11 @@ local function Build()
 		pad = { top = 32, right = 10, bottom = 4, left = 10 },
 	})
 	local modes = u:Row(root, { gap = "sm" })
-	root:Add(modes, { height = 18 })
-	local function ModeBtn(b, w)
-		modes:Add(u:Adopt(b, { width = w, height = 16 }),
-			{ width = w, height = 16 })
-	end
-	ModeBtn(ui.shopBtn, 52) ModeBtn(ui.snipeBtn, 60)
-	ModeBtn(ui.craftBtn, 52)
+	root:Add(modes, { height = 20 })
+	modes:Add(u:Adopt(modeHost, { width = 124, height = 20 }),
+		{ width = 124, height = 20 })
+	modes:Add(u:Adopt(snipeBtn, { width = 60, height = 18 }),
+		{ width = 60, height = 18, align = "center" })
 	root:Add(u:Adopt(ui.status, { width = 640, height = 14 }),
 		{ height = 14 })
 	root:Add(u:Adopt(header, { width = 660, height = 18 }),
@@ -250,8 +236,9 @@ function S.Hide()
 end
 
 function S.SetMode(mode)
+	if ui.mode ~= mode then S.Status("") end
 	ui.mode = mode
-	if ui then ui.scroll = 0 end
+	ui.scroll = 0
 	S.Refresh()
 end
 
@@ -572,8 +559,10 @@ local function Data()
 		PushGroup(asks, function(a) return a.itemID end)
 		return {
 			display = display, mode = "shop",
-			empty = #asks == 0 and (S.itemID and "no asks listed"
-				or "SHOP — SCAN the targeted item's book|r"),
+			empty = #asks == 0 and (not GM.AH.open
+				and "Open the Auction House to scan listings."
+				or S.itemID and "No listings found for this item."
+				or "Target an item in PLAN, then click SCAN."),
 		}
 	end
 	-- CRAFT mode: flat recipe rows sorted by profit
@@ -591,13 +580,9 @@ function S.Refresh(vm)
 	vm = vm or Data()
 	local labels = HDR_LABELS[ui.mode] or HDR_LABELS.shop
 	for i, fs in ipairs(ui.hdrFs or {}) do fs:SetText(labels[i] or "") end
-	GM.Panel(ui.shopBtn, ui.mode == "shop" and "accent" or "contMedium")
-	GM.Panel(ui.snipeBtn,
-		GM.View.IsShown("sniper")
-		and "accent" or "contMedium")
-	GM.Panel(ui.craftBtn, ui.mode == "craft" and "accent" or "contMedium")
-	ui.action.text:SetText("SCAN")
-	ui.action:SetEnabled(GM.AH.open and ui.mode ~= "craft")
+	ui.modeTabs.set(ui.mode)
+	ui.action:SetShown(ui.mode == "shop")
+	ui.action:SetEnabled(GM.AH.open)
 
 	local pc = GM.AH.pendingConfirm
 	-- ============ tree display from the vm ============

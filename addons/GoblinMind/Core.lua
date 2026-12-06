@@ -607,7 +607,9 @@ Cmd("fontcheck", function()
 			pair[1], tostring(ok), tostring(w)))
 	end
 end, true)
-Cmd({ "market", "shop" }, function() GM.View.Toggle("market") end, true)
+local function ToggleShopping() GM.View.Toggle("market") end
+Cmd("shop", ToggleShopping, { prefix = true, help = "Open Shopping (listings and profitable crafts)" })
+Cmd("market", ToggleShopping, { prefix = true, help = "Legacy alias for /goblin shop" })
 Cmd("warehouse", function() GM.Banking.WarehousingScan() end, true)
 Cmd("bankdebug", function()
 	GM.Banking.debug = not GM.Banking.debug

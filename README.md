@@ -97,8 +97,12 @@ a quantity and confirm the quote where commodity buying is supported.
 **MINE** shows listings and active bids, with rebidding and undercut
 checks. **POST SCAN** and **CANCEL SCAN** build operation-driven plans.
 
-`/goblin market` or `/goblin shop` opens the separate Shopping window,
-with SHOP and CRAFT modes and a Sniper shortcut. `/goblin auctions`
+The main window's **SHOPPING** tab (**SHOP** in compact navigation),
+or `/goblin shop`, opens a separate window with SHOP and CRAFT modes
+and a Sniper shortcut. CRAFT uses captured profession recipes even
+when the Auction House is closed; scanning and buying listings
+require an open Auction House. `/goblin market` still opens Shopping
+as a legacy alias. `/goblin auctions`
 opens My Auctions, including a BAGS page to preview posting decisions
 and choose which items POST SCAN should consider.
 
@@ -308,7 +312,7 @@ shared board writes can relay through a peer with tracker access.
 | `/goblin <link\|id>` | target an item |
 | `/goblin plan` | plan from the last item shown in a tooltip |
 | `/goblin dash` / `home` / `budget` | dashboard home |
-| `/goblin market` / `shop` | Shopping window |
+| `/goblin shop` (`/goblin market` still works) | Shopping window |
 | `/goblin writs` / `orders` / `writ` | buy-order boards and open shop |
 | `/goblin board <name>` | request to join a named board |
 | `/goblin snip` | sniper |
