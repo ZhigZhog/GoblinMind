@@ -338,9 +338,9 @@ local function ArmBid(h, asks)
 	h.state = h.live and "ready" or nil
 	h.wantBid = match and true or nil
 	if match then
-		GM.Print(GM.CC("textDim") .. "bid armed — click the BID cell to place +1c|r")
+		GM.Print(GM.CC("textDim") .. "bid armed — click Bid +1c again to place it|r")
 	elseif aggregate then
-		GM.Print(GM.CC("textDim") .. "aggregate row — no bid path, click buys out|r")
+		GM.Print(GM.CC("textDim") .. "aggregate row — no bid path, use Buy instead|r")
 	elseif available then
 		GM.Print(format("sniper: cannot identify the selected %s lot", h.name or h.itemID))
 	else
@@ -351,7 +351,7 @@ end
 
 -- sniper hit: click 1 re-queries the item's book; click 2 buys the
 -- matching listing — the two clicks keep purchases hardware-driven.
--- The row click fires this directly (no defer): PlaceBid is a
+-- The Buy button fires this directly (no defer): PlaceBid is a
 -- protected call and a timer callback isn't a hardware event
 local stagedHit
 function S.BuyHit(h)
@@ -421,32 +421,42 @@ function S.BuyHit(h)
 	GM.Auctioning.QueueScan(h.itemID, function(asks)
 		if h.wantBid then
 			ArmBid(h, asks)
-			S.Refresh()
+			GM.View.Refresh("sniper")
 			return
 		end
 		h.state = nil
-		local cheapest
+		local cheapest, outsideSoon
 		for _, a in ipairs(asks) do
-			if not a.own and not a.bidOnly then cheapest = a break end
+			if not a.own and not a.bidOnly then
+				if not GM.Sniper or GM.Sniper.PassSoon(h, a) then
+					cheapest = a
+					break
+				end
+				outsideSoon = outsideSoon or a
+			end
 		end
-		if cheapest and cheapest.unit <= ceil(h.unit * 1.02) then
+		local limit = ceil(h.unit * 1.02)
+		if cheapest and cheapest.unit <= limit then
 			h.live = { id = cheapest.id, qty = cheapest.qty,
 				unit = cheapest.unit, total = cheapest.total or cheapest.unit * cheapest.qty,
 				bid = cheapest.bid, minBid = cheapest.minBid,
 				tl = cheapest.tl }
 			h.state = "ready"
+		elseif outsideSoon and outsideSoon.unit <= limit then
+			GM.Print(format("sniper: no %s buyout in the SOON window — toggle SOON to widen",
+				h.name or h.itemID))
 		else
 			GM.Print(format("sniper: %s gone — cheapest now %s",
 				h.name, GM.Money(cheapest and cheapest.unit or 0)))
 			h.done = true
 		end
-		S.Refresh()
+		GM.View.Refresh("sniper")
 	end, GM.AH.ItemKeyFromLink(h.link))
 end
 
--- sniper bid: the BID cell places a +1c bid over the current bid (or
+-- sniper bid: the Bid +1c button bids 1c over the current bid (or
 -- the listing's minimum when nobody's bid yet). auctionID needs the
--- live re-query — the first cell click arms the row and scans;
+-- live re-query — the first click arms the row and scans;
 -- the next fires PlaceBid (protected calls stay on
 -- hardware clicks).
 function S.BidHit(h)
@@ -455,9 +465,7 @@ function S.BidHit(h)
 		GM.Print(GM.CC("warn") .. "sniper needs the auction house open|r")
 		return
 	end
-	-- a staged commodity quote keeps its confirm path — a double-click
-	-- here confirms, it doesn't arm a bid that could never fire
-	if h.state == "staged" then S.BuyHit(h) return end
+	if h.state == "staged" then return end
 	if h.state == "ready" and h.wantBid and h.live and h.live.id then
 		local a = h.live
 		-- +1c above the current lot bid; no bids yet → the server's
@@ -473,13 +481,8 @@ function S.BidHit(h)
 		return
 	end
 	-- a scanned hit with no auctionID is an aggregate row — there is
-	-- no bid endpoint for it. An armed wantBid would dead-end every
-	-- click from here: drop the intent and take the buyout path.
-	if h.state == "ready" and h.live and not h.live.id then
-		h.wantBid = nil
-		S.BuyHit(h)
-		return
-	end
+	-- no bid endpoint for it.
+	if h.state == "ready" and h.live and not h.live.id then return end
 	-- An in-flight buy scan can arm a bid with its results; a buy
 	-- already armed on the cheapest lot must not supply the bid ID.
 	h.wantBid = true
@@ -489,7 +492,7 @@ function S.BidHit(h)
 	S.Refresh()
 	GM.Auctioning.QueueScan(h.itemID, function(asks)
 		ArmBid(h, asks)
-		S.Refresh()
+		GM.View.Refresh("sniper")
 	end, GM.AH.ItemKeyFromLink(h.link))
 end
 
@@ -508,6 +511,7 @@ function S.QuoteDied(itemID, alive)
 		-- alive = drifted quote, not a dead API — keep the buy
 		-- path open for the next click
 		if not alive then h.quoteDead = true end
+		GM.View.Refresh("sniper")
 	end
 end
 
