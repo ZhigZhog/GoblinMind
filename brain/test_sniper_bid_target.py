@@ -25,9 +25,13 @@ local function widget()
 	return setmetatable({
 		_gmClickBound = false,
 		ctx = false,
+		useCtx = false,
 		SetScript = function(self, event, fn) self[event] = fn end,
 		HookScript = function(self, event, fn) self[event] = fn end,
-		SetItem = function(self, item) self.id = item.itemID end,
+		SetItem = function(self, item)
+			self.id = item.itemID
+			if self.useCtx then self.ctx = GM.Ctx(item) end
+		end,
 		SetText = function(self, value) self.value = value end,
 		SetEnabled = function(self, enabled) self.enabled = enabled end,
 		Show = function(self) self.shown = true end,
@@ -97,8 +101,33 @@ return function(scenario)
 	assert(hit and hit.qty == 3 and hit.unit == 80,
 		"selected snapshot lot changed during collection")
 	assert(scenario == "linkless" or hit.bid == 30, "snapshot bid changed")
-	GM.SniperUI.Refresh()
 	local row = ui.rows[1]
+	if scenario == "modified-variant" then
+		local variant = "|Hitem:123:0:0:0:0:0:42|h[Test item of Defense]|h"
+		hit.link = variant
+		row.useCtx = true
+		GM.Ctx = function(item)
+			if type(item) == "table" then
+				return { id = item.id or item.itemID, link = item.link, _link = item.link }
+			end
+			return { id = item }
+		end
+		GM.SniperUI.Refresh()
+		IsModifiedClick = function() return true end
+		IsShiftKeyDown = function() return true end
+		GM.PlanQueue.IsShown = function() return false end
+		local linked = {}
+		GM.ModifiedItemClick = function(itemID, itemLink)
+			assert(itemID == id, "modified click targeted a different item")
+			assert(itemLink == variant, "modified click lost the auction variant link")
+			linked[#linked + 1] = itemLink
+		end
+		row.buyBtn:Click()
+		row.bidBtn:Click()
+		assert(not hit.state and not placed, "modified click started a transaction")
+		return #linked, linked[1]
+	end
+	GM.SniperUI.Refresh()
 	assert(rawget(row.bidBtn, "OnClick"), "Sniper bid action was not painted")
 
 	-- A new cheaper listing appeared after the snapshot. Also distinguish
@@ -219,7 +248,7 @@ def run_case(runtime, scenario):
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute(SETUP)
     lua.execute("GM.MoneyShort = tostring")
-    for name in ("AH", "Auctioning", "Ops", "Widgets", "Shopping", "Sniper", "SniperUI"):
+    for name in ("AH", "Auctioning", "Ops", "ItemInput", "Widgets", "Shopping", "Sniper", "SniperUI"):
         path = ADDON / f"{name}.lua"
         source = (
             subprocess.check_output(["git", "show", f"{REF}:{path.relative_to(ROOT).as_posix()}"],
@@ -278,6 +307,13 @@ class SniperBidTargetTest(unittest.TestCase):
                     got = run_case(runtime, scenario)
                     print(f"{label} {scenario}: {got}", flush=True)
                     self.assertEqual(got, expected)
+
+    def test_modified_click_preserves_variant(self):
+        for label, runtime in (("Lua 5.1", lua51), ("LuaJIT 2.1", luajit21)):
+            with self.subTest(runtime=label):
+                count, link = run_case(runtime, "modified-variant")
+                print(f"{label} modified-variant: {count} actions linked {link}", flush=True)
+                self.assertEqual((count, link), (2, "|Hitem:123:0:0:0:0:0:42|h[Test item of Defense]|h"))
 
 
 if __name__ == "__main__":

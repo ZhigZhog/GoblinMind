@@ -269,7 +269,7 @@ function SU.Refresh()
 		else
 			row:SetZebra(i)
 		end
-			row:SetItem({ itemID = h.itemID, name = h.name })
+			row:SetItem({ itemID = h.itemID, name = h.name, link = h.link })
 			local flags = GM.Intel and GM.Intel.FlagsFor(h)
 			local nm = GM.Ctx(h).name
 				or (type(h.name) == "string" and h.name ~= ""
