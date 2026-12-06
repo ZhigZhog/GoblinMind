@@ -1490,6 +1490,15 @@ def s34_writ_relay(w):
     check('tunnel-side overlay shows outgoing writ',
           any(o.get('toUUID') == ru and o.get('state') == 'open'
               for o in xo), xo)
+    wop = x.Mesh().probe.trips.wop
+    check('probe writ op trip opened by relayed wpost',
+          wop is not None and int(wop.sent) == 1
+          and int(wop.nOpen) == 1, wop and int(wop.sent))
+    x.advance(601); x.writs('out')
+    check('probe writ op with no X by TTL closes quiet',
+          int(wop.quiet) == 1 and int(wop.lost) == 0
+          and int(wop.nOpen) == 0,
+          (int(wop.quiet), int(wop.lost), int(wop.nOpen)))
 
 
 def s35_roster_stream(w):
@@ -1574,6 +1583,13 @@ def s36_meshprobe(w):
           snap is not None and int(snap.ok) == 1
           and int(snap.nOpen) == 0,
           snap and (int(snap.sent), int(snap.ok), int(snap.nOpen)))
+    # known-answer ask: nothing newer, no F offer -> closes quiet
+    x.advance(11)
+    x.OR().RefreshBoard('gob'); w.pump(16)
+    check('probe current-board ask closes quiet',
+          int(snap.sent) == 2 and int(snap.quiet) == 1
+          and int(snap.nOpen) == 0,
+          (int(snap.sent), int(snap.quiet), int(snap.nOpen)))
     # register round trip + op, same tunnel as s04
     x.OR().Op('post', 'gob', x.lua.table_from(
             {'itemID': 5520, 'qtyTotal': 3, 'pricePerUnit': 200,

@@ -980,7 +980,8 @@ local function evDrop(ev, byId, res, pullT, liveIds)
 end
 
 -- relayed writ op left the overlay — close its meshprobe round
--- trip (same outcome split as Orders.TripDrop)
+-- trip. The host whispers only failures (X) back and the tunneled
+-- inbox never pulls our writ, so TTL with no X = "quiet"
 local function tripDrop(ev, byId, res)
 	if not (ev.rid and GM.Mesh and GM.Mesh.TripClose) then return end
 	local r = res and res[ev.rid]
@@ -988,9 +989,9 @@ local function tripDrop(ev, byId, res)
 	if r and not r.ok then out = "fail"
 	elseif not evConfirmed(ev, byId)
 		and (ev.t or 0) < time() - LIVE_TTL then
-		out = "lost"
+		out = "quiet"
 	end
-	GM.Mesh.TripClose("op", ev.rid, out)
+	GM.Mesh.TripClose("wop", ev.rid, out)
 end
 
 local function shallow(o)
@@ -1103,6 +1104,9 @@ function W.Op(verb, board, fields, evFields)
 			end
 		end
 		W.LiveEvent(board, ev)
+		if remote and GM.Mesh and GM.Mesh.TripOpen then
+			GM.Mesh.TripOpen("wop", rid)
+		end
 		-- remote ops skip the channel record — a same-named board
 		-- on a peer's tracker is a different swarm's data
 		if def.wire and not remote then

@@ -70,7 +70,7 @@ local function Trip(name)
 	local tr = M.probe.trips[name]
 	if not tr then
 		tr = { open = {}, nOpen = 0, sent = 0, ok = 0, fail = 0,
-			lost = 0, rtt = 0, rttMax = 0 }
+			lost = 0, quiet = 0, rtt = 0, rttMax = 0 }
 		M.probe.trips[name] = tr
 	end
 	return tr
@@ -90,7 +90,9 @@ function M.TripOpen(name, key)
 end
 
 -- answer arrived: outcome nil = ok (rtt recorded), "fail" = the
--- far side rejected it, "lost" = gave up waiting. Unknown keys
+-- far side rejected it, "lost" = gave up waiting, "quiet" = no
+-- reply where silence is the protocol's answer (nothing newer to
+-- stream / no error by TTL). Unknown keys
 -- no-op, so close sites can fire on every answer
 function M.TripClose(name, key, outcome)
 	local tr = key ~= nil and M.probe.trips[name]
@@ -100,6 +102,7 @@ function M.TripClose(name, key, outcome)
 	tr.nOpen = tr.nOpen - 1
 	if outcome == "fail" then tr.fail = tr.fail + 1
 	elseif outcome == "lost" then tr.lost = tr.lost + 1
+	elseif outcome == "quiet" then tr.quiet = tr.quiet + 1
 	else
 		local dt = math.max(0, GetTime() - t0)
 		tr.ok = tr.ok + 1
@@ -788,7 +791,7 @@ local function TxRx(kind, recs)
 	return format("tx %d · rx %d", tm, rm)
 end
 
-local function TripLine(name, label)
+local function TripLine(name, label, quiet)
 	local tr = M.probe.trips[name]
 	if not tr or tr.sent == 0 then return label .. " 0" end
 	local s = format("%s %d/%d", label, tr.ok, tr.sent)
@@ -798,6 +801,9 @@ local function TripLine(name, label)
 	end
 	if tr.fail > 0 then s = s .. format(" · %d failed", tr.fail) end
 	if tr.lost > 0 then s = s .. format(" · %d lost", tr.lost) end
+	if tr.quiet > 0 then
+		s = s .. format(" · %d %s", tr.quiet, quiet or "quiet")
+	end
 	if tr.nOpen > 0 then s = s .. format(" · %d open", tr.nOpen) end
 	return s
 end
@@ -873,8 +879,9 @@ function M.ProbeLines()
 	-- op -> confirmed/X, ask -> snapshot stream end) and host side
 	-- forwarding (R in -> Y/X out)
 	L[#L + 1] = "relay trips: " .. TripLine("reg", "creds")
-		.. " · " .. TripLine("snap", "snapshots")
-		.. " · " .. TripLine("op", "ops")
+		.. " · " .. TripLine("snap", "snapshots", "already current")
+		.. " · " .. TripLine("op", "order ops")
+		.. " · " .. TripLine("wop", "writ ops", "no error by TTL")
 	local rin = MR(p.wrx, "R")
 	local yo, xo = MR(p.wtx, "Y"), MR(p.wtx, "X")
 	local out = GM.db and GM.db.relayOut

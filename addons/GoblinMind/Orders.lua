@@ -174,6 +174,7 @@ local K_REP = 4         -- fresh beaconers = "covered" (Trickle-lite)
 local K_I = 4           -- i answers that suppress further replies
 local PEER_CAP = 64     -- senders remembered per board
 local OFFER_WIN = 4     -- asker's offer-collection window, sec
+local SNAP_WAIT = 30    -- meshprobe: picked stream gives up as lost
                         -- (must exceed jitter 0-2s + pace gap)
 local LIVE_TTL = 600
 
@@ -882,6 +883,11 @@ function OR.Op(verb, board, fields, evFields)
 			end
 		end
 		OR.LiveEvent(board, ev)
+		-- trip only ops the overlay tracks: a remote snapshot
+		-- confirming the ev is the round trip's answer
+		if remote and GM.Mesh and GM.Mesh.TripOpen then
+			GM.Mesh.TripOpen("op", rid)
+		end
 		-- remote ops skip the channel O-record — a same-named
 		-- board on a peer's tracker is a different swarm; the
 		-- record would mislead their overlay
@@ -1324,9 +1330,6 @@ end
 function OR.RelaySend(board, verb, fields, rid, creds)
 	local keys = RELAY_KEYS[verb]
 	if not keys then return end
-	if rid and GM.Mesh and GM.Mesh.TripOpen then
-		GM.Mesh.TripOpen("op", rid)
-	end
 	local p = { board, (creds and creds.u) or OR.MyUUID() or "?",
 		creds.k or "-", rid, verb }
 	for _, k in ipairs(keys) do
@@ -1356,8 +1359,9 @@ function OR.RelayAsk(board, force)
 	local gen = math.random(1, 2147483647)
 	OR.relay.askGen[board] = gen
 	OR.relay.asks[gen] = { board = board, t0 = now }
+	-- keyed by gen: a Z for another asker's gen is not our answer
 	if GM.Mesh and GM.Mesh.TripOpen then
-		GM.Mesh.TripOpen("snap", board)
+		GM.Mesh.TripOpen("snap", gen)
 	end
 	if GM.Mesh and GM.Mesh.Send then
 		-- v2 ask: Q carries our KNOWN snapshot t so servers with
@@ -1379,6 +1383,12 @@ function OR.RelayAsk(board, force)
 			if ask and ask.best and GM.Mesh.Send then
 				GM.Mesh.Send("P", { board .. ";" .. gen
 					.. ";" .. ask.best.peer })
+				GM.Time.After(SNAP_WAIT, function()
+					GM.Mesh.TripClose("snap", gen, "lost")
+				end)
+			elseif GM.Mesh.TripClose then
+				-- known-answer: nobody had newer, silence = current
+				GM.Mesh.TripClose("snap", gen, "quiet")
 			end
 		end)
 	end
@@ -1601,7 +1611,7 @@ function OR.RelayIngest(kind, f, sender)
 		rb.t = time()
 		OR.relay.src[f[1]] = nil
 		if GM.Mesh and GM.Mesh.TripClose then
-			GM.Mesh.TripClose("snap", f[1])
+			GM.Mesh.TripClose("snap", gen)
 		end
 		for i = #rb.orders, 1, -1 do
 			if rb.orders[i]._gen ~= gen then
@@ -2014,6 +2024,7 @@ function OR.MeshWhisper(kind, body, sender)
 		GM.db.relayErr[f[1]] = tonumber(f[2]) or 0
 		if GM.Mesh and GM.Mesh.TripClose then
 			GM.Mesh.TripClose("op", f[1], "fail")
+			GM.Mesh.TripClose("wop", f[1], "fail")
 		end
 	end
 end
