@@ -23,7 +23,11 @@ GM.AH.open = true
 
 local function widget()
 	return setmetatable({
+		_gmClickBound = false,
+		ctx = false,
 		SetScript = function(self, event, fn) self[event] = fn end,
+		HookScript = function(self, event, fn) self[event] = fn end,
+		SetItem = function(self, item) self.id = item.itemID end,
 		SetText = function(self, value) self.value = value end,
 		SetEnabled = function(self, enabled) self.enabled = enabled end,
 		SetColorTexture = function(self) self.selected = true end,
@@ -31,6 +35,8 @@ local function widget()
 		Click = function(self)
 			assert(rawget(self, "OnClick"), "Sniper action was not painted")
 			assert(self.enabled ~= false, "Sniper action was disabled")
+			local down = rawget(self, "OnMouseDown")
+			if down then down(self, "LeftButton") end
 			self:OnClick("LeftButton")
 		end,
 	}, { __index = function() return function() end end })
@@ -105,6 +111,25 @@ return function(scenario)
 		tinsert(lots, { auctionID = 404, quantity = 3, buyoutAmount = 80, minBid = 21 })
 	end
 
+	if scenario == "modified-buy" or scenario == "modified-bid" then
+		local button = scenario == "modified-buy" and row.buyBtn or row.bidBtn
+		button:Click()
+		deliver()
+		assert(hit.state == "ready" and not placed, "transaction was not armed safely")
+		local gesture, itemActions = nil, {}
+		IsModifiedClick = function() return gesture ~= nil end
+		GM.Ops.Click = function(item)
+			assert(item == id, "modified click did not target the row item")
+			itemActions[#itemActions + 1] = gesture
+		end
+		for _, key in ipairs({"shift", "ctrl"}) do
+			gesture = key
+			button:Click()
+			assert(not placed and not hit.done, key .. "-click submitted a transaction")
+		end
+		return table.concat(itemActions, ","), hit.state
+	end
+
 	if scenario == "buy" then
 		row:Click()
 		assert(not hit.state and not placed, "row selection started a transaction")
@@ -169,7 +194,7 @@ def run_case(runtime, scenario):
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute(SETUP)
     lua.execute("GM.MoneyShort = tostring")
-    for name in ("AH", "Auctioning", "Ops", "Shopping", "Sniper", "SniperUI"):
+    for name in ("AH", "Auctioning", "Ops", "Widgets", "Shopping", "Sniper", "SniperUI"):
         path = ADDON / f"{name}.lua"
         source = (
             subprocess.check_output(["git", "show", f"{REF}:{path.relative_to(ROOT).as_posix()}"],
@@ -208,6 +233,14 @@ class SniperBidTargetTest(unittest.TestCase):
                     got = run_case(runtime, scenario)
                     print(f"{label} {scenario}: {got}", flush=True)
                     self.assertEqual(got, expected)
+
+    def test_modified_clicks(self):
+        for label, runtime in (("Lua 5.1", lua51), ("LuaJIT 2.1", luajit21)):
+            for scenario in ("modified-buy", "modified-bid"):
+                with self.subTest(runtime=label, scenario=scenario):
+                    got = run_case(runtime, scenario)
+                    print(f"{label} {scenario}: {got}", flush=True)
+                    self.assertEqual(got, ("shift,ctrl", "ready"))
 
 
 if __name__ == "__main__":

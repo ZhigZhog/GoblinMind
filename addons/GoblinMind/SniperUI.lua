@@ -326,11 +326,16 @@ function SU.Refresh()
 				hit.done = true
 				SU.Refresh()
 			end)
+			local function RowItem() return row.ctx or row.id end
+			W.ModifiedClick(row.bidBtn, RowItem)
+			W.ModifiedClick(row.buyBtn, RowItem)
 			row.bidBtn:SetScript("OnClick", function()
+				if IsModifiedClick() then return end
 				GM.Shopping.BidHit(hit)
 				SU.Refresh()
 			end)
 			row.buyBtn:SetScript("OnClick", function()
+				if IsModifiedClick() then return end
 				GM.Shopping.BuyHit(hit)
 				SU.Refresh()
 			end)

@@ -37,7 +37,7 @@ GM.Widgets = {
 		button:SetScript("OnClick", click)
 		return button
 	end,
-	Tip = noop, ScrollText = noop, HoverTint = noop,
+	Tip = noop, ScrollText = noop, HoverTint = noop, ModifiedClick = noop,
 	XBtn = function() return CreateFrame("Button") end,
 	ColumnRow = function(_, spec)
 		local row = CreateFrame("Frame")
