@@ -207,15 +207,40 @@ local function Plan(id, steps, what, spend, ev)
 		spend = spend or 0, ev = ev or 0, name = what }
 end
 
--- user-picked: emit the sweep + relist and start tracking
+-- empty carried-bag slots — the physical bound on one sweep cycle.
+-- EachBagSlot skips empties by design, so count them directly.
+local function FreeCarry()
+	local num = C_Container and C_Container.GetContainerNumSlots
+	local info = C_Container and C_Container.GetContainerItemInfo
+	if not (num and info) then return 0 end
+	local free = 0
+	for _, bag in ipairs(GM.CarriedContainerList()) do
+		for slot = 1, num(bag) or 0 do
+			if not ((info(bag, slot) or {}).itemID) then
+				free = free + 1
+			end
+		end
+	end
+	return free
+end
+
+-- user-picked: emit the sweep + relist and start tracking. The ladder
+-- sweeps in carry-sized batches — buy what fits, collect, post it,
+-- then the emptied bags take the next batch.
 function R.Emit(id)
 	local opp = R.opps[id]
 	if not opp then return nil, "no qualified reset for this item" end
 	if R.Positions()[id] then return nil, "already tracking this reset" end
 	if opp.cost > R.Headroom() then return nil, "over exposure headroom" end
-	local steps = {}
-	BuyLeg(steps, id, opp.qty, opp.cost)
-	PostSteps(steps, id, opp.qty, opp.target)
+	local _, _, _, _, _, _, _, maxStack = GetInfo(id)
+	local cap = max(maxStack or 1, FreeCarry() * (maxStack or 1))
+	local steps, rem = {}, opp.qty
+	while rem > 0 do
+		local n = min(rem, cap)
+		BuyLeg(steps, id, n, ceil(opp.cost * n / opp.qty))
+		PostSteps(steps, id, n, opp.target)
+		rem = rem - n
+	end
 	local plan = Plan(id, steps, "reset", opp.cost, opp.profit)
 	local ok, err = GM.PlanQueue.Enqueue(plan)
 	if not ok then return nil, err end
