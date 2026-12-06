@@ -301,6 +301,9 @@ local function Build()
 			"Cancels your undercut auctions (ops-gated).",
 			"With GROUPS checked, only their listings scan." }
 	end)
+	local scope = CreateFrame("Frame", nil, f)
+	ui.scanScope = GM.MakeFontString(scope, GM.FONT_MED, 9, "text")
+	ui.scanScope:SetPoint("LEFT")
 	local snip = Btn(f, 56, "SNIPER", function() GM.View.Toggle("sniper") end)
 	Tip(snip, function()
 		return { "Sniper",
@@ -695,14 +698,20 @@ local function Build()
 	})
 	local bar = u:Row(root, { gap = "sm" })
 	root:Add(bar, { height = 24 })
-	local function AdoptBar(fr, w, h)
-		bar:Add(u:Adopt(fr, { width = w, height = h or 20 }),
+	local function AdoptBar(fr, w, h, row)
+		row = row or bar
+		row:Add(u:Adopt(fr, { width = w, height = h or 20 }),
 			{ width = w, height = h or 20, align = "center" })
 	end
 	AdoptBar(ui.search, 150, 18)
 	AdoptBar(tabHost, 186, 20)
-	AdoptBar(full, 68) AdoptBar(post, 76)
-	AdoptBar(cancel, 82) AdoptBar(snip, 56)
+	AdoptBar(full, 68)
+	local scopedScans = u:Row(bar, { gap = "xs" })
+	bar:Add(scopedScans, { height = 20 })
+	AdoptBar(post, 76, 20, scopedScans)
+	AdoptBar(cancel, 82, 20, scopedScans)
+	AdoptBar(scope, 58, 20, scopedScans)
+	AdoptBar(snip, 56)
 	bar:Add(u:Leaf(bar), { width = "fill" }) -- spacer → BLIZZARD UI right
 	AdoptBar(blizz, 84)
 
@@ -1316,10 +1325,13 @@ end
 -- pendingConfirm re-read inside row OnClick stays live — a vm
 -- frozen at refresh time would be stale by the click
 local function Data()
+	local scanGroups = 0
+	for _ in pairs(GM.Model.Pref("scanGroups") or {}) do
+		scanGroups = scanGroups + 1
+	end
 	local vm = {
 		open = AHOpen(),
-		scanGroups = next(GM.Model.Pref("scanGroups") or {})
-			and true or false,
+		scanGroups = scanGroups,
 		pendingConfirm = GM.AH.pendingConfirm,
 	}
 	if ui.page == "shop" then
@@ -1347,11 +1359,12 @@ function AU.Refresh(vm)
 	end
 	local open = vm.open
 	ui.pageTabs.set(ui.page)
-	-- GROUPS reads accent when a scan scope is active — otherwise
-	-- scans cover everything and the button stays plain text
+	-- Post/Cancel share the selection; Full Scan always scans the book.
 	if ui.grpBtn and ui.grpBtn.text then
-		local scoped = vm.scanGroups
+		local scoped = vm.scanGroups > 0
 		ui.grpBtn.text:SetTextColor(GM.RGB(scoped and "accent" or "text"))
+		ui.scanScope:SetText(scoped and format("%d group%s", vm.scanGroups,
+			vm.scanGroups == 1 and "" or "s") or "All items")
 	end
 
 	-- page visibility: exactly one host occupies the fill slot —

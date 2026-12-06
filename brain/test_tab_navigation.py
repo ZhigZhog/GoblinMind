@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the main tab labels and the Auction House search destination."""
+"""Exercise the main tab labels and the Auction House toolbar."""
 
 import unittest
 
@@ -95,6 +95,77 @@ class TabNavigationTest(unittest.TestCase):
         for runtime in (lua51, luajit21):
             with self.subTest(runtime=runtime.__name__):
                 run(runtime, ("Core", "AHUI"), setup, scenario)
+
+    def test_scan_scope_follows_group_selection_on_every_page(self):
+        setup = r"""
+        local function noop() end
+        local function node()
+            return { Add = function(_, child) return child end, SetVisible = noop }
+        end
+        GM.ui = { AttachRoot = node, Row = node, Column = node, Leaf = node, Adopt = node }
+        GM.Widgets.GoldEdit = CreateFrame
+        GM.Widgets.PageTabs = function(_, defs, pick)
+            local tabs = { btns = {}, set = noop }
+            for _, def in ipairs(defs) do
+                local button, key = CreateFrame(), def[1]
+                button:SetScript("OnClick", function() pick(key) end)
+                tabs.btns[key] = button
+            end
+            return tabs
+        end
+        local created = GM.Widgets.Btn
+        buttons = {}
+        GM.Widgets.Btn = function(parent, width, text, click)
+            local button = created(parent, width, text, click)
+            buttons[text] = button
+            return button
+        end
+        GM.View = { Register = noop }
+        GM.Inventory = { QueryOwned = noop, QueryBids = noop,
+            MineRows = function() return {} end, BidRows = function() return {} end }
+        GM.AH = { open = true, shopSubs = {}, shop = {},
+            ShopState = function() return { kind = "none" } end }
+        C_AuctionHouse = {}
+        GM.Groups = {
+            List = function() return { { path = "Ores", n = 4 }, { path = "Herbs", n = 2 } } end,
+            Leaf = function(path) return path end,
+        }
+        """
+        scenario = r"""
+        GM.db = { scanGroups = {} }
+        GM.AHUI.Show()
+        local ui
+        for i = 1, math.huge do
+            local name, value = debug.getupvalue(GM.AHUI.Refresh, i)
+            assert(name, "missing AH view state")
+            if name == "ui" then ui = value break end
+        end
+        local function expect(text)
+            assert(ui.scanScope, "missing scan scope label")
+            assert(ui.scanScope:GetText() == text,
+                "expected " .. text .. ", got " .. ui.scanScope:GetText())
+        end
+        expect("All items")
+        ui.grpBtn._scripts.OnClick()
+        ui.groupsBox.rows[1]._scripts.OnClick()
+        expect("1 group")
+        ui.groupsBox.rows[2]._scripts.OnClick()
+        expect("2 groups")
+        for _, page in ipairs({ "mine", "market", "shop" }) do
+            ui.pageTabs.btns[page]._scripts.OnClick()
+            expect("2 groups")
+        end
+        ui.groupsBox.rows[1]._scripts.OnClick()
+        expect("1 group")
+        ui.groupsBox.rows[2]._scripts.OnClick()
+        expect("All items")
+        ui.groupsBox.rows[1]._scripts.OnClick()
+        buttons.CLEAR._scripts.OnClick()
+        expect("All items")
+        """
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                run(runtime, ("Core", "Theme", "Model", "AHUI"), setup, scenario)
 
 
 if __name__ == "__main__":
