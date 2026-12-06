@@ -149,6 +149,12 @@ PQ.itemID, PQ.itemFresh = nil, nil
 GM.AH.pendingConfirm = { itemID = id, qty = 10, quote = 3100 }
 check("rescan of a reset plan opened on its own item keeps the plan",
 	tostring(hit) .. " " .. tostring(PQ.plan and PQ.plan.mode), "true reset")
+hit = nil
+R.Rescan = function() hit = true end
+GM.AH.open = false
+pcall(PQ.Rescan)
+R.Rescan, GM.AH.open = rescan0, open0
+check("rescan with the AH closed queues no reset search", hit, nil)
 assert(R.Abort(id))
 check("abort before any buy clears the sweep, nothing to unwind",
 	tostring(PQ.plan) .. " " .. tostring(GoblinMindHistory.resets[id]), "nil nil")

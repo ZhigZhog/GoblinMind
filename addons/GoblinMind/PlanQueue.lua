@@ -923,6 +923,10 @@ function PQ.Rescan()
 	-- freshness must not demote it to a re-solve
 	if PQ.plan and PQ.plan.mode == "reset" and GM.Reset
 		and (not PQ.itemFresh or PQ.itemID == PQ.plan.itemID) then
+		if not GM.AH.open then
+			ui.summary:SetText(GM.CC("warn") .. "auction house is not open|r")
+			return
+		end
 		GM.Reset.Rescan(PQ.plan)
 		return
 	end
