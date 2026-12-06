@@ -136,6 +136,21 @@ local function Signal(id)
 	return e and type(e.reset) == "table" and e.reset or nil
 end
 
+function R.CheckPayload()
+	local malformed
+	for _, row in pairs(GM.EmittedItems() or {}) do
+		local sig = row.reset
+		if sig ~= nil then
+			if type(sig) == "table" and type(sig.a) == "number"
+				and type(sig.as) == "string" then return end
+			malformed = true
+		end
+	end
+	if malformed then
+		GM.Print("reset data is out of date — run the current GoblinMind watcher, then /reload")
+	end
+end
+
 local function Qualify(id, l, sig, ctx)
 	local anchor = sig and type(sig.a) == "number" and sig.a
 	if not anchor then return nil, "no anchor" end

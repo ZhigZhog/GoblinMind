@@ -134,7 +134,10 @@ f:SetScript("OnEvent", function(_, event, ...)
 		end
 	elseif event == "PLAYER_LOGIN" then
 		GM.AH.RestoreBook()
-		if GM.Reset then GM.Reset.RestoreOpps() end
+		if GM.Reset then
+			GM.Reset.RestoreOpps()
+			GM.Reset.CheckPayload()
+		end
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		GM.AH.open = false
 		CancelFinish()

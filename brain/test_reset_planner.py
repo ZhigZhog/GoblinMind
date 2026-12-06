@@ -29,6 +29,7 @@ ITEM_DB[123] = { name = "Frostweave", stack = 10 }
 ITEM_DB[456] = { name = "Sword", stack = 1 }
 ENTRY, VEL, SOLD, OPS = {}, {}, 0, {}
 GM.ItemEntry = function(id) return ENTRY[id] end
+GM.EmittedItems = function() return ENTRY end
 GM.Price = function(src, id) if src == "dbregionsalerate" then return VEL[id] end end
 GM.Model = { Pref = function(k) return GoblinMindSettings[k] end,
 	SetPref = function(k, v) GoblinMindSettings[k] = v end }
@@ -337,6 +338,23 @@ check("targeted ladder remains session-local even with the same timestamp",
 PQ.plan = nil
 '''
 
+PAYLOAD_SCENARIO = r'''
+local function warned()
+	_PRINTS = {}
+	fire_event("PLAYER_LOGIN")
+	for _, line in ipairs(_PRINTS) do
+		if line:find("reset data is out of date", 1, true) then return true end
+	end
+	return false
+end
+ENTRY = { [123] = { reset = { below = 300, ev = 50, maxN = 10 } } }
+check("login warns about an all-legacy reset payload", warned(), true)
+ENTRY[456] = { reset = { a = 500, as = "hist" } }
+check("login does not warn about a payload with an in-house reset signal", warned(), false)
+ENTRY = { [123] = { mb = 300 } }
+check("login does not warn about a payload with no reset signals", warned(), false)
+'''
+
 VIEW_SCENARIO = r'''
 local R, V = GM.Reset, GM.View
 local id = 123
@@ -473,6 +491,7 @@ def run(label, runtime, ref):
         load(module)
     lua.globals().check = check
     lua.execute(SCENARIO)
+    lua.execute(PAYLOAD_SCENARIO)
     lua.execute("GM.Widgets = { Btn = function(...) return RESET_TEST_BTN(...) end }")
     for module in ("ViewMgr.lua", "AHUI.lua", "ResetUI.lua"):
         load(module)
