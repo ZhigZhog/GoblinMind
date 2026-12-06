@@ -48,6 +48,7 @@ wipe = function(t) for k in pairs(t) do t[k] = nil end end
 function time() return math.floor(_NOW.t) end
 function GetTime() return _NOW.t end
 function UnitName(who) return _NAME end
+function IsShiftKeyDown() return false end
 function GetMoney()
 	return (GoblinMindSettings or {})._money or 0
 end

@@ -1678,6 +1678,31 @@ GM.Cmd("reset", function()
 	GM.View.Show("ah")
 end, { help = "reset planner: opens the AH window's reset section" })
 
+-- /goblin ladder <price> [qty]: buy out the planner item's ask
+-- ladder up to a unit price, from a fresh scan of the item
+GM.Cmd("ladder", function(arg)
+	local price, qty = (arg or ""):match("^(%S+)%s*(%d*)$")
+	local cap = price and GM.Budget.ParseMoney(price)
+	if not (cap and cap > 0) then
+		GM.Print(GM.L("usage: /goblin ladder <max unit price, e.g. 12g50s> [qty]"))
+		return
+	end
+	local id = GM.PlanQueue.itemID
+	if not id then
+		GM.Print(GM.CC("warn") .. GM.L("pick an item in the planner first") .. "|r")
+		return
+	end
+	if not GM.AH.open then
+		GM.Print(GM.CC("warn") .. GM.L("open the auction house first") .. "|r")
+		return
+	end
+	GM.AH.ScanItem(id, GM.ItemName(id), function(asks)
+		local ok, err = GM.Ladder.Emit(id, asks,
+			{ maxUnit = cap, maxQty = tonumber(qty), key = GM.PlanQueue.itemKey })
+		if not ok then GM.Print(GM.CC("warn") .. err .. "|r") end
+	end, GM.PlanQueue.itemKey)
+end, { prefix = true, help = "buyout ladder: buy the planner item's asks up to a unit price" })
+
 GM.Cmd("reset dump", function()
 	local counts, reasons = {}, {}
 	for _, why in pairs(GM.Reset.rejects) do
