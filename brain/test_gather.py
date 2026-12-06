@@ -3074,7 +3074,15 @@ lua.execute("""
 		{ name = "Oily Blackmouth School", c = 0, n = 6000, w = 3000 },
 		{ name = "Floating Debris", c = 0, n = 6000, w = 3000 },
 		{ name = "Oily Blackmouth School", c = 0, n = 9000, w = 3000 },
+		{ name = "Oily Blackmouth School", c = 0, n = 12000, w = 3000 },
+		{ name = "Floating Debris", c = 0, n = 12000, w = 3000 },
+		{ name = "Floating Wreckage", c = 0, n = 12000, w = 3000 },
+		{ name = "Floating Wreckage", c = 0, n = 13500, w = 3000 },
+		{ name = "Oil Spill", c = 0, n = 13500, w = 3000 },
+		{ name = "School of Tastyfish", c = 0, n = 15000, w = 3000 },
+		{ name = "Oily Blackmouth School", c = 0, n = 15025, w = 3000 },
 	}
+	GM.Gathering.LearnCat(19807, "fish")
 	-- the sim doesn't load Gathering.lua: carry its pool tables
 	_RT_NODES = GM.Gathering.nodes
 	GM.Gathering.nodes = {
@@ -3085,6 +3093,19 @@ lua.execute("""
 		["Oily Blackmouth"] = {
 			{ id = 6358, lo = 1, hi = 2, pct = 90 },
 			{ id = 20708, lo = 1, hi = 1, pct = 10 },
+		},
+		["Floating Wreckage"] = {
+			{ id = 21113, lo = 1, hi = 1, pct = 50 },
+			{ id = 21150, lo = 1, hi = 1, pct = 25 },
+			{ id = 21114, lo = 1, hi = 1, pct = 15 },
+		},
+		["Oil Spill"] = {
+			{ id = 6358, lo = 1, hi = 2, pct = 75 },
+			{ id = 20708, lo = 1, hi = 1, pct = 15 },
+			{ id = 20709, lo = 1, hi = 1, pct = 10 },
+		},
+		["School of Tastyfish"] = {
+			{ id = 19807, lo = 1, hi = 2, pct = 100 },
 		},
 		["Patch of Elemental Water"] = {
 			{ id = 7070, lo = 1, hi = 2, pct = 70 },
@@ -3171,6 +3192,30 @@ for _ in range(4):
 nds = pool_nodes(9000, 3000)
 check('no debris spawn at the point = no re-type',
       len(nds) == 1 and nds[0].name == 'Oily Blackmouth School')
+# a peer rename mid-streak (MeshNodeIn stamps the sender's name)
+# must not make the shift debit catches from the peer's record
+catch(TRUNK, 'Tightly Sealed Trunk', 12010, 3005)
+catch(OILY, 'Oily Blackmouth', 12010, 3005)
+catch(OILY, 'Oily Blackmouth', 12010, 3005)
+WQ0, WC0 = yld('Floating Wreckage', OILY)
+_, WCNT0 = yld('Floating Wreckage', 21113)
+lua.execute("""
+	for i = 1, #GoblinMindGather.nodes[1419] do
+		local nd = GoblinMindGather.nodes[1419][i]
+		if nd.pool and nd.n == 12000 then
+			nd.name = "Floating Wreckage"
+		end
+	end
+""")
+catch(OILY, 'Oily Blackmouth', 12010, 3005)
+nds = pool_nodes(12000, 3000)
+check('streak survives a peer rename and re-types to the school',
+      len(nds) == 1 and nds[0].name == 'Oily Blackmouth School')
+dq, _ = yld('Floating Debris', OILY)
+wq, wc = yld('Floating Wreckage', OILY)
+check('shift debits the record each catch was recorded under',
+      dq == 0 and wq == WQ0 and wc == WCNT0)
+
 lua.execute("""
 	GoblinMindDB.fishPools = _RT_SAVE
 	GM.Gathering.nodes = _RT_NODES

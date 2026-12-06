@@ -3344,9 +3344,12 @@ local function RetypePool(nd, items)
 	end
 	ev.n = ev.n + 1
 	ev.w = ev.w or {}
+	-- each snapshot carries the yield key it is recorded under: a
+	-- peer rename (MeshNodeIn) mid-streak must not make the shift
+	-- debit catches from a record they never reached
 	local snap = {}
 	for id, q in pairs(items) do snap[id] = q end
-	ev.w[#ev.w + 1] = snap
+	ev.w[#ev.w + 1] = { k = nd.name, i = snap }
 	while #ev.w > RETYPE_STREAK do tremove(ev.w, 1) end
 	if PoolFits(nd.name, cls) or ev.n < RETYPE_STREAK then
 		return false
@@ -3360,9 +3363,12 @@ local function RetypePool(nd, items)
 	end
 	if not to then return false end
 	local from = nd.name
-	if from then
-		local old, new = YieldRec(from), YieldRec(to.name)
-		for i = 1, #ev.w - 1 do ShiftYield(old, new, ev.w[i]) end
+	local new = YieldRec(to.name)
+	for i = 1, #ev.w - 1 do
+		local e = ev.w[i]
+		if e.k and e.k ~= to.name then
+			ShiftYield(YieldRec(e.k), new, e.i)
+		end
 	end
 	nd.name = to.name
 	nd.n, nd.w, nd.c = to.n, to.w, to.c
