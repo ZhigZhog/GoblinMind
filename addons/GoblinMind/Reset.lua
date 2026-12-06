@@ -405,8 +405,10 @@ function R.RepriceStep(step)
 		return step.unit
 	end
 	if not pos then return nil, "reset no longer tracked" end
+	-- supply the live sweep has yet to buy is ours, not a threat: a
+	-- multi-batch sweep relists batch 1 before buying batch 2
 	local cut = pos.target * (1 - (Pref("resetDefendPct") or 0))
-	if cheapest and cheapest < cut then
+	if cheapest and cheapest < cut and R.Reserved(step.reset) == 0 then
 		return nil, "supply listed under the reset price — defend first"
 	end
 	step.unit = pos.target

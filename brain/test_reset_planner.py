@@ -121,6 +121,11 @@ local function legs(plan, from)
 end
 check("one free slot sweeps in stack-sized batches", legs(R.Emit(id)),
 	"buy:10,mailcollect:10,post:10,buy:10,mailcollect:10,post:10")
+local mbx0 = ENTRY[id].mbx
+ENTRY[id].mbx = 1
+check("a batch relist doesn't hold on the sweep's own unbought supply",
+	R.RepriceStep(PQ.plan.steps[3]) ~= nil, true)
+ENTRY[id].mbx = mbx0
 PQ.SkipStep()
 check("skipping a reset buy drops its collect + relist", legs(PQ.plan, PQ.stepIndex),
 	"buy:10,mailcollect:10,post:10")
