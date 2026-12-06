@@ -88,6 +88,19 @@ local function Tasks()
 			fn = function() PQ.Show() end,
 		}
 	end
+	-- reset positions under attack or stale, then fresh opportunities
+	local alerts = GM.Reset and GM.Reset.Alerts() or 0
+	local opps = GM.Reset and next(GM.Reset.opps) and true
+	if alerts > 0 or opps then
+		t[#t + 1] = {
+			text = alerts > 0 and format("%d reset position%s need%s you",
+				alerts, alerts == 1 and "" or "s", alerts == 1 and "s" or "")
+				or "reset opportunities qualified",
+			key = alerts > 0 and "warn" or "pos",
+			go = "RESETS",
+			fn = function() GM.View.Toggle("reset") end,
+		}
+	end
 	-- mail waiting
 	local mail = GM.MailCount()
 	if mail > 0 then

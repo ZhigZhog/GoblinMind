@@ -111,6 +111,12 @@ function M.TxFor(ck)
 		and GM.Ledger.TxFor(ck) or {}
 end
 
+-- reset planner view model: opportunities + tracked positions
+function M.Resets()
+	return GM.Reset and GM.Reset.Data()
+		or { opps = {}, positions = {}, headroom = 0, exposure = 0 }
+end
+
 -- ============ view prefs ============
 -- the door for view-owned settings (search history, filters,
 -- autoscan flags, tooltip options). Pref returns the LIVE table

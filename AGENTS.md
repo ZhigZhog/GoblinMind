@@ -64,6 +64,21 @@ Primary data = the in-house book feed below.
   when `mb <= a * 0.85` (bargain listed; `gap` = `a*0.95 - mb` per
   unit — only the cheapest lot is known to sit at `mb`). A bargain is not a
   qualified reset — the client qualifies (ladder cost, veln, margin).
+- **Reset planner** (Reset.lua model, ResetUI.lua view, `/goblin
+  reset`): `Intel.AnalyzeLadder` hands every base-item ladder to
+  `GM.Reset.OnLadder`, which qualifies (stackable, anchor `reset.a`,
+  `PlanVelocity` veln floor, ladder-under-anchor cost <= headroom,
+  margin after 5% cut + deposit >= minProfitMargin) or reads defense
+  threats for tracked positions. Headroom = `riskBudget x gold` minus
+  every tracked position's exposure (reserved plan cost + basis x
+  unsold units). Positions persist in `GoblinMindHistory.resets`.
+  Plans are `mode = "reset"` with `step.reset = itemID`: `PQ.Dequeue
+  ("exec")` feeds `GM.Reset.OnStepDone`, reset posts reprice through
+  `GM.Reset.RepriceStep` (hold while supply sits under target x (1 -
+  resetDefendPct); unwind posts go to market-best minus undercut),
+  RESCAN re-reads the ladder instead of re-solving. Target =
+  max(anchor, basis x (1 + minProfitMargin)). Prefs `resetStaleDays`
+  (3) / `resetDefendPct` (0.02) edit in the panel footer.
 - **TSM-backend merge precedence** (per scope, inside `cmd_book`):
   TSM-only fields (`hist`/`recent`/`rmkt`/`rhist`/`rsale`/`rsalep`)
   always come from the feed; book-only fields (`mbx`/`n`)

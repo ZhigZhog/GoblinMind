@@ -1,0 +1,351 @@
+local _, GM = ...
+
+-- Reset planner (model). A reset buys out a suppressed ladder and
+-- relists at the pre-suppression anchor. The mod only supervises:
+-- Intel's ladder walk qualifies opportunities, the user picks one,
+-- PlanQueue runs it click by click. Every buy — the sweep, each
+-- defense, the unwind — is a plan the user emits and executes.
+--
+-- Qualification is all of: the ladder under the anchor fits the
+-- remaining exposure headroom (riskBudget × gold minus every tracked
+-- position), velocity clears the veln confidence floor, and the
+-- margin after AH cut and deposit meets minProfitMargin. Scope is
+-- fungible stock (stackables — commodities on Forever); gear is out.
+
+GM.Reset = {}
+local R = GM.Reset
+local floor, ceil, max, min = math.floor, math.ceil, math.max, math.min
+local tinsert = table.insert
+
+local AH_CUT = 0.05
+local MIN_VEL_EVENTS = 5 -- TradePlan's veln floor (PR #116)
+local DAY = 86400
+
+R.opps = {}     -- itemID -> qualified opportunity (latest ladder)
+R.rejects = {}  -- itemID -> reason, for bargains that failed to qualify
+
+local function Pref(k) return GM.Model and GM.Model.Pref(k) end
+local function Now() return time() end
+
+function R.Positions()
+	GoblinMindHistory = GoblinMindHistory or {}
+	GoblinMindHistory.resets = GoblinMindHistory.resets or {}
+	return GoblinMindHistory.resets
+end
+
+local function Held(pos) return max(0, (pos.bought or 0) - (pos.sold or 0)) end
+
+-- capital still at risk: planned buys not yet clicked plus the cost
+-- basis of every unit bought and not yet sold
+function R.PositionExposure(pos)
+	return (pos.reserved or 0) + floor((pos.basis or 0) * Held(pos))
+end
+
+function R.Exposure(except)
+	local sum = 0
+	for id, pos in pairs(R.Positions()) do
+		if id ~= except then sum = sum + R.PositionExposure(pos) end
+	end
+	return sum
+end
+
+function R.Headroom(gold, except)
+	gold = gold or GetMoney()
+	return max(0, floor(gold * (Pref("riskBudget") or 0)) - R.Exposure(except))
+end
+
+-- the floor the target never drops under: basis × (1 + minProfitMargin)
+function R.Target(anchor, basis, margin)
+	local fl = basis and basis > 0 and ceil(basis * (1 + margin)) or 0
+	return max(anchor or 0, fl)
+end
+
+local function Velocity(id)
+	local plan = GM.Trade and GM.Trade.PlanVelocity
+	if plan then return plan(id, MIN_VEL_EVENTS) end
+	local e = GM.ItemEntry(id)
+	return e and e.vel, false
+end
+
+local function Honest(l)
+	local out = {}
+	for _, a in ipairs(l) do
+		if not a.own and not a.bidOnly and a.unit and a.unit > 0
+			and a.qty and a.qty > 0 then
+			out[#out + 1] = a
+		end
+	end
+	return out
+end
+
+-- pure qualification over one sorted ladder. Returns opp | nil, reason
+function R.Qualify(id, l, ctx)
+	ctx = ctx or {}
+	local e = GM.ItemEntry(id)
+	local sig = e and type(e.reset) == "table" and e.reset
+	local anchor = sig and sig.a
+	if not anchor then return nil, "no anchor" end
+	if not (GM.AH.IsCommodity and GM.AH.IsCommodity(id)) then
+		return nil, "unstackable"
+	end
+	local ladder, qty, cost = {}, 0, 0
+	for _, a in ipairs(Honest(l)) do
+		if a.unit >= anchor then break end
+		ladder[#ladder + 1] = a
+		qty, cost = qty + a.qty, cost + a.unit * a.qty
+	end
+	if qty == 0 then return nil, "nothing under the anchor" end
+	local vel, thin = Velocity(id)
+	if not vel or vel <= 0 then return nil, "no velocity" end
+	if thin then return nil, "thin velocity" end
+	local gold = ctx.gold or GetMoney()
+	local headroom = R.Headroom(gold)
+	if cost > headroom then return nil, "over exposure headroom" end
+	local margin = Pref("minProfitMargin") or 0
+	local avg = cost / qty
+	local target = R.Target(anchor, avg, margin)
+	local dep = (GM.AH.DepositCost and GM.AH.DepositCost(id, qty)) or 0
+	local proceeds = target * (1 - AH_CUT) - dep / qty
+	local m = (proceeds - avg) / avg
+	if m < margin then return nil, "under margin floor" end
+	return {
+		itemID = id, qty = qty, cost = cost, avg = ceil(avg),
+		anchor = anchor, target = target, margin = m, deposit = dep,
+		profit = floor(proceeds * qty - cost), vel = vel,
+		days = qty / vel, headroom = headroom, lots = #ladder,
+		cheapest = ladder[1].unit, t = ctx.t or Now(),
+	}
+end
+
+-- the defense read: new supply under the reset price
+local function Threat(pos, l)
+	local cut = pos.target * (1 - (Pref("resetDefendPct") or 0))
+	local qty, cost = 0, 0
+	for _, a in ipairs(Honest(l)) do
+		if a.unit >= cut then break end
+		qty, cost = qty + a.qty, cost + a.unit * a.qty
+	end
+	return qty > 0 and { qty = qty, cost = cost } or nil
+end
+
+-- Intel.AnalyzeLadder's hook: the ladder is sorted and in hand
+function R.OnLadder(id, l, scanT)
+	if not (id and l) then return end
+	local pos = R.Positions()[id]
+	if pos then
+		local best = Honest(l)[1]
+		pos.marketBest = best and best.unit or nil
+		pos.threat = Threat(pos, l)
+		pos.seen = scanT
+		return
+	end
+	local opp, why = R.Qualify(id, l, { t = scanT })
+	R.opps[id] = opp
+	R.rejects[id] = not opp and why ~= "no anchor" and why ~= "unstackable"
+		and why ~= "nothing under the anchor" and why or nil
+end
+
+-- sold units come from the ledger's sell journal since tracking began
+function R.Sync(pos)
+	local st = GM.Ledger and GM.Ledger.Stats and GM.Ledger.Stats(pos.itemID)
+	local sold = min(pos.bought or 0, max(0, (st and st.sellQ or 0) - (pos.sellBase or 0)))
+	if sold > (pos.sold or 0) then
+		pos.sold = sold
+		pos.lastSale = Now()
+	end
+	local stale = (Pref("resetStaleDays") or 3) * DAY
+	pos.stale = Now() - (pos.lastSale or pos.t0 or Now()) > stale or nil
+	if (pos.bought or 0) > 0 and pos.sold >= pos.bought and (pos.reserved or 0) == 0 then
+		R.Positions()[pos.itemID] = nil
+		GM.Print(GM.CC("pos") .. "reset closed — every unit sold: "
+			.. (GM.ItemName and GM.ItemName(pos.itemID) or tostring(pos.itemID)) .. "|r")
+		return "won"
+	end
+end
+
+function R.SyncAll()
+	for _, pos in pairs(R.Positions()) do R.Sync(pos) end
+end
+
+local function Link(id) return GM.ItemLink and GM.ItemLink(id) end
+
+local function StackSize(id)
+	local ops = GM.Groups and GM.Groups.GetOps and GM.Groups.GetOps(id, "auctioning")
+	local s = ops and tonumber(ops.stackSize)
+	if s and s > 0 then return s end
+	local _, _, _, _, _, _, _, maxStack = GetItemInfo(id)
+	return maxStack and maxStack > 1 and maxStack or nil
+end
+
+-- the multistack post leg: one step per stack, each repriced at its click
+local function PostSteps(steps, id, qty, unit, extra)
+	local stack = StackSize(id) or qty
+	local rem = qty
+	while rem > 0 do
+		local n = min(rem, stack)
+		local s = { kind = "post", itemID = id, item = Link(id), qty = n,
+			unit = unit, reprice = true, reset = id, commodity = true }
+		for k, v in pairs(extra or {}) do s[k] = v end
+		tinsert(steps, s)
+		rem = rem - n
+	end
+end
+
+local function BuyLeg(steps, id, qty, cost, extra)
+	local s = { kind = "buy", itemID = id, item = Link(id), qty = qty,
+		unit = ceil(cost / qty), total = cost, commodity = true, reset = id }
+	for k, v in pairs(extra or {}) do s[k] = v end
+	tinsert(steps, s)
+	tinsert(steps, { kind = "mailcollect", itemID = id, item = Link(id),
+		qty = qty, bagBase = GM.BagCount and GM.BagCount(id) or 0,
+		name = "collect from mail" })
+end
+
+local function Plan(id, steps, what, spend, ev)
+	return { itemID = id, mode = "reset", reset = id, steps = steps,
+		spend = spend or 0, ev = ev or 0, name = what }
+end
+
+-- user-picked: emit the sweep + relist and start tracking
+function R.Emit(id)
+	local opp = R.opps[id]
+	if not opp then return nil, "no qualified reset for this item" end
+	if R.Positions()[id] then return nil, "already tracking this reset" end
+	if opp.cost > R.Headroom() then return nil, "over exposure headroom" end
+	local steps = {}
+	BuyLeg(steps, id, opp.qty, opp.cost)
+	PostSteps(steps, id, opp.qty, opp.target)
+	local plan = Plan(id, steps, "reset", opp.cost, opp.profit)
+	local ok, err = GM.PlanQueue.Enqueue(plan)
+	if not ok then return nil, err end
+	local st = GM.Ledger and GM.Ledger.Stats and GM.Ledger.Stats(id)
+	R.Positions()[id] = {
+		itemID = id, t0 = Now(), anchor = opp.anchor, target = opp.target,
+		reserved = opp.cost, basis = 0, cost = 0,
+		bought = 0, posted = 0, sold = 0, sellBase = st and st.sellQ or 0,
+	}
+	R.opps[id] = nil
+	return plan
+end
+
+-- follow-up buyout of supply under the reset price, bounded by the
+-- headroom left after every tracked position (this one included)
+function R.Defend(id)
+	local pos = R.Positions()[id]
+	local th = pos and pos.threat
+	if not th then return nil, "nothing listed under the reset price" end
+	local room = R.Headroom()
+	if room <= 0 then return nil, "no exposure headroom left" end
+	local qty, cost = th.qty, th.cost
+	if cost > room then
+		local unit = cost / qty
+		qty = floor(room / unit)
+		cost = ceil(qty * unit)
+		if qty <= 0 then return nil, "headroom can't cover one unit" end
+	end
+	local steps = {}
+	BuyLeg(steps, id, qty, cost, { defense = true })
+	PostSteps(steps, id, qty, pos.target)
+	local ok, err = GM.PlanQueue.Enqueue(Plan(id, steps, "defend", cost,
+		floor(pos.target * (1 - AH_CUT) * qty - cost)))
+	if not ok then return nil, err end
+	pos.reserved = (pos.reserved or 0) + cost
+	pos.threat = nil
+	return true
+end
+
+-- abort: cancel our listings and relist everything at market-best,
+-- even under basis — recovering capital beats waiting on a dead thesis
+function R.Abort(id)
+	local pos = R.Positions()[id]
+	if not pos then return nil, "not tracking this item" end
+	local held = Held(pos)
+	if held <= 0 then return nil, "nothing left to unwind" end
+	local steps = {}
+	for fp, a in pairs(GM.Inventory and GM.Inventory.auctions or {}) do
+		if a.itemID == id and not a.sold and (a.qty or 0) > 0 then
+			tinsert(steps, { kind = "cancel", auctionID = a.aid or a.idx or fp,
+				itemID = id, item = Link(id), qty = a.qty, unit = a.buyout })
+		end
+	end
+	local e = GM.ItemEntry(id)
+	PostSteps(steps, id, held, pos.marketBest or (e and e.mb) or pos.anchor,
+		{ unwind = true })
+	local ok, err = GM.PlanQueue.Enqueue(Plan(id, steps, "unwind"))
+	if not ok then return nil, err end
+	pos.unwind, pos.reserved = true, 0
+	return true
+end
+
+-- PlanQueue: every executed step of a reset plan lands here
+function R.OnStepDone(step)
+	local pos = R.Positions()[step.reset]
+	if not pos then return end
+	if step.kind == "buy" then
+		local cost = step.total or (step.unit or 0) * (step.qty or 0)
+		pos.bought = (pos.bought or 0) + (step.qty or 0)
+		pos.cost = (pos.cost or 0) + cost
+		pos.reserved = max(0, (pos.reserved or 0) - cost)
+		pos.basis = pos.cost / max(pos.bought, 1)
+		pos.target = R.Target(pos.anchor, pos.basis, Pref("minProfitMargin") or 0)
+	elseif step.kind == "post" and not step.unwind then
+		pos.posted = (pos.posted or 0) + (step.qty or 0)
+	end
+end
+
+-- click-time price for a reset post. Normal leg: the target, or hold
+-- while new supply sits under it (that calls for a defense, not a
+-- relist). Unwind leg: market-best minus undercut, wherever it lands.
+function R.RepriceStep(step)
+	local pos = R.Positions()[step.reset]
+	local cheapest = GM.Auctioning and GM.Auctioning.MarketCheapest
+		and GM.Auctioning.MarketCheapest(step.itemID)
+	if step.unwind then
+		local ops = GM.Groups and GM.Groups.GetOps
+			and GM.Groups.GetOps(step.itemID, "auctioning")
+		local under = ops and tonumber(GM.Groups.EvalOp(ops, "undercut", step.itemID)) or 1
+		if cheapest then step.unit = max(1, cheapest - under) end
+		return step.unit
+	end
+	if not pos then return nil, "reset no longer tracked" end
+	local cut = pos.target * (1 - (Pref("resetDefendPct") or 0))
+	if cheapest and cheapest < cut then
+		return nil, "supply listed under the reset price — defend first"
+	end
+	step.unit = pos.target
+	return step.unit
+end
+
+-- RESCAN on a reset plan re-reads the ladder (Intel re-runs the hook);
+-- the plan stands and each click reprices
+function R.Rescan(plan)
+	local id = plan and plan.reset
+	if not (id and GM.AH.ScanItem) then return end
+	GM.AH.ScanItem(id, GetItemInfo(id), function() R.SyncAll() end)
+end
+
+-- view model: opportunities by profit, positions with live state
+function R.Data()
+	R.SyncAll()
+	local opps, rows = {}, {}
+	for _, o in pairs(R.opps) do opps[#opps + 1] = o end
+	table.sort(opps, function(a, b) return a.profit > b.profit end)
+	for _, p in pairs(R.Positions()) do
+		local row = {}
+		for k, v in pairs(p) do row[k] = v end
+		row.exposure = R.PositionExposure(p)
+		rows[#rows + 1] = row
+	end
+	table.sort(rows, function(a, b) return (a.t0 or 0) < (b.t0 or 0) end)
+	return { opps = opps, positions = rows, headroom = R.Headroom(),
+		exposure = R.Exposure() }
+end
+
+-- positions the user has to look at: under attack or gone stale
+function R.Alerts()
+	local n = 0
+	for _, p in pairs(R.Positions()) do
+		if p.threat or p.stale then n = n + 1 end
+	end
+	return n
+end
