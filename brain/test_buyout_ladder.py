@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Standalone buyout ladder: lot selection, bag batching, skip, rescan,
+"""Standalone buyout ladder: lot selection, bag/gold caps, skip, rescan,
 the executor handoff, /goblin ladder and the Ask Book shift-click — the
 real Reset/Ladder/PlanQueue/AH/MarketUI Lua under the WoW stub.
 
@@ -71,26 +71,24 @@ check("gold caps the ladder at what it can pay for",
 	emit(ladder(), { maxUnit = 2000 }), "buy:16=4920,mailcollect:16@0")
 fresh()
 FREE = 1
-check("one free slot batches by stack, each batch at its own slice price",
-	emit(ladder(), { maxUnit = 320 }),
-	"buy:10=3000,mailcollect:10@0,buy:10=3200,mailcollect:10@10")
-PQ.SkipStep()
-check("skipping a batch drops its collect, the next collect rebases",
-	legs(PQ.plan, PQ.stepIndex), "buy:10=3200,mailcollect:10@0")
-check("skipped batch leaves the spend", PQ.plan.spend .. " " .. PQ.plan.qty, "3200 10")
+check("free bag slots cap the ladder: collected stock stays in the bags",
+	emit(ladder(), { maxUnit = 320 }), "buy:10=3000,mailcollect:10@0")
 
 fresh()
 local lots = { id = gear,
 	{ id = 1, unit = 500, qty = 1 }, { id = 2, unit = 600, qty = 1 },
 	{ unit = 650, qty = 1 }, { id = 3, unit = 700, qty = 1, total = 700 },
 	{ id = 4, unit = 800, qty = 1 } }
-FREE = 2
-check("gear buys whole lots by auction id, book lots skipped, two per bag batch",
+check("gear buys whole lots by auction id, book lots skipped",
 	emit(lots, { maxUnit = 700 }),
-	"buy #1:1=500,buy #2:1=600,mailcollect:2@0,buy #3:1=700,mailcollect:1@2")
+	"buy #1:1=500,buy #2:1=600,buy #3:1=700,mailcollect:3@0")
 PQ.SkipStep()
-check("skipping one lot shrinks its batch's collect and rebases the next",
-	legs(PQ.plan, PQ.stepIndex), "buy #2:1=600,mailcollect:1@0,buy #3:1=700,mailcollect:1@1")
+check("skipping one lot takes it out of the collect and the spend",
+	legs(PQ.plan, PQ.stepIndex) .. " " .. PQ.plan.spend .. " " .. PQ.plan.qty,
+	"buy #2:1=600,buy #3:1=700,mailcollect:2@0 1300 2")
+FREE = 2
+check("gear takes only the lots its free bag slots hold",
+	emit(lots, { maxUnit = 700 }), "buy #1:1=500,buy #2:1=600,mailcollect:2@0")
 check("book-only gear ladder asks for a scan",
 	emit({ id = gear, { unit = 500, qty = 1 } }, { maxUnit = 700 }),
 	"scan the item — book lots can't be bought out")
@@ -122,14 +120,13 @@ GM.AH.pendingConfirm = nil
 
 -- RESCAN re-emits from a fresh scan; bought units leave the cap
 fresh()
-FREE = 1
-LD.Emit(id, ladder(), { maxUnit = 2000, maxQty = 25 })
-PQ.stepIndex = 3
+LD.Emit(id, ladder(), { maxUnit = 2000, maxQty = 40 })
+PQ.stepIndex = 2
 GM.AH.ScanItem = function(i, _, done) done({ { unit = 330, qty = 30 } }) end
 local done
 LD.Rescan(PQ.plan, function(ok, err) done = ok and "ok" or err end)
 check("rescan re-emits what is still listed, minus units already bought",
-	done .. " " .. legs(PQ.plan), "ok buy:10=3300,mailcollect:10@0,buy:5=1650,mailcollect:5@10")
+	done .. " " .. legs(PQ.plan), "ok buy:15=4950,mailcollect:15@0")
 '''
 
 COMMAND_SCENARIO = r'''
