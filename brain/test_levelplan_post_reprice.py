@@ -165,6 +165,13 @@ MESH[id], OWNED[id] = 70, 75
 PQ.ExecuteNext()
 check("mesh quote under our lot is undercut", table.concat(posts, ","), "1@69")
 
+-- an emitted row with only mb (ownership unknown) at our own unit
+start(1)
+PRICE[id], OPS.undercut = 80, 1
+ENTRY[id], OWNED[id] = { mb = 75 }, 75
+PQ.ExecuteNext()
+check("bare mb of our own lot is not undercut", table.concat(posts, ","), "1@80")
+
 -- the book holds only our own lots (mbx = huge, mb = ours): nothing
 -- to undercut — never list under ourselves
 start(1)

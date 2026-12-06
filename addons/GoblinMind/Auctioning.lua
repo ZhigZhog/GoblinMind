@@ -147,8 +147,8 @@ end
 -- a bait-flagged drag lot's unit, which PriceFor needs to stay out
 -- of the bait→wall gap — same pair A.Cheapest(asks) hands a scan.
 -- mbx == huge means the book saw only our own lots: no competitor.
--- A mesh beacon is a raw min (ours included): a quote at one of our
--- own listing prices is us, not a competitor
+-- A mesh beacon or a bare mb (no mbx) is a raw min, ours included:
+-- a quote at one of our own listing prices is us, not a competitor
 function A.MarketCheapest(id)
 	local e = GM.ItemEntry(id)
 	if not e then return nil end
@@ -161,9 +161,10 @@ function A.MarketCheapest(id)
 			return wall ~= math.huge and wall or nil, e.mbx
 		end
 	end
-	local c = e.mbx or e.mb
+	local c, raw = e.mbx, e._src == "mesh"
+	if not c then c, raw = e.mb, true end
 	if c == math.huge then return nil end
-	if e._src == "mesh" and GM.Inventory and GM.Inventory.ListedAt
+	if raw and c and GM.Inventory and GM.Inventory.ListedAt
 		and GM.Inventory.ListedAt(id, c) then
 		return nil
 	end
