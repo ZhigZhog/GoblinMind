@@ -1294,7 +1294,7 @@ function CU.Refresh(vm)
 	local totCost, totProfit, matsN = 0, 0, 0
 	for _ in pairs(GM.Crafting.QueueMissing()) do matsN = matsN + 1 end
 
-	local plan = ui.plan
+	local plan = not ui.foreign and ui.plan or nil
 	ui.qP.titleFs:SetText(plan and L("LEVEL PLAN PREVIEW") or L("QUEUE"))
 	ui.planDetails:SetShown(plan ~= nil)
 	ui.qTotals:SetShown(plan == nil)

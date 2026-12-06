@@ -16,8 +16,10 @@ function methods:SetSize(w, h) self.w, self.h = w, h end
 function methods:SetWidth(w) self.w = w end
 function methods:SetHeight(h) self.h = h end
 function methods:SetPoint(...) tinsert(self.points, {...}) end
+function methods:ClearAllPoints() self.points = {} end
 function methods:SetText(s) self.value = tostring(s or "") end
 function methods:GetText() return self.value or "" end
+function methods:GetStringWidth() return self.size * #self:GetText() / 2 end
 function methods:SetWordWrap(wrap) self.wrap = wrap end
 function methods:GetStringHeight()
 	local _, lines = self:GetText():gsub("\n", "")
@@ -165,6 +167,25 @@ check("queue returns with full-width totals above execution button",
 	FindText("Build execution plan") ~= nil and not FindText("Skipped")
 		and FindText("2 recipes", true).points[1][3] == 32
 		and FindText("2 recipes", true).points[2][1] == "BOTTOMRIGHT")
+
+Click("Preview leveling plan", "▲ PLAN")
+C_TradeSkillUI = {
+	IsTradeSkillLinked = function() return true end,
+	GetTradeSkillLine = function() return "Blacksmithing" end,
+	GetFilteredRecipeIDs = function() return { 999 } end,
+	GetRecipeInfo = function() return { name = "Linked Copper Bracers" } end,
+}
+GM.FramePark = { Park = function() end }
+GM.LinkFrom = { t = time(), char = "LinkOwner" }
+GM.Writs = { MailRequest = function(to, req)
+	REQUESTED = to .. ":" .. req.name
+	return 1
+end }
+GM.CraftingUI.OnTradeSkillOpen()
+Click("Linked Copper Bracers")
+if FindText("REQUEST") then Click("REQUEST") end
+check("linked recipe can request the craft without dismissing the preview",
+	REQUESTED == "LinkOwner:Linked Copper Bracers")
 '''
 
 
