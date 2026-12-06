@@ -1326,8 +1326,10 @@ function OR.RelayCreds(board)
 	return (r and r.k) and r or nil
 end
 
-function OR.RelayCredsSet(board, iid, uuid, rtoken)
-	if not (board and rtoken and rtoken ~= "-") then return end
+function OR.RelayCredsSet(board, iid, uuid, rtoken, sender)
+	local reg = OR.relay.reg[board]
+	if not (reg and sender and reg.peer == sender
+			and rtoken and rtoken ~= "" and rtoken ~= "-") then return end
 	GM.db.relay = GM.db.relay or {}
 	GM.db.relay[board] = { i = iid, u = uuid, k = rtoken }
 	OR.relay.reg[board] = nil
@@ -1380,6 +1382,8 @@ end
 function OR.RelayWhisper(board, rec)
 	local peer = OR.RelayServing(board)
 	if peer and GM.Mesh and GM.Mesh.Whisper then
+		local reg = OR.relay.reg[board]
+		if reg and reg.record == rec then reg.peer = peer end
 		GM.Mesh.Whisper(peer, "R", rec)
 		return true
 	end
@@ -1392,14 +1396,14 @@ end
 
 function OR.RelayRegister(board)
 	if OR.relay.reg[board] then return end
-	OR.relay.reg[board] = true
-	if GM.Mesh and GM.Mesh.TripOpen then
-		GM.Mesh.TripOpen("reg", board)
-	end
 	-- register is a pseudo-verb: no creds exist yet — the Y reply
 	-- IS the creds
 	local rec = table.concat({ board, OR.MyUUID() or "?", "-",
 		"-", "register", CharName() }, ";")
+	OR.relay.reg[board] = { record = rec }
+	if GM.Mesh and GM.Mesh.TripOpen then
+		GM.Mesh.TripOpen("reg", board)
+	end
 	OR.RelayWhisper(board, rec)
 end
 
@@ -2098,7 +2102,7 @@ function OR.MeshWhisper(kind, body, sender)
 	elseif kind == "W" or kind == "w" or kind == "Z" then
 		OR.RelayIngest(kind, f, sender)
 	elseif kind == "Y" then
-		OR.RelayCredsSet(f[1], tonumber(f[2]), f[3], f[4])
+		OR.RelayCredsSet(f[1], tonumber(f[2]), f[3], f[4], sender)
 	elseif kind == "X" then
 		GM.db.relayErr = GM.db.relayErr or {}
 		GM.db.relayErr[f[1]] = tonumber(f[2]) or 0
@@ -2133,6 +2137,11 @@ function OR.RelayStart()
 	for k, v in pairs(GM.db.rboards or {}) do
 		if (v.t or 0) == 0 and not next(v.orders or {}) then
 			GM.db.rboards[k] = nil
+		end
+	end
+	for board, pending in pairs(GM.db.relayPend or {}) do
+		if #pending > 0 and not OR.RelayCreds(board) then
+			OR.RelayRegister(board)
 		end
 	end
 	-- solo REFRESH, reload #2: the staged 'br-' request flushed on
