@@ -261,7 +261,6 @@ function R.Abort(id)
 	local pos = R.Positions()[id]
 	if not pos then return nil, "not tracking this item" end
 	local held = Held(pos)
-	if held <= 0 then return nil, "nothing left to unwind" end
 	local steps = {}
 	for fp, a in pairs(GM.Inventory and GM.Inventory.auctions or {}) do
 		if a.itemID == id and not a.sold and (a.qty or 0) > 0 then
@@ -269,12 +268,21 @@ function R.Abort(id)
 				itemID = id, item = Link(id), qty = a.qty, unit = a.buyout })
 		end
 	end
-	local e = GM.ItemEntry(id)
-	PostSteps(steps, id, held, pos.marketBest or (e and e.mb) or pos.anchor,
-		{ unwind = true })
-	local ok, err = GM.PlanQueue.Enqueue(Plan(id, steps, "unwind"))
-	if not ok then return nil, err end
-	pos.unwind, pos.reserved = true, 0
+	if #steps > 0 or held > 0 then
+		-- cancelled listings come back through the mail on this client
+		if #steps > 0 then
+			tinsert(steps, { kind = "mailcollect", itemID = id,
+				item = Link(id), qty = held,
+				bagBase = GM.BagCount and GM.BagCount(id) or 0,
+				name = "collect from mail" })
+		end
+		local e = GM.ItemEntry(id)
+		PostSteps(steps, id, held, pos.marketBest or (e and e.mb) or pos.anchor,
+			{ unwind = true })
+		local ok, err = GM.PlanQueue.Enqueue(Plan(id, steps, "unwind"))
+		if not ok then return nil, err end
+	end
+	R.Positions()[id] = nil
 	return true
 end
 
