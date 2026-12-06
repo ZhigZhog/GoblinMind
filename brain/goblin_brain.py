@@ -2334,7 +2334,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         book_fresh = latest_t >= tsm_realm_age or not tsm_scope_items
         merged = dict(tsm_scope_items)
         for iid, e in items.items():
-            m = merged.get(iid) or {}
+            m = dict(merged.get(iid) or {})
             # cross-source sanity: our weighted mean diverging >25x
             # from TSM's own marketValue/historical is a data bug
             # (poisoned sample, stale emit), never a real market —

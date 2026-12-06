@@ -40,14 +40,14 @@ class BookVelnMergeTests(unittest.TestCase):
         fixtures.start()
         self.addCleanup(fixtures.stop)
 
-    def emitted(self, feed_row, feed_age):
+    def emitted(self, feed_row, feed_age, scope=SCOPE):
         tsm = ({SCOPE: {ITEM: feed_row}}, feed_age, feed_age, 0)
         with patch.object(gb, 'tsm_items', lambda chunks, realm=None: tsm):
             gb.cmd_book(str(self.root / 'AppData.lua'), [str(self.out)],
                         root=str(self.root), realm=SCOPE)
         db = gb._parse_sv_tables(self.out.read_text(encoding='utf-8'),
                                  ['GoblinMindDB'])['GoblinMindDB']
-        return db['realms'][SCOPE]['items'][ITEM]
+        return db['realms'][scope]['items'][ITEM]
 
     def test_fresher_feed_without_vel_keeps_measured_veln(self):
         row = self.emitted({'mkt': 500}, BOOK_T + 100)
@@ -60,6 +60,17 @@ class BookVelnMergeTests(unittest.TestCase):
     def test_fresher_book_vel_keeps_measured_veln(self):
         row = self.emitted({'mkt': 500, 'vel': 200}, BOOK_T - 100)
         self.assertEqual((row.get('vel'), row.get('veln')), (234, 1))
+
+    def test_same_faction_realm_does_not_inherit_measured_fields(self):
+        sv = self.root / 'WTF' / 'Account' / '2' / 'SavedVariables'
+        sv.mkdir(parents=True)
+        (sv / 'GoblinMind.lua').write_text(
+            'GoblinMindSettings = { books = { ["Other-Alliance"] = '
+            f'{{ t = {BOOK_T}, items = {{ [101] = {{ mb = 100 }} }} }} }} }}',
+            encoding='utf-8')
+        row = self.emitted({'mkt': 500}, BOOK_T + 100, 'Other-Alliance')
+        self.assertEqual((row.get('vel'), row.get('veln'), row.get('mb')),
+                         (None, None, None))
 
 
 if __name__ == '__main__':
