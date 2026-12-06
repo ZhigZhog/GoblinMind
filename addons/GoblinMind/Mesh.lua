@@ -511,7 +511,7 @@ local KINDS = {
 	i = function(_, _, body, sender)
 		for rec in (body or ""):gmatch("[^,]+") do
 			local f = {}
-			for s in rec:gmatch("[^;]*") do f[#f + 1] = s end
+			for s in (rec .. ";"):gmatch("(.-);") do f[#f + 1] = s end
 			if GM.Orders and GM.Orders.ItemIngest then
 				GM.Orders.ItemIngest(f, sender)
 			end
@@ -539,7 +539,7 @@ local KINDS = {
 		if GM.Gather and GM.Gather.MeshNodeIn then
 			for rec in (body or ""):gmatch("[^,]+") do
 				local f = {}
-				for s in rec:gmatch("[^;]*") do f[#f + 1] = s end
+				for s in (rec .. ";"):gmatch("(.-);") do f[#f + 1] = s end
 				GM.Gather.MeshNodeIn(f, sender)
 			end
 		end
@@ -550,7 +550,7 @@ local KINDS = {
 		if GM.Gather and GM.Gather.MeshPresenceIn then
 			for rec in (body or ""):gmatch("[^,]+") do
 				local f = {}
-				for s in rec:gmatch("[^;]*") do f[#f + 1] = s end
+				for s in (rec .. ";"):gmatch("(.-);") do f[#f + 1] = s end
 				GM.Gather.MeshPresenceIn(f, sender)
 			end
 		end
@@ -562,7 +562,7 @@ local KINDS = {
 local function StreamRows(kind, _, body, sender)
 	for rec in (body or ""):gmatch("[^,]+") do
 		local f = {}
-		for s in rec:gmatch("[^;]*") do f[#f + 1] = s end
+		for s in (rec .. ";"):gmatch("(.-);") do f[#f + 1] = s end
 		if GM.Orders and GM.Orders.RelayIngest then
 			GM.Orders.RelayIngest(kind, f, sender)
 		end
