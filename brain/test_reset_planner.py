@@ -349,6 +349,18 @@ check("login prunes opportunity past the book ask horizon",
 _NOW.t = now
 
 GM.AH.bookSubs[1](rows, book)
+R.opps = {}
+fire_event("PLAYER_LOGIN")
+check("fresh restored book opportunity is visible", #R.Data().opps, 1)
+_NOW.t = bookT + 901
+check("restored opportunity leaves the view when its book expires", #R.Data().opps, 0)
+local stalePlan, staleErr = R.Emit(id)
+check("restored opportunity cannot queue after its book expires",
+	stalePlan and "queued" or staleErr, "reset ladder expired — scan again")
+_NOW.t = now
+GoblinMindHistory.resets = {}
+
+GM.AH.bookSubs[1](rows, book)
 GM.Intel.AnalyzeItem(id, ladder(), bookT)
 check("targeted ladder remains session-local even with the same timestamp",
 	R.opps[id] ~= nil and saved() == nil, true)
