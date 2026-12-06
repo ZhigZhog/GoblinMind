@@ -114,6 +114,18 @@ check("unstackable gear is out of scope", why(456), "unstackable")
 ENTRY[id].reset = nil
 check("no in-house anchor, no reset", why(), "no anchor")
 
+ENTRY[id].reset = { below = 300, ev = 50, maxN = 10 }
+R.OnLadder(id, ladder(), time())
+check("legacy signal records no anchor", R.rejects[id], "no anchor")
+R.OnLadder(456, ladder(), time())
+check("signaled noncommodity records unstackable", R.rejects[456], "unstackable")
+ENTRY[id].reset.a = 200
+R.OnLadder(id, ladder(), time())
+check("signaled ladder above anchor records no bargain", R.rejects[id], "nothing under the anchor")
+ENTRY[id].reset = {}
+R.OnLadder(id, ladder(), time())
+check("empty reset table clears the previous rejection", R.rejects[id], nil)
+
 -- the reserve lives in the queue: a plan that leaves unclicked strands nothing
 reset()
 GM.Intel.AnalyzeItem(id, ladder(), _NOW.t)
@@ -340,6 +352,11 @@ GM.AH.open = false
 COMMANDS.reset()
 check("reset still warns when the AH session is closed",
 	_PRINTS[#_PRINTS]:find("open the auction house", 1, true) ~= nil, true)
+R.rejects = { [123] = "no anchor", [456] = "no anchor" }
+if COMMANDS["reset dump"] then COMMANDS["reset dump"]() end
+check("reset dump reports the reason and count without opening the AH",
+	_PRINTS[#_PRINTS]:find("no anchor", 1, true) ~= nil
+		and _PRINTS[#_PRINTS]:find("(2)", 1, true) ~= nil, true)
 GM.AH.open = open
 
 -- Run the registered AH preparation through the real registry, but

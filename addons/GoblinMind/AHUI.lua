@@ -1672,6 +1672,17 @@ GM.Cmd("reset", function()
 	GM.View.Show("ah")
 end, { help = "reset planner: opens the AH window's reset section" })
 
+GM.Cmd("reset dump", function()
+	local counts, reasons = {}, {}
+	for _, why in pairs(GM.Reset.rejects) do
+		if not counts[why] then reasons[#reasons + 1] = why end
+		counts[why] = (counts[why] or 0) + 1
+	end
+	table.sort(reasons)
+	if #reasons == 0 then GM.Print("reset: no ladder rejections recorded") end
+	for _, why in ipairs(reasons) do GM.Print(format("reset: %s (%d)", why, counts[why])) end
+end, { help = "reset diagnostics: counts ladder rejections by reason" })
+
 function AU.Show()
 	Build()
 	ui.frame:Show()

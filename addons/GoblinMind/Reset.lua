@@ -23,7 +23,7 @@ local MIN_VEL_EVENTS = 5 -- TradePlan's veln floor (PR #116)
 local DAY = 86400
 
 R.opps = {}     -- itemID -> qualified opportunity (latest ladder)
-R.rejects = {}  -- itemID -> reason, for bargains that failed to qualify
+R.rejects = {}  -- itemID -> reason, for signaled items that failed to qualify
 
 local function Pref(k) return GM.Model and GM.Model.Pref(k) end
 local Now = GM.Time.Now
@@ -131,12 +131,13 @@ local function Honest(l)
 	return out
 end
 
--- pure qualification over one sorted ladder. Returns opp | nil, reason
-function R.Qualify(id, l, ctx)
-	ctx = ctx or {}
+local function Signal(id)
 	local e = GM.ItemEntry(id)
-	local sig = e and type(e.reset) == "table" and e.reset
-	local anchor = sig and sig.a
+	return e and type(e.reset) == "table" and e.reset or nil
+end
+
+local function Qualify(id, l, sig, ctx)
+	local anchor = sig and type(sig.a) == "number" and sig.a
 	if not anchor then return nil, "no anchor" end
 	if not (GM.AH.IsCommodity and GM.AH.IsCommodity(id)) then
 		return nil, "unstackable"
@@ -174,6 +175,11 @@ function R.Qualify(id, l, ctx)
 	}
 end
 
+-- pure qualification over one sorted ladder. Returns opp | nil, reason
+function R.Qualify(id, l, ctx)
+	return Qualify(id, l, Signal(id), ctx or {})
+end
+
 -- the defense read: new supply under the reset price
 local function Threat(pos, l)
 	local cut = pos.target * (1 - (Pref("resetDefendPct") or 0))
@@ -196,11 +202,11 @@ function R.OnLadder(id, l, scanT, fromBook)
 		pos.seen = scanT
 		return
 	end
-	local opp, why = R.Qualify(id, l, { t = scanT })
+	local sig = Signal(id)
+	local opp, why = Qualify(id, l, sig, { t = scanT })
 	R.opps[id] = opp
 	SaveOpp(id, fromBook and opp or nil)
-	R.rejects[id] = not opp and why ~= "no anchor" and why ~= "unstackable"
-		and why ~= "nothing under the anchor" and why or nil
+	R.rejects[id] = not opp and sig and next(sig) and why or nil
 end
 
 -- a targeted scan newer than the book: OnLadder already read its
