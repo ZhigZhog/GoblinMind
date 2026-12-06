@@ -610,8 +610,9 @@ local function MergeNode(p, kind, name, opt)
 	-- stamp=false marks imports: they don't touch `last` (respawn
 	-- dimming + learn bounds come from real hits only)
 	local stamp = not opt or opt.stamp ~= false
+	local accept = opt and opt.accept
 	for _, nd in ipairs(list) do
-		if nd.kind == kind then
+		if nd.kind == kind and (not accept or accept(nd)) then
 			local d = DistYd(nd, p)
 			if d and d <= mergeYd then
 				if nd.last and stamp then
@@ -3852,21 +3853,15 @@ local function OnLoot()
 					-- 36yd reach is only for legacy player-spot
 					-- records — a node sitting on a different spawn
 					-- row (a Tastyfish school 25yd off) is that
-					-- spawn's, so mint ours instead of folding in
+					-- spawn's: skip it (never fold into it) but
+					-- still reach a legacy record beyond it
 					nd = MergeNode(pp, "fish", nil,
 						{ mergeOnly = true, mergeYd = POOL_COLOC_YD })
-					if not nd then
-						local near, nd2
-						for _, o in ipairs(NodeList(pp.map) or {}) do
-							local d = o.kind == "fish" and DistYd(o, pp)
-							if d and d <= 36 and (not nd2 or d < nd2) then
-								near, nd2 = o, d
-							end
-						end
-						local other = near and PoolsAt(near, 1)[1]
-						nd = MergeNode(pp, "fish", nil, { mergeYd =
-							other and POOL_COLOC_YD or 36 })
-					end
+					nd = nd or MergeNode(pp, "fish", nil, {
+						mergeYd = 36,
+						accept = function(o)
+							return PoolsAt(o, 1)[1] == nil
+						end })
 					if nd then
 						nd.pool = true
 						local known

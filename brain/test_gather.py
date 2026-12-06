@@ -3081,6 +3081,8 @@ lua.execute("""
 		{ name = "Oil Spill", c = 0, n = 13500, w = 3000 },
 		{ name = "School of Tastyfish", c = 0, n = 15000, w = 3000 },
 		{ name = "Oily Blackmouth School", c = 0, n = 15025, w = 3000 },
+		{ name = "School of Tastyfish", c = 0, n = 16000, w = 3000 },
+		{ name = "Oily Blackmouth School", c = 0, n = 16025, w = 3000 },
 	}
 	GM.Gathering.LearnCat(19807, "fish")
 	-- the sim doesn't load Gathering.lua: carry its pool tables
@@ -3241,6 +3243,23 @@ check('a neighbouring spawn row gets its own node',
 ty, tc = yld('School of Tastyfish', OILY)
 check('neighbour catches stay off the other school',
       ty == TY0 and tc - TC0 == 1)
+
+# a nearer node anchored on another spawn must not hide a legacy
+# player-spot record of THIS pool (30yd off its row) from the merge
+catch(19807, 'Speckled Tastyfish', 15995, 3005)
+lua.execute("""
+	table.insert(GoblinMindGather.nodes[1419], { map = 1419, c = 0,
+		n = 16055, w = 3000, kind = "fish", hits = 1,
+		name = "Oily Blackmouth School" })
+""")
+catch(OILY, 'Oily Blackmouth', 16040, 3000)
+lst = g.GoblinMindGather.nodes[1419]
+near = [lst[i] for i in range(1, len(lst) + 1)
+        if lst[i].kind == 'fish' and lst[i].n is not None
+        and 15990 <= lst[i].n <= 16060 and abs(lst[i].w - 3000) < 40]
+leg = [nd for nd in near if nd.n == 16055]
+check('legacy record beyond a neighbour still takes the catch',
+      len(near) == 2 and len(leg) == 1 and leg[0].hits == 2)
 
 lua.execute("""
 	GoblinMindDB.fishPools = _RT_SAVE
