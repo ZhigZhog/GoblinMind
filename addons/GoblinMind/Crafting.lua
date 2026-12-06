@@ -2175,14 +2175,20 @@ function C.QueueEmit()
 				-- post leg: the level plan's thesis is profit —
 				-- the output only becomes gold when it sells.
 				-- Completing the loop per item means the capital
-				-- comes back before the next segment spends it
+				-- comes back before the next segment spends it.
+				-- The unit here is provisional: segments run hours
+				-- apart, so the executor reprices at the click
+				-- (`reprice`) through the post-scan decision
 				if r and r.itemID then
-					local unit = GM.Price
-						and GM.Price("dbmarket", r.itemID)
+					local A = GM.Auctioning
+					local unit = A and A.PostUnit
+						and A.PostUnit(r.itemID, A.MarketCheapest(r.itemID))
+						or GM.Price and GM.Price("dbmarket", r.itemID)
 					if unit and unit > 0 then
 						tinsert(steps, { kind = "post",
 							itemID = r.itemID,
 							batchPost = true,
+							reprice = true,
 							item = GM.ItemLink
 								and GM.ItemLink(r.itemID) or nil,
 							name = (GM.ItemName

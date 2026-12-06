@@ -130,6 +130,42 @@ function A.PriceFor(aOps, itemID, normal, cheapest, baitUnit)
 	return unit
 end
 
+-- the post scan's per-item price: group normal (dbmarket fallback)
+-- run through PriceFor against the cheapest honest ask. One decision
+-- for every post producer — scan rows price it at scan time, emitted
+-- post steps (level plans) re-run it at the click.
+function A.PostUnit(id, cheapest, baitUnit)
+	local aOps = GM.Groups.GetOps(id, "auctioning")
+	local normal = GM.Groups.EvalOp(aOps, "normal", id)
+		or GM.Price("dbmarket", id)
+	local unit, why = A.PriceFor(aOps, id, normal, cheapest, baitUnit)
+	return unit, why, aOps
+end
+
+-- cheapest honest ask with no query in flight: the live book when it's
+-- the freshest source (PostScan's synchronous path), otherwise the
+-- resolver's overlay (PreviewPost's source)
+function A.MarketCheapest(id)
+	if GM.AH.BookLive() then return GM.AH.BookCheapest(id) end
+	local e = GM.ItemEntry(id)
+	local c = e and (e.mbx ~= math.huge and e.mbx or e.mb)
+	return c ~= math.huge and c or nil
+end
+
+-- click-time reprice for a post step priced long before its click.
+-- nil,reason = don't post (market below min / no price) — the step
+-- keeps its old unit and stays armed
+function A.RepriceStep(step)
+	local cheapest = A.MarketCheapest(step.itemID)
+	local unit, why, aOps = A.PostUnit(step.itemID, cheapest)
+	if not unit then return nil, why or "no price" end
+	step.unit = unit
+	step.bid = math.floor(unit * (tonumber(aOps.bidPercent) or 100) / 100)
+	step.duration = tonumber(aOps.duration) or 2
+	step.cheapest = cheapest
+	return unit
+end
+
 -- ============ bag enumeration ============
 
 -- { itemID -> { total, stacks, bound } } over unlocked slots.
@@ -257,10 +293,7 @@ function A.PostScan(only)
 
 	-- shared per-item decision → post steps appended to `steps`
 	local function ProcessItem(steps, it, cheapest, baitUnit)
-		local aOps = GM.Groups.GetOps(it.id, "auctioning")
-		local normal = GM.Groups.EvalOp(aOps, "normal", it.id)
-			or GM.Price("dbmarket", it.id)
-		local unit, why = A.PriceFor(aOps, it.id, normal, cheapest, baitUnit)
+		local unit, why, aOps = A.PostUnit(it.id, cheapest, baitUnit)
 		if not unit then return nil, why or "?" end
 		local isComm = GM.AH.IsCommodity(it.id)
 		local cap = tonumber(aOps.postCap)

@@ -1334,6 +1334,18 @@ function PQ.ExecuteNext()
 			GM.Print(GM.CC("warn") .. reason .. "|r")
 		end
 	else
+		-- emitted post steps (level-plan segments) were priced at emit,
+		-- possibly hours ago — price the listing off the market now,
+		-- the same decision a post scan makes
+		if step.kind == "post" and step.reprice and GM.Auctioning then
+			local unit, why = GM.Auctioning.RepriceStep(step)
+			if not unit then
+				GM.Print(GM.CC("warn") .. "post held — " .. tostring(why)
+					.. " — skip it or rescan|r")
+				PQ.Refresh()
+				return
+			end
+		end
 		result = GM.AH.Execute(step)
 	end
 	if result == "bounce" then
