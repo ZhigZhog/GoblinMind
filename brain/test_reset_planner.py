@@ -20,6 +20,8 @@ GM.Cmd = function(name, fn) COMMANDS[name] = fn end
 GM.L = function(s) return s end
 GM.View.Register = noop
 GM.Time.Now = time
+GM.Time.Since = function(t) return time() - t end
+GM.Scope = function() return "Normal-Alliance" end
 GM.ItemName = function(id) return "Item " .. id end
 GM.ItemLink = function(id) return "item:" .. id end
 GM.Money = function(c) return tostring(c) end
@@ -279,6 +281,48 @@ PQ.Dequeue("exec")
 SOLD = 20
 R.SyncAll()
 check("all units sold ends tracking", GoblinMindHistory.resets[id], nil)
+
+reset()
+local scope, bookT = GM.Scope(), time()
+local book = { [id] = { mb = 300 } }
+GM.AH.bookT = bookT
+GM.db.books = { [scope] = { t = bookT, items = book } }
+local rows = ladder()
+for _, row in ipairs(rows) do row.id = id end
+local function saved()
+	local byScope = GoblinMindHistory.resetOpps
+	return byScope and byScope[scope] and byScope[scope][id]
+end
+GM.AH.bookSubs[1](rows, book)
+check("book opportunity saved with ladder timestamp", saved() and saved().t == bookT, true)
+R.opps = {}
+fire_event("PLAYER_LOGIN")
+check("login restores qualified opportunity for the current fresh book",
+	R.opps[id] and R.opps[id].qty, 20)
+check("queuing a reset removes its stored opportunity", R.Emit(id) ~= nil and saved() == nil, true)
+
+reset()
+GM.AH.bookSubs[1](rows, book)
+R.opps = {}
+GM.db.books[scope].t = bookT + 1
+fire_event("PLAYER_LOGIN")
+check("login discards opportunity from a different book snapshot",
+	R.opps[id] == nil and saved() == nil, true)
+GM.db.books[scope].t, GM.AH.bookT = bookT, bookT
+GM.AH.bookSubs[1](rows, book)
+R.opps = {}
+local now = _NOW.t
+_NOW.t = bookT + 901
+fire_event("PLAYER_LOGIN")
+check("login prunes opportunity past the book ask horizon",
+	R.opps[id] == nil and saved() == nil, true)
+_NOW.t = now
+
+GM.AH.bookSubs[1](rows, book)
+GM.Intel.AnalyzeItem(id, ladder(), bookT)
+check("targeted ladder remains session-local even with the same timestamp",
+	R.opps[id] ~= nil and saved() == nil, true)
+PQ.plan = nil
 '''
 
 VIEW_SCENARIO = r'''

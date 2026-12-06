@@ -38,6 +38,37 @@ function R.Positions()
 	return GoblinMindHistory.resets
 end
 
+local function StoredOpps()
+	local byScope = GoblinMindHistory and GoblinMindHistory.resetOpps
+	return byScope and byScope[GM.Scope()]
+end
+
+function R.RestoreOpps()
+	local saved = StoredOpps()
+	if not saved then return end
+	local positions = StoredPositions() or {}
+	local book = GM.AH.book or {}
+	for id, opp in pairs(saved) do
+		if not positions[id] and book[id] and GM.AH.BookSnapshotFresh(opp.t) then
+			R.opps[id] = opp
+		else
+			saved[id] = nil
+		end
+	end
+end
+
+local function SaveOpp(id, opp)
+	local saved = StoredOpps()
+	if not saved then
+		if not opp then return end
+		local scope = GM.Scope()
+		GoblinMindHistory.resetOpps = GoblinMindHistory.resetOpps or {}
+		saved = {}
+		GoblinMindHistory.resetOpps[scope] = saved
+	end
+	saved[id] = opp
+end
+
 local function Held(pos) return max(0, (pos.bought or 0) - (pos.sold or 0)) end
 
 -- planned capital not yet spent: the live reset plan's unclicked buy
@@ -155,7 +186,7 @@ local function Threat(pos, l)
 end
 
 -- Intel.AnalyzeLadder's hook: the ladder is sorted and in hand
-function R.OnLadder(id, l, scanT)
+function R.OnLadder(id, l, scanT, fromBook)
 	if not (id and l) then return end
 	local pos = R.Positions()[id]
 	if pos then
@@ -167,6 +198,7 @@ function R.OnLadder(id, l, scanT)
 	end
 	local opp, why = R.Qualify(id, l, { t = scanT })
 	R.opps[id] = opp
+	SaveOpp(id, fromBook and opp or nil)
 	R.rejects[id] = not opp and why ~= "no anchor" and why ~= "unstackable"
 		and why ~= "nothing under the anchor" and why or nil
 end
@@ -321,6 +353,7 @@ function R.Emit(id)
 		bought = 0, posted = 0, sold = 0, sellBase = st and st.sellQ or 0,
 	}
 	R.opps[id] = nil
+	SaveOpp(id, nil)
 	return plan
 end
 

@@ -134,6 +134,7 @@ f:SetScript("OnEvent", function(_, event, ...)
 		end
 	elseif event == "PLAYER_LOGIN" then
 		GM.AH.RestoreBook()
+		if GM.Reset then GM.Reset.RestoreOpps() end
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		GM.AH.open = false
 		CancelFinish()
@@ -427,6 +428,7 @@ end
 -- stays GetTime() for the sub-second resolution QGAP needs
 GM.AH.scanT = {} -- itemID -> time() of last delivered targeted scan
 GM.AH.scanN = {} -- itemID -> rows that scan delivered
+local BOOK_ASK_TTL = 900
 
 function GM.AH.ScanAge(itemID)
 	local t = itemID and GM.AH.scanT[itemID]
@@ -440,8 +442,13 @@ function GM.AH.FreshSource(itemID)
 	local s = GM.AH.ScanAge(itemID)
 	local l = GM.AH.bookLotsT and (time() - GM.AH.bookLotsT) or math.huge
 	if s <= l then return "scan", s end
-	if l <= 900 then return "book", l end
+	if l <= BOOK_ASK_TTL then return "book", l end
 	return "emit", math.huge
+end
+
+function GM.AH.BookSnapshotFresh(t)
+	return t and t > 0 and t == GM.AH.bookT
+		and GM.Time.Since(t) <= BOOK_ASK_TTL
 end
 
 -- === Scans (read-only; safe to call from UI, no protection on queries) ===
@@ -839,7 +846,7 @@ end
 -- consumers can downgrade buy/intel
 function GM.AH.BookAsks(bookKey)
 	if not (bookKey and GM.AH.bookLots and GM.AH.bookLotsT) then return end
-	if time() - GM.AH.bookLotsT > 900 then return end
+	if time() - GM.AH.bookLotsT > BOOK_ASK_TTL then return end
 	local asks = {}
 	-- variant fps are "v<id>:<sfx>:<lvl>:qty:unit:tlb" — matching by
 	-- prefix and splitting the remainder keeps both key shapes right
