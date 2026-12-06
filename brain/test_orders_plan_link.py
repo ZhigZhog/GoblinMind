@@ -53,9 +53,11 @@ ORDERS = {
      }},
 }
 planned, claimed = {}, {}
-RECIPES = {[ITEM] = 901}
+RECIPES, NUM_MADE = {[ITEM] = 901}, 1
 GM.Crafting = {
-    RecipeForItem = function(id) return RECIPES[id], RECIPES[id] and {} end,
+    RecipeForItem = function(id)
+        return RECIPES[id], RECIPES[id] and {numMade = NUM_MADE}
+    end,
     Queue = function(rid, qty) planned[#planned + 1] = {rid, qty} end,
 }
 local O = GM.Orders
@@ -101,13 +103,14 @@ end
 """
 
 
-def plan_buttons(runtime, claim_units="2", recipes=True):
+def plan_buttons(runtime, claim_units="2", recipes=True, num_made=1):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(picker.STUB)
     lua.execute(BOARD)
     env = lua.globals()
     if not recipes:
         lua.execute("RECIPES = {}")
+    env.NUM_MADE = num_made
     # the PLAN wiring is the real Orders.lua model; the rest of the
     # board model stays stubbed
     stub = env.GM.Orders
@@ -140,6 +143,13 @@ class OrdersPlanLink(unittest.TestCase):
             with self.subTest(runtime=name):
                 rows, _ = plan_buttons(runtime, "50")
                 self.assertEqual(rows[0][1:], (901, 3, "CLAIM"))
+
+    def test_plan_counts_casts_for_multi_output_recipes(self):
+        for name, runtime in picker.RUNTIMES:
+            with self.subTest(runtime=name):
+                rows, _ = plan_buttons(runtime, "3", num_made=2)
+                # 3 units at 2 per cast = 2 casts; 4 owed = 2 casts
+                self.assertEqual([r[1:3] for r in rows], [(901, 2), (901, 2)])
 
     def test_plan_hidden_without_recipe(self):
         for name, runtime in picker.RUNTIMES:

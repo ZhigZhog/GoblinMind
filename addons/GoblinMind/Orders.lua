@@ -1022,13 +1022,15 @@ end
 -- of an order's item. nil when none of my learned recipes makes it.
 function OR.FillRecipe(itemID)
 	local C = GM.Crafting
-	return C and C.RecipeForItem and C.RecipeForItem(itemID)
+	if C and C.RecipeForItem then return C.RecipeForItem(itemID) end
 end
 
 function OR.PlanFill(itemID, units)
-	local recipeID = OR.FillRecipe(itemID)
+	local recipeID, r = OR.FillRecipe(itemID)
 	if not recipeID then return nil end
-	GM.Crafting.Queue(recipeID, math.max(1, units or 1))
+	-- Queue counts casts; a multi-output recipe needs fewer of them
+	GM.Crafting.Queue(recipeID, math.ceil(math.max(1, units or 1)
+		/ ((r and r.numMade) or 1)))
 	return recipeID
 end
 
