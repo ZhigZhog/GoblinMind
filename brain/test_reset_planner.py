@@ -5,7 +5,9 @@ unwind — the real Intel/Reset/PlanQueue Lua under the WoW stub.
     python brain/test_reset_planner.py
 """
 
+import argparse
 from pathlib import Path
+import subprocess
 
 from lupa import lua51, luajit21
 
@@ -13,8 +15,11 @@ from lupa import lua51, luajit21
 ROOT = Path(__file__).resolve().parents[1]
 SETUP = r'''
 local function noop() end
-GM.Cmd = noop
+COMMANDS = {}
+GM.Cmd = function(name, fn) COMMANDS[name] = fn end
+GM.L = function(s) return s end
 GM.View.Register = noop
+GM.Time.Now = time
 GM.ItemName = function(id) return "Item " .. id end
 GM.ItemLink = function(id) return "item:" .. id end
 GM.Money = function(c) return tostring(c) end
@@ -167,6 +172,28 @@ assert(R.Abort(id))
 check("abort keeps a confirmed quote awaiting the server", GM.AH.pendingConfirm == sent, true)
 GM.AH.pendingConfirm = nil
 
+-- the real reset rescan reconciles before asking its caller to repaint
+reset()
+GM.Intel.AnalyzeItem(id, ladder(), _NOW.t)
+R.Emit(id)
+PQ.Dequeue("exec")
+SOLD = 1
+local scan0, refresh0 = GM.AH.ScanItem, GM.View.Refresh
+local rescanned, repainted
+GM.AH.ScanItem = function(itemID, _, done)
+	rescanned = itemID
+	done()
+end
+GM.View.Refresh = function(key)
+	repainted = key .. ":" .. GoblinMindHistory.resets[id].sold
+end
+GM.AH.open = true
+PQ.Rescan()
+GM.AH.open, GM.AH.ScanItem, GM.View.Refresh = open0, scan0, refresh0
+check("rescan completion reconciles before repainting the AH",
+	tostring(rescanned) .. " " .. tostring(repainted), "123 ah:1")
+PQ.Dequeue("clear")
+
 -- a rescan's ladder outranks the stale book behind the relist hold
 reset()
 GM.Intel.AnalyzeItem(id, ladder(), _NOW.t)
@@ -254,8 +281,58 @@ R.SyncAll()
 check("all units sold ends tracking", GoblinMindHistory.resets[id], nil)
 '''
 
+VIEW_SCENARIO = r'''
+local R, V = GM.Reset, GM.View
+local id = 123
+local pos = {itemID = id, bought = 2, sold = 0, basis = 310,
+	target = 1000, lastSale = time()}
+GoblinMindHistory.resets = {[id] = pos}
+GoblinMindSettings._money, GoblinMindSettings.riskBudget = 100000, 0.4
+SOLD = 1
+R.opps = {}
 
-def run(label, runtime):
+local open = GM.AH.open
+GM.AH.open = false
+COMMANDS.reset()
+check("reset still warns when the AH session is closed",
+	_PRINTS[#_PRINTS]:find("open the auction house", 1, true) ~= nil, true)
+GM.AH.open = open
+
+-- Run the registered AH preparation through the real registry, but
+-- paint just the reset data so the test needs no WoW frame layout.
+local ah = V.Def("ah")
+local shown, vm = true
+V.Register("ah", {Prepare = ah.Prepare, Data = R.Data,
+	Refresh = function(data) vm = data end,
+	IsShown = function() return shown end})
+V.Refresh("ah")
+check("AH repaint projects reconciled sold/exposure/headroom",
+	#vm.positions .. " " .. vm.positions[1].sold .. " " .. vm.exposure .. " " .. vm.headroom,
+	"1 1 310 39690")
+
+SOLD = 2
+shown = false
+V.Refresh("ah")
+check("hidden AH repaint does not reconcile", GoblinMindHistory.resets[id] == pos, true)
+shown = true
+V.Refresh("ah")
+check("AH repaint drops a sold position and releases exposure",
+	#vm.positions .. " " .. vm.exposure .. " " .. vm.headroom, "0 0 40000")
+
+GoblinMindHistory.resets = {[id] = pos}
+pos.sold = 0
+local prints = #_PRINTS
+local data = R.Data()
+check("Data alone neither reconciles nor announces a sale",
+	tostring(GoblinMindHistory.resets[id] == pos) .. " " .. pos.sold .. " "
+		.. (#_PRINTS - prints) .. " " .. #data.positions, "true 0 0 1")
+GoblinMindHistory = nil
+R.Data()
+check("Data alone does not initialize saved variables", GoblinMindHistory == nil, true)
+'''
+
+
+def run(label, runtime, ref):
     results = []
 
     def check(name, actual, expected):
@@ -267,15 +344,29 @@ def run(label, runtime):
     lua = runtime()
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute(SETUP)
+    def load(module):
+        path = f"addons/GoblinMind/{module}"
+        source = (subprocess.check_output(["git", "show", f"{ref}:{path}"], cwd=ROOT)
+                  .decode("utf-8") if ref else (ROOT / path).read_text(encoding="utf-8"))
+        lua.execute(source, "GoblinMind", lua.globals().GM, name=f"@{module}")
+
     for module in ("AH.lua", "Auctioning.lua", "TradePlan.lua", "PlanQueue.lua",
                    "Intel.lua", "Reset.lua"):
-        lua.execute((ROOT / f"addons/GoblinMind/{module}").read_text(encoding="utf-8"),
-                    "GoblinMind", lua.globals().GM, name=f"@{module}")
+        load(module)
     lua.globals().check = check
     lua.execute(SCENARIO)
+    lua.execute("GM.Widgets = {}")
+    for module in ("ViewMgr.lua", "AHUI.lua", "ResetUI.lua"):
+        load(module)
+    lua.execute(VIEW_SCENARIO)
+    print(f"{label}: {sum(results)}/{len(results)} checks passed")
     return all(results)
 
 
 if __name__ == "__main__":
-    results = (run("Lua 5.1", lua51.LuaRuntime), run("LuaJIT 2.1", luajit21.LuaRuntime))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ref", help="load addon Lua at this git ref")
+    args = parser.parse_args()
+    results = (run("Lua 5.1", lua51.LuaRuntime, args.ref),
+               run("LuaJIT 2.1", luajit21.LuaRuntime, args.ref))
     raise SystemExit(0 if all(results) else 1)

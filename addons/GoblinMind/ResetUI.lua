@@ -175,21 +175,3 @@ function RU.Refresh(vm)
 		ui.defend:SetText(tostring(floor((vm.defend or 0) * 100 + 0.5)))
 	end
 end
-
--- the section lives in the AH window: bring that window up
-function RU.Open()
-	if not (GM.AH and GM.AH.open) then
-		GM.Print(GM.CC("warn") .. GM.L("open the auction house — resets dock at the bottom of its window") .. "|r")
-		return
-	end
-	GM.AHUI.ShowSession()
-end
-
--- repaint when async item names land — opp rows snapshot before the
--- cache warms, so they need a refresh on GET_ITEM_INFO_RECEIVED
-if GM.OnItemInfoLoaded then
-	GM.OnItemInfoLoaded(function() RU.Refresh() end)
-end
-
-GM.Cmd("reset", function() RU.Open() end,
-	{ help = "reset planner: opens the AH window's reset section" })

@@ -7,6 +7,7 @@ local _, GM = ...
 --
 --   Register(key, def) — def:
 --     Show(), Hide(), Toggle(), Refresh()   the view's entry points
+--     Prepare()                            optional model updates before Data
 --     IsShown()                             optional; needed for
 --                                           View.IsShown
 --     class:
@@ -109,6 +110,7 @@ end
 -- it to the painter — the single point where a view-model cache or
 -- diffing could land later
 function Paint(d)
+	if d.Prepare then d.Prepare() end
 	if d.Data then d.Refresh(d.Data())
 	else d.Refresh() end
 end
