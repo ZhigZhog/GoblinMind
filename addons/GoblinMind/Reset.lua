@@ -36,10 +36,27 @@ end
 
 local function Held(pos) return max(0, (pos.bought or 0) - (pos.sold or 0)) end
 
+-- planned capital not yet spent: the live reset plan's unclicked buy
+-- legs for this item. Derived, never stored — a skipped, cleared or
+-- superseded plan releases its reserve by construction
+function R.Reserved(id)
+	local PQ = GM.PlanQueue
+	local plan = PQ and PQ.plan
+	if not (plan and plan.reset == id) then return 0 end
+	local sum = 0
+	for i = PQ.stepIndex or 1, #plan.steps do
+		local s = plan.steps[i]
+		if s.kind == "buy" then
+			sum = sum + (s.total or (s.unit or 0) * (s.qty or 0))
+		end
+	end
+	return sum
+end
+
 -- capital still at risk: planned buys not yet clicked plus the cost
 -- basis of every unit bought and not yet sold
 function R.PositionExposure(pos)
-	return (pos.reserved or 0) + floor((pos.basis or 0) * Held(pos))
+	return R.Reserved(pos.itemID) + floor((pos.basis or 0) * Held(pos))
 end
 
 function R.Exposure(except)
@@ -180,10 +197,13 @@ function R.Sync(pos)
 		pos.marketBest = best and best.unit or pos.marketBest
 		pos.threat = Threat(pos, clean)
 	end
-	-- won: every unit acquired has sold. Reserved is unexecuted
-	-- planned capital — skipped or cleared legs leave it elevated
-	-- forever, so it must NOT gate the close; dropping the position
-	-- releases it from exposure either way.
+	-- abandoned: the plan left the queue (skipped, cleared, replaced)
+	-- before any buy landed — nothing held, nothing at risk
+	if (pos.bought or 0) == 0 and R.Reserved(pos.itemID) == 0 then
+		R.Positions()[pos.itemID] = nil
+		return "dropped"
+	end
+	-- won: every unit acquired has sold
 	if (pos.bought or 0) > 0 and pos.sold >= pos.bought then
 		R.Positions()[pos.itemID] = nil
 		local est = floor(((st and st.sellAvg) or pos.target or 0)
@@ -242,10 +262,11 @@ end
 
 -- empty carried-bag slots — the physical bound on one sweep cycle.
 -- EachBagSlot skips empties by design, so count them directly.
+-- nil = the client can't say (no container API)
 local function FreeCarry()
 	local num = C_Container and C_Container.GetContainerNumSlots
 	local info = C_Container and C_Container.GetContainerItemInfo
-	if not (num and info) then return 0 end
+	if not (num and info) then return nil end
 	local free = 0
 	for _, bag in ipairs(GM.CarriedContainerList()) do
 		for slot = 1, num(bag) or 0 do
@@ -265,8 +286,12 @@ function R.Emit(id)
 	if not opp then return nil, "no qualified reset for this item" end
 	if R.Positions()[id] then return nil, "already tracking this reset" end
 	if opp.cost > R.Headroom() then return nil, "over exposure headroom" end
+	local free = FreeCarry()
+	if free == 0 then
+		return nil, "bags full — the sweep collects into your bags; free a slot"
+	end
 	local _, _, _, _, _, _, _, maxStack = GetInfo(id)
-	local cap = max(maxStack or 1, FreeCarry() * (maxStack or 1))
+	local cap = free and free * (maxStack or 1) or opp.qty
 	local steps, rem = {}, opp.qty
 	while rem > 0 do
 		local n = min(rem, cap)
@@ -280,7 +305,7 @@ function R.Emit(id)
 	local st = GM.Ledger and GM.Ledger.Stats and GM.Ledger.Stats(id)
 	R.Positions()[id] = {
 		itemID = id, t0 = Now(), anchor = opp.anchor, target = opp.target,
-		reserved = opp.cost, basis = 0, cost = 0, avg = opp.avg,
+		basis = 0, cost = 0, avg = opp.avg,
 		bought = 0, posted = 0, sold = 0, sellBase = st and st.sellQ or 0,
 	}
 	R.opps[id] = nil
@@ -308,7 +333,6 @@ function R.Defend(id)
 	local ok, err = GM.PlanQueue.Enqueue(Plan(id, steps, "defend", cost,
 		floor(pos.target * (1 - AH_CUT) * qty - cost)))
 	if not ok then return nil, err end
-	pos.reserved = (pos.reserved or 0) + cost
 	pos.threat = nil
 	return true
 end
@@ -319,18 +343,24 @@ function R.Abort(id)
 	local pos = R.Positions()[id]
 	if not pos then return nil, "not tracking this item" end
 	local held = Held(pos)
-	local steps = {}
+	local steps, listed = {}, 0
 	for fp, a in pairs(GM.Inventory and GM.Inventory.auctions or {}) do
 		if a.itemID == id and not a.sold and (a.qty or 0) > 0 then
-			tinsert(steps, { kind = "cancel", auctionID = a.aid or a.idx or fp,
-				itemID = id, item = Link(id), qty = a.qty, unit = a.buyout })
+			-- a.keys = one key per identical listing collapsed into
+			-- this row — each needs its own cancel
+			for _, k in ipairs(a.keys or { a.aid or a.idx or fp }) do
+				tinsert(steps, { kind = "cancel", auctionID = k, itemID = id,
+					item = Link(id), qty = a.qty, unit = a.buyout })
+				listed = listed + a.qty
+			end
 		end
 	end
 	if #steps > 0 or held > 0 then
-		-- cancelled listings come back through the mail on this client
+		-- cancelled listings come back through the mail on this client;
+		-- the collect waits on what was listed, not what's already bagged
 		if #steps > 0 then
 			tinsert(steps, { kind = "mailcollect", itemID = id,
-				item = Link(id), qty = held,
+				item = Link(id), qty = listed,
 				bagBase = GM.BagCount and GM.BagCount(id) or 0,
 				name = "collect from mail" })
 		end
@@ -352,17 +382,17 @@ function R.OnStepDone(step)
 		local cost = step.total or (step.unit or 0) * (step.qty or 0)
 		pos.bought = (pos.bought or 0) + (step.qty or 0)
 		pos.cost = (pos.cost or 0) + cost
-		pos.reserved = max(0, (pos.reserved or 0) - cost)
 		pos.basis = pos.cost / max(pos.bought, 1)
 		pos.target = R.Target(pos.anchor, pos.basis, Pref("minProfitMargin") or 0)
-	elseif step.kind == "post" and not step.unwind then
+	elseif step.kind == "post" then
 		pos.posted = (pos.posted or 0) + (step.qty or 0)
 	end
 end
 
 -- click-time price for a reset post. Normal leg: the target, or hold
 -- while new supply sits under it (that calls for a defense, not a
--- relist). Unwind leg: market-best minus undercut, wherever it lands.
+-- relist). Unwind leg: market-best minus undercut, wherever it lands —
+-- abort already dropped the position, so it must not need one.
 function R.RepriceStep(step)
 	local pos = R.Positions()[step.reset]
 	local cheapest = GM.Auctioning and GM.Auctioning.MarketCheapest
@@ -390,7 +420,7 @@ function R.Rescan(plan)
 	if not (id and GM.AH.ScanItem) then return end
 	GM.AH.ScanItem(id, GetInfo(id), function()
 		R.SyncAll()
-		if GM.View then GM.View.Refresh("reset") end
+		if GM.View then GM.View.Refresh("ah") end
 	end)
 end
 

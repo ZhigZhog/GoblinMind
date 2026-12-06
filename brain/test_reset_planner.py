@@ -18,7 +18,7 @@ GM.View.Register = noop
 GM.ItemName = function(id) return "Item " .. id end
 GM.ItemLink = function(id) return "item:" .. id end
 GM.Money = function(c) return tostring(c) end
-ITEM_DB[123] = { name = "Frostweave", stack = 20 }
+ITEM_DB[123] = { name = "Frostweave", stack = 10 }
 ITEM_DB[456] = { name = "Sword", stack = 1 }
 ENTRY, VEL, SOLD, OPS = {}, {}, 0, {}
 GM.ItemEntry = function(id) return ENTRY[id] end
@@ -35,6 +35,10 @@ GM.BagCount = function() return 0 end
 GM.VendorSellPrice = function() return nil end
 GoblinMindHistory = {}
 GoblinMind = GM
+FREE = 99
+GM.CarriedContainerList = function() return { 0 } end
+C_Container = { GetContainerNumSlots = function() return FREE end,
+	GetContainerItemInfo = function() return nil end }
 '''
 SCENARIO = r'''
 local R, PQ = GM.Reset, GM.PlanQueue
@@ -60,6 +64,7 @@ local function reset(gold)
 	ENTRY[id] = { reset = { a = 1000 }, veln = 14 }
 	VEL[id], SOLD, OPS = 20, 0, { stackSize = 10 }
 	GM.Inventory.auctions = {}
+	FREE = 99
 end
 local function ladder()
 	return { { unit = 300, qty = 10 }, { unit = 320, qty = 10 },
@@ -85,9 +90,9 @@ check("no velocity rejects", why(), "no velocity")
 reset(10000)
 check("ladder cost over riskBudget x gold rejects", why(), "over exposure headroom")
 reset()
-GoblinMindHistory.resets[999] = { itemID = 999, reserved = 35000, bought = 0, sold = 0 }
+GoblinMindHistory.resets[999] = { itemID = 999, basis = 350, bought = 100, sold = 0 }
 check("tracked positions eat the headroom (40000 - 35000 < 6200)", why(), "over exposure headroom")
-GoblinMindHistory.resets[999].reserved = 33000
+GoblinMindHistory.resets[999].basis = 330
 check("headroom left covers it (40000 - 33000 >= 6200)", why(), "qualified")
 
 reset() ENTRY[id].reset.a = 340
@@ -101,6 +106,33 @@ ENTRY[456] = { reset = { a = 1000 }, veln = 14 } VEL[456] = 20
 check("unstackable gear is out of scope", why(456), "unstackable")
 ENTRY[id].reset = nil
 check("no in-house anchor, no reset", why(), "no anchor")
+
+-- the reserve lives in the queue: a plan that leaves unclicked strands nothing
+reset()
+GM.Intel.AnalyzeItem(id, ladder(), _NOW.t)
+FREE = 1
+local function legs(plan, from)
+	local t = {}
+	for i = from or 1, #plan.steps do
+		local s = plan.steps[i]
+		t[#t + 1] = s.kind .. (s.auctionID and (" " .. s.auctionID) or "") .. ":" .. s.qty
+	end
+	return table.concat(t, ",")
+end
+check("one free slot sweeps in stack-sized batches", legs(R.Emit(id)),
+	"buy:10,mailcollect:10,post:10,buy:10,mailcollect:10,post:10")
+PQ.SkipStep()
+check("skipping a reset buy drops its collect + relist", legs(PQ.plan, PQ.stepIndex),
+	"buy:10,mailcollect:10,post:10")
+check("the skipped batch's reserve is released", R.Reserved(id), 3100)
+PQ.Dequeue("clear")
+R.SyncAll()
+check("cleared before any buy: position dropped, exposure 0",
+	tostring(GoblinMindHistory.resets[id]) .. " " .. R.Exposure(), "nil 0")
+FREE = 0
+GM.Intel.AnalyzeItem(id, ladder(), _NOW.t)
+check("full bags refuse the sweep", select(2, R.Emit(id)),
+	"bags full — the sweep collects into your bags; free a slot")
 
 -- detection rides Intel's ladder walk
 reset()
@@ -121,7 +153,7 @@ check("double emit refused", select(2, R.Emit(id)) or R.Emit(id), "no qualified 
 -- executor clicks land in the tracker
 PQ.Dequeue("exec") -- buy
 check("buy click: bought, basis, reserve released",
-	pos.bought .. " " .. pos.basis .. " " .. pos.reserved .. " " .. R.PositionExposure(pos), "20 310 0 6200")
+	pos.bought .. " " .. pos.basis .. " " .. R.Reserved(id) .. " " .. R.PositionExposure(pos), "20 310 0 6200")
 PQ.Dequeue("exec") -- collect
 PQ.Dequeue("exec") -- post
 check("post click counts posted", pos.posted, 10)
@@ -146,21 +178,28 @@ PQ.Dequeue("exec")
 check("defense buy raises the position", pos.bought .. " " .. pos.cost, "31 11700")
 check("target never under basis x (1+margin)", pos.target >= math.ceil(pos.basis * 1.1), true)
 
--- abort: cancel our listings, relist at market-best even at a loss
-GM.Inventory.auctions = { fp1 = { itemID = id, qty = 10, buyout = 1000, aid = 77 } }
-assert(R.Abort(id))
-local u = PQ.plan.steps
-check("unwind cancels our listing first", u[1].kind .. " " .. u[1].auctionID, "cancel 77")
-ENTRY[id].mbx, OPS.undercut = 200, 1
-check("unwind posts at market-best minus undercut, under basis", R.RepriceStep(u[2]), 199)
-check("unwind stays tracked until sold", GoblinMindHistory.resets[id] ~= nil, true)
-
--- stale thesis, then the win
+-- stale thesis: no sale for longer than resetStaleDays
 _NOW.t = _NOW.t + 4 * 86400
 R.SyncAll()
 check("no sale for 4 days > 3 = stale warning", pos.stale, true)
 check("alerts count the stale position", R.Alerts(), 1)
-SOLD = 31
+
+-- abort: cancel every listing, collect what was listed, relist what's held
+GM.Inventory.auctions = { fp1 = { itemID = id, qty = 10, buyout = 1000, aid = 77, keys = { 77, 78 } } }
+assert(R.Abort(id))
+local u = PQ.plan.steps
+check("unwind cancels each collapsed listing, collects the listed units, relists the held",
+	legs(PQ.plan), "cancel 77:10,cancel 78:10,mailcollect:20,post:10,post:10,post:10,post:1")
+check("abort ends tracking", GoblinMindHistory.resets[id], nil)
+ENTRY[id].mbx, OPS.undercut = 200, 1
+check("unwind post reprices with no tracked position, under basis", R.RepriceStep(u[4]), 199)
+
+-- win: every unit bought has sold
+reset()
+GM.Intel.AnalyzeItem(id, ladder(), _NOW.t)
+R.Emit(id)
+PQ.Dequeue("exec")
+SOLD = 20
 R.SyncAll()
 check("all units sold ends tracking", GoblinMindHistory.resets[id], nil)
 '''
