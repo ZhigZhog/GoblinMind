@@ -3079,6 +3079,146 @@ check('no-pools DB: capture survives, no pool node minted',
       g._NOPOOL_AFTER == g._NOPOOL_NODES)
 
 
+print('== fishing pools: re-type from catch content ==')
+# co-located spawn rows cycle pool types at one point — the node's
+# type must follow what the catches say, with a streak threshold so
+# a school's odd trunk doesn't flip it
+lua.execute("""
+	_RT_SAVE_POOLS = GoblinMindDB.fishPools
+	_RT_SAVE_NODES = GM.Gathering.nodes
+	GoblinMindDB.fishPools = {
+		{ name = \"Oily Blackmouth School\", c = 0, n = 3000, w = 3000, rs = 180 },
+		{ name = \"Floating Debris\", c = 0, n = 3000, w = 3000, rs = 180 },
+		{ name = \"Oily Blackmouth School\", c = 0, n = 5000, w = 3000, rs = 180 },
+		{ name = \"Oily Blackmouth School\", c = 0, n = 3000, w = 6000, rs = 180 },
+		{ name = \"Floating Debris\", c = 0, n = 3000, w = 6000, rs = 180 },
+		{ name = \"Firefin Snapper School\", c = 0, n = 3000, w = 6000, rs = 180 },
+	}
+	GM.Gathering.nodes = {
+		[\"Oily Blackmouth\"] = { { id = 6358 }, { id = 20708 } },
+		[\"Firefin Snapper\"] = { { id = 6359 }, { id = 21113 } },
+		[\"Floating Debris\"] = { { id = 20708 }, { id = 20709 } },
+	}
+	GM.Gathering.LearnCat(6359, \"fish\")
+	_POS.map, _POS.c = 1419, 0
+""")
+_RT = {'k': 0}
+FISH = (6358, 'Oily Blackmouth')
+FIREFIN = (6359, 'Firefin Snapper')
+TRUNK = (20708, 'Tightly Sealed Trunk')
+RUM = (20709, 'Rumsey Rum Light')
+
+
+def catch(n, w, item):
+    _RT['k'] += 1
+    lua.execute("""
+	_NOW.t = _NOW.t + 30
+	_POS.n, _POS.w = %d, %d
+	SetLoot({ { name = "%s", qty = 1,
+		link = "|Hitem:%d::::::::|h[%s]|h" } })
+""" % (n, w, item[1], item[0], item[1]))
+    ev('UNIT_SPELLCAST_SUCCEEDED', 'player', 'crt%d' % _RT['k'], 7731)
+    ev('LOOT_OPENED')
+
+
+def pool_node(n, w):
+    lst = g.GoblinMindGather.nodes[1419]
+    hits = []
+    for i in range(1, len(lst) + 1):
+        nd = lst[i]
+        if nd.pool and abs((nd.n or 0) - n) < 1 and abs((nd.w or 0) - w) < 1:
+            hits.append(nd)
+    return hits
+
+
+def pool_name(n, w):
+    hits = pool_node(n, w)
+    return hits[0].name if len(hits) == 1 else ('%d nodes' % len(hits))
+
+
+catch(3004, 3003, FISH)
+check('fish catch at co-located rows mints the school',
+      pool_name(3000, 3000) == 'Oily Blackmouth School')
+catch(3004, 3003, TRUNK)
+check('a single odd trunk does not flip an established school',
+      pool_name(3000, 3000) == 'Oily Blackmouth School')
+catch(3004, 3003, FISH)
+catch(3004, 3003, TRUNK)
+catch(3004, 3003, TRUNK)
+check('a fish catch breaks the trunk streak (2 after reset = no flip)',
+      pool_name(3000, 3000) == 'Oily Blackmouth School')
+catch(3004, 3003, RUM)
+check('neutral rum catch neither flips nor breaks the streak',
+      pool_name(3000, 3000) == 'Oily Blackmouth School')
+lua.execute("_RT_DEB0 = (GoblinMindGather.yields['Floating Debris'] or {}).cnt or 0")
+catch(3004, 3003, TRUNK)
+check('three consecutive trunks re-type the node to Floating Debris',
+      pool_name(3000, 3000) == 'Floating Debris')
+lua.execute("_RT_DEB1 = (GoblinMindGather.yields['Floating Debris'] or {}).cnt or 0")
+check('the flipping catch books under the debris yield record',
+      g._RT_DEB1 == g._RT_DEB0 + 1)
+check('re-type keeps one node at the spawn point (no duplicate)',
+      len(pool_node(3000, 3000)) == 1)
+catch(3004, 3003, TRUNK)
+check('nearest-row re-stamp does not revert a re-typed node',
+      pool_name(3000, 3000) == 'Floating Debris')
+catch(3004, 3003, FISH)
+catch(3004, 3003, FISH)
+check('two fish catches do not flip debris back',
+      pool_name(3000, 3000) == 'Floating Debris')
+catch(3004, 3003, FISH)
+check('a sustained fish run re-types the point back to the school',
+      pool_name(3000, 3000) == 'Oily Blackmouth School')
+
+catch(5004, 3003, FISH)
+for _ in range(4):
+    catch(5004, 3003, TRUNK)
+check('trunk run with no debris row at the point keeps the school',
+      pool_name(5000, 3000) == 'Oily Blackmouth School')
+
+catch(3004, 6003, TRUNK)
+check('a trunk mint catch picks the co-located debris row',
+      pool_name(3000, 6000) == 'Floating Debris')
+catch(3004, 6003, FIREFIN)
+catch(3004, 6003, FIREFIN)
+catch(3004, 6003, FIREFIN)
+check('fish re-type picks the species-matching school (Firefin)',
+      pool_name(3000, 6000) == 'Firefin Snapper School')
+
+# a typed node must not pin its name onto a neighbouring spawn that
+# merges into it (25yd off: inside the 36yd merge, outside RETYPE_YD)
+lua.execute("""
+	-- fresh table: the row index caches on table identity, as a
+	-- brain re-emit replaces it wholesale
+	local P = {}
+	for i, r in ipairs(GoblinMindDB.fishPools) do P[i] = r end
+	GoblinMindDB.fishPools = P
+	P[#P + 1] = { name = \"Oily Blackmouth School\", c = 0, n = 3000, w = 9000, rs = 180 }
+	P[#P + 1] = { name = \"Floating Debris\", c = 0, n = 3000, w = 9000, rs = 180 }
+	P[#P + 1] = { name = \"Firefin Snapper School\", c = 0, n = 3025, w = 9000, rs = 180 }
+	P[#P + 1] = { name = \"Floating Debris\", c = 0, n = 3000, w = 12000, rs = 180 }
+	P[#P + 1] = { name = \"Oily Blackmouth School\", c = 0, n = 3000, w = 12000, rs = 180 }
+""")
+catch(2996, 9000, FISH)
+for _ in range(3):
+    catch(2996, 9000, TRUNK)
+check('neighbour setup: the point re-typed to debris',
+      pool_name(3000, 9000) == 'Floating Debris')
+catch(3029, 9000, FIREFIN)
+check('a neighbouring spawn merging in keeps its own name (no ptype pin)',
+      pool_name(3000, 9000) == 'Firefin Snapper School')
+
+# open-water fish beside wreckage: a school that never drops it is
+# not a re-type target
+catch(2996, 12000, FIREFIN)
+check('mint catch absent from the co-located school table keeps debris',
+      pool_name(3000, 12000) == 'Floating Debris')
+lua.execute("""
+	GoblinMindDB.fishPools = _RT_SAVE_POOLS
+	GM.Gathering.nodes = _RT_SAVE_NODES
+""")
+
+
 print('== bagged containers never plant chest nodes ==')
 lua.execute("""
 	_POS.n, _POS.w = 7000, 7000
