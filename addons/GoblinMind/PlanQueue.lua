@@ -917,6 +917,15 @@ function PQ.OpenWrit()
 end
 
 function PQ.Rescan()
+	-- a reset plan is the user's pick, not a solve — rescan re-reads
+	-- the ladder (repricing happens per click) and keeps the plan.
+	-- Opening it in the market pane retargets its own item, so that
+	-- freshness must not demote it to a re-solve
+	if PQ.plan and PQ.plan.mode == "reset" and GM.Reset
+		and (not PQ.itemFresh or PQ.itemID == PQ.plan.itemID) then
+		GM.Reset.Rescan(PQ.plan)
+		return
+	end
 	-- a retargeted item outranks the armed plan's mode — shift+click
 	-- says "look at THIS", so RESCAN re-solves it instead of firing
 	-- the shop/post scan the still-armed plan came from
@@ -945,12 +954,6 @@ function PQ.Rescan()
 	end
 	if not GM.AH.open then
 		ui.summary:SetText(GM.CC("warn") .. "auction house is not open|r")
-		return
-	end
-	-- a reset plan is the user's pick, not a solve — rescan re-reads
-	-- the ladder (repricing happens per click) and keeps the plan
-	if PQ.plan and PQ.plan.mode == "reset" and GM.Reset then
-		GM.Reset.Rescan(PQ.plan)
 		return
 	end
 	local mode = (PQ.plan and PQ.plan.mode) or PQ.scanMode

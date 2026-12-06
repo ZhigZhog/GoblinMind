@@ -140,6 +140,14 @@ check("full bags refuse the sweep", select(2, R.Emit(id)),
 	"bags full — the sweep collects into your bags; free a slot")
 FREE = 99
 R.Emit(id)
+local hit, rescan0, open0 = nil, R.Rescan, GM.AH.open
+R.Rescan = function() hit = true end
+PQ.itemID, PQ.itemFresh, GM.AH.open = id, true, true
+pcall(PQ.Rescan)
+R.Rescan, GM.AH.open = rescan0, open0
+PQ.itemID, PQ.itemFresh = nil, nil
+check("rescan of a reset plan opened on its own item keeps the plan",
+	tostring(hit) .. " " .. tostring(PQ.plan and PQ.plan.mode), "true reset")
 assert(R.Abort(id))
 check("abort before any buy clears the sweep, nothing to unwind",
 	tostring(PQ.plan) .. " " .. tostring(GoblinMindHistory.resets[id]), "nil nil")
