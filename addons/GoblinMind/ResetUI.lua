@@ -20,14 +20,25 @@ local floor = math.floor
 RU.HEIGHT = 2 * (HEAD_H + MAX_ROWS * ROW_H) + 12
 
 local function Money(c) return c and GM.Money(floor(c)) or "-" end
-local function Name(id)
-	return GM.Model.ItemName(id) or ("item " .. tostring(id))
+local function Names(rows, colored)
+	local names = {}
+	for i = 1, math.min(MAX_ROWS, #rows) do
+		local id = rows[i].itemID
+		local hex = colored and GM.QHex and GM.QHex(id)
+		local name = GM.Ctx(id).name or ("item " .. tostring(id))
+		names[i] = colored and ((hex or "") .. name .. "|r") or name
+	end
+	return names
 end
 
 function RU.Data()
 	local vm = GM.Model.Resets()
 	vm.stale = GM.Model.Pref("resetStaleDays")
 	vm.defend = GM.Model.Pref("resetDefendPct")
+	if ui and ui.frame:IsVisible() then
+		vm.oppNames = Names(vm.opps, true)
+		vm.posNames = Names(vm.positions)
+	end
 	return vm
 end
 
@@ -120,8 +131,8 @@ function RU.Build(parent)
 	return f
 end
 
-local function PaintOpp(row, o)
-	row.name:SetText((GM.QHex and GM.QHex(o.itemID) or "") .. Name(o.itemID) .. "|r")
+local function PaintOpp(row, o, name)
+	row.name:SetText(name)
 	row.math:SetText(format("%d @ %s = %s  →  %s  ·  %+.0f%%  ·  +%s",
 		o.qty, Money(o.avg), Money(o.cost), Money(o.target),
 		o.margin * 100, Money(o.profit)))
@@ -131,10 +142,10 @@ local function PaintOpp(row, o)
 	row.b:Hide()
 end
 
-local function PaintPos(row, p)
+local function PaintPos(row, p, name)
 	local flag = p.threat and (GM.CC("warn") .. GM.L("undercut") .. "|r")
 		or p.stale and (GM.CC("err") .. GM.L("stale") .. "|r") or ""
-	row.name:SetText(Name(p.itemID))
+	row.name:SetText(name)
 	local unit = (p.basis or 0) > 0 and p.basis or p.avg
 	local m = unit and unit > 0 and (p.target - unit) / unit or 0
 	row.math:SetText(format("%d/%d/%d  ·  %s → %s  ·  %+.0f%%  ·  risk %s  %s",
@@ -162,11 +173,11 @@ function RU.Refresh(vm)
 	Count(ui.posHead, GM.L("TRACKED RESETS"), #vm.positions)
 	for i, row in ipairs(ui.opp) do
 		local o = vm.opps[i]
-		if o then PaintOpp(row, o) row:Show() else row:Hide() end
+		if o then PaintOpp(row, o, vm.oppNames[i]) row:Show() else row:Hide() end
 	end
 	for i, row in ipairs(ui.pos) do
 		local p = vm.positions[i]
-		if p then PaintPos(row, p) row:Show() else row:Hide() end
+		if p then PaintPos(row, p, vm.posNames[i]) row:Show() else row:Hide() end
 	end
 	ui.emptyOpp:SetShown(#vm.opps == 0)
 	ui.emptyPos:SetShown(#vm.positions == 0)

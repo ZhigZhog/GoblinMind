@@ -331,6 +331,63 @@ R.Data()
 check("Data alone does not initialize saved variables", GoblinMindHistory == nil, true)
 '''
 
+LABEL_SCENARIO = r'''
+local R, RU = GM.Reset, GM.ResetUI
+local visible, reads, labels = true, 0, {}
+local function noop() end
+local function region()
+	return setmetatable({
+		IsVisible = function() return visible end,
+		HasFocus = function() return false end,
+		SetText = function(_, text) labels[#labels + 1] = text end,
+	}, {__index = function() return noop end})
+end
+CreateFrame, GM.MakeFontString, GM.Panel = region, region, noop
+GM.Widgets.EditBox = region
+function RESET_TEST_BTN()
+	local button = region()
+	button.text = region()
+	return button
+end
+local function itemName(id)
+	reads = reads + 1
+	if id == 123 then return "Frostweave" end
+end
+GM.Model.ItemName = itemName
+GM.Ctx = function(id) return {name = itemName(id)} end
+GM.Model.Resets = R.Data
+GM.QHex = function(id) if id == 123 then return "|cff0070dd" end end
+GoblinMindHistory = {resets = {[456] = {
+	itemID = 456, target = 1000, bought = 2, sold = 0, basis = 310, t0 = time(),
+}}}
+SOLD = 0
+local function opportunity(id, profit)
+	return {itemID = id, qty = 2, avg = 310, cost = 620, target = 1000,
+		margin = 1.2, profit = profit}
+end
+R.opps = {opportunity(123, 42), opportunity(789, 3), opportunity(890, 2),
+	opportunity(901, 1)}
+RU.Build()
+
+visible = false
+RU.Refresh(RU.Data())
+check("hidden reset section does not look up item names", reads, 0)
+visible = true
+local vm = RU.Data()
+local before = reads
+RU.Refresh(vm)
+local names = {}
+for _, label in ipairs(labels) do
+	if label:find("Frostweave", 1, true) or label:match("^item %d+") then
+		names[#names + 1] = label
+	end
+end
+check("reset labels preserve quality, uncached fallbacks, and the three-row cap",
+	table.concat(names, ", "), "|cff0070ddFrostweave|r, item 789|r, item 890|r, item 456")
+check("reset data resolves only the displayed rows", reads, 4)
+check("painting a supplied reset view model does not query names", reads - before, 0)
+'''
+
 
 def run(label, runtime, ref):
     results = []
@@ -355,10 +412,11 @@ def run(label, runtime, ref):
         load(module)
     lua.globals().check = check
     lua.execute(SCENARIO)
-    lua.execute("GM.Widgets = {}")
+    lua.execute("GM.Widgets = { Btn = function(...) return RESET_TEST_BTN(...) end }")
     for module in ("ViewMgr.lua", "AHUI.lua", "ResetUI.lua"):
         load(module)
     lua.execute(VIEW_SCENARIO)
+    lua.execute(LABEL_SCENARIO)
     print(f"{label}: {sum(results)}/{len(results)} checks passed")
     return all(results)
 
