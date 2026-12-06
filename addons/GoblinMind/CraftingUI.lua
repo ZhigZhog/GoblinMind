@@ -25,6 +25,7 @@ local function Footer(msg, err) W.Footer(ui.footer, msg, err) end
 local WIN_W, WIN_H = 1010, 560
 local PROF_W, REC_W = 180, 440
 local PROF_ROWS, LIST_ROWS = 16, 21
+local QUEUE_DETAIL_ROWS = 9
 
 local function Panel(parent, x, w, title)
 	return W.ColPanel(parent, x, w, title, -52) -- toolbar row sits at -32..-48
@@ -545,7 +546,7 @@ local function BuildUI()
 	-- detail pane: the selected recipe — Blizzard's right pane
 	-- equivalent (output, reagents with have/need, craft actions)
 	local det = CreateFrame("Frame", nil, qP)
-	det:SetPoint("TOPLEFT", 8, -252)
+	det:SetPoint("TOPLEFT", 8, -32 - QUEUE_DETAIL_ROWS * (ROW_H + 2))
 	det:SetSize(qw + 8, 192)
 	GM.Panel(det, "contLow")
 	ui.det = det
@@ -1291,10 +1292,14 @@ function CU.Refresh(vm)
 
 	-- queue
 	local qs = vm.qs
-	local totCost, totProfit, matsN = 0, 0, 0
+	local matsN = 0
 	for _ in pairs(GM.Crafting.QueueMissing()) do matsN = matsN + 1 end
 
 	local plan = not ui.foreign and ui.plan or nil
+	local dr = ui.sel and GoblinMindCrafting.recipes
+		and GoblinMindCrafting.recipes[ui.sel]
+	local hasDetail = (ui.foreign and ui.selRow) or (not ui.foreign and dr)
+	local queueRows = hasDetail and QUEUE_DETAIL_ROWS or #ui.qRows
 	ui.qP.titleFs:SetText(plan and L("LEVEL PLAN PREVIEW") or L("QUEUE"))
 	ui.planDetails:SetShown(plan ~= nil)
 	ui.qTotals:SetShown(plan == nil)
@@ -1342,14 +1347,14 @@ function CU.Refresh(vm)
 		end
 		PaintPlanSummary(plan, skipped)
 	else
-		ui.qOff = math.min(ui.qOff or 0, math.max(0, #qs - #ui.qRows))
-		W.ScrollText(ui.qP.count, ui.qOff, #ui.qRows, #qs)
+		ui.qOff = math.min(ui.qOff or 0, math.max(0, #qs - queueRows))
+		W.ScrollText(ui.qP.count, ui.qOff, queueRows, #qs)
 	end
 	for i, r in ipairs(ui.qRows) do
 		if plan then break end
 		r._step = nil
 		r.skipped:Hide()
-		local q = qs[(ui.qOff or 0) + i]
+		local q = i <= queueRows and qs[(ui.qOff or 0) + i]
 		if q then
 			r:Show()
 			r._q, r._id = q, q.recipeID -- the creation-time tip reads these
@@ -1361,8 +1366,6 @@ function CU.Refresh(vm)
 			local p = q.profit and q.profit * q.qty
 			r.profit:SetText(p and GM.Signed(p) or "—")
 			r.profit:SetTextColor(GM.RGB("textDim"))
-			if q.cost then totCost = totCost + q.cost * q.qty end
-			if p then totProfit = totProfit + p end
 			local id = q.recipeID
 			r.plus:Show() r.minus:Show() r.del:Show() r.craft:Show()
 			r.plus:SetScript("OnClick", function()
@@ -1418,6 +1421,11 @@ function CU.Refresh(vm)
 			or format("%s %d/%d", prof, lv.lvl, lv.max)
 	end
 	if not plan then
+		local totCost, totProfit = 0, 0
+		for _, q in ipairs(qs) do
+			totCost = totCost + (q.cost or 0) * q.qty
+			totProfit = totProfit + (q.profit or 0) * q.qty
+		end
 		ui.qTotals:SetText((skill and (skill .. "  ·  ") or "") .. (#qs > 0
 			and format("%d recipes · cost %s · est %s · %d mats short",
 				#qs, GM.Money(totCost), GM.Money(totProfit), matsN)
@@ -1425,8 +1433,6 @@ function CU.Refresh(vm)
 	end
 
 	-- selected-recipe detail — Blizzard's right pane
-	local dr = ui.sel and GoblinMindCrafting.recipes
-		and GoblinMindCrafting.recipes[ui.sel]
 	if plan then
 		ui.det:Hide()
 	elseif ui.foreign then

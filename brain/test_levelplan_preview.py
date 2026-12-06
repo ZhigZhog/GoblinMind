@@ -22,8 +22,17 @@ function methods:GetText() return self.value or "" end
 function methods:GetStringWidth() return self.size * #self:GetText() / 2 end
 function methods:SetWordWrap(wrap) self.wrap = wrap end
 function methods:GetStringHeight()
-	local _, lines = self:GetText():gsub("\n", "")
-	return (lines + 1) * self.size
+	local width = self.w
+	if not width and #self.points == 2 and self.parent.w then
+		width = self.parent.w - abs(self.points[1][2]) - abs(self.points[2][2])
+	end
+	local height = 0
+	for line in (self:GetText() .. "\n"):gmatch("(.-)\n") do
+		line = line:gsub("|r", "")
+		local lines = self.wrap and width and max(1, ceil(#line * self.size / 2 / width)) or 1
+		height = height + lines * self.size
+	end
+	return height
 end
 function methods:SetTextColor(_, _, _, _, key) self.color = key end
 function methods:SetShown(shown) self.shown = shown end
@@ -92,6 +101,7 @@ GM.Inventory = { Count = function(id)
 	return { bags = n, allTotal = n, bank = 0 }
 end }
 GM.NameColor = function() return GM.RGB("text") end
+GM.VelRate = function() return nil end
 C.Prof = function() return "Blacksmithing" end
 C.List = function() return {} end
 C.CatList = function() return {} end
@@ -167,6 +177,39 @@ check("queue returns with full-width totals above execution button",
 	FindText("Build execution plan") ~= nil and not FindText("Skipped")
 		and FindText("2 recipes", true).points[1][3] == 32
 		and FindText("2 recipes", true).points[2][1] == "BOTTOMRIGHT")
+
+local oldLevels = GM.Trade.ProfLevels
+GM.Trade.ProfLevels = function() return { Blacksmithing = { lvl = 31, max = 31 } } end
+GM.Model = { Pref = function() return false end }
+GM.Crafting.List = function()
+	return { { recipeID = 3, name = "Bronze Mace", prof = "Blacksmithing", unlearned = true } }
+end
+GM.CraftingUI.Refresh()
+local queueTotals = assert(FindText("at cap", true))
+local pane = queueTotals.parent
+local details = assert(FindText("UNLEARNED", true)).parent
+local paneHeight = pane.parent.h + pane.points[1][3] - pane.points[2][3]
+local totalsTop = paneHeight - queueTotals.points[1][3] - queueTotals:GetStringHeight()
+local detailBottom = -details.points[1][3] + details.h
+check("at-cap queue totals stay below the selected recipe detail",
+	totalsTop >= detailBottom)
+
+local C, recipes = GM.Crafting, GoblinMindCrafting.recipes
+for id = 4, 11 do
+	recipes[id] = recipes[1]
+	C.QueueSet(id, 1)
+end
+GM.CraftingUI.Refresh()
+local expectedCost = 0
+for _, q in ipairs(C.QueueList()) do expectedCost = expectedCost + (q.cost or 0) * q.qty end
+check("queue totals include steps outside the visible queue rows",
+	queueTotals:GetText():find("cost " .. GM.Money(expectedCost), 1, true) ~= nil)
+for id = 4, 11 do
+	C.QueueSet(id, 0)
+	recipes[id] = nil
+end
+GM.Trade.ProfLevels = oldLevels
+GM.CraftingUI.Refresh()
 
 Click("Preview leveling plan", "▲ PLAN")
 C_TradeSkillUI = {
