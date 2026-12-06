@@ -182,7 +182,7 @@ check("/goblin ladder with no price prints usage", _PRINTS[prints + 1],
 MARKET_SCENARIO = r'''
 local market, ah, PQ = GM.MarketUI, GM.AH, GM.PlanQueue
 local queued
-PQ.Enqueue = function(plan) queued = plan return true end
+PQ.Enqueue = function(plan) queued = plan PQ.plan, PQ.stepIndex = plan, 1 return true end
 GM.Ledger = { Expect = function() end, Unexpect = function() end }
 C_AuctionHouse = { StartCommoditiesPurchase = function() error("shift-click must not buy") end }
 GM.ItemEntry = function() end
@@ -204,6 +204,10 @@ SHIFT = false
 CHECK("shift-click BUY emits a ladder through that row's price",
 	queued and (queued.mode .. " " .. queued.steps[1].qty .. " " .. queued.steps[1].total), "ladder 12 18700")
 CHECK("shift-click stages no quote", ah.pendingConfirm, nil)
+market.Refresh()
+CHECK("the ladder runs in the Market plan pane with its controls",
+	tostring(page.exec.visible) .. " " .. tostring(page.skip.visible) .. " "
+		.. tostring(page.rescan.visible), "true true true")
 '''
 
 
