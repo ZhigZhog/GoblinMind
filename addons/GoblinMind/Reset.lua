@@ -16,6 +16,7 @@ GM.Reset = {}
 local R = GM.Reset
 local floor, ceil, max, min = math.floor, math.ceil, math.max, math.min
 local tinsert = table.insert
+local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 
 local AH_CUT = 0.05
 local MIN_VEL_EVENTS = 5 -- TradePlan's veln floor (PR #116)
@@ -173,7 +174,7 @@ local function StackSize(id)
 	local ops = GM.Groups and GM.Groups.GetOps and GM.Groups.GetOps(id, "auctioning")
 	local s = ops and tonumber(ops.stackSize)
 	if s and s > 0 then return s end
-	local _, _, _, _, _, _, _, maxStack = GetItemInfo(id)
+	local _, _, _, _, _, _, _, maxStack = GetInfo(id)
 	return maxStack and maxStack > 1 and maxStack or nil
 end
 
@@ -321,7 +322,7 @@ end
 function R.Rescan(plan)
 	local id = plan and plan.reset
 	if not (id and GM.AH.ScanItem) then return end
-	GM.AH.ScanItem(id, GetItemInfo(id), function() R.SyncAll() end)
+	GM.AH.ScanItem(id, GetInfo(id), function() R.SyncAll() end)
 end
 
 -- view model: opportunities by profit, positions with live state
