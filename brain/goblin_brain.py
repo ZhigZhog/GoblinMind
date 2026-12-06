@@ -27,6 +27,7 @@ import math
 import logging.handlers
 import os
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -3418,11 +3419,64 @@ EMIT_PERIOD = 3600  # book-mode cadence floor — a quiet install (no
 _WATCH_LOCK_FH = None
 
 
+def _live_watcher(pid):
+    if pid <= 0:
+        return False
+    try:
+        if os.name == 'nt':
+            query = (
+                '[Console]::OutputEncoding = [Text.Encoding]::UTF8; '
+                f'Get-CimInstance Win32_Process -Filter "ProcessId={pid}" | '
+                'Select-Object Name,CommandLine | ConvertTo-Json -Compress')
+            result = subprocess.run(
+                ['powershell.exe', '-NoProfile', '-NonInteractive',
+                 '-Command', query], capture_output=True, check=True,
+                encoding='utf-8', timeout=5,
+                creationflags=subprocess.CREATE_NO_WINDOW)
+            if not result.stdout.strip():
+                return False
+            proc = json.loads(result.stdout)
+            name, cmd = proc['Name'], proc['CommandLine']
+            argv = shlex.split(cmd, posix=False) if cmd else []
+            argv = [arg.strip('"') for arg in argv]
+        elif os.path.isdir('/proc'):
+            with open(f'/proc/{pid}/cmdline', 'rb') as fh:
+                argv = [os.fsdecode(arg) for arg in fh.read().split(b'\0') if arg]
+            if not argv:
+                return False
+            name = os.readlink(f'/proc/{pid}/exe')
+        else:
+            result = subprocess.run(
+                ['ps', '-p', str(pid), '-o', 'comm=', '-o', 'args='],
+                capture_output=True, text=True, timeout=5)
+            if result.returncode == 1 and not result.stdout:
+                return False
+            result.check_returncode()
+            name, cmd = result.stdout.strip().split(maxsplit=1)
+            argv = shlex.split(cmd)
+    except (FileNotFoundError, ProcessLookupError):
+        return os.name == 'nt'
+    except (OSError, subprocess.SubprocessError, ValueError):
+        LOG.warning('could not verify watcher PID %s', pid, exc_info=True)
+        return True
+    if not re.fullmatch(r'pythonw?(?:\d+(?:\.\d+)*)?(?:\.exe)?',
+                        os.path.basename(name), re.IGNORECASE):
+        return False
+    if not argv:  # another user's Python can hide its command line
+        return True
+    for arg in argv[1:]:
+        if arg in ('-c', '-m', '-'):
+            return False
+        if arg.lower().endswith('.py'):
+            return os.path.basename(arg).lower() == 'goblin_brain.py'
+    return False
+
+
 def _watch_single_instance():
     """Only one watcher per brain dir — a second goblin_brain.py
     double-click (the onboarding app page says to!) while a watcher
     already runs would race emits and double-hit the backend rate
-    limit. Byte-locks watcher.lock for the process lifetime; a
+    limit. Byte-locks a stable guard while replacing stale watcher.lock; a
     self-restart's child retries briefly while the parent exits."""
     global _WATCH_LOCK_FH
     # crash-restart re-enters cmd_watch inside the same process — we
@@ -3435,12 +3489,8 @@ def _watch_single_instance():
     p = os.path.join(d, 'watcher.lock')
     deadline = time.time() + 15  # self-restart: parent lets go on exit
     while True:
-        fh = open(p, 'a+b')
+        fh = open(p + '.guard', 'a+b')
         try:
-            fh.seek(0, 2)
-            if fh.tell() == 0:
-                fh.write(b'0')
-                fh.flush()
             fh.seek(0)
             if os.name == 'nt':
                 import msvcrt
@@ -3448,6 +3498,20 @@ def _watch_single_instance():
             else:
                 import fcntl
                 fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                with open(p, encoding='ascii') as pid_file:
+                    pid = int(pid_file.read())
+            except FileNotFoundError:
+                pid = None
+            except ValueError:
+                pid = 0
+            if pid is not None:
+                if _live_watcher(pid):
+                    raise BlockingIOError
+                os.unlink(p)
+                LOG.info('removed stale watcher lock %s (PID %s)', p, pid)
+            with open(p, 'x', encoding='ascii') as pid_file:
+                pid_file.write(str(os.getpid()))
         except OSError:
             fh.close()
             if time.time() < deadline:
@@ -3456,10 +3520,6 @@ def _watch_single_instance():
             LOG.warning('another watcher already holds %s — exiting', p)
             print('another watcher already holds', p, '— exiting')
             sys.exit(0)
-        fh.seek(0)
-        fh.truncate()
-        fh.write(str(os.getpid()).encode())
-        fh.flush()
         _WATCH_LOCK_FH = fh
         return
 

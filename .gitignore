@@ -12,6 +12,7 @@ __pycache__/
 nul
 brain/brain.log
 brain/watcher.lock
+brain/watcher.lock.guard
 brain/goblin_server.log
 brain/book_history.json
 # local machine state — feeds.example.json is the shipped template
