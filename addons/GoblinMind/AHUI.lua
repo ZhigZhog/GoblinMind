@@ -1298,6 +1298,10 @@ end
 
 -- ============ refresh ============
 
+local function Prepare()
+	if GM.ResetUI then GM.Reset.SyncAll() end
+end
+
 -- view-model for the registry's Data() pass — shop results +
 -- listings, mine's posted/bid rows, AH-open + pending-confirm
 -- state. Per-row icon/name/BagCount enrichment stays per-VISIBLE-
@@ -1330,7 +1334,10 @@ end
 
 function AU.Refresh(vm)
 	if not ui then return end
-	vm = vm or Data()
+	if not vm then
+		Prepare()
+		vm = Data()
+	end
 	local open = vm.open
 	ui.pageTabs.set(ui.page)
 	-- GROUPS reads accent when a scan scope is active — otherwise
@@ -1651,11 +1658,19 @@ end
 
 -- bring the session window back over the native frame — undoes a
 -- BLIZZARD UI switch (the same path the GOBLINMIND button takes)
-function AU.ShowSession()
+local function ShowSession()
+	if not GM.AH.open then
+		GM.Print(GM.CC("warn") .. GM.L("open the auction house — resets dock at the bottom of its window") .. "|r")
+		return
+	end
 	Build()
 	ui.wantDefault = nil
 	AU.OnAHOpen()
 end
+
+GM.Cmd("reset", function()
+	GM.View.Show("ah")
+end, { help = "reset planner: opens the AH window's reset section" })
 
 function AU.Show()
 	Build()
@@ -1759,6 +1774,6 @@ end
 -- view registry: contextual takeover window — bound to the native
 -- AH session, never touched by tab switches
 GM.View.Register("ah", { class = "contextual",
-	Show = AU.Show, Hide = AU.Hide, Toggle = AU.Toggle,
-	Data = Data,
+	Show = ShowSession, Hide = AU.Hide, Toggle = AU.Toggle,
+	Prepare = Prepare, Data = Data,
 	Refresh = AU.Refresh, IsShown = AU.IsOpen })

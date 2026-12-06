@@ -927,7 +927,7 @@ function PQ.Rescan()
 			ui.summary:SetText(GM.CC("warn") .. "auction house is not open|r")
 			return
 		end
-		GM.Reset.Rescan(PQ.plan)
+		GM.Reset.Rescan(PQ.plan, function() GM.View.Refresh("ah") end)
 		return
 	end
 	-- a retargeted item outranks the armed plan's mode — shift+click

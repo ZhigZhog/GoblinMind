@@ -26,7 +26,11 @@ R.opps = {}     -- itemID -> qualified opportunity (latest ladder)
 R.rejects = {}  -- itemID -> reason, for bargains that failed to qualify
 
 local function Pref(k) return GM.Model and GM.Model.Pref(k) end
-local function Now() return time() end
+local Now = GM.Time.Now
+
+local function StoredPositions()
+	return GoblinMindHistory and GoblinMindHistory.resets
+end
 
 function R.Positions()
 	GoblinMindHistory = GoblinMindHistory or {}
@@ -61,7 +65,7 @@ end
 
 function R.Exposure(except)
 	local sum = 0
-	for id, pos in pairs(R.Positions()) do
+	for id, pos in pairs(StoredPositions() or {}) do
 		if id ~= except then sum = sum + R.PositionExposure(pos) end
 	end
 	return sum
@@ -189,7 +193,7 @@ function R.Sync(pos)
 	pos.posted = (GM.Inventory and GM.Inventory.PostedQty
 		and GM.Inventory.PostedQty(pos.itemID)) or pos.posted
 	-- live threat read: re-evaluate undercutting supply from the
-	-- persisted book on every vm build, not just scan ticks — book
+	-- persisted book before each AH repaint, not just scan ticks — book
 	-- lots carry no own-flag, so ListedAt filters our own listings
 	local l = not ScanFresh(pos.itemID) and GM.AH.BookAsks
 		and GM.AH.BookAsks(pos.itemID)
@@ -442,22 +446,21 @@ end
 
 -- RESCAN on a reset plan re-reads the ladder (Intel re-runs the hook);
 -- the plan stands and each click reprices
-function R.Rescan(plan)
+function R.Rescan(plan, onDone)
 	local id = plan and plan.reset
 	if not (id and GM.AH.ScanItem) then return end
 	GM.AH.ScanItem(id, GetInfo(id), function()
 		R.SyncAll()
-		if GM.View then GM.View.Refresh("ah") end
+		if onDone then onDone() end
 	end)
 end
 
 -- view model: opportunities by profit, positions with live state
 function R.Data()
-	R.SyncAll()
 	local opps, rows = {}, {}
 	for _, o in pairs(R.opps) do opps[#opps + 1] = o end
 	table.sort(opps, function(a, b) return a.profit > b.profit end)
-	for _, p in pairs(R.Positions()) do
+	for _, p in pairs(StoredPositions() or {}) do
 		local row = {}
 		for k, v in pairs(p) do row[k] = v end
 		row.exposure = R.PositionExposure(p)
