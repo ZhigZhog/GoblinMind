@@ -502,6 +502,47 @@ VERBS.cancel = {
 	end,
 }
 
+-- poster re-terms a live order (v2 edits): the overlay takes the
+-- new terms at once; held units and their frozen prices stay
+VERBS.edit = {
+	letter = "E",
+	ev = function(f)
+		return { oid = f.oid, qtyTotal = f.qtyTotal,
+			pricePerUnit = f.pricePerUnit }
+	end,
+	wire = function(ev, rid, board)
+		return table.concat({ "E", board, ev.oid, ev.qtyTotal or "",
+			ev.pricePerUnit or "", time() }, ";")
+	end,
+	parse = function(f)
+		local ev = { oid = f[3], qtyTotal = tonumber(f[4]),
+			pricePerUnit = tonumber(f[5]), t = tonumber(f[6]) }
+		if ev.oid and (ev.qtyTotal or ev.pricePerUnit) then return ev end
+	end,
+	replay = function(f)
+		return { oid = f.oid, qtyTotal = f.qtyTotal,
+			pricePerUnit = f.pricePerUnit }
+	end,
+	apply = function(ev, view, byId)
+		local o = byId[ev.oid]
+		if not (o and o.state == "open") then return end
+		o._pendOp = "edit"
+		if ev.qtyTotal then
+			o.remaining = math.max(0, (o.remaining or 0)
+				+ ev.qtyTotal - (o.qtyTotal or 0))
+			o.qtyTotal = ev.qtyTotal
+		end
+		o.pricePerUnit = ev.pricePerUnit or o.pricePerUnit
+	end,
+	confirm = function(ev, byId)
+		local o = ev.oid and byId[ev.oid]
+		if not o or o.state ~= "open" then return true end
+		return (not ev.qtyTotal or o.qtyTotal == ev.qtyTotal)
+			and (not ev.pricePerUnit
+				or o.pricePerUnit == ev.pricePerUnit)
+	end,
+}
+
 VERBS.release = {
 	letter = "L",
 	-- the stage body stays cid-only (that's the server route); the
@@ -935,6 +976,24 @@ function OR.Reject(board, oid, cid, mailFrom)
 	return OR.Op("reject", board, {
 		oid = oid, commit = cid, mailFrom = mailFrom,
 	})
+end
+
+-- poster edit of a live order's price/qty (nil = keep). The
+-- reserve resizes to the new terms; `backed` re-checks the purse
+-- against the growth only.
+function OR.Edit(o, qty, ppu)
+	local was = OR.OrderReserve(o)
+	local now = OR.OrderReserve(o, qty, ppu)
+	local rid = OR.Op("edit", o.board, {
+		oid = o.id, qtyTotal = qty, pricePerUnit = ppu,
+		backed = OR.PurseCovers(math.max(0, now - was)),
+	})
+	if rid then
+		for _, r in pairs(OR.Reserves()) do
+			if r.orderID == o.id then r.gold = now end
+		end
+	end
+	return rid
 end
 
 function OR.Cancel(board, oid, units)
@@ -2155,6 +2214,24 @@ function OR.Underfunded()
 	return (OR.Purse() - OR.ReserveTotal()) < 0
 end
 
+-- what an order still owes: the unclaimed pool at the order's
+-- price + each active claim's unfilled units at its frozen price
+-- (edits re-price only the pool). qty/ppu override the order's
+-- terms to price a pending edit.
+function OR.OrderReserve(o, qty, ppu)
+	ppu = ppu or o.pricePerUnit or 0
+	local held, owed = 0, 0
+	for _, c in ipairs(o.commits or {}) do
+		if c.state == "active" then
+			local u = (c.units or 0) - (c.unitsFilled or 0)
+			held = held + u
+			owed = owed + u * (c.unitPrice or ppu)
+		end
+	end
+	local pool = (qty or o.qtyTotal or 0) - (o.qtyFilled or 0) - held
+	return math.max(0, pool) * ppu + owed
+end
+
 function OR.ReserveAdd(rid, gold, board)
 	OR.Reserves()[rid] = { gold = gold, board = board }
 end
@@ -2201,9 +2278,7 @@ function OR.ReserveSync()
 		if r.orderID and not o then
 			res[rid] = nil                       -- gone -> release
 		elseif o then
-			local unspent = (o.qtyTotal - (o.qtyFilled or 0))
-				* (o.pricePerUnit or 0)
-			r.gold = unspent                     -- fills shrink it
+			r.gold = OR.OrderReserve(o)          -- fills shrink it
 		end
 	end
 end

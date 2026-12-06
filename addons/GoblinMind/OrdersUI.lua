@@ -936,6 +936,7 @@ local function WantRow(r, e, vm)
 	if o.mats and o.mats ~= "buyer" then
 		flags[#flags + 1] = "mats:" .. o.mats end
 	if not o.backed then flags[#flags + 1] = "unfunded" end
+	if o.edited then flags[#flags + 1] = "edited" end
 	local tag = o.poster or "?"
 	if o.posterUUID == vm.me then tag = tag .. " |cff5fd35f(you)|r" end
 	local left = (o.expires or 0) - time()
@@ -1136,8 +1137,10 @@ local function DetRow(r, e, vm)
 	local live = id and LiveOrder(id, vm)
 	if r._ref ~= ref then
 		r._ref = ref
-		r.qty:SetText(t.qty and tostring(t.qty) or "")
-		r.price:SetCopper(t.price)
+		-- a live order edits its real terms, not the staged ones
+		local q = live and live.qtyTotal or t.qty
+		r.qty:SetText(q and tostring(q) or "")
+		r.price:SetCopper(live and live.pricePerUnit or t.price)
 		r.mats.text:SetText("mats:" .. (t.mats or "buyer"))
 		r.ttl:SetText(t.ttl and tostring(t.ttl) or "")
 		r.note:SetText(t.note or "")
@@ -1216,6 +1219,18 @@ local function DetRow(r, e, vm)
 		r.hint:SetText(string.format("order live: %d/%d filled%s",
 			live.qtyFilled or 0, live.qtyTotal or 0,
 			live._pendOp and (" · pending " .. live._pendOp) or ""))
+		DetBtn(r, 4, "UPDATE", "accent", function()
+			local q, p = fields()
+			q = q ~= live.qtyTotal and q or nil
+			p = p > 0 and p ~= live.pricePerUnit and p or nil
+			if q or p then
+				OR.Edit(live, q, p)
+				ui.postMsg:SetText("edit staged (flush to apply)")
+			else
+				ui.postMsg:SetText("terms unchanged")
+			end
+			OU.Refresh()
+		end)
 		DetBtn(r, 5, "CANCEL", "warn", function()
 			OR.Cancel(live.board, live.id, nil)
 			OR.ReserveRelease(live.id)
