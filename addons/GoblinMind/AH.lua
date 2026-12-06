@@ -241,6 +241,22 @@ f:SetScript("OnEvent", function(_, event, ...)
 			-- the drifted price). <= passes — a cheaper quote is a
 			-- bargain, not a trap
 			local unit = math.ceil((totalPrice or 0) / math.max(pc.qty or 1, 1))
+			-- a buyout ladder's ceiling is the player's limit, not an
+			-- estimate: a quote averaging past it is never confirmable
+			if pc.maxUnit and unit > pc.maxUnit then
+				GM.AH.pendingConfirm = nil
+				if GM.Ledger and GM.Ledger.Unexpect then
+					GM.Ledger.Unexpect(pc.itemID, "buy")
+				end
+				if C_AuctionHouse.CancelCommoditiesPurchase then
+					C_AuctionHouse.CancelCommoditiesPurchase()
+				end
+				GM.Print(GM.CC("warn") .. format(
+					"quote %s ea is over the ladder ceiling %s — RESCAN|r",
+					GM.Money(unit), GM.Money(pc.maxUnit)))
+				RefreshUIs()
+				return
+			end
 			if pc.unit and unit > pc.unit then
 				-- the quote IS the freshest ask in the game — the
 				-- scan ladder that set pc.unit lags it, so aborting
@@ -1941,7 +1957,7 @@ function GM.AH.Execute(step)
 		GM.Print(format("requesting quote for %d× @ %s ea…", step.qty, GM.Money(step.unit)))
 		-- pc.unit rides for the quote-drift check on PRICE_UPDATED
 		local pc = { itemID = step.itemID, qty = step.qty, unit = step.unit,
-			marketAsk = step.marketAsk }
+			marketAsk = step.marketAsk, maxUnit = step.maxUnit }
 		GM.AH.pendingConfirm = pc
 		C_AuctionHouse.StartCommoditiesPurchase(step.itemID, step.qty, step.unit)
 		-- if no quote lands the staged flow is dead on this client —

@@ -81,9 +81,11 @@ function LD.Emit(id, asks, opts)
 	local steps = {}
 	if commodity then
 		-- one purchase: the server fills cheapest-first, so the quote
-		-- should match the selected lots' total
+		-- should match the selected lots' total; maxUnit refuses a
+		-- quote that drifted past the ceiling
 		tinsert(steps, { kind = "buy", itemID = id, item = link, qty = qty,
-			unit = ceil(cost / qty), total = cost, commodity = true, ladder = true })
+			unit = ceil(cost / qty), total = cost, commodity = true, ladder = true,
+			maxUnit = opts.maxUnit })
 	else
 		for _, lot in ipairs(lots) do
 			tinsert(steps, { kind = "buy", itemID = id, item = link, qty = lot.qty,

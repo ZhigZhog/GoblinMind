@@ -107,6 +107,7 @@ C_AuctionHouse = C_AuctionHouse or {}
 C_AuctionHouse.StartCommoditiesPurchase = function(i, q, u) calls[#calls + 1] = "start " .. i .. " " .. q .. " " .. u end
 C_AuctionHouse.ConfirmCommoditiesPurchase = function(i, q) calls[#calls + 1] = "confirm " .. i .. " " .. q end
 C_AuctionHouse.PlaceBid = function(a, t) calls[#calls + 1] = "buyout #" .. a .. " " .. t end
+C_AuctionHouse.CancelCommoditiesPurchase = function() calls[#calls + 1] = "cancel" end
 GM.AH.open = true
 LD.Emit(id, ladder(), { maxUnit = 320 })
 GM.AH.Execute(PQ.plan.steps[1])
@@ -116,6 +117,19 @@ LD.Emit(gear, lots, { maxUnit = 600 })
 GM.AH.Execute(PQ.plan.steps[1])
 check("commodity batch stages one quote and confirms; gear lot buys out by id",
 	table.concat(calls, " | "), "start 123 20 310 | confirm 123 20 | buyout #1 500")
+GM.AH.pendingConfirm = nil
+calls = {}
+LD.Emit(id, ladder(), { maxUnit = 320 })
+GM.AH.Execute(PQ.plan.steps[1])
+fire_event("COMMODITY_PRICE_UPDATED", 330, 6600)
+check("a quote averaging over the ceiling is canceled, not confirmable",
+	table.concat(calls, " | ") .. " " .. tostring(GM.AH.pendingConfirm)
+		.. " " .. tostring(GM.AH.Execute({ kind = "confirm" })),
+	"start 123 20 310 | cancel nil false")
+GM.AH.Execute(PQ.plan.steps[1])
+fire_event("COMMODITY_PRICE_UPDATED", 315, 6300)
+check("a quote that drifts but stays under the ceiling stays confirmable",
+	GM.AH.pendingConfirm and GM.AH.pendingConfirm.quote, 6300)
 GM.AH.pendingConfirm = nil
 
 -- a replacement ladder drops the old plan's staged quote
