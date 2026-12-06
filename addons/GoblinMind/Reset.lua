@@ -110,8 +110,10 @@ function R.Qualify(id, l, ctx)
 	if not (GM.AH.IsCommodity and GM.AH.IsCommodity(id)) then
 		return nil, "unstackable"
 	end
-	if GM.Vendoring and GM.Vendoring.IsVendorInfinite
-		and GM.Vendoring.IsVendorInfinite(id) then
+	local vInf = GoblinMindDB and GoblinMindDB.vendorInf
+	if (vInf and vInf[id]) or (GM.Vendoring
+		and GM.Vendoring.IsVendorInfinite
+		and GM.Vendoring.IsVendorInfinite(id)) then
 		return nil, "vendor infinite supply"
 	end
 	local ladder, qty, cost = {}, 0, 0
