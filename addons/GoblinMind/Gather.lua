@@ -2731,9 +2731,13 @@ local function NavRelease()
 end
 
 -- the point our waypoint currently projects (nil when the slot
--- isn't ours) — view layers highlight the tracked record off it
+-- isn't ours) — view layers highlight the tracked record off it.
+-- Re-reads the slot: a pin the player dropped since replaces ours
 function G.NavTarget()
-	return nav.ours and nav.pt or nil
+	if not (nav.ours and nav.pt) then return nil end
+	local cur, cm, cx, cy = NavWaypoint()
+	if not NavOwns(cur, cm, cx, cy) then return nil end
+	return nav.pt
 end
 
 -- drop a waypoint a view placed; a running route owns the slot

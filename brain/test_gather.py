@@ -3237,6 +3237,30 @@ lua.execute('''
 	row._scripts.OnClick(row, "LeftButton")
 	GM.Gather.Route = _HUD_RT
 ''')
+lua.execute('''
+	local row = H.frame.rows[2]
+	row._scripts.OnClick(row, "LeftButton")
+	local p = {}
+	for k, v in pairs(_WP) do p[k] = v end
+	if p.position then p.position = { x = 0.9, y = 0.9 }
+	else p.x, p.y = 0.9, 0.9 end
+	_WP = p
+	_HUD_TICK()
+''')
+check('hud: a pin the player drops replaces the HUD track',
+      lua.eval('GM.Gather.NavTarget()') is None
+      and lua.eval('H.Rows()[2].tracked') is False)
+lua.execute('''
+	local row = H.frame.rows[2]
+	row._scripts.OnClick(row, "LeftButton")
+''')
+check('hud: clicking the formerly tracked node re-points to it',
+      lua.eval('GM.Gather.NavTarget() ~= nil')
+      and lua.eval('H.Rows()[2].tracked') is True)
+lua.execute('''
+	local row = H.frame.rows[2]
+	row._scripts.OnClick(row, "LeftButton")
+''')
 check('hud: row clicks never steal a running route waypoint',
       lua.eval('_WP') is None and lua.eval('GM.Gather.NavTarget()') is None)
 lua.execute('''
