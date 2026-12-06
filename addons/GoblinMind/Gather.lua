@@ -3139,11 +3139,10 @@ end)
 -- x->n, y->w, map->c (a recorded Westfall catch zone centered 11yd
 -- off an Oily Blackmouth School row).
 local poolIdx, poolIdxSrc
-local function PoolNear(pos, yd)
-	if not (pos and pos.n and pos.w) then return nil end
-	-- keyed on the source table identity: the brain re-emits
-	-- GoblinMindDB wholesale, and a reference-stable cache would
-	-- keep serving the pre-emit rows forever
+-- spawn rows on one continent. Keyed on the source table identity:
+-- the brain re-emits GoblinMindDB wholesale, and a reference-stable
+-- cache would keep serving the pre-emit rows forever
+local function PoolRows(c)
 	local rows = GoblinMindDB and GoblinMindDB.fishPools
 	-- not-poolIdx guard: with no fishPools in the DB rows is nil and
 	-- poolIdxSrc starts nil — nil==nil would skip the build and leave
@@ -3153,13 +3152,18 @@ local function PoolNear(pos, yd)
 		poolIdxSrc = rows
 		poolIdx = {}
 		for _, r in ipairs(rows or {}) do
-			local c = r.c or 0
-			poolIdx[c] = poolIdx[c] or {}
-			poolIdx[c][#poolIdx[c] + 1] = r
+			local rc = r.c or 0
+			poolIdx[rc] = poolIdx[rc] or {}
+			poolIdx[rc][#poolIdx[rc] + 1] = r
 		end
 	end
+	return poolIdx[c or 0] or {}
+end
+
+local function PoolNear(pos, yd)
+	if not (pos and pos.n and pos.w) then return nil end
 	local best, bd
-	for _, r in ipairs(poolIdx[pos.c or 0] or {}) do
+	for _, r in ipairs(PoolRows(pos.c)) do
 		local dn = r.n - pos.n
 		local dw = r.w - pos.w
 		local d = (dn * dn + dw * dw) ^ 0.5
@@ -3191,6 +3195,115 @@ local function ArmWindow(kind, until_)
 	end
 	Journal("arm", { mob = kind,
 		items = format("%.1fs", arm.until_ - GetTime()) })
+end
+
+-- ===================== pool re-typing from catches =====================
+-- spawn points cycle pool TYPES at the same coordinates (Oily
+-- Blackmouth School and Floating Debris rows co-locate), so the
+-- nearest row a node minted from is a guess. Catch content is the
+-- truth — fish species vs trunks discriminate perfectly. An
+-- established node re-types only on RETYPE_STREAK consecutive
+-- catches contradicting its type: a school's odd trunk can't flip
+-- it, a sustained trunk run does. Neutral catches (rum, water,
+-- mixed windows) neither advance nor break the streak. The mint
+-- catch alone decides between co-located rows — that picks among
+-- equally-near guesses, it doesn't overturn evidence.
+local RETYPE_STREAK = 3
+local RETYPE_YD = 15 -- "same spawn point": co-located rows are exact
+local TRUNK_ID = {
+	[20708] = true, [21113] = true, [21150] = true, [21228] = true,
+}
+
+local function PoolClass(name)
+	if type(name) ~= "string" then return nil end
+	if name:find("Debris") or name:find("Wreckage") then
+		return "debris"
+	end
+	if name:find("School") or name:find("Swarm")
+		or name == "Oil Spill" then
+		return "fish"
+	end
+	return nil
+end
+
+local function CatchClass(items)
+	local IC = GM.Gathering and GM.Gathering.ItemCat
+	local fish, debris
+	for id in pairs(items or {}) do
+		if TRUNK_ID[id] then
+			debris = true
+		elseif IC and IC(id) == "fish" then
+			fish = true
+		end
+	end
+	if debris and not fish then return "debris" end
+	if fish and not debris then return "fish" end
+	return nil
+end
+
+-- does the pool's registry drop table carry one of the caught ids?
+-- Spawn names wrap the species key the registry uses in " School"/
+-- " Swarm"/"School of " ("Oily Blackmouth School" -> "Oily Blackmouth")
+local function PoolYieldsHave(name, items)
+	local N = GM.Gathering and GM.Gathering.nodes
+	if not N then return false end
+	local key = name:gsub(" School$", "")
+	key = key:gsub(" Swarm$", "")
+	key = key:gsub("^School of ", "")
+	for _, d in ipairs(N[name] or N[key] or {}) do
+		if items[d.id] then return true end
+	end
+	return false
+end
+
+-- the co-located spawn row of class `cls` — a species match on the
+-- catch wins over distance (Blackmouth + Firefin schools co-locate)
+local function PoolOfClass(nd, cls, items)
+	local best, bd, bm
+	for _, r in ipairs(PoolRows(nd.c)) do
+		if r.name ~= nd.name and PoolClass(r.name) == cls then
+			local dn, dw = r.n - nd.n, r.w - nd.w
+			local d = (dn * dn + dw * dw) ^ 0.5
+			if d <= RETYPE_YD then
+				local m = PoolYieldsHave(r.name, items)
+				if not best or (m and not bm)
+					or (m == bm and d < bd) then
+					best, bd, bm = r, d, m
+				end
+			end
+		end
+	end
+	return best
+end
+
+local function RetypePool(nd, items)
+	if not (nd and nd.n and nd.w) then return end
+	-- the merge just re-stamped the nearest row's name; a node the
+	-- catches already typed keeps its decided type
+	if nd.ptype then nd.name = nd.ptype end
+	local cls = CatchClass(items)
+	if not cls then return end
+	if cls == PoolClass(nd.name) then
+		nd.rtc, nd.rtn = nil, nil
+		return
+	end
+	if nd.rtc == cls then
+		nd.rtn = (nd.rtn or 0) + 1
+	else
+		nd.rtc, nd.rtn = cls, 1
+	end
+	local need = (nd.hits or 0) <= 1 and 1 or RETYPE_STREAK
+	if nd.rtn < need then return end
+	-- no such pool at this point: the streak stays armed so a later
+	-- emit carrying the row can still flip it
+	local r = PoolOfClass(nd, cls, items)
+	if not r then return end
+	local from = nd.name
+	nd.name, nd.ptype = r.name, r.name
+	nd.rtc, nd.rtn = nil, nil
+	Bump()
+	Journal("retype", { kind = "fish", mob = r.name,
+		items = tostring(from) })
 end
 
 -- ======================== object-name probe ========================
@@ -3604,7 +3717,10 @@ local function OnLoot()
 					end
 					nd = MergeNode(pp, "fish", pool.name,
 						{ mergeYd = 36 })
-					if nd then nd.pool = true end
+					if nd then
+						nd.pool = true
+						RetypePool(nd, items)
+					end
 				else
 					-- hit-test only, no name: merging into a recorded
 					-- non-pool node (shared/legacy) must not rename it
