@@ -1359,7 +1359,7 @@ function W.MailParse(subject, body)
 	local line = body:match("(" .. W.MAIL_TAG .. ";[^\n]+)")
 	if not line then return nil end
 	local f = {}
-	for x in line:gmatch("[^;]*") do f[#f + 1] = x end
+	for x in (line .. ";"):gmatch("(.-);") do f[#f + 1] = x end
 	if #f < 7 then return nil end
 	return {
 		wid = f[2] ~= "-" and f[2] or nil,
@@ -1381,7 +1381,7 @@ function W.MailParseReply(body)
 	local verb, rest = body:match("GMW1([RADSCM]);([^\n]+)")
 	if not verb then return nil end
 	local f = {}
-	for x in rest:gmatch("[^;]*") do f[#f + 1] = x end
+	for x in (rest .. ";"):gmatch("(.-);") do f[#f + 1] = x end
 	return { verb = verb, wid = f[1] ~= "-" and f[1] or nil,
 		price = tonumber(f[2]),
 		fromChar = f[3] ~= "-" and f[3] or nil }
@@ -1875,7 +1875,7 @@ function W.ScanInbox(force)
 					and body:match("GMO1M;([^\n]+)")
 				if wire then
 					local f = {}
-					for x in wire:gmatch("[^;]*") do
+					for x in (wire .. ";"):gmatch("(.-);") do
 						f[#f + 1] = x
 					end
 					local oid, cid =
