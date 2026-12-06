@@ -94,6 +94,8 @@ balance at a glance.
 In the AH window, **SHOP** offers grouped ask books with unit and lot
 prices, saved searches, and filters. Buy out individual lots, or choose
 a quantity and confirm the quote where commodity buying is supported.
+In the Market Ask Book, shift-click an ask's **BUY** (or run
+`/goblin ladder <price> [qty]`) to buy out every lot up to that price.
 **MINE** shows listings and active bids, with rebidding and undercut
 checks. **POST SCAN** and **CANCEL SCAN** build operation-driven plans.
 

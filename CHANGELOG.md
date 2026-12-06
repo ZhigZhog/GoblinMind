@@ -12,6 +12,7 @@
 - Keep fresh reset opportunities through `/reload`, show why candidates didn't qualify, and warn at login if your price data lacks reset signals. The price watcher keeps the last good data and recovers from stale locks. (#128)
 - Hide expired or below-margin reset opportunities and prevent their buys. An unrelated Linux process no longer blocks the price watcher from starting. (#129)
 - Confirm or cancel commodity purchases in the Market Ask Book, with the quoted total shown before you commit. The embedded Market Plan also refreshes when its quote arrives. (#134)
+- Buy out an ask ladder on its own: shift-click an ask's **BUY** in the Market Ask Book, or run `/goblin ladder <price> [qty]`, to buy every lot up to that unit price one click at a time, within your gold and bag space.
 
 ### Tradeskill leveling and crafting
 
