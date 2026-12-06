@@ -2334,7 +2334,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         book_fresh = latest_t >= tsm_realm_age or not tsm_scope_items
         merged = dict(tsm_scope_items)
         for iid, e in items.items():
-            m = merged.get(iid) or {}
+            m = dict(merged.get(iid) or {})
             # cross-source sanity: our weighted mean diverging >25x
             # from TSM's own marketValue/historical is a data bug
             # (poisoned sample, stale emit), never a real market —
@@ -2354,6 +2354,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             # OUR vel won — TSM's regionSoldPerDay wearing our event
             # count reads as measured, not inherited
             own = ('hist', 'recent', 'rsale', 'rsalep', 'reset')
+            feed_vel = m.get('vel')
             if book_fresh:
                 for k in ('mb', 'sup', 'p', 'mkt', 'vel') + own:
                     if e.get(k) is not None and (
@@ -2378,7 +2379,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 m['vel'] = e['vel']
                 vel_diverged = True
             our_vel_won = e.get('vel') is not None and (
-                book_fresh or vel_diverged or m.get('vel') is None)
+                book_fresh or vel_diverged or feed_vel is None)
             if our_vel_won and e.get('veln') is not None:
                 m['veln'] = e['veln']
             else:
