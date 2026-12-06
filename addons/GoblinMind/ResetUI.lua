@@ -114,9 +114,11 @@ local function PaintPos(row, p)
 		or p.stale and (GM.CC("err") .. GM.L("stale") .. "|r")
 		or p.unwind and GM.L("unwinding") or ""
 	row.name:SetText(Name(p.itemID))
-	row.math:SetText(format("%d/%d/%d  ·  %s → %s  ·  risk %s  %s",
+	local unit = (p.basis or 0) > 0 and p.basis or p.avg
+	local m = unit and unit > 0 and (p.target - unit) / unit or 0
+	row.math:SetText(format("%d/%d/%d  ·  %s → %s  ·  %+.0f%%  ·  risk %s  %s",
 		p.bought or 0, p.posted or 0, p.sold or 0, Money(p.basis),
-		Money(p.target), Money(p.exposure), flag))
+		Money(p.target), m * 100, Money(p.exposure), flag))
 	row.a.text:SetText(GM.L("DEFEND"))
 	row.a:SetScript("OnClick", function() Report(GM.Reset.Defend(p.itemID)) end)
 	row.a:SetShown(p.threat ~= nil)

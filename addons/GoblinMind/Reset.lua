@@ -280,7 +280,7 @@ function R.Emit(id)
 	local st = GM.Ledger and GM.Ledger.Stats and GM.Ledger.Stats(id)
 	R.Positions()[id] = {
 		itemID = id, t0 = Now(), anchor = opp.anchor, target = opp.target,
-		reserved = opp.cost, basis = 0, cost = 0,
+		reserved = opp.cost, basis = 0, cost = 0, avg = opp.avg,
 		bought = 0, posted = 0, sold = 0, sellBase = st and st.sellQ or 0,
 	}
 	R.opps[id] = nil
