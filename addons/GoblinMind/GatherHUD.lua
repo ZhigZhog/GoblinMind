@@ -251,6 +251,13 @@ local function RowClick(row, btn)
 		if G.ShareSpot then G.ShareSpot(row.map, nd, nd.name) end
 		return
 	end
+	-- a running route owns the waypoint slot: its arrival ticker
+	-- waits on the current stop, so a HUD pin would strand it
+	if G.Route and G.Route() then
+		GM.Print(GM.CC("textDim")
+			.. "node hud: a route is running — stop it to pin nodes|r")
+		return
+	end
 	if row.isTracked then
 		if G.NavClear and G.NavClear() then tracked = nil end
 	else

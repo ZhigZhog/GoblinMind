@@ -3230,6 +3230,16 @@ lua.execute('''
 check('hud: clicking the tracked row releases the waypoint',
       lua.eval('GM.Gather.NavTarget()') is None)
 lua.execute('''
+	_HUD_RT = GM.Gather.Route
+	GM.Gather.Route = function() return {} end
+	_WP = nil
+	local row = H.frame.rows[2]
+	row._scripts.OnClick(row, "LeftButton")
+	GM.Gather.Route = _HUD_RT
+''')
+check('hud: row clicks never steal a running route waypoint',
+      lua.eval('_WP') is None and lua.eval('GM.Gather.NavTarget()') is None)
+lua.execute('''
 	_HUD_SHARE = nil
 	local share = GM.Gather.ShareSpot
 	GM.Gather.ShareSpot = function(m, nd) _HUD_SHARE = nd.name end
