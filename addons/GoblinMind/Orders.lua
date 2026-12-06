@@ -1224,6 +1224,7 @@ local RELAY_KEYS = {
 	fill = { "oid", "units", "commit", "mailFrom" },
 	reject = { "oid", "commit", "mailFrom" },
 	cancel = { "oid", "units" },
+	edit = { "oid", "qtyTotal", "pricePerUnit", "backed" },
 	accept = { "oid", "commit", "matsFp" },
 	mrecv = { "cid" },
 	deny = { "oid", "commit" },

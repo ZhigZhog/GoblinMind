@@ -1507,6 +1507,7 @@ def _op_edit(conn, ctx, row):
         ctx['send'](409, {'error': 'floor', 'floor': floor})
         return None
     backed = (row[10] if 'backed' not in body
+              else 0 if str(body['backed']) in ('0', 'False', 'false')
               else 1 if body['backed'] else 0)
     conn.execute(
         'UPDATE orders SET qty_total=?,price_per_unit=?,backed=?,'

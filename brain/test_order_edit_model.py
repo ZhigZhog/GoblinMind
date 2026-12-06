@@ -6,6 +6,7 @@ op, and its mesh 'E' record.
     python -X utf8 brain/test_order_edit_model.py -v
 """
 
+import json
 import sys
 import unittest
 
@@ -41,6 +42,20 @@ function sync()
     OR.Orders = function() return {ORDER} end
     OR.ReserveSync()
     return OR.Reserves()["r1"] and OR.Reserves()["r1"].gold
+end
+function relay_edit(q, p)
+    OR.IsRemote = function() return true end
+    OR.RelayCreds = function() return {u = "me-uuid", k = "rtok", i = 7} end
+    OR.RelayWhisper = function(board, rec) WHISPER = rec end
+    OR.Edit(ORDER, q, p)
+    return WHISPER
+end
+function relay_stage(rec)
+    local f = {}
+    for x in (rec .. ";"):gmatch("([^;]*);") do f[#f + 1] = x end
+    GM.db.relayOut = {}
+    OR.RelayStage("Peer", f)
+    return GM.db.relayOut[1]
 end
 function edit(q, p)
     local rid = OR.Edit(ORDER, q, p)
@@ -84,6 +99,23 @@ class OrderEditModel(unittest.TestCase):
                 ok, gold, rec, _ = env.edit(None, 90)
                 self.assertRegex(rec, r"^E;writs;i1:o1;;90;\d+$")
                 print(f"  {name}: {rec}", file=sys.stderr)
+
+    def test_remote_edit_relays_to_the_host(self):
+        for name, runtime in picker.RUNTIMES:
+            with self.subTest(runtime=name):
+                env = load(runtime)
+                rec = env.relay_edit(None, 90)
+                self.assertRegex(
+                    rec, r"^writs;me-uuid;rtok;ord-[^;]+;edit;i1:o1;-;90;1$")
+                # host side: decode the envelope into the staged body
+                f = env.relay_stage(rec)
+                body = json.loads(bytes.fromhex(f.split("|", 1)[1]))
+                print(f"  {name}: {rec} -> {body}", file=sys.stderr)
+                self.assertEqual(
+                    {k: body.get(k) for k in
+                     ("v", "oid", "qtyTotal", "pricePerUnit", "backed")},
+                    {"v": "edit", "oid": "i1:o1", "qtyTotal": None,
+                     "pricePerUnit": "90", "backed": "1"})
 
 
 if __name__ == "__main__":

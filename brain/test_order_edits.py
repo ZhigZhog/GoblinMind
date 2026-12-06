@@ -57,6 +57,15 @@ class OrderEditTests(OrderBoardCase):
         self.assertEqual((r['order']['qtyTotal'], r['order']['pricePerUnit']),
                          (6, 90))
 
+    def test_relayed_backed_flag_parses(self):
+        # relay envelopes carry every field as text: '0' is unbacked
+        code, r = self.edit({'pricePerUnit': 120, 'backed': '0',
+                             'op': 'e1'})
+        self.assertEqual((code, r['order']['backed']), (200, False))
+        code, r = self.edit({'pricePerUnit': 110, 'backed': '1',
+                             'op': 'e2'})
+        self.assertEqual((code, r['order']['backed']), (200, True))
+
     def test_replay_is_idempotent(self):
         self.edit({'qtyTotal': 7, 'op': 'e1'})
         self.claim('Crafter', 7)
