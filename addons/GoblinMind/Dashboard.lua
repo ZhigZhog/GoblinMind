@@ -11,18 +11,18 @@ local DB = GM.Dashboard
 local W = GM.Widgets
 
 local TABS = {
-	{ key = "dash",   label = "HOME",    short = "HOME" },
-	{ key = "plan",   label = "PLAN",    short = "PLAN" },
-	{ key = "market", label = "MARKET",  short = "MKT" },
-	{ key = "groups", label = "GROUPS",  short = "GRPS" },
-	{ key = "ops",    label = "OPS",     short = "OPS" },
-	{ key = "crafting", label = "CRAFT", short = "CRFT" },
-	{ key = "overview", label = "LEDGER", short = "LDGR" },
-	{ key = "orders", label = "WRITS",  short = "WRIT" },
-	{ key = "gather", label = "GATHER", short = "GTHR" },
-	{ key = "auctions", label = "AUCTIONS", short = "AUCT" },
-	{ key = "destroy", label = "DESTROY", short = "DSTR" },
-	{ key = "settings", label = "SETTINGS", short = "SET" },
+	{ key = "dash", label = "HOME", short = "HOME", hint = "Tasks and an account snapshot." },
+	{ key = "plan", label = "PLAN", short = "PLAN", hint = "Target an item and execute queued steps." },
+	{ key = "market", label = "SHOPPING", short = "SHOP", hint = "Scan the target's listings or find profitable recipes." },
+	{ key = "groups", label = "GROUPS", short = "GRPS", hint = "Organize items and assign operations." },
+	{ key = "ops", label = "OPS", short = "OPS", hint = "Configure shopping, auctioning and other operations." },
+	{ key = "crafting", label = "CRAFT", short = "CRFT", hint = "Browse recipes, check materials and queue crafts." },
+	{ key = "overview", label = "LEDGER", short = "LDGR", hint = "Review wealth, accounts and transactions." },
+	{ key = "orders", label = "WRITS", short = "WRIT", hint = "Post and fill buy orders or browse crafting services." },
+	{ key = "gather", label = "GATHER", short = "GTHR", hint = "Browse resources and build gathering routes." },
+	{ key = "auctions", label = "AUCTIONS", short = "AUCT", hint = "Review listings, bids and bag posting decisions." },
+	{ key = "destroy", label = "DESTROY", short = "DSTR", hint = "Compare the value of materials from destroying items." },
+	{ key = "settings", label = "SETTINGS", short = "SET", hint = "Adjust GoblinMind preferences." },
 }
 
 -- window classes live on each view's GM.View registration now
@@ -128,10 +128,13 @@ function DB.AddTabs(frame, titleFs, currentKey)
 			end
 			local key = t.key
 			b:SetScript("OnClick", function() DB.Switch(key) end)
-			b:SetScript("OnEnter", function() b.text:SetTextColor(GM.RGB("text")) end)
+			b:SetScript("OnEnter", function()
+				if not cur then b.text:SetTextColor(GM.RGB("text")) end
+			end)
 			b:SetScript("OnLeave", function()
 				b.text:SetTextColor(GM.RGB(cur and "accent" or "textDim"))
 			end)
+			W.Tip(b, { t.label, t.hint })
 			anchor = b
 			frame._gmTabs[#frame._gmTabs + 1] = b
 		end
@@ -191,7 +194,7 @@ local function TaskLines()
 	local hits = (GM.Sniper.PendingCount and GM.Sniper.PendingCount())
 		or raw
 	if hits > 0 or raw > 0 then
-		out[#out + 1] = format("%s%d sniper hit%s%s|r — MARKET",
+		out[#out + 1] = format("%s%d sniper hit%s%s|r — SHOPPING · SNIPER",
 			hits > 0 and GM.CC("pos") or GM.CC("textDim"), hits,
 			hits == 1 and "" or "s",
 			raw > hits and GM.CC("textDim") ..
@@ -209,7 +212,7 @@ local function TaskLines()
 		end
 	end
 	if crafts > 0 then
-		out[#out + 1] = format("%d profitable recipe%s craftable — MARKET · CRAFT",
+		out[#out + 1] = format("%d profitable recipe%s craftable — SHOPPING · CRAFT",
 			crafts, crafts == 1 and "" or "s")
 	end
 	if #out == 0 then
