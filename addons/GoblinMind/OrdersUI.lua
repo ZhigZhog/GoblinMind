@@ -1135,8 +1135,11 @@ local function DetRow(r, e, vm)
 	local isSvc = not id
 	local t = W.Terms(ref)
 	local live = id and LiveOrder(id, vm)
-	if r._ref ~= ref then
-		r._ref = ref
+	-- keyed by the live order too: the same item on another board
+	-- is a different order with its own terms
+	local key = live and live.id or ref
+	if r._ref ~= key then
+		r._ref = key
 		-- a live order edits its real terms, not the staged ones
 		local q = live and live.qtyTotal or t.qty
 		r.qty:SetText(q and tostring(q) or "")
