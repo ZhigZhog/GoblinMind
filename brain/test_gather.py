@@ -3285,6 +3285,16 @@ lua.execute('_POS.n, _POS.w = 4990, 5010; _HUD_TICK()')
 check('hud: arriving at the HUD-tracked node auto-releases it',
       lua.eval('GM.Gather.NavTarget()') is None)
 lua.execute('_POS.n, _POS.w = 5000, 5000; _HUD_TICK()')
+lua.execute('''
+	local row = H.frame.rows[1]
+	row._scripts.OnClick(row, "LeftButton")
+	H.SetEnabled(false)
+	_POS.n, _POS.w = 4990, 5010
+	_HUD_TICK()
+''')
+check('hud: arrival still releases the HUD track with the panel off',
+      lua.eval('GM.Gather.NavTarget()') is None)
+lua.execute('H.SetEnabled(true); _POS.n, _POS.w = 5000, 5000; _HUD_TICK()')
 
 # pcall'd driver: a throwing paint prints once per distinct error
 lua.execute('''

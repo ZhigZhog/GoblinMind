@@ -214,6 +214,26 @@ end
 local hud
 local tracked -- record the HUD itself pointed the waypoint at
 
+-- auto-release: the HUD's own track arrived (never a route's,
+-- never a foreign pin — NavClear refuses mid-run). One record's
+-- distance, so the driver runs it even while the panel is off
+function H.CheckArrival()
+	if not tracked then return end
+	local G = GM.Gather
+	local nav = G.NavTarget and G.NavTarget()
+	if not (nav and H.IsTracked(nav, nil, tracked)) then
+		tracked = nil
+		return
+	end
+	local n, w = Player()
+	local tn, tw = RecNW(tracked)
+	if not (n and tn and tw) then return end
+	local dn, dw = tn - n, tw - w
+	if dn * dn + dw * dw <= ARRIVE_YD * ARRIVE_YD and G.NavClear() then
+		tracked = nil
+	end
+end
+
 local function FS(parent, size, colKey)
 	return GM.MakeFontString(parent, GM.FONT, size,
 		colKey or "text", "OUTLINE")
@@ -369,24 +389,8 @@ end
 function H.Paint()
 	if not H.Enabled() or MapShown() then return Hide() end
 	local G = GM.Gather
+	H.CheckArrival()
 	local rows = H.Rows()
-	-- auto-release: the HUD's own track arrived (never a route's,
-	-- never a foreign pin — NavClear refuses mid-run)
-	if tracked and rows then
-		local nav = G.NavTarget and G.NavTarget()
-		if not nav then
-			tracked = nil
-		else
-			for _, r in ipairs(rows) do
-				if r.nd == tracked and r.tracked
-					and r.dist <= ARRIVE_YD
-					and G.NavClear() then
-					tracked = nil
-					r.tracked = false
-				end
-			end
-		end
-	end
 	if not rows or not rows[1] then return Hide() end
 	local f = Build()
 	f:SetAlpha(H.Alpha())
@@ -439,6 +443,7 @@ driver:SetScript("OnUpdate", function(_, dt)
 	acc = 0
 	if not H.Enabled() then
 		if hud and hud:IsShown() then hud:Hide() end
+		if tracked then pcall(H.CheckArrival) end
 		return
 	end
 	local ok, err = pcall(H.Paint)
