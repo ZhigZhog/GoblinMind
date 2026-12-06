@@ -1765,7 +1765,7 @@ local function Data()
 	-- color and the headline. Scan plans (mode set — vendoring,
 	-- shopscan, cancelscan…) have no ev to verdict — the loss
 	-- gate's own rule at the confirm path is the same check
-	if PQ.plan and not PQ.plan.mode then
+	if PQ.plan and (not PQ.plan.mode or PQ.plan.mode == "reset") then
 		vm.verdict, vm.verdictNote =
 			GM.Solver.Verdict(PQ.plan, GM.db)
 	end
@@ -2064,7 +2064,8 @@ function PQ.Refresh(vm)
 		local sub = PQ.submitFlash and (GetTime() - PQ.submitFlash < 3)
 			and (GM.CC("textDim") .. " · submitted — verifying|r") or ""
 		ui.summary2:SetText(format("spend %s%s · net %s · %s%s",
-			GM.Money(PQ.plan.spend), dep, GM.Money(PQ.plan.ev), note, sub))
+			GM.Money(PQ.plan.spend), dep, GM.Money(PQ.plan.ev),
+			note or "", sub))
 		end
 		ui.exec:Show()
 		local pcPending = vm.pendingConfirm

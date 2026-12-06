@@ -154,6 +154,14 @@ function RU.Toggle()
 	if ui.frame:IsShown() then ui.frame:Hide() else RU.Show() end
 end
 
+-- repaint when async item names land — opp rows snapshot before the
+-- cache warms, so they need a refresh on GET_ITEM_INFO_RECEIVED
+if GM.OnItemInfoLoaded then
+	GM.OnItemInfoLoaded(function()
+		if ui and ui.frame:IsShown() then RU.Refresh() end
+	end)
+end
+
 GM.View.Register("reset", { class = "peer",
 	Show = RU.Show, Hide = RU.Hide, Toggle = RU.Toggle,
 	Data = Data, Refresh = RU.Refresh, IsShown = RU.IsShown,
