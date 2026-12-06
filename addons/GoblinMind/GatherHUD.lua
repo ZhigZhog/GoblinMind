@@ -262,8 +262,8 @@ local function RowClick(row, btn)
 	H.Paint()
 end
 
-local function MakeRow(i)
-	local row = CreateFrame("Button", nil, hud)
+local function MakeRow(i, parent)
+	local row = CreateFrame("Button", nil, parent)
 	row:SetSize(W_HUD - 8, ROW_H - 2)
 	row:SetPoint("TOPLEFT", 4, -16 - (i - 1) * ROW_H)
 	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -342,7 +342,7 @@ local function Build()
 	title:SetPoint("TOPLEFT", 6, -3)
 	f.title = title
 	f.rows = {}
-	for i = 1, H.MAX_ROWS do f.rows[i] = MakeRow(i) end
+	for i = 1, H.MAX_ROWS do f.rows[i] = MakeRow(i, f) end
 	f:Hide()
 	hud = f
 	H.frame = f

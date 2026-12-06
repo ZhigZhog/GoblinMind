@@ -3074,6 +3074,7 @@ lua.execute('''
 	_HUD_CF = CreateFrame
 	CreateFrame = function(...)
 		local f = Loose(_HUD_CF(...))
+		f._parentArg = select(3, ...)
 		local tex = f.CreateTexture
 		function f:CreateTexture(...)
 			local t = Loose(tex(self, ...))
@@ -3203,6 +3204,8 @@ check('hud: kind color stripe from G.KindCol',
       and abs(bar[2] - col[2]) < 1e-6)
 check('hud: distance + cardinal text',
       lua.eval('H.frame.rows[2].dist._text') == '40 yd N')
+check('hud: rows are children of the HUD panel',
+      lua.eval('H.frame.rows[1]._parentArg == H.frame'))
 check('hud: surplus rows hidden',
       lua.eval('H.frame.rows[5]:IsShown()') is False)
 
