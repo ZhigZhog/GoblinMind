@@ -3261,6 +3261,9 @@ lua.execute('''
 	local row = H.frame.rows[2]
 	row._scripts.OnClick(row, "LeftButton")
 ''')
+check('hud: clearing after a re-pin restores the player pin',
+      lua.eval('_WP ~= nil and ((_WP.position and _WP.position.x) or _WP.x) == 0.9'))
+lua.execute('_WP = nil')
 check('hud: row clicks never steal a running route waypoint',
       lua.eval('_WP') is None and lua.eval('GM.Gather.NavTarget()') is None)
 lua.execute('''

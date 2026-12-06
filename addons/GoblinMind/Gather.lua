@@ -2541,7 +2541,12 @@ function G.NavTo(map, x, y)
 			return nil, "waypoints disabled"
 		end
 	end
-	if not nav.savedSet then
+	if nav.savedSet then
+		-- the player swapped our pin for their own since: that pin
+		-- is now what release must put back, not the older one
+		local cur, cm, cx, cy = NavWaypoint()
+		if cur and not NavOwns(cur, cm, cx, cy) then nav.saved = cur end
+	else
 		local prev, meta = NavWaypoint()
 		if prev or meta == "empty" then
 			nav.saved = prev
