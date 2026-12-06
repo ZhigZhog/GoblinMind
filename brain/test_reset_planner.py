@@ -315,6 +315,23 @@ check("login restores qualified opportunity for the current fresh book",
 check("queuing a reset removes its stored opportunity", R.Emit(id) ~= nil and saved() == nil, true)
 
 reset()
+PQ.plan = nil
+GM.AH.bookSubs[1](rows, book)
+R.opps = {}
+GoblinMindSettings.minProfitMargin = 3
+fire_event("PLAYER_LOGIN")
+check("login rejects a saved opportunity below the new margin floor", R.opps[id] == nil, true)
+
+reset()
+GM.AH.bookSubs[1](rows, book)
+R.opps = {}
+fire_event("PLAYER_LOGIN")
+GoblinMindSettings.minProfitMargin = 3
+local marginPlan, marginErr = R.Emit(id)
+check("sweep rechecks margin raised after restore",
+	marginPlan and "queued" or marginErr, "under margin floor")
+
+reset()
 GM.AH.bookSubs[1](rows, book)
 R.opps = {}
 GM.db.books[scope].t = bookT + 1
