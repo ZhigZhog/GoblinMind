@@ -14,6 +14,7 @@ local Btn = W.Btn
 local MAX_ROWS = 3
 local ROW_H = 20
 local HEAD_H = 18
+local SUMMARY_H = 24
 local floor = math.floor
 
 -- section height AHUI reserves in its layout
@@ -33,6 +34,8 @@ end
 
 function RU.Data()
 	local vm = GM.Model.Resets()
+	vm.hasActions = #vm.opps > 0 or #vm.positions > 0
+	vm.expanded = vm.hasActions or GM.Model.Pref("resetDockExpanded")
 	vm.stale = GM.Model.Pref("resetStaleDays")
 	vm.defend = GM.Model.Pref("resetDefendPct")
 	if ui and ui.frame:IsVisible() then
@@ -109,8 +112,21 @@ function RU.Build(parent)
 	ui = {}
 	local f = CreateFrame("Frame", nil, parent)
 	GM.Panel(f, "contLowest")
-	f:SetHeight(RU.HEIGHT)
+	f:SetHeight(SUMMARY_H)
 	ui.frame = f
+	ui.summary = GM.MakeFontString(f, GM.FONT, 10, "textDim")
+	ui.summary:SetPoint("TOPLEFT", 8, -6)
+	ui.summary:SetText(GM.L("Reset planner · nothing to act on"))
+	ui.toggle = Btn(f, 76, "EXPAND", function()
+		GM.Model.SetPref("resetDockExpanded", not GM.Model.Pref("resetDockExpanded"))
+		GM.View.Refresh("ah")
+	end)
+	ui.toggle:SetSize(76, 16)
+	ui.toggle:SetPoint("TOPRIGHT", -4, -4)
+	f = CreateFrame("Frame", nil, f)
+	f:SetAllPoints()
+	f:Hide()
+	ui.details = f
 	local posY = -6 - HEAD_H - MAX_ROWS * ROW_H
 	ui.oppHead = Header(f, -6, GM.L("RESET OPPORTUNITIES"))
 	ui.room = GM.MakeFontString(f, GM.FONT, 9, "textDim")
@@ -128,7 +144,7 @@ function RU.Build(parent)
 	ui.emptyOpp = Empty(f, -6 - HEAD_H - 4,
 		GM.L("none qualified — scans fill this in"))
 	ui.emptyPos = Empty(f, posY - HEAD_H - 4, GM.L("no resets tracked"))
-	return f
+	return ui.frame
 end
 
 local function PaintOpp(row, o, name)
@@ -167,6 +183,14 @@ end
 function RU.Refresh(vm)
 	if not (ui and ui.frame:IsVisible()) then return end
 	vm = vm or RU.Data()
+	ui.summary:SetShown(not vm.expanded)
+	ui.details:SetShown(not not vm.expanded)
+	ui.toggle:SetShown(not vm.hasActions)
+	ui.toggle.text:SetText(vm.expanded and GM.L("COLLAPSE") or GM.L("EXPAND"))
+	if not vm.expanded then return SUMMARY_H end
+
+	ui.room:ClearAllPoints()
+	ui.room:SetPoint("TOPRIGHT", vm.hasActions and -8 or -88, -6)
 	ui.room:SetText(format(GM.L("headroom %s · at risk %s"),
 		Money(vm.headroom), Money(vm.exposure)))
 	Count(ui.oppHead, GM.L("RESET OPPORTUNITIES"), #vm.opps)
@@ -185,4 +209,5 @@ function RU.Refresh(vm)
 	if not ui.defend:HasFocus() then
 		ui.defend:SetText(tostring(floor((vm.defend or 0) * 100 + 0.5)))
 	end
+	return RU.HEIGHT
 end

@@ -12,6 +12,7 @@ local S = GM.Shopping
 local ui
 local ROWS = 13 -- 14 rows ended 4px from the frame bottom and clipped the footer
 local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
+local BUY_HINT = "one protected call per click · items = PlaceBid · commodities = quote → CONFIRM"
 
 -- ============ window ============
 
@@ -173,8 +174,7 @@ local function Build()
 	ui.listCount = GM.MakeFontString(header, GM.FONT, 9, "textDim")
 	ui.listCount:SetPoint("TOPRIGHT", -8, -4)
 
-	local foot = GM.MakeFontString(f, GM.FONT, 9, "secondary")
-	foot:SetText("one protected call per click · items = PlaceBid · commodities = quote → CONFIRM")
+	ui.scanHint = GM.MakeFontString(f, GM.FONT, 9, "secondary")
 
 	-- ============ layout wiring ============
 	-- mode buttons / status / column header / row list / foot, with
@@ -197,9 +197,9 @@ local function Build()
 		{ height = 18 })
 	root:Add(u:Adopt(ui.list, { width = 660, height = ROWS * 24 + 8 }),
 		{ height = "fill" })
-	local footRow = u:Row(root, {})
+	local footRow = u:Row(root, { gap = "sm" })
 	root:Add(footRow, { height = 18 })
-	footRow:Add(u:Adopt(foot, { width = 560, height = 12 }),
+	footRow:Add(u:Adopt(ui.scanHint, { height = 12 }),
 		{ width = "fill", height = 12, align = "center" })
 	footRow:Add(u:Adopt(ui.action, { width = 80, height = 16 }),
 		{ width = 80, height = 16, align = "center" })
@@ -257,18 +257,22 @@ end
 
 -- ============ shop scan ============
 
-function S.ShopScan()
-	-- the plan window targets items two ways: SetItem puts it on
-	-- PQ.itemID, SetScanPlan (post/cancel/craft plans) carries it on
-	-- plan.itemID — accept either or the scan looks dead
-	local id = GM.PlanQueue.itemID
-		or (GM.PlanQueue.plan and GM.PlanQueue.plan.itemID)
-	if not id then
-		S.Status(GM.CC("warn") .. "target an item first — /goblin [item]|r")
-		return
-	end
+local function ScanTarget()
 	if not GM.AH.open then
-		S.Status(GM.CC("warn") .. "auction house is not open|r")
+		return nil, GM.L("Open the Auction House")
+	end
+	local pq = GM.PlanQueue
+	local id = pq.itemID or (pq.plan and pq.plan.itemID)
+	if not id then
+		return nil, GM.L("Target an item in PLAN to scan")
+	end
+	return id
+end
+
+function S.ShopScan()
+	local id, reason = ScanTarget()
+	if not id then
+		S.Status(GM.CC("warn") .. reason .. "|r")
 		return
 	end
 	S.itemID = id
@@ -559,10 +563,7 @@ local function Data()
 		PushGroup(asks, function(a) return a.itemID end)
 		return {
 			display = display, mode = "shop",
-			empty = #asks == 0 and (not GM.AH.open
-				and "Open the Auction House to scan listings."
-				or S.itemID and "No listings found for this item."
-				or "Target an item in PLAN, then click SCAN."),
+			empty = #asks == 0 and S.itemID and "No listings found for this item.",
 		}
 	end
 	-- CRAFT mode: flat recipe rows sorted by profit
@@ -581,8 +582,15 @@ function S.Refresh(vm)
 	local labels = HDR_LABELS[ui.mode] or HDR_LABELS.shop
 	for i, fs in ipairs(ui.hdrFs or {}) do fs:SetText(labels[i] or "") end
 	ui.modeTabs.set(ui.mode)
-	ui.action:SetShown(ui.mode == "shop")
-	ui.action:SetEnabled(GM.AH.open)
+	local shop = ui.mode == "shop"
+	ui.action:SetShown(shop)
+	local target, reason = ScanTarget()
+	ui.action:SetEnabled(target ~= nil)
+	ui.action:SetAlpha(target and 1 or 0.55)
+	ui.action.text:SetTextColor(GM.RGB(target and "text" or "textDim"))
+	local blocked = shop and reason
+	ui.scanHint:SetText(blocked or BUY_HINT)
+	ui.scanHint:SetJustifyH(blocked and "RIGHT" or "LEFT")
 
 	local pc = GM.AH.pendingConfirm
 	-- ============ tree display from the vm ============
@@ -669,6 +677,7 @@ function S.Refresh(vm)
 end
 
 GM.View.Register("market", {
+	events = { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED" },
 	Show = S.Show, Hide = S.Hide, Toggle = S.Toggle,
 	Data = Data,
 	Refresh = S.Refresh,
