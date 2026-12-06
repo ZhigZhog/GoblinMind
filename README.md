@@ -313,6 +313,7 @@ over the mesh when the backend is unreachable.
 | `/goblin onboard` | replay the first-run onboarding wizard |
 | `/goblin import` | addon-settings import screen (TSM etc.) |
 | `/goblin status` | feed, backend, and mesh health |
+| `/goblin meshprobe [reset]` | live mesh counters: beacons, node trickle, presence, relay round trips |
 | `/goblin perf` | 8s diagnostic sample (counters, frame walk) |
 | `/goblin settings` / `options` | profiles, import/export, bug reports |
 | `/goblin bug` | bug report window |

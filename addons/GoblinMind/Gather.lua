@@ -736,6 +736,7 @@ local PRES_TICK = 30      -- timer cadence
 local PRES_KEEP = 120     -- max silence before a refresh send
 local PRES_MOVE = 150     -- yards moved that sends early
 local presTx             -- { map, n, w, t } last sent
+G.presRx = 0             -- heartbeats accepted (meshprobe reads it)
 
 local function PresenceTick()
 	if not (GM.Mesh and GM.Mesh.Send) then return end
@@ -761,6 +762,7 @@ function G.MeshPresenceIn(f, sender)
 		return
 	end
 	peers[sender] = { map = map, n = n, w = w, t = time() }
+	G.presRx = G.presRx + 1
 end
 
 local function PeersLive(now)

@@ -979,6 +979,20 @@ local function evDrop(ev, byId, res, pullT, liveIds)
 	return (ev.t or 0) < time() - LIVE_TTL
 end
 
+-- relayed writ op left the overlay — close its meshprobe round
+-- trip (same outcome split as Orders.TripDrop)
+local function tripDrop(ev, byId, res)
+	if not (ev.rid and GM.Mesh and GM.Mesh.TripClose) then return end
+	local r = res and res[ev.rid]
+	local out
+	if r and not r.ok then out = "fail"
+	elseif not evConfirmed(ev, byId)
+		and (ev.t or 0) < time() - LIVE_TTL then
+		out = "lost"
+	end
+	GM.Mesh.TripClose("op", ev.rid, out)
+end
+
 local function shallow(o)
 	local c = {}
 	for k, v in pairs(o) do c[k] = v end
@@ -1167,7 +1181,10 @@ function W.Writs()
 	for _, L in pairs(W.live) do
 		for i = #L, 1, -1 do
 			if evDrop(L[i], byId, res, pullT) then
-				if L[i].rly then W.Unstage(L[i].rid) end
+				if L[i].rly then
+					W.Unstage(L[i].rid)
+					tripDrop(L[i], byId, res)
+				end
 				table.remove(L, i)
 			end
 		end

@@ -660,6 +660,21 @@ local function evDrop(ev, byId, res, pullT, liveIds)
 	return (ev.t or 0) < time() - LIVE_TTL
 end
 
+-- relayed op left the overlay — close its meshprobe round trip:
+-- confirmed by a pull = ok, server error = fail, TTL = lost. X
+-- replies close failures first; a second close is a no-op
+function OR.TripDrop(ev, res, byId, liveIds)
+	if not (ev.rid and GM.Mesh and GM.Mesh.TripClose) then return end
+	local r = res and res[ev.rid]
+	local out
+	if r and not r.ok then out = "fail"
+	elseif not evConfirmed(ev, byId, liveIds)
+		and (ev.t or 0) < time() - LIVE_TTL then
+		out = "lost"
+	end
+	GM.Mesh.TripClose("op", ev.rid, out)
+end
+
 local function shallow(o)
 	local c = {}
 	for k, v in pairs(o) do c[k] = v end
@@ -752,7 +767,10 @@ function OR.Orders(name)
 				-- remote ops never reach orderResults — when
 				-- their ev drops, unstage so reload can't
 				-- re-pend a phantom
-				if L[i].rly then OR.Unstage(L[i].rid) end
+				if L[i].rly then
+					OR.Unstage(L[i].rid)
+					OR.TripDrop(L[i], res, byId, liveIds)
+				end
 				table.remove(L, i)
 			end
 		end
@@ -1231,6 +1249,9 @@ function OR.RelayCredsSet(board, iid, uuid, rtoken)
 	GM.db.relay = GM.db.relay or {}
 	GM.db.relay[board] = { i = iid, u = uuid, k = rtoken }
 	OR.relay.reg[board] = nil
+	if GM.Mesh and GM.Mesh.TripClose then
+		GM.Mesh.TripClose("reg", board)
+	end
 	-- ops pended behind register flush as real ops now
 	local q = GM.db.relayPend and GM.db.relayPend[board]
 	GM.db.relayPend[board] = nil
@@ -1290,6 +1311,9 @@ end
 function OR.RelayRegister(board)
 	if OR.relay.reg[board] then return end
 	OR.relay.reg[board] = true
+	if GM.Mesh and GM.Mesh.TripOpen then
+		GM.Mesh.TripOpen("reg", board)
+	end
 	-- register is a pseudo-verb: no creds exist yet — the Y reply
 	-- IS the creds
 	local rec = table.concat({ board, OR.MyUUID() or "?", "-",
@@ -1300,6 +1324,9 @@ end
 function OR.RelaySend(board, verb, fields, rid, creds)
 	local keys = RELAY_KEYS[verb]
 	if not keys then return end
+	if rid and GM.Mesh and GM.Mesh.TripOpen then
+		GM.Mesh.TripOpen("op", rid)
+	end
 	local p = { board, (creds and creds.u) or OR.MyUUID() or "?",
 		creds.k or "-", rid, verb }
 	for _, k in ipairs(keys) do
@@ -1329,6 +1356,9 @@ function OR.RelayAsk(board, force)
 	local gen = math.random(1, 2147483647)
 	OR.relay.askGen[board] = gen
 	OR.relay.asks[gen] = { board = board, t0 = now }
+	if GM.Mesh and GM.Mesh.TripOpen then
+		GM.Mesh.TripOpen("snap", board)
+	end
 	if GM.Mesh and GM.Mesh.Send then
 		-- v2 ask: Q carries our KNOWN snapshot t so servers with
 		-- nothing newer stay silent (mDNS known-answer); eligible
@@ -1570,6 +1600,9 @@ function OR.RelayIngest(kind, f, sender)
 		-- the pin so the next stream (any asker, any server) can bind
 		rb.t = time()
 		OR.relay.src[f[1]] = nil
+		if GM.Mesh and GM.Mesh.TripClose then
+			GM.Mesh.TripClose("snap", f[1])
+		end
 		for i = #rb.orders, 1, -1 do
 			if rb.orders[i]._gen ~= gen then
 				table.remove(rb.orders, i)
@@ -1979,6 +2012,9 @@ function OR.MeshWhisper(kind, body, sender)
 	elseif kind == "X" then
 		GM.db.relayErr = GM.db.relayErr or {}
 		GM.db.relayErr[f[1]] = tonumber(f[2]) or 0
+		if GM.Mesh and GM.Mesh.TripClose then
+			GM.Mesh.TripClose("op", f[1], "fail")
+		end
 	end
 end
 
