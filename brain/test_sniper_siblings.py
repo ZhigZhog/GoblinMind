@@ -15,6 +15,7 @@ local function noop() end
 local widgetMethods = {
 	SetPoint = noop, SetSize = noop, EnableMouseWheel = noop,
 	SetEnabled = noop, SetTextColor = noop, SetZebra = noop, Add = noop,
+	SetColorTexture = noop, SetAlpha = noop,
 	SetText = function(self, text) self.value = text end,
 	SetShown = function(self, shown) self.shown = shown end,
 	Show = function(self) self.shown = true end,
@@ -41,6 +42,7 @@ GM.Widgets = {
 	ColumnRow = function(_, spec)
 		local row = CreateFrame("Frame")
 		row.name = CreateFrame()
+		row.bg = CreateFrame()
 		for _, col in ipairs(spec.cols) do row[col.key] = CreateFrame() end
 		rows[#rows + 1] = row
 		return row

@@ -2,8 +2,8 @@ local _, GM = ...
 
 -- Part 6b: sniper feed. ReplicateItems dumps the entire book (read
 -- query, safe on a timer — TSM does the same). Results carry link +
--- stackSize + buyout but NO auctionID, so hits only DETECT: a row
--- click re-queries the item's book and buys the matching listing —
+-- stackSize + buyout but NO auctionID, so hits only DETECT: a buy
+-- or bid click re-queries the item's book for the next click —
 -- detection and purchase stay separate hardware clicks.
 
 GM.Sniper = { hits = {}, snapshot = nil, lastT = 0 }

@@ -1,9 +1,13 @@
 #!/usr/bin/env python
-"""Drive the real Sniper BID cell from a replicate snapshot to PlaceBid."""
+"""Drive the Sniper row actions from a replicate snapshot to PlaceBid."""
 
+import argparse
+import subprocess
 import unittest
 
 from test_bid_only import ADDON, ROOT, SETUP, lua51, luajit21
+
+REF = None
 
 
 FIXTURE = r'''
@@ -20,6 +24,15 @@ GM.AH.open = true
 local function widget()
 	return setmetatable({
 		SetScript = function(self, event, fn) self[event] = fn end,
+		SetText = function(self, value) self.value = value end,
+		SetEnabled = function(self, enabled) self.enabled = enabled end,
+		SetColorTexture = function(self) self.selected = true end,
+		SetZebra = function(self) self.bg.selected = false end,
+		Click = function(self)
+			assert(rawget(self, "OnClick"), "Sniper action was not painted")
+			assert(self.enabled ~= false, "Sniper action was disabled")
+			self:OnClick("LeftButton")
+		end,
 	}, { __index = function() return function() end end })
 end
 local ui = {
@@ -31,9 +44,10 @@ local ui = {
 for i = 1, 13 do
 	local row = widget()
 	for _, k in ipairs({ "name", "qty", "bid", "unit", "tl", "cap",
-			"pct", "state", "x", "bidBtn" }) do
+			"pct", "state", "x", "bidBtn", "buyBtn", "bg" }) do
 		row[k] = widget()
 	end
+	row.bidBtn.text, row.buyBtn.text = widget(), widget()
 	ui.rows[i] = row
 end
 for i = 1, math.huge do
@@ -43,6 +57,9 @@ for i = 1, math.huge do
 		debug.setupvalue(GM.SniperUI.Refresh, i, ui)
 		break
 	end
+end
+GM.View.Refresh = function(key)
+	if key == "sniper" then GM.SniperUI.Refresh() end
 end
 
 local first = { auctionID = 101, quantity = 2, buyoutAmount = 50, minBid = 20 }
@@ -74,7 +91,7 @@ return function(scenario)
 	assert(scenario == "linkless" or hit.bid == 30, "snapshot bid changed")
 	GM.SniperUI.Refresh()
 	local row = ui.rows[1]
-	assert(rawget(row.bidBtn, "OnClick"), "Sniper BID cell was not painted")
+	assert(rawget(row.bidBtn, "OnClick"), "Sniper bid action was not painted")
 
 	-- A new cheaper listing appeared after the snapshot. Also distinguish
 	-- the selected stack from a different quantity at the same unit price.
@@ -88,11 +105,50 @@ return function(scenario)
 		tinsert(lots, { auctionID = 404, quantity = 3, buyoutAmount = 80, minBid = 21 })
 	end
 
+	if scenario == "buy" then
+		row:Click()
+		assert(not hit.state and not placed, "row selection started a transaction")
+		assert(row.bg.selected == true, "selected row was not highlighted")
+		assert(row.buyBtn.text.value == "Buy" and row.bidBtn.text.value == "Bid +1c",
+			"buy and bid were not explicitly labelled")
+		row.buyBtn:Click()
+		assert(not placed and row.buyBtn.text.value == "Checking…" and not row.buyBtn.enabled,
+			"Buy did not check the listing first")
+		deliver()
+		assert(not placed and row.buyBtn.text.value == "Buy now",
+			"live buy result was not painted before the second click")
+		row.buyBtn:Click()
+		return hit.done, placed and placed[1], placed and placed[2]
+	end
+	if scenario == "aggregate" then
+		hit.state, hit.live = "ready", { unit = hit.unit }
+		local calls = {}
+		GM.AH.Execute = function(step)
+			calls[#calls + 1] = step.kind
+			if step.kind == "buy" then
+				GM.AH.pendingConfirm = { itemID = id, quote = true }
+				return "confirm"
+			end
+			return true
+		end
+		GM.SniperUI.Refresh()
+		assert(not row.bidBtn.enabled, "aggregate lot showed an enabled Bid action")
+		GM.Shopping.BidHit(hit)
+		assert(#calls == 0, "Bid started a commodity purchase")
+		row.buyBtn:Click()
+		assert(row.buyBtn.text.value == "Confirm" and not row.bidBtn.enabled,
+			"staged commodity did not show a separate Confirm action")
+		GM.Shopping.BidHit(hit)
+		assert(#calls == 1, "Bid confirmed a commodity purchase")
+		row.buyBtn:Click()
+		return table.concat(calls, ","), hit.done
+	end
+
 	if scenario == "buy-ready" or scenario == "buy-in-flight" then
-		row:OnClick("LeftButton")
+		row.buyBtn:Click()
 		if scenario == "buy-ready" then deliver() end
 	end
-	row.bidBtn:OnClick()
+	row.bidBtn:Click()
 	if placed then return nil, placed[1], placed[2], "premature bid" end
 	deliver()
 	assert(not placed, "scan callback placed a bid")
@@ -102,7 +158,7 @@ return function(scenario)
 	local armed = hit.live and hit.live.id
 	local status = hit.done and "gone" or hit.state or "retry"
 	if status == "retry" then assert(not hit.wantBid, "bid intent was not cleared") end
-	if armed then row.bidBtn:OnClick() end
+	if armed then row.bidBtn:Click() end
 	return armed, placed and placed[1], placed and placed[2], status
 end
 '''
@@ -114,13 +170,18 @@ def run_case(runtime, scenario):
     lua.execute(SETUP)
     lua.execute("GM.MoneyShort = tostring")
     for name in ("AH", "Auctioning", "Ops", "Shopping", "Sniper", "SniperUI"):
-        lua.execute((ADDON / f"{name}.lua").read_text(encoding="utf-8"),
-                    "GoblinMind", lua.globals().GM)
+        path = ADDON / f"{name}.lua"
+        source = (
+            subprocess.check_output(["git", "show", f"{REF}:{path.relative_to(ROOT).as_posix()}"],
+                                    cwd=ROOT).decode("utf-8")
+            if REF else path.read_text(encoding="utf-8")
+        )
+        lua.execute(source, "GoblinMind", lua.globals().GM)
     return lua.execute(FIXTURE)(scenario)
 
 
 class SniperBidTargetTest(unittest.TestCase):
-    def test_bid_cell(self):
+    def test_bid_button(self):
         for label, runtime in (("Lua 5.1", lua51), ("LuaJIT 2.1", luajit21)):
             for scenario, expected in (
                 ("selected", (202, 202, 32, "ready")),
@@ -137,6 +198,21 @@ class SniperBidTargetTest(unittest.TestCase):
                           f"amount={amount}, state={status}", flush=True)
                     self.assertEqual(got, expected)
 
+    def test_separate_actions(self):
+        for label, runtime in (("Lua 5.1", lua51), ("LuaJIT 2.1", luajit21)):
+            for scenario, expected in (
+                ("buy", (True, 101, 100)),
+                ("aggregate", ("buy,confirm", True)),
+            ):
+                with self.subTest(runtime=label, scenario=scenario):
+                    got = run_case(runtime, scenario)
+                    print(f"{label} {scenario}: {got}", flush=True)
+                    self.assertEqual(got, expected)
+
 
 if __name__ == "__main__":
-    unittest.main()
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--ref")
+    args, remaining = parser.parse_known_args()
+    REF = args.ref
+    unittest.main(argv=[__file__, *remaining])
