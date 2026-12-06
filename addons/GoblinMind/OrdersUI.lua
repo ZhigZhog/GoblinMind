@@ -906,6 +906,28 @@ local function SvcRow(r, e, vm)
 	r:Show()
 end
 
+local function ClaimUnits()
+	return math.max(1, math.floor(tonumber(ui.claimQty:GetText()) or 1))
+end
+
+-- PLAN: the board→plan deep link — queues the craft plan for the
+-- row's units in the planner; shown only when a learned recipe
+-- makes the item. Rides the cacc slot (free on want/mine rows).
+local function PlanBtn(r, itemID, units, right)
+	local on = itemID and OR.FillRecipe(itemID) ~= nil
+	r.cacc:SetShown(on)
+	if not on then return end
+	r.cacc.text:SetText("PLAN")
+	r.cacc:ClearAllPoints()
+	r.cacc:SetPoint("RIGHT", right or -56, 0)
+	r.cacc:SetScript("OnClick", function()
+		local n = units()
+		OR.PlanFill(itemID, n)
+		ui.postMsg:SetText(string.format(
+			"craft plan queued for x%d — see the planner", n))
+	end)
+end
+
 local function WantRow(r, e, vm)
 	local o = e.want
 	r.cbg:Show()
@@ -914,6 +936,7 @@ local function WantRow(r, e, vm)
 	if o.mats and o.mats ~= "buyer" then
 		flags[#flags + 1] = "mats:" .. o.mats end
 	if not o.backed then flags[#flags + 1] = "unfunded" end
+	if o.edited then flags[#flags + 1] = "edited" end
 	local tag = o.poster or "?"
 	if o.posterUUID == vm.me then tag = tag .. " |cff5fd35f(you)|r" end
 	local left = (o.expires or 0) - time()
@@ -927,6 +950,9 @@ local function WantRow(r, e, vm)
 		table.concat(flags, " ")))
 	r.ctxt:Show()
 	local mine = o.posterUUID == vm.me
+	PlanBtn(r, not mine and o.itemID, function()
+		return math.min(ClaimUnits(), o.remaining or ClaimUnits())
+	end)
 	r.claim.text:SetText(mine and "CANCEL" or "CLAIM")
 	r.claim:SetWidth(48)
 	r.claim:SetShown(o._pendOp ~= "cancel")
@@ -936,9 +962,7 @@ local function WantRow(r, e, vm)
 			OR.ReserveRelease(o.id)
 			ui.postMsg:SetText("cancel staged (flush to apply)")
 		else
-			local units = math.max(1, math.floor(
-				tonumber(ui.claimQty:GetText()) or 1))
-			OR.Claim(o.board, o.id, units)
+			OR.Claim(o.board, o.id, ClaimUnits())
 			ui.postMsg:SetText("claim staged (flush to apply)")
 		end
 		OU.Refresh()
@@ -1032,6 +1056,9 @@ local function MineRow(r, e, vm)
 		left > 0 and string.format("%dh left",
 			math.ceil(left / 3600)) or "expired", flag))
 	r.ctxt:Show()
+	PlanBtn(r, o.itemID, function()
+		return (c.units or 1) - (c.unitsFilled or 0)
+	end, -72)
 	r.claim.text:SetText("SEND COD")
 	r.claim:SetWidth(64)
 	r.claim.text:SetWidth(56)
@@ -1108,10 +1135,15 @@ local function DetRow(r, e, vm)
 	local isSvc = not id
 	local t = W.Terms(ref)
 	local live = id and LiveOrder(id, vm)
-	if r._ref ~= ref then
-		r._ref = ref
-		r.qty:SetText(t.qty and tostring(t.qty) or "")
-		r.price:SetCopper(t.price)
+	-- keyed by the live order too: the same item on another board
+	-- is a different order with its own terms
+	local key = live and live.id or ref
+	if r._ref ~= key then
+		r._ref = key
+		-- a live order edits its real terms, not the staged ones
+		local q = live and live.qtyTotal or t.qty
+		r.qty:SetText(q and tostring(q) or "")
+		r.price:SetCopper(live and live.pricePerUnit or t.price)
 		r.mats.text:SetText("mats:" .. (t.mats or "buyer"))
 		r.ttl:SetText(t.ttl and tostring(t.ttl) or "")
 		r.note:SetText(t.note or "")
@@ -1163,12 +1195,19 @@ local function DetRow(r, e, vm)
 	end)
 	r.sug:Show()
 	r.sug:SetScript("OnClick", function()
-		local sug = W.Suggest(ref,
-			tonumber(r.qty:GetText()) or tonumber(t.qty) or 1)
+		local n = tonumber(r.qty:GetText()) or tonumber(t.qty) or 1
+		local sug = W.Suggest(ref, n)
 		if sug and sug.price then
-			r.price:SetCopper(sug.price)
-			W.SetTerms(ref, "price", sug.price)
-			dirtyIfListed()
+			if live then
+				-- a live order's price field is per unit; Suggest
+				-- prices the whole stack
+				r.price:SetCopper(math.floor(sug.price
+					/ math.max(1, n) + 0.5))
+			else
+				r.price:SetCopper(sug.price)
+				W.SetTerms(ref, "price", sug.price)
+				dirtyIfListed()
+			end
 			ui.postMsg:SetText(string.format(
 				"suggest %s (mats %s · market %s)",
 				GoldText(sug.price),
@@ -1190,6 +1229,18 @@ local function DetRow(r, e, vm)
 		r.hint:SetText(string.format("order live: %d/%d filled%s",
 			live.qtyFilled or 0, live.qtyTotal or 0,
 			live._pendOp and (" · pending " .. live._pendOp) or ""))
+		DetBtn(r, 4, "UPDATE", "accent", function()
+			local q, p = fields()
+			q = q ~= live.qtyTotal and q or nil
+			p = p > 0 and p ~= live.pricePerUnit and p or nil
+			if q or p then
+				OR.Edit(live, q, p)
+				ui.postMsg:SetText("edit staged (flush to apply)")
+			else
+				ui.postMsg:SetText("terms unchanged")
+			end
+			OU.Refresh()
+		end)
 		DetBtn(r, 5, "CANCEL", "warn", function()
 			OR.Cancel(live.board, live.id, nil)
 			OR.ReserveRelease(live.id)

@@ -211,6 +211,10 @@ def init_db():
     if 'mats' not in {
             r[1] for r in conn.execute('PRAGMA table_info(orders)')}:
         conn.execute('ALTER TABLE orders ADD COLUMN mats TEXT')
+    # last poster edit of price/qty — crafters see "edited"
+    if 'edited' not in {
+            r[1] for r in conn.execute('PRAGMA table_info(orders)')}:
+        conn.execute('ALTER TABLE orders ADD COLUMN edited REAL')
     conn.execute('''CREATE TABLE IF NOT EXISTS ignores(
         install_id INTEGER, target_uuid TEXT,
         PRIMARY KEY(install_id, target_uuid))''')
@@ -703,12 +707,13 @@ def _stats_bulk(conn, iids):
 _ORDER_COLS = (
     'id,board,item_id,qty_total,qty_filled,qty_held,'
     'price_per_unit,claim_ttl,poster,poster_uuid,backed,'
-    'created,expires,state,install_id,mats'
+    'created,expires,state,install_id,mats,edited'
 )
 
 
 def _order_row(conn, oid):
-    """16-col row: the 14 order_dict fields + install_id + mats."""
+    """17-col row: the 14 order_dict fields + install_id + mats +
+    edited."""
     return conn.execute(
         f'SELECT {_ORDER_COLS} FROM orders WHERE id=?',
         (oid,)).fetchone()
@@ -725,7 +730,7 @@ def _order_dicts(conn, rows):
     if oids:
         q = ('SELECT order_id,id,units,units_filled,crafter,'
              'crafter_uuid,expires,state,install_id,accepted,'
-             'mats_fp,mats_got '
+             'mats_fp,mats_got,unit_price '
              'FROM commits WHERE order_id IN (%s) ORDER BY created'
              % ','.join('?' * len(oids)))
         for c in conn.execute(q, oids):
@@ -747,12 +752,14 @@ def _order_dicts(conn, rows):
             'state': state,
             'posterStats': stats[r[14]],
             'mats': r[15] if len(r) > 15 else None,
+            'edited': int(r[16]) if len(r) > 16 and r[16] else None,
             'commits': [
                 {'id': c[1], 'units': c[2],
                  'unitsFilled': c[3], 'crafter': c[4],
                  'crafterUUID': c[5], 'expires': int(c[6]),
                  'state': c[7], 'accepted': bool(c[9]),
                  'matsFp': c[10], 'matsGot': bool(c[11]),
+                 'unitPrice': c[12],
                  'crafterStats': stats[c[8]]}
                 for c in cms[oid]]})
     return out
@@ -1478,6 +1485,38 @@ def _op_cancel(conn, ctx, row):
     return {'ok': True, 'order': _order_json(conn, oid)}
 
 
+def _op_edit(conn, ctx, row):
+    """Poster re-terms a live order: new pricePerUnit and/or
+    qtyTotal. Claimed units are never taken back — qty floors at
+    filled + held (409 names the floor) — and active commits keep
+    the unit_price frozen at claim, so only the unclaimed pool
+    takes the new price."""
+    oid, body = row[0], ctx['body']
+    try:
+        qty = int(body['qtyTotal']) if 'qtyTotal' in body else row[3]
+        ppu = (int(body['pricePerUnit']) if 'pricePerUnit' in body
+               else row[6])
+    except (TypeError, ValueError):
+        ctx['send'](400, {'error': 'payload'})
+        return None
+    if not (1 <= qty <= ORDER_MAX_QTY and 1 <= ppu <= MAX_PRICE):
+        ctx['send'](400, {'error': 'payload'})
+        return None
+    floor = row[4] + row[5]
+    if qty < floor:
+        ctx['send'](409, {'error': 'floor', 'floor': floor})
+        return None
+    backed = (row[10] if 'backed' not in body
+              else 0 if str(body['backed']) in ('0', 'False', 'false')
+              else 1 if body['backed'] else 0)
+    conn.execute(
+        'UPDATE orders SET qty_total=?,price_per_unit=?,backed=?,'
+        'edited=? WHERE id=?', (qty, ppu, backed, ctx['now'], oid))
+    _pool_refresh(conn, oid)
+    conn.commit()
+    return {'ok': True, 'order': _order_json(conn, oid)}
+
+
 # order verbs — 'poster' ops 403 unless the caller owns the order;
 # 'any' ops only need the order open (claim = crafter side).
 # The 'how' tail feeds the shared commit-end handler. Defined
@@ -1487,6 +1526,7 @@ ORDER_VERBS = {
     'fill':   ('poster', _op_fill),
     'reject': ('poster', _op_reject),
     'cancel': ('poster', _op_cancel),
+    'edit':   ('poster', _op_edit),
     'accept': ('poster', _op_accept),
     'deny':   ('poster', _op_commit_end, 'deny'),
     'force':  ('poster', _op_commit_end, 'force'),
