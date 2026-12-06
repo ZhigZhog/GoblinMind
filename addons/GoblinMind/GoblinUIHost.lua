@@ -46,7 +46,7 @@ fonts.medium   = GM.FONT_MED
 fonts.semibold = GM.FONT_BOLD
 
 local palette = {}
-for k, v in pairs(base.palette) do palette[k] = v end
+for k, v in pairs(GM.C) do palette[k] = v end
 
 assert(lib:RegisterTheme("goblinmind", {
 	palette = palette,
