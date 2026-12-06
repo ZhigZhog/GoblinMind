@@ -160,6 +160,22 @@ function R.Sync(pos)
 	end
 	local stale = (Pref("resetStaleDays") or 3) * DAY
 	pos.stale = Now() - (pos.lastSale or pos.t0 or Now()) > stale or nil
+	-- live threat read: re-evaluate undercutting supply from the
+	-- persisted book on every vm build, not just scan ticks — book
+	-- lots carry no own-flag, so ListedAt filters our own listings
+	local l = GM.AH.BookAsks and GM.AH.BookAsks(pos.itemID)
+	if l then
+		local clean = {}
+		for _, a in ipairs(l) do
+			if not (GM.Inventory and GM.Inventory.ListedAt
+				and GM.Inventory.ListedAt(pos.itemID, a.unit)) then
+				clean[#clean + 1] = a
+			end
+		end
+		local best = clean[1]
+		pos.marketBest = best and best.unit or pos.marketBest
+		pos.threat = Threat(pos, clean)
+	end
 	if (pos.bought or 0) > 0 and pos.sold >= pos.bought and (pos.reserved or 0) == 0 then
 		R.Positions()[pos.itemID] = nil
 		GM.Print(GM.CC("pos") .. "reset closed — every unit sold: "
@@ -359,7 +375,10 @@ end
 function R.Rescan(plan)
 	local id = plan and plan.reset
 	if not (id and GM.AH.ScanItem) then return end
-	GM.AH.ScanItem(id, GetInfo(id), function() R.SyncAll() end)
+	GM.AH.ScanItem(id, GetInfo(id), function()
+		R.SyncAll()
+		if GM.View then GM.View.Refresh("reset") end
+	end)
 end
 
 -- view model: opportunities by profit, positions with live state
