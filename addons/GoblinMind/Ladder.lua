@@ -61,6 +61,10 @@ function LD.Emit(id, asks, opts)
 		return nil, "set a unit-price ceiling for the ladder"
 	end
 	if opts.maxQty and opts.maxQty <= 0 then return nil, "quantity must be positive" end
+	local pc = GM.AH.pendingConfirm
+	if pc and pc.sent and pc.itemID == id then
+		return nil, "wait for the current purchase to finish"
+	end
 	local free = GM.Reset.FreeCarry()
 	if free == 0 then
 		return nil, "bags full — the ladder collects into your bags; free a slot"
@@ -93,6 +97,11 @@ function LD.Emit(id, asks, opts)
 		maxUnit = opts.maxUnit, maxQty = opts.maxQty }
 	local ok, err = GM.PlanQueue.Enqueue(plan)
 	if not ok then return nil, err end
+	-- a quote the replaced plan staged would be confirmed under this
+	-- one (the planner matches quotes by item); it expires server-side
+	if pc and not pc.sent and not pc.marketAsk and pc.itemID == id then
+		GM.AH.pendingConfirm = nil
+	end
 	return plan
 end
 

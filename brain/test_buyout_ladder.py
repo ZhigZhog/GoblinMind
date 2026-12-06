@@ -118,6 +118,20 @@ check("commodity batch stages one quote and confirms; gear lot buys out by id",
 	table.concat(calls, " | "), "start 123 20 310 | confirm 123 20 | buyout #1 500")
 GM.AH.pendingConfirm = nil
 
+-- a replacement ladder drops the old plan's staged quote
+fresh()
+LD.Emit(id, ladder(), { maxUnit = 320 })
+GM.AH.pendingConfirm = { itemID = id, qty = 20, unit = 310, quote = 6200 }
+LD.Emit(id, ladder(), { maxUnit = 300 })
+check("re-emitting a ladder drops the replaced plan's staged quote",
+	tostring(GM.AH.pendingConfirm) .. " " .. legs(PQ.plan), "nil buy:10=3000,mailcollect:10@0")
+local sent = { itemID = id, qty = 10, unit = 300, quote = 3000, sent = true }
+GM.AH.pendingConfirm = sent
+check("a purchase awaiting the server blocks a new ladder for the item",
+	emit(ladder(), { maxUnit = 320 }) .. " " .. tostring(GM.AH.pendingConfirm == sent),
+	"wait for the current purchase to finish true")
+GM.AH.pendingConfirm = nil
+
 -- RESCAN re-emits from a fresh scan; bought units leave the cap
 fresh()
 LD.Emit(id, ladder(), { maxUnit = 2000, maxQty = 40 })
