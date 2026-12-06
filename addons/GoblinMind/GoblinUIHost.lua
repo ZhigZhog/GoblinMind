@@ -86,6 +86,8 @@ lib:RegisterLocale("GoblinMind", "enUS", {
 	["Reset planner · nothing to act on"] = "Reset planner · nothing to act on",
 	["EXPAND"] = "EXPAND",
 	["COLLAPSE"] = "COLLAPSE",
+	["Open the Auction House"] = "Open the Auction House",
+	["Target an item in PLAN to scan"] = "Target an item in PLAN to scan",
 	["RESETS"] = "RESETS",
 	["TRACKED RESETS"] = "TRACKED RESETS",
 	["no resets tracked"] = "no resets tracked",

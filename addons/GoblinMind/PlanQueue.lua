@@ -1828,6 +1828,7 @@ end
 function PQ.Refresh(vm)
 	PQ._refreshes = (PQ._refreshes or 0) + 1
 	Build()
+	if GM.View.Refresh then GM.View.Refresh("market") end
 	vm = vm or Data()
 	-- the WRIT action rides only captures that came from another
 	-- player's chat link — id-match on the current target plus a
