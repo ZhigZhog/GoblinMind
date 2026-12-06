@@ -167,6 +167,23 @@ assert(R.Abort(id))
 check("abort keeps a confirmed quote awaiting the server", GM.AH.pendingConfirm == sent, true)
 GM.AH.pendingConfirm = nil
 
+-- a rescan's ladder outranks the stale book behind the relist hold
+reset()
+GM.Intel.AnalyzeItem(id, ladder(), _NOW.t)
+R.Emit(id)
+PQ.Dequeue("exec")
+local p3, post, mbx1 = GoblinMindHistory.resets[id], PQ.plan.steps[3], ENTRY[id].mbx
+ENTRY[id].mbx = 1
+check("a stale book under the cut holds the relist", R.RepriceStep(post), nil)
+GM.Intel.AnalyzeItem(id, { { unit = p3.target, qty = 5 } }, _NOW.t)
+GM.AH.scanT[id] = time()
+R.SyncAll()
+check("a fresh rescan without the cheap supply releases the hold",
+	R.RepriceStep(post), p3.target)
+ENTRY[id].mbx = mbx1
+GM.AH.scanT[id] = nil
+PQ.Dequeue("clear")
+
 -- detection rides Intel's ladder walk
 reset()
 GM.Intel.AnalyzeItem(id, ladder(), _NOW.t)

@@ -167,6 +167,13 @@ function R.OnLadder(id, l, scanT)
 		and why ~= "nothing under the anchor" and why or nil
 end
 
+-- a targeted scan newer than the book: OnLadder already read its
+-- ladder, which the book never gets
+local function ScanFresh(id)
+	return GM.AH.ScanAge and GM.AH.ScanAge(id) < math.huge
+		and GM.AH.FreshSource(id) == "scan"
+end
+
 -- sold units come from the ledger's sell journal since tracking began
 function R.Sync(pos)
 	local st = GM.Ledger and GM.Ledger.Stats and GM.Ledger.Stats(pos.itemID)
@@ -184,7 +191,8 @@ function R.Sync(pos)
 	-- live threat read: re-evaluate undercutting supply from the
 	-- persisted book on every vm build, not just scan ticks — book
 	-- lots carry no own-flag, so ListedAt filters our own listings
-	local l = GM.AH.BookAsks and GM.AH.BookAsks(pos.itemID)
+	local l = not ScanFresh(pos.itemID) and GM.AH.BookAsks
+		and GM.AH.BookAsks(pos.itemID)
 	if l then
 		local clean = {}
 		for _, a in ipairs(l) do
@@ -408,8 +416,12 @@ end
 -- abort already dropped the position, so it must not need one.
 function R.RepriceStep(step)
 	local pos = R.Positions()[step.reset]
-	local cheapest = GM.Auctioning and GM.Auctioning.MarketCheapest
-		and GM.Auctioning.MarketCheapest(step.itemID)
+	local cheapest
+	if pos and ScanFresh(step.itemID) then
+		cheapest = pos.marketBest
+	elseif GM.Auctioning and GM.Auctioning.MarketCheapest then
+		cheapest = GM.Auctioning.MarketCheapest(step.itemID)
+	end
 	if step.unwind then
 		local ops = GM.Groups and GM.Groups.GetOps
 			and GM.Groups.GetOps(step.itemID, "auctioning")
