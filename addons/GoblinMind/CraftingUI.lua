@@ -1,5 +1,6 @@
 local _, GM = ...
 local W = GM.Widgets
+local L = GM.L or function(s) return s end
 
 -- Crafting queue manager (/goblin crafts). TSM-parity crafting window:
 -- left = professions browser · middle = recipe table (profit, can-
@@ -30,6 +31,12 @@ local function Panel(parent, x, w, title)
 end
 
 local EditBox = W.EditBox
+local SEARCH_HINT = "filter recipes…"
+
+local function RecipeQuery()
+	local text = ui.search:GetText() or ""
+	return text == L(SEARCH_HINT) and "" or text:lower()
+end
 
 local ItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 
@@ -187,36 +194,32 @@ local function BuildUI()
 		ui.closing = nil
 	end)
 
-	-- toolbar: name filter + craftable-only (Blizzard frame parity)
-	ui.search = EditBox(f, 150, "filter recipes…")
+	-- toolbar: name filter + recipe toggles
+	ui.search = EditBox(f, 150, SEARCH_HINT)
 	ui.search:SetPoint("TOPLEFT", 12, -32)
 	ui.search:SetScript("OnTextChanged", function()
 		ui.recOff = 0
 		CU.Refresh()
 	end)
-	-- filter toggles share one shape: dim when off, accent when on,
-	-- each resets paging + repaints
-	local function FilterToggle(text, w, key, anchor)
+	ui.filters = {}
+	local function FilterToggle(text, w, key, anchor, exclusive)
 		local b = Btn(f, text, w, 16)
+		ui.filters[key] = b
 		b:SetPoint("LEFT", anchor, "RIGHT", 8, 0)
-		local function paint()
-			b.text:SetTextColor(GM.RGB(ui[key] and "accent" or "textDim"))
-		end
 		b:SetScript("OnClick", function()
 			ui[key] = not ui[key] or nil
+			if exclusive and ui[key] then ui[exclusive] = nil end
 			ui.recOff = 0
-			paint()
 			CU.Refresh()
 		end)
-		paint()
 		return b
 	end
 	local matsOnly = FilterToggle("CRAFTABLE ONLY", 104, "matsOnly",
-		ui.search)
+		ui.search, "canLearn")
 	local skillUp = FilterToggle("HAS SKILL UP", 96, "skillUp",
 		matsOnly)
 	local canLearn = FilterToggle("CAN LEARN", 82, "canLearn",
-		skillUp)
+		skillUp, "matsOnly")
 	local blizz = Btn(f, "BLIZZARD UI", 84, 16)
 	blizz:SetPoint("LEFT", canLearn, "RIGHT", 8, 0)
 	blizz.text:SetTextColor(GM.RGB("secondary"))
@@ -228,6 +231,19 @@ local function BuildUI()
 	blizz:SetScript("OnClick", function()
 		ui.wantDefault = true
 		ui.frame:Hide() -- OnHide → RestoreDefault parks it back on-screen
+	end)
+	local clearFilters = Btn(f, L("Clear filters"), 110, 16, true)
+	ui.clearFilters = clearFilters
+	clearFilters:SetPoint("LEFT", blizz, "RIGHT", 8, 0)
+	clearFilters:SetScript("OnClick", function()
+		ui.matsOnly, ui.skillUp, ui.canLearn, ui.recOff = nil, nil, nil, 0
+		ui.search:ClearFocus()
+		if ui.search:GetText() ~= L(SEARCH_HINT) then
+			ui.search:SetText(L(SEARCH_HINT)) -- OnTextChanged repaints
+			ui.search:SetTextColor(GM.RGB("textDim"))
+		else
+			CU.Refresh()
+		end
 	end)
 
 	-- left: professions (+ user categories)
@@ -407,9 +423,17 @@ local function BuildUI()
 		ui.recOff = math.max(0, (ui.recOff or 0) - d * 4)
 		CU.Refresh()
 	end)
-	ui.recEmpty = GM.MakeFontString(recP, GM.FONT, 10, "textDim")
+	ui.recEmpty = GM.MakeFontString(recP, GM.FONT_BOLD, 11, "text")
 	ui.recEmpty:SetPoint("TOPLEFT", 10, -44)
-	ui.recEmpty:SetText("no recipes — open a profession\ntradeskill window once to capture")
+	ui.recEmpty:SetWidth(REC_W - 20)
+	ui.recEmpty:SetJustifyH("LEFT")
+	ui.recEmpty:SetWordWrap(false)
+	ui.recEmptyHint = GM.MakeFontString(recP, GM.FONT, 10, "textDim")
+	ui.recEmptyHint:SetPoint("TOPLEFT", 10, -62)
+	ui.recEmptyHint:SetWidth(REC_W - 20)
+	ui.recEmptyHint:SetJustifyH("LEFT")
+	ui.recEmptyHint:SetWordWrap(false)
+	ui.recEmptyHint:SetText(L("Open a profession window to capture its recipes."))
 
 	-- right: the queue
 	local qP = Panel(f, 10 + PROF_W + 6 + REC_W + 6,
@@ -779,6 +803,7 @@ local function BuildUI()
 		bar:Add(u:Adopt(skillUp), { width = 96, height = 16 })
 		bar:Add(u:Adopt(canLearn), { width = 82, height = 16 })
 		bar:Add(u:Adopt(blizz), { width = 84, height = 16 })
+		bar:Add(u:Adopt(clearFilters), { width = 110, height = 16 })
 		local panes = u:Row(root, { gap = 6 })
 		root:Add(panes, { width = "fill", height = "fill" })
 		panes:Add(u:Adopt(profP), { width = PROF_W, height = "fill" })
@@ -918,12 +943,11 @@ local function ForeignRows()
 	return out
 end
 
-local function RecipeRows()
+local function RecipeRows(recipes)
 	local out = {}
 	local queue = GoblinMindCrafting.queue or {}
-	local q = ui.search and ui.search:GetText() or ""
-	q = (q == "filter recipes…") and "" or q:lower()
-	for _, row in ipairs(GM.Crafting.List()) do
+	local q = RecipeQuery()
+	for _, row in ipairs(recipes) do
 		local inSel = ui.selCat and GM.Crafting.CatHas(ui.selCat, row.recipeID)
 			or (not ui.selCat and (not ui.selProf
 				or GM.Crafting.Prof(row.recipeID) == ui.selProf))
@@ -968,9 +992,9 @@ end
 -- filtered recipes → collapsible class tree (vendor-window style):
 -- one header per output item type, A-Z, recipe order preserved
 -- inside each group. The scroll/paging list is the flattened array
-local function RecDisplay()
+local function RecDisplay(recipes)
 	local groups, order = {}, {}
-	for _, r in ipairs(RecipeRows()) do
+	for _, r in ipairs(RecipeRows(recipes)) do
 		local c = r.grp or ItemGroup(r.itemID)
 		r.grp = c
 		local g = groups[c]
@@ -1012,11 +1036,12 @@ local function Data()
 			levels = nil, disp = disp, nItems = #disp, qs = {},
 		}
 	end
-	local disp, nItems = RecDisplay()
+	local recipes = GM.Crafting.List()
+	local disp, nItems = RecDisplay(recipes)
 	return {
 		profs = ProfList(),
 		levels = ProfLevels(),
-		disp = disp, nItems = nItems,
+		disp = disp, nItems = nItems, hasCaptured = #recipes > 0,
 		qs = GM.Crafting.QueueList(),
 	}
 end
@@ -1025,6 +1050,11 @@ function CU.Refresh(vm)
 	CU._refreshes = (CU._refreshes or 0) + 1
 	if not ui then return end
 	vm = vm or Data()
+	for key, b in pairs(ui.filters) do
+		b.text:SetTextColor(GM.RGB(ui[key] and "accent" or "textDim"))
+	end
+	ui.clearFilters:SetShown(not ui.foreign
+		and (ui.matsOnly or ui.skillUp or ui.canLearn or RecipeQuery() ~= ""))
 
 	-- professions + categories (scrolled)
 	local profs = vm.profs
@@ -1084,7 +1114,13 @@ function CU.Refresh(vm)
 	ui.recOff = math.min(ui.recOff or 0,
 		math.max(0, #disp - LIST_ROWS))
 	W.ScrollText(ui.recP.count, ui.recOff, LIST_ROWS, #disp)
+	local noneCaptured = not ui.foreign and not vm.hasCaptured
+	if nItems == 0 then
+		ui.recEmpty:SetText(noneCaptured and L("No recipes captured")
+			or L("No matching recipes"))
+	end
 	ui.recEmpty:SetShown(nItems == 0)
+	ui.recEmptyHint:SetShown(nItems == 0 and noneCaptured)
 	-- keep a live selection — the detail pane needs one (skip headers)
 	if not (ui.sel and GoblinMindCrafting.recipes[ui.sel]) then
 		ui.sel = nil
