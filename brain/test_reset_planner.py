@@ -327,6 +327,12 @@ GM.AH.bookSubs[1](rows, book)
 R.opps = {}
 fire_event("PLAYER_LOGIN")
 GoblinMindSettings.minProfitMargin = 3
+R.opps[124] = { itemID = 124, margin = 1, profit = 1000 }
+R.opps[125] = { itemID = 125, margin = 2, profit = 500 }
+R.opps[126] = { itemID = 126, margin = 3, profit = 100 }
+local visible = R.Data().opps
+check("raised margin keeps the only eligible reset above the three-row cutoff",
+	visible[1].itemID .. ":" .. #visible, "126:1")
 local marginPlan, marginErr = R.Emit(id)
 check("sweep rechecks margin raised after restore",
 	marginPlan and "queued" or marginErr, "under margin floor")

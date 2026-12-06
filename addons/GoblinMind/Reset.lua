@@ -527,7 +527,7 @@ end
 function R.Data()
 	local opps, rows = {}, {}
 	for _, o in pairs(R.opps) do
-		if LadderFresh(o) then opps[#opps + 1] = o end
+		if LadderFresh(o) and MeetsMargin(o) then opps[#opps + 1] = o end
 	end
 	table.sort(opps, function(a, b) return a.profit > b.profit end)
 	for _, p in pairs(StoredPositions() or {}) do
