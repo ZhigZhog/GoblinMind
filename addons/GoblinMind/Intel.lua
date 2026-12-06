@@ -246,7 +246,7 @@ local function AnalyzeLadder(bk, l, scanT, state, checkpoint)
 	state.marks[bk] = m
 	-- reset qualification rides the same walk: the sorted ladder is
 	-- already in hand. Variant keys aren't fungible — base items only
-	if GM.Reset and bk == id then GM.Reset.OnLadder(id, l, scanT) end
+	if GM.Reset and bk == id then GM.Reset.OnLadder(id, l, scanT, not state.items) end
 end
 
 local function Noop() end

@@ -48,6 +48,30 @@ class ResetSignalTests(unittest.TestCase):
         self.assertEqual(sig['gap'], int(1000 * 0.95 - 200))
 
 
+class EmitSchemaTests(unittest.TestCase):
+    def test_invalid_signal_does_not_replace_good_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'Data.lua'
+            valid = {'items': {1: {'reset': {'a': 1000, 'as': 'hist'}}},
+                     'vendorInf': {1: 1}, 'vendorBuy': {1: 50}}
+            gb.write_db(valid, out)
+            original = out.read_bytes()
+            legacy = {2: {'reset': {'below': 300, 'ev': 50, 'maxN': 10}}}
+            for bad, path in (
+                ({'items': legacy}, 'items[2].reset'),
+                ({'realms': {SCOPE: {'items': legacy}}}, f'realms[{SCOPE!r}].items[2].reset'),
+                ({'items': {1: {'reset': {'a': float('nan'), 'as': 'hist'}}}}, 'items[1].reset'),
+                ({'vendorInf': {1: {'available': True}}}, 'vendorInf'),
+                ({'vendorBuy': {'item:1': 50}}, 'vendorBuy'),
+            ):
+                with self.subTest(path=path):
+                    with self.assertLogs(gb.LOG, level='ERROR') as logs:
+                        with self.assertRaises(ValueError):
+                            gb.write_db({**valid, **bad}, out)
+                    self.assertIn(path, logs.output[0])
+                    self.assertEqual(out.read_bytes(), original)
+
+
 class BookEmitResetTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
