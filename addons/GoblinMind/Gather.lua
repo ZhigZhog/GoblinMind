@@ -3301,10 +3301,20 @@ local function CatchClass(items)
 	return deb and "debris" or nil
 end
 
-local function PoolFits(name, cls)
+-- debris fits only a pool whose table carries one of the catch's
+-- items: tiers differ (Rumsey Rum Light is Debris/Oil Spill loot,
+-- never Floating Wreckage)
+local function PoolFits(name, cls, items)
 	local sig = PoolSig(name)
 	if not (sig and cls) then return false end
-	if cls == "debris" then return sig.debris == true end
+	if cls == "debris" then
+		if not sig.debris then return false end
+		if not items then return true end
+		for id in pairs(items) do
+			if sig.items[id] then return true end
+		end
+		return false
+	end
 	local id = tonumber(cls:sub(2))
 	return sig.school == true and id ~= nil and sig.species[id] == true
 end
@@ -3351,12 +3361,13 @@ local function RetypePool(nd, items)
 	for id, q in pairs(items) do snap[id] = q end
 	ev.w[#ev.w + 1] = { k = nd.name, i = snap }
 	while #ev.w > RETYPE_STREAK do tremove(ev.w, 1) end
-	if PoolFits(nd.name, cls) or ev.n < RETYPE_STREAK then
+	if PoolFits(nd.name, cls, items) or ev.n < RETYPE_STREAK then
 		return false
 	end
 	local to
 	for _, c in ipairs(PoolsAt(nd)) do
-		if c.r.name ~= nd.name and PoolFits(c.r.name, cls) then
+		if c.r.name ~= nd.name
+			and PoolFits(c.r.name, cls, items) then
 			to = c.r
 			break
 		end
@@ -3813,13 +3824,24 @@ local function OnLoot()
 				-- re-types it (RetypePool), never the row order
 				local pool = PoolNear(pos, 30)
 				if pool then
+					-- fallback: any co-located row whose table
+					-- carries the catch (rum at an Oil Spill)
 					local cls = CatchClass(items)
-					for _, c in ipairs(PoolsAt(pool)) do
-						if PoolFits(c.r.name, cls) then
-							pool = c.r
+					local here, pick = PoolsAt(pool)
+					for _, c in ipairs(here) do
+						if PoolFits(c.r.name, cls, items) then
+							pick = c.r
 							break
 						end
 					end
+					for _, c in ipairs(pick and {} or here) do
+						local drops = PoolDrops(c.r.name)
+						for _, d in ipairs(drops or {}) do
+							if items[d.id] then pick = c.r break end
+						end
+						if pick then break end
+					end
+					pool = pick or pool
 					local pp = { map = pos.map,
 						n = pool.n, w = pool.w, c = pool.c }
 					if GM.MapPos then

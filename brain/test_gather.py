@@ -3216,6 +3216,18 @@ wq, wc = yld('Floating Wreckage', OILY)
 check('shift debits the record each catch was recorded under',
       dq == 0 and wq == WQ0 and wc == WCNT0)
 
+# Oil Spill + Floating Wreckage share a point (wreckage row first):
+# Rumsey Rum Light is Oil Spill loot, never wreckage loot
+catch(20709, 'Rumsey Rum Light', 13510, 3005)
+nds = pool_nodes(13500, 3000)
+check('rum catch mints the pool whose table carries it',
+      len(nds) == 1 and nds[0].name == 'Oil Spill')
+for _ in range(3):
+    catch(20709, 'Rumsey Rum Light', 13510, 3005)
+nds = pool_nodes(13500, 3000)
+check('debris streak never re-types to a tier that cannot drop it',
+      len(nds) == 1 and nds[0].name == 'Oil Spill')
+
 lua.execute("""
 	GoblinMindDB.fishPools = _RT_SAVE
 	GM.Gathering.nodes = _RT_NODES
