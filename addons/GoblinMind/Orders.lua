@@ -1586,6 +1586,7 @@ function OR.StreamBoard(board, gen)
 				c.crafterUUID or "-",
 				math.floor(c.expires or 0),
 				c.state or "active", c.accepted and 1 or 0,
+				c.unitPrice or "-",
 				statCSV(c.crafterStats) }, ";")
 		end
 	end
@@ -1745,7 +1746,8 @@ function OR.RelayIngest(kind, f, sender)
 			crafterUUID = f[8] ~= "-" and f[8] or nil,
 			expires = tonumber(f[9]), state = f[10],
 			accepted = f[11] == "1",
-			crafterStats = unstatCSV(f[12]),
+			unitPrice = tonumber(f[12]),
+			crafterStats = unstatCSV(f[13]),
 		}
 		for i, x in ipairs(o.commits) do
 			if x.id == c.id then o.commits[i] = c return end

@@ -30,10 +30,11 @@ OR.IsRemote = function() return false end
 OR.MeshSend = function(rec) SENT[#SENT + 1] = rec end
 OR.LiveEvent = function(board, ev) LAST_EV = ev end
 -- 10 @100, 2 filled, a 4-unit claim (1 filled) frozen at 80
-ORDER = {id = "i1:o1", board = "writs", state = "open", qtyTotal = 10,
+ORDER = {id = "i1:o1", board = "writs", itemID = 7440, state = "open",
+    qtyTotal = 10,
     qtyFilled = 2, pricePerUnit = 100, remaining = 5,
-    commits = {{state = "active", units = 4, unitsFilled = 1,
-        unitPrice = 80}, {state = "released", units = 9,
+    commits = {{id = "c1", state = "active", units = 4, unitsFilled = 1,
+        unitPrice = 80}, {id = "c2", state = "released", units = 9,
         unitsFilled = 0, unitPrice = 1}}}
 OR.Reserves()["r1"] = {gold = 0, board = "writs", orderID = ORDER.id}
 function reserve(q, p) return OR.OrderReserve(ORDER, q, p) end
@@ -56,6 +57,26 @@ function relay_stage(rec)
     GM.db.relayOut = {}
     OR.RelayStage("Peer", f)
     return GM.db.relayOut[1]
+end
+-- host streams its board snapshot; a tunneled peer ingests it
+function stream_reserve()
+    GoblinMindDB = {boards = {writs = {orders = {ORDER}}}}
+    local sent = {}
+    GM.Mesh = {Send = function(kind, rows) sent[kind] = rows end}
+    OR.relay.served = {}
+    OR.StreamBoard("writs", 5)
+    OR.relay.src["writs"] = {gen = 5, peer = "Host"}
+    for _, row in ipairs(sent.w) do
+        for rec in row:gmatch("[^,]+") do
+            local f = {}
+            for x in (rec .. ";"):gmatch("([^;]*);") do f[#f + 1] = x end
+            OR.RelayIngest("w", f, "Host")
+        end
+    end
+    local o = OR.RBoard("writs").orders[1]
+    o.qtyTotal, o.qtyFilled, o.pricePerUnit =
+        ORDER.qtyTotal, ORDER.qtyFilled, 150
+    return o.commits[1].unitPrice, OR.OrderReserve(o)
 end
 function edit(q, p)
     local rid = OR.Edit(ORDER, q, p)
@@ -99,6 +120,16 @@ class OrderEditModel(unittest.TestCase):
                 ok, gold, rec, _ = env.edit(None, 90)
                 self.assertRegex(rec, r"^E;writs;i1:o1;;90;\d+$")
                 print(f"  {name}: {rec}", file=sys.stderr)
+
+    def test_streamed_claims_keep_their_frozen_price(self):
+        for name, runtime in picker.RUNTIMES:
+            with self.subTest(runtime=name):
+                env = load(runtime)
+                price, reserve = env.stream_reserve()
+                print(f"  {name}: streamed unitPrice {price}, reserve "
+                      f"after re-price to 150 = {reserve}", file=sys.stderr)
+                # pool 5 @150 + 3 held at their frozen 80
+                self.assertEqual((price, reserve), (80, 5 * 150 + 3 * 80))
 
     def test_remote_edit_relays_to_the_host(self):
         for name, runtime in picker.RUNTIMES:
