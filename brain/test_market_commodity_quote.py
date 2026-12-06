@@ -4,7 +4,7 @@
 import unittest
 from pathlib import Path
 
-from lupa import lua51
+from lupa import lua51, luajit21
 
 ROOT = Path(__file__).resolve().parents[1]
 ADDON = ROOT / "addons/GoblinMind"
@@ -237,9 +237,32 @@ assert(confirmed == 1 and not page.exec.enabled)
 '''
 
 
+BUDGET_WARN = r'''
+local market, ah, planner = GM.MarketUI, GM.AH, GM.PlanQueue
+ah.open = true
+ah.ScanItem = function() end
+GM.ItemEntry = function() end
+local page = market.Build(CreateFrame("Frame"), {})
+market.SetItem(123)
+page:Show()
+market.M.asks = {}
+planner.plan, planner.stepIndex = { steps = {
+	{ kind = "buy", itemID = 123, qty = 5, unit = 1500, auctionID = 7 } } }, 1
+market.Refresh()
+CHECK("armed buy within budget reads Execute", page.exec.text, "Execute")
+planner.budgetWarn = 2500
+market.Refresh()
+CHECK("over-budget step names the deficit and asks to confirm",
+	page.exec.text, "Over budget −" .. GM.Money(2500) .. " · Confirm")
+planner.budgetWarn = nil
+market.Refresh()
+CHECK("cleared warning reads Execute again", page.exec.text, "Execute")
+'''
+
+
 class MarketCommodityQuoteTest(unittest.TestCase):
-    def market_runtime(self):
-        lua = lua51.LuaRuntime()
+    def market_runtime(self, runtime=lua51):
+        lua = runtime.LuaRuntime()
         lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
         lua.execute(SETUP)
         for module in ("Theme", "Core", "ViewMgr", "AH", "Ops", "MarketUI"):
@@ -255,6 +278,19 @@ class MarketCommodityQuoteTest(unittest.TestCase):
 
     def test_embedded_plan_quote_refreshes_with_standalone_planner_hidden(self):
         self.market_runtime().execute(EMBEDDED_PLAN)
+
+    def test_plan_pane_shows_over_budget_confirm(self):
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                lua = self.market_runtime(runtime)
+
+                def check(name, actual, expected):
+                    print(f"{'PASS' if actual == expected else 'FAIL'} "
+                          f"{runtime.__name__} {name}: {actual}")
+                    self.assertEqual(actual, expected, name)
+
+                lua.globals().CHECK = check
+                lua.execute(BUDGET_WARN)
 
 
 if __name__ == "__main__":

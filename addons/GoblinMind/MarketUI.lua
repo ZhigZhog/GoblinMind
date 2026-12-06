@@ -758,8 +758,12 @@ local function RefreshPlan(vm)
 			.. (idx + 2 <= total
 				and format("  …+%d more", total - idx - 1) or "")
 			.. "|r" or "")
+		-- same precedence as the standalone planner: the quote, then
+		-- the budget envelope's one-click override, then the loss gate
 		mp.exec:SetText(pc and pc.marketAsk and "Quote in Ask Book"
-			or (pc or GM.PlanQueue.lossConfirm) and "Confirm" or "Execute")
+			or pc and "Confirm"
+			or vm.budgetWarn and ("Over budget −" .. GM.Money(vm.budgetWarn) .. " · Confirm")
+			or GM.PlanQueue.lossConfirm and "Confirm" or "Execute")
 		mp.exec:SetEnabled(not (pc and (pc.marketAsk or not pc.quote or pc.sent)))
 		mp.prog:SetValue(total > 0 and (idx - 1) / total or 0)
 	end
@@ -788,6 +792,7 @@ local function Data()
 		plan = GM.PlanQueue.plan,
 		stepIndex = GM.PlanQueue.stepIndex,
 		pendingConfirm = GM.AH.pendingConfirm,
+		budgetWarn = GM.PlanQueue.budgetWarn,
 	}
 end
 
