@@ -138,6 +138,11 @@ FREE = 0
 GM.Intel.AnalyzeItem(id, ladder(), _NOW.t)
 check("full bags refuse the sweep", select(2, R.Emit(id)),
 	"bags full — the sweep collects into your bags; free a slot")
+FREE = 99
+R.Emit(id)
+assert(R.Abort(id))
+check("abort before any buy clears the sweep, nothing to unwind",
+	tostring(PQ.plan) .. " " .. tostring(GoblinMindHistory.resets[id]), "nil nil")
 
 -- detection rides Intel's ladder walk
 reset()
