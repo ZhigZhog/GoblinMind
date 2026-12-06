@@ -2541,7 +2541,12 @@ function G.NavTo(map, x, y)
 			return nil, "waypoints disabled"
 		end
 	end
-	if not nav.savedSet then
+	if nav.savedSet then
+		-- the player swapped our pin for their own since: that pin
+		-- is now what release must put back, not the older one
+		local cur, cm, cx, cy = NavWaypoint()
+		if cur and not NavOwns(cur, cm, cx, cy) then nav.saved = cur end
+	else
 		local prev, meta = NavWaypoint()
 		if prev or meta == "empty" then
 			nav.saved = prev
@@ -2728,6 +2733,24 @@ local function NavRelease()
 		end
 		nav.cvarOwned = nil
 	end
+end
+
+-- the point our waypoint currently projects (nil when the slot
+-- isn't ours) — view layers highlight the tracked record off it.
+-- Re-reads the slot: a pin the player dropped since replaces ours
+function G.NavTarget()
+	if not (nav.ours and nav.pt) then return nil end
+	local cur, cm, cx, cy = NavWaypoint()
+	if not NavOwns(cur, cm, cx, cy) then return nil end
+	return nav.pt
+end
+
+-- drop a waypoint a view placed; a running route owns the slot
+-- (its arrival ticker re-points it), so this refuses mid-run
+function G.NavClear()
+	if run then return nil end
+	NavRelease()
+	return true
 end
 
 -- point the native waypoint at a recorded position (map coords);

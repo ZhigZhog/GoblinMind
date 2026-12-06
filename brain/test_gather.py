@@ -3255,6 +3255,282 @@ lua.execute("""
 check('control: unhooked corpse-less window still plants a chest',
       g._CTL is not None)
 
+print('== P6 floating node HUD (GatherHUD.lua) ==')
+# pure view over the existing records: plant a handful directly,
+# then drive the throttled tick and the view-model the paint reads
+g.HUD_SRC = addon_source('GatherHUD')
+lua.execute('''
+	local noop = function() end
+	local loose = { __index = function() return noop end }
+	local function Loose(o) return setmetatable(o, loose) end
+	_HUD_CF = CreateFrame
+	CreateFrame = function(...)
+		local f = Loose(_HUD_CF(...))
+		f._parentArg = select(3, ...)
+		local tex = f.CreateTexture
+		function f:CreateTexture(...)
+			local t = Loose(tex(self, ...))
+			function t:SetColorTexture(...) self._ct = { ... } end
+			return t
+		end
+		function f:CreateFontString(...) return Loose(tex(self, ...)) end
+		function f:CreateLine(...) return Loose(tex(self, ...)) end
+		return f
+	end
+	UIParent = UIParent or CreateFrame("Frame", "UIParent")
+	_HUD_WMF, WorldMapFrame = WorldMapFrame, nil
+	_HUD_NOW = GM.Time.Now
+	GM.Time.Now = GM.Time.Now or function() return time() end
+	GM.FONT = GM.FONT or "font"
+	_HUD_CMD = {}
+	local cmd = GM.Cmd
+	GM.Cmd = function(n, fn) _HUD_CMD[n[1]] = fn end
+	_POS.map, _POS.n, _POS.w, _POS.facing = 1419, 5000, 5000, 0
+	_HUD_MC = GM.MapCont
+	GM.MapCont = function(m) return m == 9998 and 77 or _HUD_MC(m) end
+	local C = GM.MapCont(1419)
+	_HUD_NODES = GoblinMindGather.nodes
+	GoblinMindGather.mm = {}
+	GoblinMindGather.nodes = {
+		[1419] = {
+			{ kind = "herb", name = "Peacebloom", map = 1419,
+			  n = 5040, w = 5000, x = 0.41, y = 0.42, c = C },
+			{ kind = "mine", name = "Copper Vein", map = 1419,
+			  n = 5000, w = 4910, x = 0.43, y = 0.44, c = C },
+			{ kind = "fish", name = "School", map = 1419,
+			  n = 5140, w = 5000, x = 0.45, y = 0.46, c = C },
+			{ kind = "herb", name = "Silverleaf", map = 1419,
+			  n = 4986, w = 5014, x = 0.47, y = 0.48, c = C },
+			{ kind = "mine", name = "Far Vein", map = 1419,
+			  n = 9000, w = 9000, x = 0.9, y = 0.9, c = C },
+		},
+		[9998] = { { kind = "herb", name = "Elsewhere", map = 9998,
+			n = 5001, w = 5001, x = 0.5, y = 0.5, c = 77 } },
+	}
+	load(HUD_SRC, "@GatherHUD.lua")("GoblinMind", GM)
+	CreateFrame = _HUD_CF
+	GM.Cmd = cmd
+	H = GM.GatherHUD
+	_HUD_TICK = function(dt) H._driver._scripts.OnUpdate(nil, dt or 0.11) end
+	function HudNames()
+		local out = {}
+		for i, r in ipairs(H.Rows() or {}) do out[i] = r.nd.name end
+		return table.concat(out, ",")
+	end
+''')
+
+check('hud: off by default, tick paints nothing',
+      lua.eval('(function() _HUD_TICK() return H.Enabled() == false'
+               ' and H.frame == nil end)()'))
+check('hud: default range 150yd', lua.eval('H.Range()') == 150)
+lua.execute('H.SetEnabled(true)')
+check('hud: rows sorted nearest-first, range-culled, continent-gated',
+      lua.eval('HudNames()') == 'Silverleaf,Peacebloom,Copper Vein,School')
+rows = lua.eval('H.Rows()')
+check('hud: distance in yards', abs(rows[2].dist - 40) < 0.01
+      and abs(rows[3].dist - 90) < 0.01)
+check('hud: bearing north = 0 / N',
+      abs(rows[2].brg) < 0.01 and lua.eval('H.Cardinal(H.Rows()[2].brg)') == 'N')
+check('hud: bearing east = 90 / E (east is -w)',
+      abs(rows[3].brg - 90) < 0.01
+      and lua.eval('H.Cardinal(H.Rows()[3].brg)') == 'E')
+check('hud: SW cardinal', lua.eval('H.Cardinal(H.Rows()[1].brg)') == 'SW')
+check('hud: facing-relative arrow angle (facing 0 -> rel = abs)',
+      abs(rows[2].rel) < 1e-9)
+lua.execute('_POS.facing = math.pi / 2')
+check('hud: turning west swings a north node to -pi/2',
+      abs(lua.eval('H.Rows()[2].rel') + 3.14159265 / 2) < 1e-6)
+lua.execute('_POS.facing = 0')
+
+# throttle + cost model: paints re-measure the cached set, the full
+# record walk only runs on a rescan trigger
+lua.execute('_HUD_S0 = H._state.scans')
+lua.execute('for i = 1, 50 do _HUD_TICK(0.02) end')
+check('hud: sub-tick frames do not paint (0.1s throttle)',
+      lua.eval('H._state.scans') == lua.eval('_HUD_S0'))
+lua.execute('for i = 1, 30 do _HUD_TICK() end')
+check('hud: 30 paints at rest = 0 full scans',
+      lua.eval('H._state.scans') == lua.eval('_HUD_S0'))
+lua.execute('_POS.n = 5010; for i = 1, 5 do _HUD_TICK() end')
+check('hud: small drift re-measures without rescanning',
+      lua.eval('H._state.scans') == lua.eval('_HUD_S0')
+      and abs(lua.eval('H.Rows()[1].dist') - lua.eval(
+          'math.sqrt(24*24 + 14*14)')) < 0.01)
+lua.execute('_POS.n = 5040; _HUD_TICK()')
+check('hud: drifting past half the slack rescans once',
+      lua.eval('H._state.scans') == lua.eval('_HUD_S0') + 1)
+lua.execute('_POS.n = 5000; _HUD_TICK()')
+lua.execute('_HUD_S1 = H._state.scans; H.SetRange(75); _HUD_TICK()')
+check('hud: range change rescans + culls',
+      lua.eval('H._state.scans') == lua.eval('_HUD_S1') + 1
+      and lua.eval('HudNames()') == 'Silverleaf,Peacebloom')
+lua.execute('H.SetRange(150)')
+lua.execute('_HUD_S2 = H._state.scans; _NOW.t = _NOW.t + 6; _HUD_TICK()')
+check('hud: safety rescan after RESCAN_MAX via GM.Time',
+      lua.eval('H._state.scans') == lua.eval('_HUD_S2') + 1)
+lua.execute('GoblinMindGather.mm.fish = false; _HUD_TICK()')
+check('hud: honors the gather layer toggles',
+      lua.eval('HudNames()') == 'Silverleaf,Peacebloom,Copper Vein')
+lua.execute('GoblinMindGather.mm.fish = nil; _HUD_TICK()')
+
+# paint: frame, opacity channel, kind icons
+lua.execute('H.SetAlpha(0.5); _HUD_TICK()')
+check('hud: frame shown after paint',
+      lua.eval('H.frame ~= nil and H.frame:IsShown()'))
+check('hud: opacity channel drives the frame alpha',
+      lua.eval('H.frame._a') == 0.5 and lua.eval('H.Alpha()') == 0.5)
+check('hud: title carries the range',
+      'NODES' in (lua.eval('H.frame.title._text') or '')
+      and '150' in lua.eval('H.frame.title._text'))
+icons = [lua.eval('H.frame.rows[%d].icon._tex' % i) for i in (1, 2, 3, 4)]
+want = [lua.eval('GM.ItemIcon(GM.Gather.NodeIconID(H.Rows()[%d].nd))'
+                 % i) for i in (1, 2, 3, 4)]
+check('hud: row icons ride G.NodeIconID (map icon language)',
+      icons == want and None not in icons)
+check('hud: herb / ore / fish rows get distinct icons',
+      len({icons[1], icons[2], icons[3]}) == 3)
+bar = lua.eval('H.frame.rows[3].bar._ct')
+col = lua.eval('GM.Gather.KindCol("mine")')
+check('hud: kind color stripe from G.KindCol',
+      bar is not None and abs(bar[1] - col[1]) < 1e-6
+      and abs(bar[2] - col[2]) < 1e-6)
+check('hud: distance + cardinal text',
+      lua.eval('H.frame.rows[2].dist._text') == '40 yd N')
+check('hud: rows are children of the HUD panel',
+      lua.eval('H.frame.rows[1]._parentArg == H.frame'))
+check('hud: surplus rows hidden',
+      lua.eval('H.frame.rows[5]:IsShown()') is False)
+
+# navigation: click rides G.PointAt -> NavTo; again = release
+lua.execute('_WP = nil')
+lua.execute('''
+	local row = H.frame.rows[2]
+	row._scripts.OnClick(row, "LeftButton")
+''')
+wp = lua.eval('_WP')
+check('hud: click points the native waypoint at the record',
+      wp is not None and abs(wp.position.x - 0.41) < 1e-6
+      if wp is not None and wp.position is not None
+      else wp is not None and abs((wp.x or 0) - 0.41) < 1e-6)
+check('hud: tracked row flagged off G.NavTarget',
+      lua.eval('H.Rows()[2].tracked') is True
+      and lua.eval('H.Rows()[1].tracked') is False)
+lua.execute('''
+	local row = H.frame.rows[2]
+	row._scripts.OnClick(row, "LeftButton")
+''')
+check('hud: clicking the tracked row releases the waypoint',
+      lua.eval('GM.Gather.NavTarget()') is None)
+lua.execute('''
+	_HUD_RT = GM.Gather.Route
+	GM.Gather.Route = function() return {} end
+	_WP = nil
+	local row = H.frame.rows[2]
+	row._scripts.OnClick(row, "LeftButton")
+	GM.Gather.Route = _HUD_RT
+''')
+lua.execute('''
+	local row = H.frame.rows[2]
+	row._scripts.OnClick(row, "LeftButton")
+	local p = {}
+	for k, v in pairs(_WP) do p[k] = v end
+	if p.position then p.position = { x = 0.9, y = 0.9 }
+	else p.x, p.y = 0.9, 0.9 end
+	_WP = p
+	_HUD_TICK()
+''')
+check('hud: a pin the player drops replaces the HUD track',
+      lua.eval('GM.Gather.NavTarget()') is None
+      and lua.eval('H.Rows()[2].tracked') is False)
+lua.execute('''
+	local row = H.frame.rows[2]
+	row._scripts.OnClick(row, "LeftButton")
+''')
+check('hud: clicking the formerly tracked node re-points to it',
+      lua.eval('GM.Gather.NavTarget() ~= nil')
+      and lua.eval('H.Rows()[2].tracked') is True)
+lua.execute('''
+	local row = H.frame.rows[2]
+	row._scripts.OnClick(row, "LeftButton")
+''')
+check('hud: clearing after a re-pin restores the player pin',
+      lua.eval('_WP ~= nil and ((_WP.position and _WP.position.x) or _WP.x) == 0.9'))
+lua.execute('_WP = nil')
+check('hud: row clicks never steal a running route waypoint',
+      lua.eval('_WP') is None and lua.eval('GM.Gather.NavTarget()') is None)
+lua.execute('''
+	_HUD_SHARE = nil
+	local share = GM.Gather.ShareSpot
+	GM.Gather.ShareSpot = function(m, nd) _HUD_SHARE = nd.name end
+	local row = H.frame.rows[3]
+	row._scripts.OnClick(row, "RightButton")
+	GM.Gather.ShareSpot = share
+''')
+check('hud: right-click shares the node',
+      lua.eval('_HUD_SHARE') == 'Copper Vein'
+      and lua.eval('GM.Gather.NavTarget()') is None)
+lua.execute('''
+	local row = H.frame.rows[1]
+	row._scripts.OnClick(row, "LeftButton")
+	_HUD_TICK()
+''')
+check('hud: a tracked node outside arrival range stays tracked',
+      lua.eval('GM.Gather.NavTarget()') is not None)
+lua.execute('_POS.n, _POS.w = 4990, 5010; _HUD_TICK()')
+check('hud: arriving at the HUD-tracked node auto-releases it',
+      lua.eval('GM.Gather.NavTarget()') is None)
+lua.execute('_POS.n, _POS.w = 5000, 5000; _HUD_TICK()')
+lua.execute('''
+	local row = H.frame.rows[1]
+	row._scripts.OnClick(row, "LeftButton")
+	H.SetEnabled(false)
+	_POS.n, _POS.w = 4990, 5010
+	_HUD_TICK()
+''')
+check('hud: arrival still releases the HUD track with the panel off',
+      lua.eval('GM.Gather.NavTarget()') is None)
+lua.execute('H.SetEnabled(true); _POS.n, _POS.w = 5000, 5000; _HUD_TICK()')
+
+# pcall'd driver: a throwing paint prints once per distinct error
+lua.execute('''
+	_HUD_KC = GM.Gather.KindCol
+	GM.Gather.KindCol = function() error("boom") end
+	_HUD_P0 = #_PRINTS
+	_HUD_OK = pcall(function() for i = 1, 5 do _HUD_TICK() end end)
+	GM.Gather.KindCol = _HUD_KC
+''')
+check('hud: throwing paint never escapes OnUpdate',
+      lua.eval('_HUD_OK') is True)
+check('hud: distinct error printed once (no error storm)',
+      lua.eval('#_PRINTS - _HUD_P0') == 1)
+lua.execute('_HUD_TICK()')
+check('hud: recovers on the next clean tick',
+      lua.eval('H.frame:IsShown()') is True)
+
+# world map open hides it; slash command toggles + sets range
+lua.execute('''
+	WorldMapFrame = { IsShown = function() return true end }
+	_HUD_TICK()
+''')
+check('hud: hidden while the world map is open',
+      lua.eval('H.frame:IsShown()') is False)
+lua.execute('WorldMapFrame = nil; _HUD_TICK()')
+lua.execute('_HUD_CMD.hud("300")')
+check('hud: /goblin hud <yd> sets range + enables',
+      lua.eval('H.Range()') == 300 and lua.eval('H.Enabled()') is True)
+lua.execute('_HUD_CMD.hud(""); _HUD_TICK()')
+check('hud: /goblin hud toggles off and hides',
+      lua.eval('H.Enabled()') is False
+      and lua.eval('H.frame:IsShown()') is False)
+check('hud: pure view, no records added',
+      lua.eval('#GoblinMindGather.nodes[1419]') == 5)
+lua.execute('''
+	GoblinMindGather.nodes = _HUD_NODES
+	GM.MapCont = _HUD_MC
+	WorldMapFrame = _HUD_WMF
+	GM.Time.Now = _HUD_NOW
+''')
+
 print()
 fails = [n for n, ok in CHECKS if not ok]
 if fails:
