@@ -47,10 +47,10 @@ end
 -- stacks share one fp — twins may each record, ghosts may not)
 local cancelLedger = {} -- [key] = {count, cap, t}
 
-local function RefreshUIs(pc)
+local function RefreshUIs()
 	GM.View.Refresh("planner")
 	GM.View.Refresh("market")
-	if pc and pc.marketAsk and GM.MarketUI then GM.MarketUI.Refresh() end
+	if GM.MarketUI then GM.MarketUI.Refresh() end
 end
 
 local function DropMarketQuote(pc, status)
@@ -69,7 +69,7 @@ function GM.AH.CancelMarketQuote(pc, status)
 	if GM.AH.open and C_AuctionHouse.CancelCommoditiesPurchase then
 		C_AuctionHouse.CancelCommoditiesPurchase()
 	end
-	RefreshUIs(pc)
+	RefreshUIs()
 	return true
 end
 
@@ -271,7 +271,7 @@ f:SetScript("OnEvent", function(_, event, ...)
 					end
 				end)
 			end
-			RefreshUIs(pc)
+			RefreshUIs()
 		end
 	elseif event == "COMMODITY_PRICE_UNAVAILABLE" then
 		local pc = GM.AH.pendingConfirm
@@ -279,7 +279,7 @@ f:SetScript("OnEvent", function(_, event, ...)
 		if pc.marketAsk then
 			DropMarketQuote(pc, pc.sent and "Purchase failed — try again"
 				or pc.quote and "Quote expired — try again" or "Quote unavailable — try again")
-			RefreshUIs(pc)
+			RefreshUIs()
 			return
 		end
 		GM.AH.pendingConfirm = nil
@@ -295,7 +295,7 @@ f:SetScript("OnEvent", function(_, event, ...)
 		local pc = GM.AH.pendingConfirm
 		if pc and pc.marketAsk then
 			DropMarketQuote(pc, "Purchase failed — try again")
-			RefreshUIs(pc)
+			RefreshUIs()
 			return
 		end
 		GM.AH.pendingConfirm = nil
@@ -318,7 +318,7 @@ f:SetScript("OnEvent", function(_, event, ...)
 		end
 		GM.AH.pendingConfirm = nil
 		GM.Print("purchase complete")
-		RefreshUIs(pc)
+		RefreshUIs()
 	elseif event == "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION" then
 		local notification, _, auctionID = ...
 		local bid = auctionID and pendingBids[auctionID]

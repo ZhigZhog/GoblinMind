@@ -195,18 +195,66 @@ if action ~= "confirm" then assert(#buys == 0 and outstanding == 0) end
 '''
 
 
+EMBEDDED_PLAN = r'''
+local market, ah, planner = GM.MarketUI, GM.AH, GM.PlanQueue
+local plannerPaints = 0
+GM.View.Register("planner", {
+	IsShown = function() return false end,
+	Refresh = function()
+		plannerPaints = plannerPaints + 1
+		planner.Refresh()
+	end,
+})
+local started, confirmed = 0, 0
+C_AuctionHouse = {
+	StartCommoditiesPurchase = function() started = started + 1 end,
+	ConfirmCommoditiesPurchase = function() confirmed = confirmed + 1 end,
+}
+ah.open = true
+ah.ScanItem = function() end
+GM.ItemEntry = function() end
+local page = market.Build(CreateFrame("Frame"), {})
+market.SetItem(123)
+page:Show()
+market.M.asks = {}
+local step = { kind = "buy", commodity = true, itemID = 123, qty = 5, unit = 1500 }
+planner.plan, planner.stepIndex = { mode = "shopscan", steps = { step } }, 1
+planner.ExecuteNext = function()
+	if ah.pendingConfirm then ah.Execute({ kind = "confirm" })
+	else ah.Execute(step) end
+	planner.Refresh()
+end
+market.Refresh()
+assert(page.exec.enabled)
+page.exec.click()
+assert(started == 1 and confirmed == 0 and not page.exec.enabled)
+fire_event("COMMODITY_PRICE_UPDATED", 1500, 7500)
+assert(plannerPaints == 0, "the standalone planner must stay hidden")
+assert(page.exec.enabled, "a ready quote must enable the embedded Confirm")
+assert(confirmed == 0)
+page.exec.click()
+assert(confirmed == 1 and not page.exec.enabled)
+'''
+
+
 class MarketCommodityQuoteTest(unittest.TestCase):
+    def market_runtime(self):
+        lua = lua51.LuaRuntime()
+        lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
+        lua.execute(SETUP)
+        for module in ("Theme", "Core", "ViewMgr", "AH", "Ops", "MarketUI"):
+            lua.execute((ADDON / f"{module}.lua").read_text(encoding="utf-8"),
+                        "GoblinMind", lua.globals().GM)
+        return lua
+
     def test_quote_lifecycle(self):
         for action in ("confirm", "cancel", "expiry", "expired click", "unavailable",
                        "request timeout", "retarget", "hide", "close"):
             with self.subTest(action=action):
-                lua = lua51.LuaRuntime()
-                lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
-                lua.execute(SETUP)
-                for module in ("Theme", "Core", "AH", "Ops", "MarketUI"):
-                    lua.execute((ADDON / f"{module}.lua").read_text(encoding="utf-8"),
-                                "GoblinMind", lua.globals().GM)
-                lua.execute(SCENARIO, action)
+                self.market_runtime().execute(SCENARIO, action)
+
+    def test_embedded_plan_quote_refreshes_with_standalone_planner_hidden(self):
+        self.market_runtime().execute(EMBEDDED_PLAN)
 
 
 if __name__ == "__main__":
