@@ -2730,6 +2730,20 @@ local function NavRelease()
 	end
 end
 
+-- the point our waypoint currently projects (nil when the slot
+-- isn't ours) — view layers highlight the tracked record off it
+function G.NavTarget()
+	return nav.ours and nav.pt or nil
+end
+
+-- drop a waypoint a view placed; a running route owns the slot
+-- (its arrival ticker re-points it), so this refuses mid-run
+function G.NavClear()
+	if run then return nil end
+	NavRelease()
+	return true
+end
+
 -- point the native waypoint at a recorded position (map coords);
 -- falls back to a chat hint when the API isn't there
 function G.PointAt(p)

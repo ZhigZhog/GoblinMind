@@ -62,6 +62,7 @@ GatherUI.lua
 MapRevealData.lua
 GatherMap.lua
 GatherMinimap.lua
+GatherHUD.lua
 Settings.lua
 Ops.lua
 ItemInput.lua

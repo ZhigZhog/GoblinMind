@@ -1148,7 +1148,13 @@ Primary data = the in-house book feed below.
   data model (nodes/zones/journal/respawns, GPM route solver,
   riding-speed detect, saved routes); `GatherUI.lua` = window;
   `GatherMap.lua` = map pane (MapWise terrain or parchment);
-  `GatherMinimap.lua` = minimap overlay engine. Harness:
+  `GatherMinimap.lua` = minimap overlay engine; `GatherHUD.lua` =
+  floating nearest-node HUD (pure view: full record walk only on a
+  rescan trigger — DataV/continent/range/layer change or drift past
+  half its slack — 10Hz paints re-measure the cached set; row click
+  rides `G.PointAt`, `G.NavTarget`/`G.NavClear` expose the owned
+  waypoint; keys `hud`/`hudRange`/`alphaHud` in `GoblinMindGather.mm`,
+  `/goblin hud [yd]`). Harness:
   `python brain\test_gather.py` (139 checks; stub frames carry a
   Region surface — extend it when pane code calls new widget
   methods).

@@ -250,6 +250,7 @@ lib:RegisterLocale("GoblinMind", "enUS", {
 	["GATHERING"] = "GATHERING",
 	["GATHERING · MAP OVERLAY"] = "GATHERING · MAP OVERLAY",
 	["GATHERING · MINIMAP LAYERS"] = "GATHERING · MINIMAP LAYERS",
+	["GATHERING · NODE HUD"] = "GATHERING · NODE HUD",
 	["Gem"] = "Gem",
 	["general"] = "general",
 	["GENERAL"] = "GENERAL",

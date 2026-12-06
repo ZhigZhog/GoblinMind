@@ -870,6 +870,48 @@ local function Build()
 		end
 	end
 
+	-- floating node HUD: on/off, yard range, its own opacity
+	-- channel — GatherHUD owns the keys (same mm surface as the
+	-- overlay alpha* channels)
+	local hp = Panel(f, 10, -818, 600, 100, "GATHERING · NODE HUD")
+	if GM.GatherHUD then
+		local H = GM.GatherHUD
+		RowAt(hp, "SHOW", 12, 26)
+		ui.hudOn = BoolSeg(hp, H.Enabled, H.SetEnabled)
+		ui.hudOn:SetPoint("TOPLEFT", 116, -24)
+		local function hudSegs(label, y, steps, fmt, get, set)
+			RowAt(hp, label, 12, y)
+			local segs = {}
+			local function paint()
+				local cur = get()
+				for i, v in ipairs(steps) do
+					W.PaintSeg(segs[i], math.abs(cur - v) < 0.01)
+				end
+			end
+			for i, v in ipairs(steps) do
+				local seg = W.Segment(hp, fmt(v), 52, 18)
+				seg:SetPoint("TOPLEFT", 116 + (i - 1) * 56, -(y - 2))
+				seg:SetScript("OnClick", function() set(v) paint() end)
+				segs[i] = seg
+			end
+			paint()
+			segs.paint = paint
+			return segs
+		end
+		ui.hudRange = hudSegs("RANGE", 50, H.RANGES,
+			function(v) return format("%d yd", v) end,
+			H.Range, H.SetRange)
+		ui.hudAlpha = hudSegs("OPACITY", 74, { 0.25, 0.5, 0.75, 1 },
+			function(v) return format("%d%%", v * 100) end,
+			H.Alpha, H.SetAlpha)
+		local hint = GM.MakeFontString(hp, GM.FONT, 9, "secondary")
+		hint:SetPoint("TOPLEFT", 360, -28)
+		hint:SetWidth(228)
+		hint:SetJustifyH("LEFT")
+		hint:SetText("nearest known nodes · click = waypoint, "
+			.. "again = clear · right-click = share · /goblin hud")
+	end
+
 	-- world-map overlay: master opacity + per-farm-type fill
 	-- colors. Same mm table the layer toggles write — colors flow
 	-- through G.KindCol so rows, labels, discs, and blobs all
@@ -1255,6 +1297,7 @@ local function Build()
 	StackPanel(prof, 118, "profile")
 	StackPanel(src, 148, "profile", true)
 	StackPanel(gt, 96, "gather")
+	StackPanel(hp, 100, "gather")
 	StackPanel(ov, 142, "gather", true)
 	StackPanel(tk, 680, "ticker", true)
 	StackPanel(cp, cpH, "chars", true)
@@ -1368,6 +1411,11 @@ function S.Refresh(vm)
 	ui.mod.paint()
 	if ui.mmLayers then
 		for _, seg in ipairs(ui.mmLayers) do seg.paint() end
+	end
+	if ui.hudOn then
+		ui.hudOn.paint()
+		ui.hudRange.paint()
+		ui.hudAlpha.paint()
 	end
 	ui.fmt.paint()
 	ui.yellListen.paint()
