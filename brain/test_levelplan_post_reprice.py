@@ -23,8 +23,10 @@ GM.View.Register = noop
 PRICE = { [123] = 100 }
 GM.Price = function(_, id) return PRICE[id] end
 GM.ItemName = GetItemInfo
+OWNED = {}
 GM.Inventory = {
 	QueryOwned = noop,
+	ListedAt = function(id, unit) return OWNED[id] == unit end,
 	Count = function() return { bags = 0, bank = 0, allTotal = 0 } end,
 }
 OPS = {}
@@ -100,7 +102,7 @@ local function start(qty)
 	slots, posts, request, events = {}, {}, nil, 0
 	for i = 1, qty do slots[i] = 1 end
 	PRICE[id], OPS, ENTRY, BOOK_LIVE = 100, {}, {}, false
-	MESH, BAIT = {}, {}
+	MESH, BAIT, OWNED = {}, {}, {}
 	GM.AH.book = {}
 	GoblinMindCrafting = {
 		recipes = { [1] = { itemID = id, name = "Bracers", mats = {} } },
@@ -148,6 +150,21 @@ MESH[id] = 75
 PQ.ExecuteNext()
 check("newer mesh quote beats the live book", table.concat(posts, ","), "1@74")
 
+-- a peer's beacon reports our own listing as the min: not a
+-- competitor, so no self-undercut
+start(1)
+PRICE[id], OPS.undercut = 80, 1
+MESH[id], OWNED[id] = 75, 75
+PQ.ExecuteNext()
+check("mesh quote of our own lot is not undercut", table.concat(posts, ","), "1@80")
+
+-- a beacon below our listing is real competition
+start(1)
+PRICE[id], OPS.undercut = 80, 1
+MESH[id], OWNED[id] = 70, 75
+PQ.ExecuteNext()
+check("mesh quote under our lot is undercut", table.concat(posts, ","), "1@69")
+
 -- the book holds only our own lots (mbx = huge, mb = ours): nothing
 -- to undercut — never list under ourselves
 start(1)
@@ -164,6 +181,14 @@ GM.AH.book[id] = { mbx = 50, mbx2 = 90 }
 BAIT[id] = { bait = true }
 PQ.ExecuteNext()
 check("bait gap: lists under the honest ask", table.concat(posts, ","), "1@89")
+
+-- a real ask shares the bait's price: it is still the honest wall
+start(1)
+PRICE[id], OPS.undercut, BOOK_LIVE = 70, 1, true
+GM.AH.book[id] = { mbx = 50, mbx2 = 50 }
+BAIT[id] = { bait = true }
+PQ.ExecuteNext()
+check("bait-priced competitor still counts", table.concat(posts, ","), "1@49")
 
 -- all-bait book: the drag is the only reference
 start(1)

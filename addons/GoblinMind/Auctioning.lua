@@ -146,19 +146,27 @@ end
 -- ItemEntry resolver (freshest of book / mesh / emit). Second return:
 -- a bait-flagged drag lot's unit, which PriceFor needs to stay out
 -- of the bait→wall gap — same pair A.Cheapest(asks) hands a scan.
--- mbx == huge means the book saw only our own lots: no competitor
+-- mbx == huge means the book saw only our own lots: no competitor.
+-- A mesh beacon is a raw min (ours included): a quote at one of our
+-- own listing prices is us, not a competitor
 function A.MarketCheapest(id)
 	local e = GM.ItemEntry(id)
 	if not e then return nil end
 	if e._src == "book" and e.mbx and e.mbx ~= math.huge then
 		local m = GM.Intel and GM.Intel.Mark and GM.Intel.Mark(id)
 		if m and m.bait then
-			local honest = GM.AH.BookCheapest(id)
-			return honest ~= e.mbx and honest or nil, e.mbx
+			-- mbx2 = the next non-own ask, even at the bait's own price
+			local b = GM.AH.book and GM.AH.book[id]
+			local wall = b and b.mbx2
+			return wall ~= math.huge and wall or nil, e.mbx
 		end
 	end
 	local c = e.mbx or e.mb
 	if c == math.huge then return nil end
+	if e._src == "mesh" and GM.Inventory and GM.Inventory.ListedAt
+		and GM.Inventory.ListedAt(id, c) then
+		return nil
+	end
 	return c
 end
 
