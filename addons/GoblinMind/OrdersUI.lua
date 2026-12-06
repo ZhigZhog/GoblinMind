@@ -1192,12 +1192,19 @@ local function DetRow(r, e, vm)
 	end)
 	r.sug:Show()
 	r.sug:SetScript("OnClick", function()
-		local sug = W.Suggest(ref,
-			tonumber(r.qty:GetText()) or tonumber(t.qty) or 1)
+		local n = tonumber(r.qty:GetText()) or tonumber(t.qty) or 1
+		local sug = W.Suggest(ref, n)
 		if sug and sug.price then
-			r.price:SetCopper(sug.price)
-			W.SetTerms(ref, "price", sug.price)
-			dirtyIfListed()
+			if live then
+				-- a live order's price field is per unit; Suggest
+				-- prices the whole stack
+				r.price:SetCopper(math.floor(sug.price
+					/ math.max(1, n) + 0.5))
+			else
+				r.price:SetCopper(sug.price)
+				W.SetTerms(ref, "price", sug.price)
+				dirtyIfListed()
+			end
 			ui.postMsg:SetText(string.format(
 				"suggest %s (mats %s · market %s)",
 				GoldText(sug.price),
