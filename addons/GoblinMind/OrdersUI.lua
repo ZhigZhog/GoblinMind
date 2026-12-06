@@ -906,6 +906,28 @@ local function SvcRow(r, e, vm)
 	r:Show()
 end
 
+local function ClaimUnits()
+	return math.max(1, math.floor(tonumber(ui.claimQty:GetText()) or 1))
+end
+
+-- PLAN: the board→plan deep link — queues the craft plan for the
+-- row's units in the planner; shown only when a learned recipe
+-- makes the item. Rides the cacc slot (free on want/mine rows).
+local function PlanBtn(r, itemID, units, right)
+	local on = itemID and OR.FillRecipe(itemID) ~= nil
+	r.cacc:SetShown(on)
+	if not on then return end
+	r.cacc.text:SetText("PLAN")
+	r.cacc:ClearAllPoints()
+	r.cacc:SetPoint("RIGHT", right or -56, 0)
+	r.cacc:SetScript("OnClick", function()
+		local n = units()
+		OR.PlanFill(itemID, n)
+		ui.postMsg:SetText(string.format(
+			"craft plan queued for x%d — see the planner", n))
+	end)
+end
+
 local function WantRow(r, e, vm)
 	local o = e.want
 	r.cbg:Show()
@@ -927,6 +949,9 @@ local function WantRow(r, e, vm)
 		table.concat(flags, " ")))
 	r.ctxt:Show()
 	local mine = o.posterUUID == vm.me
+	PlanBtn(r, not mine and o.itemID, function()
+		return math.min(ClaimUnits(), o.remaining or ClaimUnits())
+	end)
 	r.claim.text:SetText(mine and "CANCEL" or "CLAIM")
 	r.claim:SetWidth(48)
 	r.claim:SetShown(o._pendOp ~= "cancel")
@@ -936,9 +961,7 @@ local function WantRow(r, e, vm)
 			OR.ReserveRelease(o.id)
 			ui.postMsg:SetText("cancel staged (flush to apply)")
 		else
-			local units = math.max(1, math.floor(
-				tonumber(ui.claimQty:GetText()) or 1))
-			OR.Claim(o.board, o.id, units)
+			OR.Claim(o.board, o.id, ClaimUnits())
 			ui.postMsg:SetText("claim staged (flush to apply)")
 		end
 		OU.Refresh()
@@ -1032,6 +1055,9 @@ local function MineRow(r, e, vm)
 		left > 0 and string.format("%dh left",
 			math.ceil(left / 3600)) or "expired", flag))
 	r.ctxt:Show()
+	PlanBtn(r, o.itemID, function()
+		return (c.units or 1) - (c.unitsFilled or 0)
+	end, -72)
 	r.claim.text:SetText("SEND COD")
 	r.claim:SetWidth(64)
 	r.claim.text:SetWidth(56)
