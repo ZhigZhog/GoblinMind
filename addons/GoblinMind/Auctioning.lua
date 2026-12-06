@@ -142,22 +142,32 @@ function A.PostUnit(id, cheapest, baitUnit)
 	return unit, why, aOps
 end
 
--- cheapest honest ask with no query in flight: the live book when it's
--- the freshest source (PostScan's synchronous path), otherwise the
--- resolver's overlay (PreviewPost's source)
+-- cheapest honest ask with no query in flight, read through the
+-- ItemEntry resolver (freshest of book / mesh / emit). Second return:
+-- a bait-flagged drag lot's unit, which PriceFor needs to stay out
+-- of the bait→wall gap — same pair A.Cheapest(asks) hands a scan.
+-- mbx == huge means the book saw only our own lots: no competitor
 function A.MarketCheapest(id)
-	if GM.AH.BookLive() then return GM.AH.BookCheapest(id) end
 	local e = GM.ItemEntry(id)
-	local c = e and (e.mbx ~= math.huge and e.mbx or e.mb)
-	return c ~= math.huge and c or nil
+	if not e then return nil end
+	if e._src == "book" and e.mbx and e.mbx ~= math.huge then
+		local m = GM.Intel and GM.Intel.Mark and GM.Intel.Mark(id)
+		if m and m.bait then
+			local honest = GM.AH.BookCheapest(id)
+			return honest ~= e.mbx and honest or nil, e.mbx
+		end
+	end
+	local c = e.mbx or e.mb
+	if c == math.huge then return nil end
+	return c
 end
 
 -- click-time reprice for a post step priced long before its click.
 -- nil,reason = don't post (market below min / no price) — the step
 -- keeps its old unit and stays armed
 function A.RepriceStep(step)
-	local cheapest = A.MarketCheapest(step.itemID)
-	local unit, why, aOps = A.PostUnit(step.itemID, cheapest)
+	local cheapest, baitUnit = A.MarketCheapest(step.itemID)
+	local unit, why, aOps = A.PostUnit(step.itemID, cheapest, baitUnit)
 	if not unit then return nil, why or "no price" end
 	step.unit = unit
 	step.bid = math.floor(unit * (tonumber(aOps.bidPercent) or 100) / 100)

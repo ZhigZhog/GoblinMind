@@ -33,8 +33,18 @@ GM.Groups = {
 	EvalOp = function(ops, field) return ops[field] end,
 	IsProtected = function() return false end,
 }
-ENTRY = {}
-GM.ItemEntry = function(id) return ENTRY[id] end
+-- resolver stub with ItemEntry's precedence: a newer mesh beacon
+-- beats a live book, a live book beats the emitted row
+ENTRY, MESH, BAIT = {}, {}, {}
+GM.ItemEntry = function(id)
+	if MESH[id] then return { mb = MESH[id], mbx = MESH[id], _src = "mesh" } end
+	local b = GM.AH.book and GM.AH.book[id]
+	if BOOK_LIVE and b then
+		return { mb = b.mb or b.mbx, mbx = b.mbx, _src = "book" }
+	end
+	return ENTRY[id]
+end
+GM.Intel = { Mark = function(id) return BAIT[id] end }
 GM.VendorSellPrice = function() return nil end
 '''
 SCENARIO = r'''
@@ -90,6 +100,7 @@ local function start(qty)
 	slots, posts, request, events = {}, {}, nil, 0
 	for i = 1, qty do slots[i] = 1 end
 	PRICE[id], OPS, ENTRY, BOOK_LIVE = 100, {}, {}, false
+	MESH, BAIT = {}, {}
 	GM.AH.book = {}
 	GoblinMindCrafting = {
 		recipes = { [1] = { itemID = id, name = "Bracers", mats = {} } },
@@ -128,6 +139,39 @@ OPS.undercut = 2
 ENTRY[id] = { mbx = 80 }
 PQ.ExecuteNext()
 check("resolver cheapest when the book is stale", table.concat(posts, ","), "1@78")
+
+-- a mesh beacon newer than the live book wins, as ItemEntry decides
+start(1)
+PRICE[id], OPS.undercut, BOOK_LIVE = 80, 1, true
+GM.AH.book[id] = { mbx = 60 }
+MESH[id] = 75
+PQ.ExecuteNext()
+check("newer mesh quote beats the live book", table.concat(posts, ","), "1@74")
+
+-- the book holds only our own lots (mbx = huge, mb = ours): nothing
+-- to undercut — never list under ourselves
+start(1)
+PRICE[id], OPS.undercut, BOOK_LIVE = 70, 1, true
+GM.AH.book[id] = { mb = 40, mbx = math.huge }
+PQ.ExecuteNext()
+check("own listings are not undercut", table.concat(posts, ","), "1@70")
+
+-- a flagged drag lot at 50 under an honest wall at 90: normal 70
+-- would sit in the trap gap — list just under the honest ask
+start(1)
+PRICE[id], OPS.undercut, BOOK_LIVE = 70, 1, true
+GM.AH.book[id] = { mbx = 50, mbx2 = 90 }
+BAIT[id] = { bait = true }
+PQ.ExecuteNext()
+check("bait gap: lists under the honest ask", table.concat(posts, ","), "1@89")
+
+-- all-bait book: the drag is the only reference
+start(1)
+PRICE[id], OPS.undercut, BOOK_LIVE = 70, 1, true
+GM.AH.book[id] = { mbx = 90, mbx2 = math.huge }
+BAIT[id] = { bait = true }
+PQ.ExecuteNext()
+check("all-bait book: undercuts the drag lot", table.concat(posts, ","), "1@89")
 
 -- op normal overrides dbmarket, same as a post scan
 start(1)
