@@ -206,6 +206,7 @@ end
 local PROFILE_KEYS = {
 	"riskBudget", "minProfitMargin", "maxDaysToClear", "dataMaxAge",
 	"minimapAngle", "minimapHide", "tooltip",
+	"resetStaleDays", "resetDefendPct",
 }
 
 -- stage: build the report body (description + diagnostics), hex it

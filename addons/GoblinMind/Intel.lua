@@ -244,6 +244,9 @@ local function AnalyzeLadder(bk, l, scanT, state, checkpoint)
 		if r.seller and IsSuspect(state.suspects[r.seller], state.now) then r.solver = true end
 	end
 	state.marks[bk] = m
+	-- reset qualification rides the same walk: the sorted ladder is
+	-- already in hand. Variant keys aren't fungible — base items only
+	if GM.Reset and bk == id then GM.Reset.OnLadder(id, l, scanT) end
 end
 
 local function Noop() end

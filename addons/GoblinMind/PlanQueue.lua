@@ -156,6 +156,7 @@ local HEAD_COLS = {
 	warehousing  = { "ITEM", "WHERE" },
 	mailing      = { "ITEM", "TO" },
 	destroying   = { "ITEM", "VALUE" },
+	reset        = { "ITEM", "PRICE" },
 }
 
 local function Build()
@@ -682,6 +683,8 @@ end
 -- completion — a finished craft cast), "ack" (manual note/skip
 -- acknowledge), "clear" (user wipe), "invalidate" (scan supersedes).
 function PQ.Dequeue(how)
+	local done = how == "exec" and PQ.plan and PQ.plan.steps[PQ.stepIndex]
+	if done and done.reset and GM.Reset then GM.Reset.OnStepDone(done) end
 	if how == "clear" or how == "invalidate" then
 		PQ.plan = nil
 		PQ.stepIndex = 1
@@ -934,6 +937,12 @@ function PQ.Rescan()
 	end
 	if not GM.AH.open then
 		ui.summary:SetText(GM.CC("warn") .. "auction house is not open|r")
+		return
+	end
+	-- a reset plan is the user's pick, not a solve — rescan re-reads
+	-- the ladder (repricing happens per click) and keeps the plan
+	if PQ.plan and PQ.plan.mode == "reset" and GM.Reset then
+		GM.Reset.Rescan(PQ.plan)
 		return
 	end
 	local mode = (PQ.plan and PQ.plan.mode) or PQ.scanMode
@@ -1338,7 +1347,12 @@ function PQ.ExecuteNext()
 		-- possibly hours ago — price the listing off the market now,
 		-- the same decision a post scan makes
 		if step.kind == "post" and step.reprice and GM.Auctioning then
-			local unit, why = GM.Auctioning.RepriceStep(step)
+			local unit, why
+			if step.reset and GM.Reset then
+				unit, why = GM.Reset.RepriceStep(step)
+			else
+				unit, why = GM.Auctioning.RepriceStep(step)
+			end
 			if not unit then
 				GM.Print(GM.CC("warn") .. "post held — " .. tostring(why)
 					.. " — skip it or rescan|r")

@@ -11,6 +11,8 @@ local DEFAULTS = {
 	dataMaxAge = 7200,      -- seconds before tooltip flags data stale
 	minimapAngle = -0.785,  -- button sits bottom-left of the minimap ring
 	minimapHide = false,
+	resetStaleDays = 3,     -- reset with no sale this long = stale thesis
+	resetDefendPct = 0.02,  -- supply this far under the reset price = defend
 }
 
 local function ApplyDefaults(dst, src)
