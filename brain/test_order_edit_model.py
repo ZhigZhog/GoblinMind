@@ -78,6 +78,14 @@ function stream_reserve()
         ORDER.qtyTotal, ORDER.qtyFilled, 150
     return o.commits[1].unitPrice, OR.OrderReserve(o)
 end
+-- a pre-unitPrice peer's commit row: stats sit where the price goes
+function legacy_row()
+    OR.relay.src["writs"] = {gen = 6, peer = "Old"}
+    OR.RelayIngest("w", {"writs", "6", "i9:o9", "c9", "2", "0", "Cr",
+        "u9", "0", "active", "0", "3"}, "Old")
+    local c = OR.RBoard("writs").orders[1].commits[1]
+    return c.unitPrice, c.crafterStats and c.crafterStats.commits_filled
+end
 function edit(q, p)
     local rid = OR.Edit(ORDER, q, p)
     return rid ~= nil, OR.Reserves()["r1"].gold, SENT[#SENT], LAST_EV.v
@@ -130,6 +138,12 @@ class OrderEditModel(unittest.TestCase):
                       f"after re-price to 150 = {reserve}", file=sys.stderr)
                 # pool 5 @150 + 3 held at their frozen 80
                 self.assertEqual((price, reserve), (80, 5 * 150 + 3 * 80))
+
+    def test_older_peer_rows_keep_stats_and_no_price(self):
+        for name, runtime in picker.RUNTIMES:
+            with self.subTest(runtime=name):
+                env = load(runtime)
+                self.assertEqual(env.legacy_row(), (None, 3))
 
     def test_remote_edit_relays_to_the_host(self):
         for name, runtime in picker.RUNTIMES:

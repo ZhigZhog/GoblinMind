@@ -1586,7 +1586,8 @@ function OR.StreamBoard(board, gen)
 				c.crafterUUID or "-",
 				math.floor(c.expires or 0),
 				c.state or "active", c.accepted and 1 or 0,
-				c.unitPrice or "-",
+				-- 'p'-tagged: older rows put stats in this slot
+				c.unitPrice and ("p" .. c.unitPrice) or "p-",
 				statCSV(c.crafterStats) }, ";")
 		end
 	end
@@ -1739,6 +1740,7 @@ function OR.RelayIngest(kind, f, sender)
 			rb.orders[#rb.orders + 1] = o
 		end
 		o.commits = o.commits or {}
+		local tagged = (f[12] or ""):match("^p(.*)$")
 		local c = {
 			id = f[4], units = tonumber(f[5]),
 			unitsFilled = tonumber(f[6]),
@@ -1746,8 +1748,8 @@ function OR.RelayIngest(kind, f, sender)
 			crafterUUID = f[8] ~= "-" and f[8] or nil,
 			expires = tonumber(f[9]), state = f[10],
 			accepted = f[11] == "1",
-			unitPrice = tonumber(f[12]),
-			crafterStats = unstatCSV(f[13]),
+			unitPrice = tonumber(tagged),
+			crafterStats = unstatCSV(tagged and f[13] or f[12]),
 		}
 		for i, x in ipairs(o.commits) do
 			if x.id == c.id then o.commits[i] = c return end
