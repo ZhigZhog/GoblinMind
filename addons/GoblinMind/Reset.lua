@@ -345,7 +345,13 @@ function R.Abort(id)
 	-- the live sweep or defense dies with the thesis: its buys must not
 	-- stay one click from spending on an untracked item
 	local PQ = GM.PlanQueue
-	if PQ.plan and PQ.plan.reset == id then PQ.Dequeue("clear") end
+	if PQ.plan and PQ.plan.reset == id then
+		-- a staged quote belongs to the dropped buy (it expires
+		-- server-side, as on Skip)
+		local pc = GM.AH.pendingConfirm
+		if pc and pc.itemID == id then GM.AH.pendingConfirm = nil end
+		PQ.Dequeue("clear")
+	end
 	local held = Held(pos)
 	local steps, listed = {}, 0
 	for fp, a in pairs(GM.Inventory and GM.Inventory.auctions or {}) do

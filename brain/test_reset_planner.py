@@ -146,11 +146,13 @@ PQ.itemID, PQ.itemFresh, GM.AH.open = id, true, true
 pcall(PQ.Rescan)
 R.Rescan, GM.AH.open = rescan0, open0
 PQ.itemID, PQ.itemFresh = nil, nil
+GM.AH.pendingConfirm = { itemID = id, qty = 10, quote = 3100 }
 check("rescan of a reset plan opened on its own item keeps the plan",
 	tostring(hit) .. " " .. tostring(PQ.plan and PQ.plan.mode), "true reset")
 assert(R.Abort(id))
 check("abort before any buy clears the sweep, nothing to unwind",
 	tostring(PQ.plan) .. " " .. tostring(GoblinMindHistory.resets[id]), "nil nil")
+check("abort drops the sweep's staged quote", GM.AH.pendingConfirm, nil)
 
 -- detection rides Intel's ladder walk
 reset()
