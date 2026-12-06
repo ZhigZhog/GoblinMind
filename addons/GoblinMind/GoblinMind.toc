@@ -29,6 +29,7 @@ TradePlan.lua
 AH.lua
 Intel.lua
 Reset.lua
+Ladder.lua
 Auctioning.lua
 Banking.lua
 Destroying.lua

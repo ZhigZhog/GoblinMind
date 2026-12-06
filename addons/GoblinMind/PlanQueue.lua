@@ -157,6 +157,7 @@ local HEAD_COLS = {
 	mailing      = { "ITEM", "TO" },
 	destroying   = { "ITEM", "VALUE" },
 	reset        = { "ITEM", "PRICE" },
+	ladder       = { "QTY", "UNIT PRICE" },
 }
 
 local function Build()
@@ -578,7 +579,8 @@ function PQ.Show()
 		and (PQ.itemID or PQ.plan)
 		and (not PQ.plan or not PQ.plan.mode
 			or PQ.plan.mode == "postscan" or PQ.plan.mode == "cancelscan"
-			or PQ.plan.mode == "shopscan" or PQ.plan.mode == "reset") then
+			or PQ.plan.mode == "shopscan" or PQ.plan.mode == "reset"
+			or PQ.plan.mode == "ladder") then
 		local oid = PQ.plan and PQ.plan.itemID or PQ.itemID
 		GM.AHUI.OpenMarket(oid, nil,
 			(oid == PQ.itemID and PQ.itemKey)
@@ -928,6 +930,21 @@ function PQ.Rescan()
 			return
 		end
 		GM.Reset.Rescan(PQ.plan, function() GM.View.Refresh("ah") end)
+		return
+	end
+	-- a buyout ladder re-reads its item and re-emits what is still
+	-- listed under its ceiling
+	if PQ.plan and PQ.plan.mode == "ladder" and GM.Ladder
+		and (not PQ.itemFresh or PQ.itemID == PQ.plan.itemID) then
+		if not GM.AH.open then
+			ui.summary:SetText(GM.CC("warn") .. "auction house is not open|r")
+			return
+		end
+		local ok, err = GM.Ladder.Rescan(PQ.plan, function(_, why)
+			if why then ui.summary:SetText(GM.CC("warn") .. why .. "|r") end
+		end)
+		ui.summary:SetText(ok and (GM.CC("textDim") .. "scanning…|r")
+			or (GM.CC("warn") .. err .. "|r"))
 		return
 	end
 	-- a retargeted item outranks the armed plan's mode — shift+click
@@ -1513,6 +1530,8 @@ function PQ.SkipStep()
 			end
 		end
 		plan.ev = floor(revenue - plan.spend - (plan.deposit or 0))
+	elseif step and step.kind == "buy" and step.ladder and GM.Ladder then
+		GM.Ladder.OnSkip(plan, PQ.stepIndex)
 	elseif step and step.kind == "buy" and step.reset then
 		-- a declined reset batch takes its collect + relist with it —
 		-- the relist would post stock that was never bought
@@ -2060,6 +2079,12 @@ function PQ.Refresh(vm)
 				(PQ.plan.itemCount or 0) == 1 and "" or "s"))
 			ui.summary2:SetText(format("spend %s · worth %s",
 				GM.Money(PQ.plan.spend or 0), GM.Money(PQ.plan.ev or 0)))
+		elseif PQ.plan.mode == "ladder" then
+			ui.sumEdge:SetColorTexture(GM.RGB("pos"))
+			ui.summary:SetText(format("BUYOUT LADDER · %d units at or under %s",
+				PQ.plan.qty or 0, GM.Money(PQ.plan.maxUnit or 0)))
+			ui.summary2:SetText(format("spend %s · one click per buy",
+				GM.Money(PQ.plan.spend or 0)))
 		elseif PQ.plan.mode == "craft" then
 			ui.sumEdge:SetColorTexture(GM.RGB("accent"))
 			-- name the products, not just the step count
