@@ -42,6 +42,51 @@ CASES = (
         local hit = W.ScanInbox(true)[1]
         return hit and hit.kind, hit and hit.ord.id, hit and hit.com.id
     ''', ('mats', 'order-1', 'claim-1')),
+    ('mail reply checks the counterparty', r'''
+        local buyerWrit = { state = "mailed", offer = 300,
+            toChar = "Smith Surname", t = time() }
+        local sellerWrit = { state = "quoted", offer = 300,
+            sender = "Customer", wid = "incoming" }
+        GM.db.writMail = { outgoing = buyerWrit }
+        GM.db.writIn = { incoming = sellerWrit }
+        local sender, line = "Smith-SimRealm", "GMW1R;outgoing;325;Smith"
+        function GetInboxNumItems() return 1 end
+        function GetInboxHeaderInfo()
+            return nil, nil, sender, "Re: [GM Writ] fixture", 0, 0, nil, 0
+        end
+        function GetInboxText() return line end
+        local sameChar, compared = GM.SameChar, false
+        GM.SameChar = function(a, b)
+            if a == sender and b == buyerWrit.toChar then compared = true end
+            return sameChar(a, b)
+        end
+        local hit = W.ScanInbox(true)[1]
+        GM.SameChar = sameChar
+        assert(hit and hit.kind == "gmr" and buyerWrit.quote == 325)
+        if not compared then return "counterparty not checked" end
+        sender = "Other"
+        assert(not W.ScanInbox(true)[1] and buyerWrit.quote == 325)
+        line = "GMW1A;incoming;325;Customer"
+        assert(not W.ScanInbox(true)[1] and sellerWrit.state == "quoted")
+        sender = "Customer-SimRealm"
+        assert(W.ScanInbox(true)[1] and sellerWrit.state == "agreed"
+            and sellerWrit.price == 325)
+        return "only counterparties route replies"
+    ''', 'only counterparties route replies'),
+    ('mail reply distinguishes surnames', r'''
+        local row = { state = "mailed", toChar = "Smith Surname", t = time() }
+        GM.db.writMail = { outgoing = row }
+        local sender = "Smith Other-SimRealm"
+        function GetInboxNumItems() return 1 end
+        function GetInboxHeaderInfo()
+            return nil, nil, sender, "Re: [GM Writ] fixture", 0, 0, nil, 0
+        end
+        function GetInboxText() return "GMW1R;outgoing;325;Smith" end
+        assert(not W.ScanInbox(true)[1] and row.state == "mailed")
+        sender = "sMiTh sUrNaMe-SimRealm"
+        assert(W.ScanInbox(true)[1] and row.state == "quoted" and row.quote == 325)
+        return "full names must match when both are available"
+    ''', 'full names must match when both are available'),
 )
 
 
