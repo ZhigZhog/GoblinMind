@@ -698,7 +698,8 @@ local function RefreshPlan(vm)
 	local armed = steps and idx <= total and steps[idx]
 	local showBtns = false
 	if plan and plan.mode and plan.mode ~= "postscan"
-		and plan.mode ~= "cancelscan" and plan.mode ~= "shopscan" then
+		and plan.mode ~= "cancelscan" and plan.mode ~= "shopscan"
+		and plan.mode ~= "reset" then
 		mp.planPanel:SetTitle("Plan — " .. plan.mode)
 		mp.pArmed:SetText(GM.CC("textDim")
 			.. "runs in the standalone plan window|r")
