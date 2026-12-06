@@ -131,7 +131,8 @@ local function Velocity(id)
 	return e and e.vel, false
 end
 
-local function Honest(l)
+-- the lots a buy may take: listed by someone else, with a buyout
+function R.Honest(l)
 	local out = {}
 	for _, a in ipairs(l) do
 		if not a.own and not a.bidOnly and a.unit and a.unit > 0
@@ -141,6 +142,7 @@ local function Honest(l)
 	end
 	return out
 end
+local Honest = R.Honest
 
 local function Signal(id)
 	local e = GM.ItemEntry(id)
@@ -340,7 +342,7 @@ end
 -- empty carried-bag slots — the physical bound on one sweep cycle.
 -- EachBagSlot skips empties by design, so count them directly.
 -- nil = the client can't say (no container API)
-local function FreeCarry()
+function R.FreeCarry()
 	local num = C_Container and C_Container.GetContainerNumSlots
 	local info = C_Container and C_Container.GetContainerItemInfo
 	if not (num and info) then return nil end
@@ -365,7 +367,7 @@ function R.Emit(id)
 	if R.Positions()[id] then return nil, "already tracking this reset" end
 	if opp.cost > R.Headroom() then return nil, "over exposure headroom" end
 	if not MeetsMargin(opp) then return nil, "under margin floor" end
-	local free = FreeCarry()
+	local free = R.FreeCarry()
 	if free == 0 then
 		return nil, "bags full — the sweep collects into your bags; free a slot"
 	end
