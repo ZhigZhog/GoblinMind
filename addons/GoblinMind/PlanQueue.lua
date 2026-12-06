@@ -990,7 +990,8 @@ end
 
 function PQ.Solve(asks, workID)
 	workID = workID or PQ.itemID
-	GM.AH.pendingConfirm = nil -- a rescan invalidates any staged quote
+	local pc = GM.AH.pendingConfirm
+	if pc and not pc.marketAsk and not pc.sent then GM.AH.pendingConfirm = nil end
 	-- cheapest = raw book minimum (display); postRef = first ask that
 	-- isn't ours and isn't bait-flagged — repricing off a drag lot
 	-- gifts the manipulator an underpriced stack
@@ -1217,6 +1218,14 @@ local function CheckVendorBuy(buy, expired)
 	PQ.Refresh()
 end
 
+local function ExternalQuoteText(pc)
+	local name = GM.ItemName(pc.itemID) or ("item " .. pc.itemID)
+	return (pc.sent and "Purchase pending for "
+		or pc.quote and "Quote ready for " or "Requesting quote for ") .. name
+		.. (pc.sent and "" or pc.marketAsk and " — resolve it in the Ask Book"
+			or " — resolve it in the AH window")
+end
+
 function PQ.ExecuteNext()
 	if CurrentVendorBuy() then return end
 	-- a staged commodity buy: this click is the ConfirmCommoditiesPurchase
@@ -1226,7 +1235,7 @@ function PQ.ExecuteNext()
 		-- one quote has one owner: only the step that staged it may
 		-- confirm. A quote staged from the AH window for a different
 		-- item must not be spent under this plan's context
-		if cur and cur.itemID == pc.itemID then
+		if not pc.marketAsk and cur and cur.itemID == pc.itemID then
 			if GM.AH.Execute({ kind = "confirm" }) then
 				PQ.submitFlash = GetTime()
 				if cur.itemID then
@@ -1254,8 +1263,7 @@ function PQ.ExecuteNext()
 				end
 			end
 		else
-			ui.summary:SetText(GM.CC("warn")
-				.. "a quote is staged for another item — resolve it in the AH window|r")
+			ui.summary:SetText(GM.CC("warn") .. ExternalQuoteText(pc) .. "|r")
 		end
 		PQ.Refresh()
 		return
@@ -1476,7 +1484,8 @@ end
 -- Skips the current step — always advances, never rewrites the plan.
 -- A staged commodity purchase is dropped (the quote expires server-side).
 function PQ.SkipStep()
-	GM.AH.pendingConfirm = nil
+	local pc = GM.AH.pendingConfirm
+	if pc and not pc.marketAsk and not pc.sent then GM.AH.pendingConfirm = nil end
 	PQ.budgetConfirm = nil
 	PQ.budgetWarn = nil
 	local plan = PQ.plan
@@ -2007,7 +2016,7 @@ function PQ.Refresh(vm)
 			-- shows what the click will actually pay
 			local pc = vm.pendingConfirm
 			local shownUnit = step.unit
-			if pc and pc.quote and active
+			if pc and not pc.marketAsk and pc.quote and active
 				and step.itemID == pc.itemID and step.qty == pc.qty then
 				shownUnit = pc.quote / (step.qty or 1)
 			end
@@ -2095,20 +2104,21 @@ function PQ.Refresh(vm)
 		ui.exec:Show()
 		local pcPending = vm.pendingConfirm
 		local pcMatch = pcPending and curStep
-			and curStep.itemID == pcPending.itemID
+			and not pcPending.marketAsk and curStep.itemID == pcPending.itemID
+		local pcReady = pcMatch and pcPending.quote and not pcPending.sent
 		local badPlan = Verdicted(PQ.plan) and not vm.lossConfirm
 			and vm.verdict == "bad"
-		if PQ.budgetWarn then
+		if pcReady then
+			ui.exec.text:SetText("CONFIRM " .. GM.Money(pcPending.quote))
+		elseif pcPending then
+			ui.exec.text:SetText(pcPending.sent and "PURCHASE PENDING"
+				or pcPending.marketAsk and "QUOTE · ASK BOOK"
+				or pcMatch and "REQUESTING QUOTE…" or "QUOTE · OTHER ITEM")
+		elseif PQ.budgetWarn then
 			ui.exec.text:SetText("OVER BUDGET −" ..
 				GM.Money(PQ.budgetWarn) .. " · CONFIRM")
 		elseif badPlan then
 			ui.exec.text:SetText("EXPECTED LOSS · CONFIRM")
-		elseif pcMatch then
-			ui.exec.text:SetText(pcPending.quote
-				and ("CONFIRM " .. GM.Money(pcPending.quote))
-				or "CONFIRM PURCHASE")
-		elseif pcPending then
-			ui.exec.text:SetText("QUOTE · OTHER ITEM")
 		else
 			local kind = curStep and curStep.kind
 			-- craft step with a closed line → the secure OPEN overlay
@@ -2156,21 +2166,18 @@ function PQ.Refresh(vm)
 			or curStep.kind == "fetch"
 			or curStep.kind == "move" or curStep.kind == "mail"
 			or curStep.kind == "mailcollect")
-		-- a live quote serializes AH mutations: only its own confirm or
-		-- non-transactional steps may run until it resolves
-		local canExec = pcMatch
-			or moveKind
-			or (vendKind and merchantOpen)
-			or (not pcPending and PQ.stepIndex <= #PQ.plan.steps and vm.ahOpen)
+		-- ExecuteNext handles the staged quote before any plan step.
+		local canExec = pcReady
+			or (not pcPending and (moveKind or (vendKind and merchantOpen)
+				or (PQ.stepIndex <= #PQ.plan.steps and vm.ahOpen)))
 		local vendorWaiting = CurrentVendorBuy() ~= nil
 		if vendorWaiting then canExec = false end
 		ui.exec:SetEnabled(canExec)
 		-- honest disabled state: muted fill + label; blocker on line 1
 		GM.Panel(ui.exec, canExec and "accent" or "contHigh")
 		ui.exec.text:SetTextColor(GM.RGB(canExec and "contLowest" or "textDim"))
-		if pcPending and not pcMatch and not moveKind then
-			ui.summary:SetText(GM.CC("warn")
-				.. "a quote is staged for another item — resolve it in the AH window|r")
+		if pcPending and not pcMatch then
+			ui.summary:SetText(GM.CC("warn") .. ExternalQuoteText(pcPending) .. "|r")
 		elseif vendKind and not merchantOpen then
 			ui.summary:SetText(GM.CC("warn")
 				.. "open a merchant to execute|r")

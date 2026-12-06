@@ -309,6 +309,7 @@ function S.BuyRow(row)
 	-- confirm — but only once the quote actually landed; firing
 	-- ConfirmCommoditiesPurchase at nothing gets refused
 	local pc = GM.AH.pendingConfirm
+	if pc and pc.marketAsk then return end
 	if pc and pc.itemID == d.itemID then
 		if pc.quote then GM.AH.Execute({ kind = "confirm" })
 		else GM.Print(GM.CC("textDim") .. "quote still in flight…|r") end
@@ -376,7 +377,7 @@ function S.BuyHit(h)
 	if h.state == "staged" then
 		local pc = GM.AH.pendingConfirm
 		if pc and pc.itemID == h.itemID and pc.quote then
-			GM.AH.Execute({ kind = "confirm" })
+			if not GM.AH.Execute({ kind = "confirm" }) then return end
 			-- done when the server confirms — PURCHASE_FAILED and
 			-- PRICE_UNAVAILABLE revive the row via QuoteDied
 			h.done = true
@@ -405,6 +406,7 @@ function S.BuyHit(h)
 			h.done = true
 			h.state = nil
 		else
+			if GM.AH.CommodityQuoteBusy() then return end
 			local r = GM.AH.Execute({ kind = "buy", itemID = h.itemID, qty = h.qty,
 				unit = h.live.unit, commodity = true })
 			-- "confirm" = quote staged, NOT purchased — mark staged so
@@ -674,8 +676,9 @@ function S.Refresh(vm)
 			row.pct:SetText(m and format("%.0f%%", d.unit / m * 100) or "—")
 			row.pct:SetTextColor(GM.RGB(cap and d.unit <= cap and "pos" or "textDim"))
 			row.seller:SetText(d.own and (GM.CC("accent") .. "OWN|r") or (d.seller or "—"))
-			row.buy.text:SetText(pc and pc.itemID == d.itemID and "CONFIRM" or "BUY")
-			row.buy:SetEnabled(GM.AH.open and not d.own)
+			row.buy.text:SetText(pc and not pc.marketAsk
+				and pc.itemID == d.itemID and "CONFIRM" or "BUY")
+			row.buy:SetEnabled(GM.AH.open and not d.own and not (pc and pc.marketAsk))
 		end
 	end
 end

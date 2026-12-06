@@ -430,7 +430,7 @@ function R.Abort(id)
 		-- server-side, as on Skip); a confirmed one is a purchase in
 		-- flight that the success event still has to book
 		local pc = GM.AH.pendingConfirm
-		if pc and pc.itemID == id and not pc.sent then
+		if pc and pc.itemID == id and not pc.sent and not pc.marketAsk then
 			GM.AH.pendingConfirm = nil
 		end
 		PQ.Dequeue("clear")

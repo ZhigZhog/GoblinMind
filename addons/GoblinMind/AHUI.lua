@@ -146,7 +146,7 @@ end
 function AU.BuyN()
 	if ui.stagedBuy then
 		local pc = GM.AH.pendingConfirm
-		if pc and ui.sel and pc.itemID == ui.sel.id then
+		if pc and not pc.marketAsk and ui.sel and pc.itemID == ui.sel.id then
 			GM.AH.Execute({ kind = "confirm" })
 		else
 			ui.status = "staged quote was replaced — stage the buy again"
@@ -1467,7 +1467,7 @@ function AU.Refresh(vm)
 				row.act:SetScript("OnClick", function()
 					if confirming then
 						local pc = GM.AH.pendingConfirm
-						if pc and ui.sel and pc.itemID == ui.sel.id then
+						if pc and not pc.marketAsk and ui.sel and pc.itemID == ui.sel.id then
 							GM.AH.Execute({ kind = "confirm" })
 						else
 							ui.status = "staged quote was replaced — stage the buy again"

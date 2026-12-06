@@ -204,6 +204,9 @@ function O.Buy(ctx, lot)
 	ctx = AsCtx(ctx)
 	local ok, reason = O.Check(ctx, "buy", lot)
 	if not ok then return fail(reason) end
+	if lot.commodity and GM.AH.pendingConfirm and GM.AH.CommodityQuoteBusy(lot.marketAsk) then
+		return fail("resolve the current commodity purchase first")
+	end
 	local qty = lot.qty or 1
 	if GM.Ledger and GM.Ledger.Expect then
 		-- the goods arrive via mail — an uncollected expectation is
@@ -211,16 +214,16 @@ function O.Buy(ctx, lot)
 		GM.Ledger.Expect(ctx, { kind = "buy", qty = qty,
 			dir = "in", unit = lot.unit or lot.price })
 	end
-	local r = GM.AH.Execute(lot.commodity
+	local r, quote = GM.AH.Execute(lot.commodity
 		and { kind = "buy", commodity = true,
-			itemID = ctx.id, qty = qty, unit = lot.unit }
+			itemID = ctx.id, qty = qty, unit = lot.unit, marketAsk = lot.marketAsk }
 		or { kind = "buy", itemID = ctx.id,
 			qty = qty, unit = lot.unit or lot.price,
 			total = lot.total,
 			auctionID = lot.auctionID or lot.aid or lot.id })
 	if r == false and GM.Ledger and GM.Ledger.Unexpect then
 		GM.Ledger.Unexpect(ctx.id, "buy") end
-	return r
+	return r, quote
 end
 
 -- real bid (escrow, not buyout) — lot.total is the bid amount
