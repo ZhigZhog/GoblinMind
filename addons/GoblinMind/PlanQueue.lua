@@ -1891,7 +1891,8 @@ function PQ.Refresh(vm)
 	set("listed", entry and entry.sup and tostring(entry.sup))
 	local rs = entry and entry.reset
 	set("reset signal", type(rs) == "table" and rs.below
-		and (GM.Money(rs.below) .. " · worth " .. GM.Money(rs.ev))
+		and (GM.Money(rs.below) .. (rs.gap
+			and (" · +" .. GM.Money(rs.gap) .. "/ea") or ""))
 		or type(rs) == "number" and rs > 0
 		and GM.Money(rs) or nil)
 	set("gold", GM.Money(vm.gold))

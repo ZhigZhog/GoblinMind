@@ -58,10 +58,11 @@ Primary data = the in-house book feed below.
 - **Reset signal is in-house** (`reset_signal` in goblin_brain.py):
   computed AFTER the merge + region aggregate from the merged row,
   for every item with an anchor — TSM's precomputed verdict is never
-  consumed. `reset = {a, as, mb, sup, vel, veln[, below, ev]}`: `a` =
+  consumed. `reset = {a, as, mb, sup, vel, veln[, below, gap]}`: `a` =
   pre-suppression anchor (`hist` > `recent` > `rhist` > `rmkt`, `as`
-  names the winner), the rest are raw facts; `below`/`ev` appear only
-  when `mb <= a * 0.85` (bargain listed). A bargain is not a
+  names the winner), the rest are raw facts; `below`/`gap` appear only
+  when `mb <= a * 0.85` (bargain listed; `gap` = `a*0.95 - mb` per
+  unit — only the cheapest lot is known to sit at `mb`). A bargain is not a
   qualified reset — the client qualifies (ladder cost, veln, margin).
 - **TSM-backend merge precedence** (per scope, inside `cmd_book`):
   TSM-only fields (`hist`/`recent`/`rmkt`/`rhist`/`rsale`/`rsalep`)

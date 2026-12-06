@@ -458,7 +458,8 @@ local function P_Reset(t, id)
 	if type(rs) == "table" then
 		if not rs.below then return end
 		t:AddTextLine("Bargain listed", GM.CC("warn") .. GM.Money(rs.below)
-			.. " · flip ~" .. GM.Money(rs.ev) .. "|r")
+			.. (rs.gap and (" · flip ~" .. GM.Money(rs.gap) .. "/ea") or "")
+			.. "|r")
 	elseif type(rs) == "number" and rs > 0 then
 		-- the in-house feed emits reset as a bare flag (=1), not a
 		-- threshold — rendering it as money printed "below 1c" (F5).

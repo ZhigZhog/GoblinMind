@@ -829,9 +829,10 @@ def reset_signal(it):
             sig[k] = it[k]
     mb = it.get('mb')
     if mb and mb <= anchor * RESET_BARGAIN:
+        # per unit: only the cheapest lot is known to sit at mb —
+        # depth-weighted value is the client's ladder math
         sig['below'] = mb
-        sig['ev'] = int((anchor * 0.95 - mb) * min(
-            it.get('sup') or 1, max(it.get('vel') or 1, 1)))
+        sig['gap'] = int(anchor * 0.95 - mb)
     return sig
 
 

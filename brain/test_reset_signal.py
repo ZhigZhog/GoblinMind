@@ -25,7 +25,7 @@ class ResetSignalTests(unittest.TestCase):
         self.assertEqual((sig['mb'], sig['sup'], sig['vel'], sig['veln']),
                          (300, 12, 6, 9))
         self.assertEqual(sig['below'], 300)
-        self.assertEqual(sig['ev'], int((1000 * 0.95 - 300) * 6))
+        self.assertEqual(sig['gap'], int(1000 * 0.95 - 300))
 
     def test_anchor_falls_back_to_region(self):
         sig = gb.reset_signal({'rhist': 800, 'mb': 790})
@@ -45,7 +45,7 @@ class ResetSignalTests(unittest.TestCase):
         # TSM's old rule anchored on marketValue (300): 200 < 255 bargain,
         # ev from p. Ours anchors on the pre-suppression median.
         self.assertEqual(sig['a'], 1000)
-        self.assertEqual(sig['ev'], int((1000 * 0.95 - 200) * 1))
+        self.assertEqual(sig['gap'], int(1000 * 0.95 - 200))
 
 
 class BookEmitResetTests(unittest.TestCase):
@@ -108,7 +108,8 @@ class BookEmitResetTests(unittest.TestCase):
         sig = row['reset']
         self.assertEqual((sig['a'], sig['as'], sig['mb']), (1000, 'hist', 300))
         self.assertEqual(sig['below'], 300)
-        self.assertNotEqual(sig['ev'], 999999)
+        self.assertNotIn('ev', sig)
+        self.assertEqual(sig['gap'], int(1000 * 0.95 - 300))
 
     def test_tsm_only_scope_signal_is_recomputed(self):
         other = 'Other-Horde'
