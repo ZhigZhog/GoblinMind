@@ -1,4 +1,5 @@
 local _, GM = ...
+local L = GM.L or function(s) return s end
 
 -- Mesh feed (mesh-feed-proposal): diffs over addon comms, never
 -- books. Every install joins a hidden custom channel; after a book
@@ -511,7 +512,7 @@ local KINDS = {
 	i = function(_, _, body, sender)
 		for rec in (body or ""):gmatch("[^,]+") do
 			local f = {}
-			for s in rec:gmatch("[^;]*") do f[#f + 1] = s end
+			for s in (rec .. ";"):gmatch("(.-);") do f[#f + 1] = s end
 			if GM.Orders and GM.Orders.ItemIngest then
 				GM.Orders.ItemIngest(f, sender)
 			end
@@ -539,7 +540,7 @@ local KINDS = {
 		if GM.Gather and GM.Gather.MeshNodeIn then
 			for rec in (body or ""):gmatch("[^,]+") do
 				local f = {}
-				for s in rec:gmatch("[^;]*") do f[#f + 1] = s end
+				for s in (rec .. ";"):gmatch("(.-);") do f[#f + 1] = s end
 				GM.Gather.MeshNodeIn(f, sender)
 			end
 		end
@@ -550,7 +551,7 @@ local KINDS = {
 		if GM.Gather and GM.Gather.MeshPresenceIn then
 			for rec in (body or ""):gmatch("[^,]+") do
 				local f = {}
-				for s in rec:gmatch("[^;]*") do f[#f + 1] = s end
+				for s in (rec .. ";"):gmatch("(.-);") do f[#f + 1] = s end
 				GM.Gather.MeshPresenceIn(f, sender)
 			end
 		end
@@ -562,7 +563,7 @@ local KINDS = {
 local function StreamRows(kind, _, body, sender)
 	for rec in (body or ""):gmatch("[^,]+") do
 		local f = {}
-		for s in rec:gmatch("[^;]*") do f[#f + 1] = s end
+		for s in (rec .. ";"):gmatch("(.-);") do f[#f + 1] = s end
 		if GM.Orders and GM.Orders.RelayIngest then
 			GM.Orders.RelayIngest(kind, f, sender)
 		end
@@ -769,9 +770,9 @@ end
 
 local function Dur(s)
 	s = math.max(0, s or 0)
-	if s < 90 then return format("%ds", floor(s)) end
-	if s < 5400 then return format("%dm", floor(s / 60)) end
-	return format("%.1fh", s / 3600)
+	if s < 90 then return format(L("%ds"), floor(s)) end
+	if s < 5400 then return format(L("%dm"), floor(s / 60)) end
+	return format(L("%.1fh"), s / 3600)
 end
 
 local function MR(tab, kind)
@@ -786,25 +787,25 @@ local function TxRx(kind, recs)
 	local tm, tr = MR(p.tx, kind)
 	local rm, rr = MR(p.rx, kind)
 	if recs then
-		return format("tx %d (%d) · rx %d (%d)", tm, tr, rm, rr)
+		return format(L("tx %d (%d) · rx %d (%d)"), tm, tr, rm, rr)
 	end
-	return format("tx %d · rx %d", tm, rm)
+	return format(L("tx %d · rx %d"), tm, rm)
 end
 
 local function TripLine(name, label, quiet)
 	local tr = M.probe.trips[name]
-	if not tr or tr.sent == 0 then return label .. " 0" end
-	local s = format("%s %d/%d", label, tr.ok, tr.sent)
+	if not tr or tr.sent == 0 then return format(L("%s 0"), label) end
+	local s = format(L("%s %d/%d"), label, tr.ok, tr.sent)
 	if tr.ok > 0 then
-		s = s .. format(" (avg %.1fs, max %.1fs)", tr.rtt / tr.ok,
+		s = s .. format(L(" (avg %.1fs, max %.1fs)"), tr.rtt / tr.ok,
 			tr.rttMax)
 	end
-	if tr.fail > 0 then s = s .. format(" · %d failed", tr.fail) end
-	if tr.lost > 0 then s = s .. format(" · %d lost", tr.lost) end
+	if tr.fail > 0 then s = s .. format(L(" · %d failed"), tr.fail) end
+	if tr.lost > 0 then s = s .. format(L(" · %d lost"), tr.lost) end
 	if tr.quiet > 0 then
-		s = s .. format(" · %d %s", tr.quiet, quiet or "quiet")
+		s = s .. format(L(" · %d %s"), tr.quiet, quiet or L("quiet"))
 	end
-	if tr.nOpen > 0 then s = s .. format(" · %d open", tr.nOpen) end
+	if tr.nOpen > 0 then s = s .. format(L(" · %d open"), tr.nOpen) end
 	return s
 end
 
@@ -835,21 +836,20 @@ end
 -- the report as lines — model read only; the slash command prints
 function M.ProbeLines()
 	local p, G, OR = M.probe, GM.Gather, GM.Orders
-	local L = {}
+	local lines = {}
 	local chA, chB = ChanID(CH_A) > 0, ChanID(CH_B) > 0
 	local tx = KindSums(p.tx) + KindSums(p.wtx)
 	local rx = KindSums(p.rx) + KindSums(p.wrx)
-	L[#L + 1] = format("meshprobe · %s window · %s/%s · tx %d · rx %d"
-		.. " · queue %d%s%s",
+	lines[#lines + 1] = format(L("meshprobe · %s window · %s/%s · tx %d · rx %d · queue %d%s%s"),
 		Dur(time() - (p.t0 or time())),
-		chA and CH_A or (GM.CC("warn") .. CH_A .. " down|r"),
-		chB and CH_B or (GM.CC("warn") .. CH_B .. " down|r"),
+		chA and CH_A or (GM.CC("warn") .. format(L("%s down"), CH_A) .. "|r"),
+		chB and CH_B or (GM.CC("warn") .. format(L("%s down"), CH_B) .. "|r"),
 		tx, rx, #sendQ,
-		p.drop > 0 and format(" · %d dropped", p.drop) or "",
-		p.cut > 0 and format(" · %d suppressed", p.cut) or "")
+		p.drop > 0 and format(L(" · %d dropped"), p.drop) or "",
+		p.cut > 0 and format(L(" · %d suppressed"), p.cut) or "")
 	if rx == 0 then
-		L[#L + 1] = GM.CC("warn") .. "nothing heard yet — is a second"
-			.. " install on this realm and both channels?|r"
+		lines[#lines + 1] = GM.CC("warn")
+			.. L("nothing heard yet — is a second install on this realm and both channels?") .. "|r"
 	end
 	-- beacons: M = min-buyout diffs (market bus), T = relay
 	-- capability (writ bus); S sales ride alongside M
@@ -858,39 +858,36 @@ function M.ProbeLines()
 		nb = nb + 1
 		for _ in pairs(m) do np = np + 1 end
 	end
-	L[#L + 1] = format("beacons: M %s · S %s · T %s%s · %d peer%s on"
-		.. " %d board%s",
+	lines[#lines + 1] = format(L("beacons: M %s · S %s · T %s%s · peers %d · boards %d"),
 		TxRx("M", true), TxRx("S", true), TxRx("T"),
-		p.advSkip > 0 and format(" (%d suppressed)", p.advSkip) or "",
-		np, np == 1 and "" or "s", nb, nb == 1 and "" or "s")
+		p.advSkip > 0 and format(L(" (%d suppressed)"), p.advSkip) or "",
+		np, nb)
 	local merged = G and (G.sharedRx or 0) - (p.nodeBase or 0) or 0
 	local _, grr = MR(p.rx, "G")
-	L[#L + 1] = format("node trickle: G %s · %d merged%s",
+	lines[#lines + 1] = format(L("node trickle: G %s · %d merged%s"),
 		TxRx("G", true), merged,
-		grr > merged and format(" · %d deduped/rejected", grr - merged)
+		grr > merged and format(L(" · %d deduped/rejected"), grr - merged)
 			or "")
 	local seen = G and (G.presRx or 0) - (p.presBase or 0) or 0
-	L[#L + 1] = format("presence: L %s · %d heartbeat%s accepted · %d"
-		.. " live peer%s",
-		TxRx("L"), seen, seen == 1 and "" or "s",
-		G and G.PeerCount and G.PeerCount() or 0,
-		(G and G.PeerCount and G.PeerCount() or 0) == 1 and "" or "s")
+	lines[#lines + 1] = format(L("presence: L %s · heartbeats accepted %d · live peers %d"),
+		TxRx("L"), seen, G and G.PeerCount and G.PeerCount() or 0)
 	-- writ relay: tunneled side round trips (register -> Y creds,
 	-- op -> confirmed/X, ask -> snapshot stream end) and host side
 	-- forwarding (R in -> Y/X out)
-	L[#L + 1] = "relay trips: " .. TripLine("reg", "creds")
-		.. " · " .. TripLine("snap", "snapshots", "already current")
-		.. " · " .. TripLine("op", "order ops")
-		.. " · " .. TripLine("wop", "writ ops", "no error by TTL")
+	lines[#lines + 1] = format(L("relay trips: %s · %s · %s · %s (no success reply on the relay)"),
+		TripLine("reg", L("creds")),
+		TripLine("snap", L("snapshots"), L("already current")),
+		TripLine("op", L("order ops")),
+		TripLine("wop", L("writ ops"), L("no error by TTL")))
 	local rin = MR(p.wrx, "R")
 	local yo, xo = MR(p.wtx, "Y"), MR(p.wtx, "X")
 	local out = GM.db and GM.db.relayOut
-	L[#L + 1] = format("relay host: R in %d · Y out %d · X out %d"
-		.. " · %d staged for watcher", rin, yo, xo, out and #out or 0)
-	L[#L + 1] = "kinds tx/rx: channel "
-		.. KindList(p.tx, p.rx, { M = 1, S = 1, T = 1, G = 1, L = 1 })
-		.. " · whisper " .. KindList(p.wtx, p.wrx)
-	return L
+	lines[#lines + 1] = format(L("relay host: R in %d · Y out %d · X out %d · %d staged for watcher"),
+		rin, yo, xo, out and #out or 0)
+	lines[#lines + 1] = format(L("kinds tx/rx: channel %s · whisper %s"),
+		KindList(p.tx, p.rx, { M = 1, S = 1, T = 1, G = 1, L = 1 }),
+		KindList(p.wtx, p.wrx))
+	return lines
 end
 
 function M.Probe()

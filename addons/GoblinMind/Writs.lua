@@ -940,7 +940,7 @@ end
 
 function W.MeshEvent(rec)
 	local f = {}
-	for x in rec:gmatch("[^;]*") do f[#f + 1] = x end
+	for x in (rec .. ";"):gmatch("(.-);") do f[#f + 1] = x end
 	if f[1] ~= "V" then return end
 	local def = WVERBS[f[3]]
 	local ev = def and def.parse and def.parse(f)
