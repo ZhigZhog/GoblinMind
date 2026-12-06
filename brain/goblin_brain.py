@@ -440,14 +440,9 @@ def tsm_items(chunks, realm=None):
                     out[k] = v
             if vel:  # dbregionsalerate
                 out['vel'] = round(vel) if vel >= 10 else round(vel, 1)
-            mb = rec.get('minBuyout')
-            if mb and mb < p * 0.85:
-                out['reset'] = {
-                    'below': mb,
-                    'maxN': rec.get('numAuctions') or 10,
-                    'ev': int((p * 0.95 - mb) * min(
-                        rec.get('numAuctions') or 1, max(vel or 1, 1))),
-                }
+            sig = reset_signal(out)
+            if sig:
+                out['reset'] = sig
             items[item_id] = out
         items_by_scope[scope] = items
     return items_by_scope, data_age, realm_age, region_age
@@ -809,6 +804,35 @@ def _median(vals):
         return None
     mid = n // 2
     return int((vals[mid] if n % 2 else (vals[mid - 1] + vals[mid]) / 2))
+
+
+# reset signal: computed in-house from raw fields for every item with
+# a price anchor — TSM's precomputed verdict is never consumed. The
+# anchor is the pre-suppression reference: the long-run median (hist)
+# first, the 3d recent value next, the region figures last. Dumping
+# drags mb and the recency-weighted p down; it barely moves a median.
+# The client qualifies the opportunity (ladder cost, veln-confident
+# velocity, margin) — this only carries the facts it needs.
+RESET_BARGAIN = 0.85     # mb at or under anchor*this = bargain listed
+RESET_ANCHORS = ('hist', 'recent', 'rhist', 'rmkt')
+RESET_FACTS = ('mb', 'sup', 'vel', 'veln')
+
+
+def reset_signal(it):
+    src = next((k for k in RESET_ANCHORS if it.get(k)), None)
+    if not src:
+        return None
+    anchor = int(it[src])
+    sig = {'a': anchor, 'as': src}
+    for k in RESET_FACTS:
+        if it.get(k) is not None:
+            sig[k] = it[k]
+    mb = it.get('mb')
+    if mb and mb <= anchor * RESET_BARGAIN:
+        sig['below'] = mb
+        sig['ev'] = int((anchor * 0.95 - mb) * min(
+            it.get('sup') or 1, max(it.get('vel') or 1, 1)))
+    return sig
 
 
 def _market_value(samples, now):
@@ -2316,10 +2340,6 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 # market-wide delta velocity wins; personal ledger
                 # rate remains when the delta engine has no window yet
                 'vel': ds.get('vel') or vel.get(scope, {}).get(iid),
-                # reset signal: listed at <= half the computed market
-                # value — someone's dumping below the model
-                'reset': 1 if (e.get('mb') and p
-                               and e['mb'] <= p * 0.5) else None,
             }
         # merge over the TSM backend for this scope: TSM-only fields
         # (hist/recent/region stats/reset) always come from TSM; the
@@ -2347,13 +2367,13 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             for k in ('mbx', 'n'):
                 if e.get(k) is not None:
                     m[k] = e[k]
-            # our self-computed fields (hist/recent/rsale/rsalep/reset)
+            # our self-computed fields (hist/recent/rsale/rsalep)
             # follow the same freshness rule as the shared fields —
             # fresher book wins outright, fresher feed keeps its own.
             # veln is handled separately below: it must only ride when
             # OUR vel won — TSM's regionSoldPerDay wearing our event
             # count reads as measured, not inherited
-            own = ('hist', 'recent', 'rsale', 'rsalep', 'reset')
+            own = ('hist', 'recent', 'rsale', 'rsalep')
             feed_vel = m.get('vel')
             if book_fresh:
                 for k in ('mb', 'sup', 'p', 'mkt', 'vel') + own:
@@ -2429,6 +2449,15 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 it['rmkt'] = int(r['m'] / r['w'])
             if r['h']:
                 it['rhist'] = _median(r['h'])
+    # reset signal last: its anchor and facts are the merged row's,
+    # whichever source won each field
+    for rd in realms.values():
+        for it in rd['items'].values():
+            sig = reset_signal(it)
+            if sig:
+                it['reset'] = sig
+            else:
+                it.pop('reset', None)
 
     # flat top-level mirror of the primary scope — keeps pre-realm
     # consumers working (largest scope wins)

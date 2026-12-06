@@ -453,7 +453,10 @@ end
 local function P_Reset(t, id)
 	local e = GM.ItemEntry(id, CtxKey(id))
 	local rs = e and e.reset
+	-- the emit's reset signal is always present for priced items;
+	-- `below` is set only when the cheapest ask sits under the anchor
 	if type(rs) == "table" then
+		if not rs.below then return end
 		t:AddTextLine("Bargain listed", GM.CC("warn") .. GM.Money(rs.below)
 			.. " · flip ~" .. GM.Money(rs.ev) .. "|r")
 	elseif type(rs) == "number" and rs > 0 then
