@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Exercise the Ask Book controls with real Ops, AH event handlers, and timers."""
+
+import unittest
+from pathlib import Path
+
+from lupa import lua51
+
+ROOT = Path(__file__).resolve().parents[1]
+ADDON = ROOT / "addons/GoblinMind"
+
+SETUP = r'''
+SlashCmdList = {}
+sqrt = math.sqrt
+ITEM_DB[123] = { name = "Dreamfoil", stack = 20 }
+ITEM_DB[456] = { name = "Black Lotus", stack = 20 }
+GM.AHUI = {}
+GM.PlanQueue.Refresh = function() end
+GM.PlanQueue.SetItem = function(id, link, key)
+	GM.PlanQueue.itemID, GM.PlanQueue.item, GM.PlanQueue.itemKey = id, link, key
+end
+GM.Time.Now = time
+GM.Model = { Pref = function() end }
+GM.L = function(s) return s end
+
+local noop = function() end
+local frame = CreateFrame
+function CreateFrame(kind, name, parent)
+	local f = frame(kind, name, parent)
+	f.visible = true
+	f.Show = function(self) self:SetShown(true) end
+	f.Hide = function(self) self:SetShown(false) end
+	f.SetShown = function(self, visible)
+		local old = self.visible
+		self.visible = visible
+		if old and not visible and self._scripts.OnHide then self._scripts.OnHide(self) end
+	end
+	f.IsShown = function(self) return self.visible end
+	f.IsVisible = f.IsShown
+	f.CreateTexture = function() return CreateFrame("Texture") end
+	f.CreateFontString = function() return CreateFrame("FontString") end
+	f.GetWidth = function() return 350 end
+	f.GetHeight = function() return 90 end
+	f.SetText = function(self, s) self.text = s end
+	f.SetEnabled = function(self, enabled) self.enabled = enabled end
+	return setmetatable(f, { __index = function(_, key)
+		if key:match("^[A-Z]") then return noop end
+	end })
+end
+GM.Widgets = {
+	Zebra = noop,
+	ItemSlot = function() return CreateFrame("Frame") end,
+}
+
+local function node()
+	local n = CreateFrame("Frame")
+	n.frame = CreateFrame("Frame")
+	n.fontString = n.frame:CreateFontString()
+	n.SetVisible = n.SetShown
+	return n
+end
+local function container()
+	local n = node()
+	n.body, n.content = node(), node()
+	return n
+end
+GM.ui = {
+	AttachRoot = container, Row = container, Column = container, Panel = container,
+	Canvas = container, Scroll = container, Leaf = node, Text = node, Progress = node,
+	HoverTint = noop,
+	Button = function(_, _, opts)
+		local n = node()
+		n.click = opts.onClick
+		return n
+	end,
+	List = function(_, _, opts)
+		local n = node()
+		n.rows = {}
+		function n:SetItems(asks)
+			for i, a in ipairs(asks) do
+				local row = self.rows[i]
+				if not row then
+					row = { frame = CreateFrame("Frame") }
+					self.rows[i] = row
+					opts.makeRow(row)
+				end
+				opts.bindRow(row, a, i)
+			end
+		end
+		return n
+	end,
+}
+'''
+
+SCENARIO = r'''
+local action = ...
+local market, ah = GM.MarketUI, GM.AH
+local calls, buys, outstanding = {}, {}, 0
+local expires
+GM.Ledger = {
+	Expect = function() outstanding = outstanding + 1 end,
+	Unexpect = function() outstanding = outstanding - 1 end,
+	Record = function(_, buy) table.insert(buys, buy) end,
+}
+C_AuctionHouse = {
+	StartCommoditiesPurchase = function(id, qty, unit)
+		table.insert(calls, { "start", id, qty, unit })
+	end,
+	GetQuoteDurationRemaining = function() return expires - _NOW.t end,
+	ConfirmCommoditiesPurchase = function(id, qty)
+		table.insert(calls, { "confirm", id, qty })
+	end,
+	CancelCommoditiesPurchase = function() table.insert(calls, { "cancel" }) end,
+}
+GM.ItemEntry = function() end
+ah.open = true
+ah.ScanItem = function() end
+local page = market.Build(CreateFrame("Frame"), {})
+market.SetItem(123)
+page:Show()
+local ask = { qty = 5, unit = 1500 }
+market.M.asks = { ask, { qty = 7, unit = 1600 } }
+market.Refresh()
+local button = page.askList.rows[1].act
+assert(button.enabled)
+button._scripts.OnClick()
+local quote = ah.pendingConfirm
+assert(quote.marketAsk == ask and quote.itemID == 123 and quote.qty == 5)
+assert(calls[1][1] == "start" and calls[1][2] == 123
+	and calls[1][3] == 5 and calls[1][4] == 1500)
+assert(page.quoteBar.visible and page.quoteCancel.visible and not page.quoteConfirm.visible)
+assert(page.quoteText.text == "Requesting quote… ×5")
+assert(not button.enabled and not page.askList.rows[2].act.enabled)
+assert(not ah.Execute({ kind = "confirm", quote = quote }))
+assert(not GM.Ops.Buy(123, { commodity = true, qty = 7, unit = 1600 }))
+assert(outstanding == 1 and #calls == 1)
+
+if action == "unavailable" then
+	fire_event("COMMODITY_PRICE_UNAVAILABLE")
+	assert(page.quoteText.text == "Quote unavailable — try again")
+elseif action == "request timeout" then
+	_NOW.t = _NOW.t + 4
+	run_due()
+	assert(page.quoteText.text == "Quote unavailable — try again")
+	assert(calls[2][1] == "cancel")
+else
+	expires = _NOW.t + 10
+	fire_event("COMMODITY_PRICE_UPDATED", 1700, 8500)
+	assert(page.quoteConfirm.visible and page.quoteCancel.visible)
+	assert(page.quoteText.text == "×5 for " .. GM.Money(8500))
+	assert(not ah.Execute({ kind = "confirm" }))
+	assert(#calls == 1, "quote events must not buy")
+	if action == "confirm" then
+		page.quoteConfirm.click()
+		assert(#calls == 2 and calls[2][1] == "confirm"
+			and calls[2][2] == 123 and calls[2][3] == 5)
+		assert(page.quoteText.text == "Confirming purchase…")
+		assert(not page.quoteConfirm.visible and not page.quoteCancel.visible)
+		page.quoteConfirm.click()
+		assert(#calls == 2)
+		fire_event("COMMODITY_PURCHASE_SUCCEEDED")
+		assert(page.quoteText.text == "Purchase complete")
+		assert(#buys == 1 and buys[1].itemID == 123 and buys[1].qty == 5
+			and buys[1].unit == 1700)
+	elseif action == "cancel" then
+		page.quoteCancel.click()
+		assert(calls[2][1] == "cancel" and page.quoteText.text == "Quote canceled")
+		fire_event("COMMODITY_PRICE_UPDATED", 1700, 8500)
+	elseif action == "expiry" or action == "expired click" then
+		_NOW.t = expires
+		if action == "expiry" then run_due() else page.quoteConfirm.click() end
+		assert(calls[2][1] == "cancel")
+		assert(page.quoteText.text == "Quote expired — try again")
+	elseif action == "retarget" then
+		market.SetItem(456)
+		assert(market.M.itemID == 456)
+		assert(calls[2][1] == "cancel" and not page.quoteBar.visible)
+	elseif action == "hide" then
+		page:Hide()
+		assert(calls[2][1] == "cancel")
+		page:Show()
+		market.Refresh()
+		assert(not page.quoteBar.visible)
+	elseif action == "close" then
+		fire_event("AUCTION_HOUSE_CLOSED")
+		page:Hide()
+		page:Show()
+		market.Refresh()
+		assert(#calls == 1 and not page.quoteBar.visible)
+	end
+end
+assert(ah.pendingConfirm == nil)
+assert(not page.quoteConfirm.visible and not page.quoteCancel.visible)
+if action ~= "confirm" then assert(#buys == 0 and outstanding == 0) end
+'''
+
+
+class MarketCommodityQuoteTest(unittest.TestCase):
+    def test_quote_lifecycle(self):
+        for action in ("confirm", "cancel", "expiry", "expired click", "unavailable",
+                       "request timeout", "retarget", "hide", "close"):
+            with self.subTest(action=action):
+                lua = lua51.LuaRuntime()
+                lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
+                lua.execute(SETUP)
+                for module in ("Theme", "Core", "AH", "Ops", "MarketUI"):
+                    lua.execute((ADDON / f"{module}.lua").read_text(encoding="utf-8"),
+                                "GoblinMind", lua.globals().GM)
+                lua.execute(SCENARIO, action)
+
+
+if __name__ == "__main__":
+    unittest.main()
