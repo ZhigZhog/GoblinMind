@@ -560,6 +560,14 @@ function PQ.Toggle()
 	ui.frame:SetShown(not ui.frame:IsShown())
 end
 
+-- plans the expected-loss verdict judges: solved item plans and reset
+-- buys. Scan plans carry no ev; an unwind is a loss on purpose (abort
+-- recovers capital) — gating it would block the way out
+local function Verdicted(plan)
+	return plan and (not plan.mode
+		or plan.mode == "reset" and plan.name ~= "unwind") or false
+end
+
 function PQ.Show()
 	Build()
 	-- AH-context plans render inside the market terminal when the AH
@@ -570,7 +578,7 @@ function PQ.Show()
 		and (PQ.itemID or PQ.plan)
 		and (not PQ.plan or not PQ.plan.mode
 			or PQ.plan.mode == "postscan" or PQ.plan.mode == "cancelscan"
-			or PQ.plan.mode == "shopscan") then
+			or PQ.plan.mode == "shopscan" or PQ.plan.mode == "reset") then
 		local oid = PQ.plan and PQ.plan.itemID or PQ.itemID
 		GM.AHUI.OpenMarket(oid, nil,
 			(oid == PQ.itemID and PQ.itemKey)
@@ -1252,7 +1260,7 @@ function PQ.ExecuteNext()
 	-- their own economics (a cancelscan's ev is 0 by design) and would
 	-- flag constantly. One confirm covers the plan; skip/rescan is the
 	-- way out of a plan you don't want.
-	if not PQ.plan.mode and not PQ.lossConfirm
+	if Verdicted(PQ.plan) and not PQ.lossConfirm
 			and GM.Solver.Verdict(PQ.plan, GM.db) == "bad" then
 		PQ.lossConfirm = true
 		PQ.Refresh()
@@ -1489,6 +1497,16 @@ function PQ.SkipStep()
 			end
 		end
 		plan.ev = floor(revenue - plan.spend - (plan.deposit or 0))
+	elseif step and step.kind == "buy" and step.reset then
+		-- a declined reset batch takes its collect + relist with it —
+		-- the relist would post stock that was never bought
+		local i = PQ.stepIndex + 1
+		while plan.steps[i] and plan.steps[i].kind ~= "buy" do
+			table.remove(plan.steps, i)
+		end
+		local old = plan.spend or 0
+		plan.spend = math.max(0, old - (step.total or step.unit * step.qty))
+		if old > 0 then plan.ev = floor((plan.ev or 0) * plan.spend / old) end
 	end
 	if plan and PQ.stepIndex <= #plan.steps then
 		PQ.Dequeue("ack")
@@ -1765,7 +1783,7 @@ local function Data()
 	-- color and the headline. Scan plans (mode set — vendoring,
 	-- shopscan, cancelscan…) have no ev to verdict — the loss
 	-- gate's own rule at the confirm path is the same check
-	if PQ.plan and (not PQ.plan.mode or PQ.plan.mode == "reset") then
+	if Verdicted(PQ.plan) then
 		vm.verdict, vm.verdictNote =
 			GM.Solver.Verdict(PQ.plan, GM.db)
 	end
@@ -2071,7 +2089,7 @@ function PQ.Refresh(vm)
 		local pcPending = vm.pendingConfirm
 		local pcMatch = pcPending and curStep
 			and curStep.itemID == pcPending.itemID
-		local badPlan = not PQ.plan.mode and not vm.lossConfirm
+		local badPlan = Verdicted(PQ.plan) and not vm.lossConfirm
 			and vm.verdict == "bad"
 		if PQ.budgetWarn then
 			ui.exec.text:SetText("OVER BUDGET −" ..
