@@ -221,7 +221,9 @@ local function Build()
 	-- Contextual takeover (AH session only) — no tab strip.
 	local f = GM.Widgets.Window({
 		name = "GoblinMindAH", title = "AUCTION HOUSE",
-		w = 840, h = 470, x = -40, y = -10,
+		-- the reset section docks under the page area
+		w = 840, h = 470 + (GM.ResetUI and GM.ResetUI.HEIGHT + 8 or 0),
+		x = -40, y = -10,
 		onHide = function()
 			GM.FramePark.Restore(AuctionHouseFrame)
 			if not ui.wantDefault then
@@ -235,6 +237,8 @@ local function Build()
 	-- query state + events) — the pane repaints when the shop state
 	-- changes via shopSubs, same pattern as bookSubs
 	pcall(f.RegisterEvent, f, "BAG_UPDATE")
+	-- gold moves the reset section's exposure headroom
+	pcall(f.RegisterEvent, f, "PLAYER_MONEY")
 	f:SetScript("OnEvent", function(_, event)
 		if f:IsShown() then GM.View.Coalesced("ah", AU.Refresh) end
 	end)
@@ -661,6 +665,8 @@ local function Build()
 	if GM.MarketUI and GM.MarketUI.Build then
 		ui.mp = GM.MarketUI.Build(f, ui)
 	end
+	-- reset section: ResetUI owns the pane; it docks on every page
+	if GM.ResetUI then ui.rs = GM.ResetUI.Build(f) end
 
 	ui.foot = GM.MakeFontString(f, GM.FONT, 9, "textDim")
 	ui.foot:SetPoint("BOTTOMLEFT", 14, 10)
@@ -711,6 +717,10 @@ local function Build()
 	if ui.mp then
 		ui.mpLeaf = root:Add(u:Adopt(ui.mp, {}),
 			{ width = "fill", height = "fill" })
+	end
+	if ui.rs then
+		root:Add(u:Adopt(ui.rs, { height = GM.ResetUI.HEIGHT }),
+			{ width = "fill", height = GM.ResetUI.HEIGHT })
 	end
 	ui.shopRow = shopRow
 	-- pin the starting page before the first arrange — Refresh owns
@@ -1314,6 +1324,7 @@ local function Data()
 		vm.rows = vm.open and GM.Inventory.MineRows() or {}
 		vm.bids = vm.open and GM.Inventory.BidRows() or {}
 	end
+	vm.reset = GM.ResetUI and GM.ResetUI.Data()
 	return vm
 end
 
@@ -1335,6 +1346,7 @@ function AU.Refresh(vm)
 	ui.shopRow:SetVisible(ui.page == "shop")
 	ui.mineCol:SetVisible(ui.page == "mine")
 	if ui.mpLeaf then ui.mpLeaf:SetVisible(ui.page == "market") end
+	if ui.rs then GM.ResetUI.Refresh(vm.reset) end
 
 	if ui.page == "shop" then
 		ui.lHead:SetText(GM.AH.shop.label
@@ -1635,6 +1647,14 @@ function AU.OnAHOpen()
 	-- the panel manager may still be positioning it; park now + retry
 	GM.FramePark.Park(AuctionHouseFrame)
 	GM.Time.After(0.3, function() GM.FramePark.Park(AuctionHouseFrame) end)
+end
+
+-- bring the session window back over the native frame — undoes a
+-- BLIZZARD UI switch (the same path the GOBLINMIND button takes)
+function AU.ShowSession()
+	Build()
+	ui.wantDefault = nil
+	AU.OnAHOpen()
 end
 
 function AU.Show()

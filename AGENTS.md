@@ -64,13 +64,13 @@ Primary data = the in-house book feed below.
   when `mb <= a * 0.85` (bargain listed; `gap` = `a*0.95 - mb` per
   unit — only the cheapest lot is known to sit at `mb`). A bargain is not a
   qualified reset — the client qualifies (ladder cost, veln, margin).
-- **Reset planner** (Reset.lua model, ResetUI.lua view, `/goblin
+- **Reset planner** (Reset.lua model, ResetUI.lua section docked at the bottom of the AH window, `/goblin
   reset`): `Intel.AnalyzeLadder` hands every base-item ladder to
   `GM.Reset.OnLadder`, which qualifies (stackable, anchor `reset.a`,
   `PlanVelocity` veln floor, ladder-under-anchor cost <= headroom,
   margin after 5% cut + deposit >= minProfitMargin) or reads defense
   threats for tracked positions. Headroom = `riskBudget x gold` minus
-  every tracked position's exposure (reserved plan cost + basis x
+  every tracked position's exposure (the live reset plan's unclicked buy legs + basis x
   unsold units). Positions persist in `GoblinMindHistory.resets`.
   Plans are `mode = "reset"` with `step.reset = itemID`: `PQ.Dequeue
   ("exec")` feeds `GM.Reset.OnStepDone`, reset posts reprice through

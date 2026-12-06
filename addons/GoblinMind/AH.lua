@@ -1487,7 +1487,7 @@ function GM.AH.CollectBook()
 			end
 		end
 		stages[#stages + 1] = function() GM.View.Refresh("planner") end
-		stages[#stages + 1] = function() GM.View.Refresh("reset") end
+		stages[#stages + 1] = function() GM.View.Refresh("ah") end
 		FinishBook(stages)
 	end
 	local function ProcessRow(idx)

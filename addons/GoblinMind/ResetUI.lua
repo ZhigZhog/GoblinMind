@@ -1,105 +1,127 @@
 local _, GM = ...
 
--- Reset panel (/goblin reset). Qualified opportunities above, tracked
--- positions below. Every button emits a plan into the planner; the
--- clicks that spend happen there, one step at a time.
+-- Reset section (/goblin reset), docked at the bottom of the AH window.
+-- Qualified opportunities above, tracked positions below. Every button
+-- emits a plan into the planner; the clicks that spend happen there,
+-- one step at a time. AHUI builds the frame into its layout and paints
+-- it from its own Refresh — the section has no lifecycle of its own.
 
 GM.ResetUI = {}
 local RU = GM.ResetUI
 local ui
 local W = GM.Widgets
-local Btn, Tip = W.Btn, W.Tip
-local MAX_ROWS = 6
-local ROW_H = 22
+local Btn = W.Btn
+local MAX_ROWS = 3
+local ROW_H = 20
+local HEAD_H = 18
 local floor = math.floor
+
+-- section height AHUI reserves in its layout
+RU.HEIGHT = 2 * (HEAD_H + MAX_ROWS * ROW_H) + 12
 
 local function Money(c) return c and GM.Money(floor(c)) or "-" end
 local function Name(id)
 	return GM.Model.ItemName(id) or ("item " .. tostring(id))
 end
 
-local function Data()
+function RU.Data()
 	local vm = GM.Model.Resets()
 	vm.stale = GM.Model.Pref("resetStaleDays")
 	vm.defend = GM.Model.Pref("resetDefendPct")
 	return vm
 end
 
+-- a plan landing reshapes the AH window too: the consumed opportunity
+-- row, the position, and the market page the planner opens on
 local function Report(ok, err)
 	if not ok and err then GM.Print(GM.CC("warn") .. err .. "|r") end
-	RU.Refresh()
+	GM.View.Refresh("ah")
 end
 
 local function Row(parent, i, y0)
 	local row = CreateFrame("Frame", nil, parent)
-	row:SetSize(556, ROW_H)
-	row:SetPoint("TOPLEFT", 2, y0 - (i - 1) * ROW_H)
-	row.name = GM.MakeFontString(row, GM.FONT, 11, "text")
+	row:SetHeight(ROW_H)
+	row:SetPoint("TOPLEFT", 0, y0 - (i - 1) * ROW_H)
+	row:SetPoint("TOPRIGHT", 0, y0 - (i - 1) * ROW_H)
+	row.name = GM.MakeFontString(row, GM.FONT, 10, "text")
 	row.name:SetPoint("LEFT", 8, 0)
-	row.name:SetWidth(150)
+	row.name:SetWidth(200)
+	row.name:SetJustifyH("LEFT")
 	row.name:SetWordWrap(false)
-	row.math = GM.MakeFontString(row, GM.FONT, 11, "textDim")
-	row.math:SetPoint("LEFT", 162, 0)
-	row.math:SetWidth(270)
+	row.math = GM.MakeFontString(row, GM.FONT, 10, "textDim")
+	row.math:SetPoint("LEFT", 216, 0)
+	row.math:SetPoint("RIGHT", -128, 0)
+	row.math:SetJustifyH("LEFT")
 	row.math:SetWordWrap(false)
 	row.a = Btn(row, 56, "", function() end)
-	row.a:SetPoint("RIGHT", -64, 0)
+	row.a:SetSize(56, 16)
+	row.a:SetPoint("RIGHT", -66, 0)
 	row.b = Btn(row, 56, "", function() end)
-	row.b:SetPoint("RIGHT", -4, 0)
+	row.b:SetSize(56, 16)
+	row.b:SetPoint("RIGHT", -6, 0)
 	return row
 end
 
 local function Header(parent, y, text)
-	local fs = GM.MakeFontString(parent, GM.FONT, 11, "accent")
-	fs:SetPoint("TOPLEFT", 10, y)
+	local fs = GM.MakeFontString(parent, GM.FONT_BOLD, 9, "secondary")
+	fs:SetPoint("TOPLEFT", 8, y)
 	fs:SetText(text)
 	return fs
 end
 
-local function PrefBox(parent, x, label, key, scale, lo)
+local function Empty(parent, y, text)
 	local fs = GM.MakeFontString(parent, GM.FONT, 10, "textDim")
-	fs:SetPoint("BOTTOMLEFT", x, 12)
-	fs:SetText(GM.L(label))
-	local eb = W.EditBox(parent, 40)
-	eb:SetPoint("LEFT", fs, "RIGHT", 6, 0)
+	fs:SetPoint("TOPLEFT", 16, y)
+	fs:SetText(text)
+	return fs
+end
+
+-- pref box on a header line, right-aligned: label then edit box
+local function PrefBox(parent, right, y, label, key, scale, lo)
+	local eb = W.EditBox(parent, 36)
+	eb:SetPoint("TOPRIGHT", right, y + 2)
+	local fs = GM.MakeFontString(parent, GM.FONT, 9, "textDim")
+	fs:SetPoint("RIGHT", eb, "LEFT", -6, 0)
+	fs:SetText(label)
 	eb:SetScript("OnEnterPressed", function(self)
 		local v = tonumber(self:GetText())
 		if v then GM.Model.SetPref(key, math.max(lo, v / scale)) end
 		self:ClearFocus()
-		RU.Refresh()
+		GM.View.Refresh("ah")
 	end)
 	return eb
 end
 
-local function Build()
-	if ui then return end
+-- AHUI calls this once inside its Build and adopts the frame
+function RU.Build(parent)
+	if ui then return ui.frame end
 	ui = {}
-	local f = W.Window({ name = "GoblinMindReset", title = "RESETS",
-		w = 560, h = 2 * MAX_ROWS * ROW_H + 132, x = -200 })
+	local f = CreateFrame("Frame", nil, parent)
+	GM.Panel(f, "contLowest")
+	f:SetHeight(RU.HEIGHT)
 	ui.frame = f
-	Tip(f.closeBtn, "close")
-	ui.oppHead = Header(f, -30, GM.L("RESET OPPORTUNITIES"))
-	ui.room = GM.MakeFontString(f, GM.FONT, 10, "textDim")
-	ui.room:SetPoint("TOPRIGHT", -12, -32)
-	ui.opp, ui.pos = {}, {}
-	local posY = -50 - MAX_ROWS * ROW_H - 10
-	for i = 1, MAX_ROWS do ui.opp[i] = Row(f, i, -48) end
+	local posY = -6 - HEAD_H - MAX_ROWS * ROW_H
+	ui.oppHead = Header(f, -6, GM.L("RESET OPPORTUNITIES"))
+	ui.room = GM.MakeFontString(f, GM.FONT, 9, "textDim")
+	ui.room:SetPoint("TOPRIGHT", -8, -6)
 	ui.posHead = Header(f, posY, GM.L("TRACKED RESETS"))
-	for i = 1, MAX_ROWS do ui.pos[i] = Row(f, i, posY - 18) end
-	ui.emptyOpp = GM.MakeFontString(f, GM.FONT, 11, "textDim")
-	ui.emptyOpp:SetPoint("TOPLEFT", 18, -52)
-	ui.emptyOpp:SetText(GM.L("none qualified — scans fill this in"))
-	ui.emptyPos = GM.MakeFontString(f, GM.FONT, 11, "textDim")
-	ui.emptyPos:SetPoint("TOPLEFT", 18, posY - 22)
-	ui.emptyPos:SetText(GM.L("no resets tracked"))
-	ui.stale = PrefBox(f, 12, "stale after (days)", "resetStaleDays", 1, 1)
-	ui.defend = PrefBox(f, 200, "defend under (%)", "resetDefendPct", 100, 0)
-	f:SetScript("OnShow", function() RU.Refresh() end)
+	ui.defend = PrefBox(f, -8, posY, GM.L("defend under (%)"),
+		"resetDefendPct", 100, 0)
+	ui.stale = PrefBox(f, -150, posY, GM.L("stale after (days)"),
+		"resetStaleDays", 1, 1)
+	ui.opp, ui.pos = {}, {}
+	for i = 1, MAX_ROWS do
+		ui.opp[i] = Row(f, i, -6 - HEAD_H)
+		ui.pos[i] = Row(f, i, posY - HEAD_H)
+	end
+	ui.emptyOpp = Empty(f, -6 - HEAD_H - 4,
+		GM.L("none qualified — scans fill this in"))
+	ui.emptyPos = Empty(f, posY - HEAD_H - 4, GM.L("no resets tracked"))
+	return f
 end
 
 local function PaintOpp(row, o)
-	row.name:SetText(GM.QHex and ((GM.QHex(o.itemID) or "") .. Name(o.itemID) .. "|r")
-		or Name(o.itemID))
+	row.name:SetText((GM.QHex and GM.QHex(o.itemID) or "") .. Name(o.itemID) .. "|r")
 	row.math:SetText(format("%d @ %s = %s  →  %s  ·  %+.0f%%  ·  +%s",
 		o.qty, Money(o.avg), Money(o.cost), Money(o.target),
 		o.margin * 100, Money(o.profit)))
@@ -111,8 +133,7 @@ end
 
 local function PaintPos(row, p)
 	local flag = p.threat and (GM.CC("warn") .. GM.L("undercut") .. "|r")
-		or p.stale and (GM.CC("err") .. GM.L("stale") .. "|r")
-		or p.unwind and GM.L("unwinding") or ""
+		or p.stale and (GM.CC("err") .. GM.L("stale") .. "|r") or ""
 	row.name:SetText(Name(p.itemID))
 	local unit = (p.basis or 0) > 0 and p.basis or p.avg
 	local m = unit and unit > 0 and (p.target - unit) / unit or 0
@@ -127,11 +148,18 @@ local function PaintPos(row, p)
 	row.b:Show()
 end
 
+-- a list longer than the rows says how many sit below the fold
+local function Count(head, label, n)
+	head:SetText(n > MAX_ROWS and format("%s · %d", label, n) or label)
+end
+
 function RU.Refresh(vm)
-	if not (ui and ui.frame:IsShown()) then return end
-	vm = vm or Data()
+	if not (ui and ui.frame:IsVisible()) then return end
+	vm = vm or RU.Data()
 	ui.room:SetText(format(GM.L("headroom %s · at risk %s"),
 		Money(vm.headroom), Money(vm.exposure)))
+	Count(ui.oppHead, GM.L("RESET OPPORTUNITIES"), #vm.opps)
+	Count(ui.posHead, GM.L("TRACKED RESETS"), #vm.positions)
 	for i, row in ipairs(ui.opp) do
 		local o = vm.opps[i]
 		if o then PaintOpp(row, o) row:Show() else row:Hide() end
@@ -148,26 +176,20 @@ function RU.Refresh(vm)
 	end
 end
 
-function RU.IsShown() return ui and ui.frame:IsShown() end
-function RU.Show() Build() ui.frame:Show() RU.Refresh() end
-function RU.Hide() if ui then ui.frame:Hide() end end
-function RU.Toggle()
-	Build()
-	if ui.frame:IsShown() then ui.frame:Hide() else RU.Show() end
+-- the section lives in the AH window: bring that window up
+function RU.Open()
+	if not (GM.AH and GM.AH.open) then
+		GM.Print(GM.CC("warn") .. GM.L("open the auction house — resets dock at the bottom of its window") .. "|r")
+		return
+	end
+	GM.AHUI.ShowSession()
 end
 
 -- repaint when async item names land — opp rows snapshot before the
 -- cache warms, so they need a refresh on GET_ITEM_INFO_RECEIVED
 if GM.OnItemInfoLoaded then
-	GM.OnItemInfoLoaded(function()
-		if ui and ui.frame:IsShown() then RU.Refresh() end
-	end)
+	GM.OnItemInfoLoaded(function() RU.Refresh() end)
 end
 
-GM.View.Register("reset", { class = "peer",
-	Show = RU.Show, Hide = RU.Hide, Toggle = RU.Toggle,
-	Data = Data, Refresh = RU.Refresh, IsShown = RU.IsShown,
-	events = { "PLAYER_MONEY", "BAG_UPDATE" }, evDelay = 0.5 })
-
-GM.Cmd("reset", function() GM.View.Toggle("reset") end,
-	{ help = "reset planner: qualified opportunities + tracked positions" })
+GM.Cmd("reset", function() RU.Open() end,
+	{ help = "reset planner: opens the AH window's reset section" })
