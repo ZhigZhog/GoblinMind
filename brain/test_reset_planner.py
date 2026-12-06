@@ -149,10 +149,40 @@ PQ.itemID, PQ.itemFresh = nil, nil
 GM.AH.pendingConfirm = { itemID = id, qty = 10, quote = 3100 }
 check("rescan of a reset plan opened on its own item keeps the plan",
 	tostring(hit) .. " " .. tostring(PQ.plan and PQ.plan.mode), "true reset")
+hit = nil
+R.Rescan = function() hit = true end
+GM.AH.open = false
+pcall(PQ.Rescan)
+R.Rescan, GM.AH.open = rescan0, open0
+check("rescan with the AH closed queues no reset search", hit, nil)
 assert(R.Abort(id))
 check("abort before any buy clears the sweep, nothing to unwind",
 	tostring(PQ.plan) .. " " .. tostring(GoblinMindHistory.resets[id]), "nil nil")
 check("abort drops the sweep's staged quote", GM.AH.pendingConfirm, nil)
+GM.Intel.AnalyzeItem(id, ladder(), _NOW.t)
+R.Emit(id)
+local sent = { itemID = id, qty = 10, quote = 3100, sent = true }
+GM.AH.pendingConfirm = sent
+assert(R.Abort(id))
+check("abort keeps a confirmed quote awaiting the server", GM.AH.pendingConfirm == sent, true)
+GM.AH.pendingConfirm = nil
+
+-- a rescan's ladder outranks the stale book behind the relist hold
+reset()
+GM.Intel.AnalyzeItem(id, ladder(), _NOW.t)
+R.Emit(id)
+PQ.Dequeue("exec")
+local p3, post, mbx1 = GoblinMindHistory.resets[id], PQ.plan.steps[3], ENTRY[id].mbx
+ENTRY[id].mbx = 1
+check("a stale book under the cut holds the relist", R.RepriceStep(post), nil)
+GM.Intel.AnalyzeItem(id, { { unit = p3.target, qty = 5 } }, _NOW.t)
+GM.AH.scanT[id] = time()
+R.SyncAll()
+check("a fresh rescan without the cheap supply releases the hold",
+	R.RepriceStep(post), p3.target)
+ENTRY[id].mbx = mbx1
+GM.AH.scanT[id] = nil
+PQ.Dequeue("clear")
 
 -- detection rides Intel's ladder walk
 reset()
