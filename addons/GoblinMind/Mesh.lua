@@ -36,6 +36,81 @@ local RegPrefix = C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix
 local chanID, sendQ, pumping = {}, {}, false
 M.stats = { sent = 0, heard = 0, lastSend = nil, lastHear = nil }
 
+-- ============ probe counters (/goblin meshprobe) ============
+-- live equivalents of what test_mesh_sim reads off its wire log:
+-- per-kind message/record tallies (channel and whisper kept apart —
+-- W/w/Z/Q ride both transports) plus round-trip marks for the relay
+-- tunnel. Session-only; ProbeReset() opens a clean window.
+local TRIP_CAP = 64           -- open marks kept per trip kind
+
+local function NewProbe()
+	return { t0 = time(), tx = {}, rx = {}, wtx = {}, wrx = {},
+		drop = 0, cut = 0, advSkip = 0, trips = {},
+		nodeBase = GM.Gather and GM.Gather.sharedRx or 0,
+		presBase = GM.Gather and GM.Gather.presRx or 0 }
+end
+M.probe = NewProbe()
+
+function M.ProbeReset()
+	M.probe = NewProbe()
+end
+
+-- one wire message -> kind tally; records = comma-joined body rows
+local function Tally(tab, msg)
+	local kind, body = tostring(msg):match("^%d+|(%a+)|[^|]*|?(.*)$")
+	if not kind then return end
+	local e = tab[kind]
+	if not e then e = { m = 0, r = 0 } tab[kind] = e end
+	e.m = e.m + 1
+	local _, commas = (body or ""):gsub(",", "")
+	e.r = e.r + commas + 1
+end
+
+local function Trip(name)
+	local tr = M.probe.trips[name]
+	if not tr then
+		tr = { open = {}, nOpen = 0, sent = 0, ok = 0, fail = 0,
+			lost = 0, quiet = 0, rtt = 0, rttMax = 0 }
+		M.probe.trips[name] = tr
+	end
+	return tr
+end
+
+-- request left: start a round-trip clock under (name, key). A
+-- re-open of a live key restarts it (a retried register is one trip)
+function M.TripOpen(name, key)
+	if key == nil then return end
+	local tr = Trip(name)
+	if not tr.open[key] then
+		if tr.nOpen >= TRIP_CAP then return end
+		tr.nOpen = tr.nOpen + 1
+	end
+	tr.sent = tr.sent + 1
+	tr.open[key] = GetTime()
+end
+
+-- answer arrived: outcome nil = ok (rtt recorded), "fail" = the
+-- far side rejected it, "lost" = gave up waiting, "quiet" = no
+-- reply where silence is the protocol's answer (nothing newer to
+-- stream / no error by TTL). Unknown keys
+-- no-op, so close sites can fire on every answer
+function M.TripClose(name, key, outcome)
+	local tr = key ~= nil and M.probe.trips[name]
+	local t0 = tr and tr.open[key]
+	if not t0 then return end
+	tr.open[key] = nil
+	tr.nOpen = tr.nOpen - 1
+	if outcome == "fail" then tr.fail = tr.fail + 1
+	elseif outcome == "lost" then tr.lost = tr.lost + 1
+	elseif outcome == "quiet" then tr.quiet = tr.quiet + 1
+	else
+		local dt = math.max(0, GetTime() - t0)
+		tr.ok = tr.ok + 1
+		tr.rtt = tr.rtt + dt
+		if dt > tr.rttMax then tr.rttMax = dt end
+	end
+end
+
 -- ============ channel lifecycle ============
 
 local function FindChannel(name)
@@ -82,6 +157,7 @@ local function Pump()
 		if ok and sent ~= false then
 			M.stats.sent = M.stats.sent + 1
 			M.stats.lastSend = time()
+			Tally(M.probe.wtx, msg.msg)
 		end
 	elseif type(msg) == "table" then
 		-- channel send — msg.pred is a dequeue-time suppression
@@ -90,6 +166,7 @@ local function Pump()
 		-- un-sent once Pump takes it)
 		local dead = msg.pred and msg.pred()
 		if dead then
+			M.probe.cut = M.probe.cut + 1
 			GM.Time.After(SEND_GAP, Pump)
 			return
 		end
@@ -100,6 +177,7 @@ local function Pump()
 			if ok and sent ~= false then
 				M.stats.sent = M.stats.sent + 1
 				M.stats.lastSend = time()
+				Tally(M.probe.tx, msg.msg)
 			end
 		else
 			-- channel lost: bounded retry, then drop. Spinning on
@@ -110,6 +188,8 @@ local function Pump()
 			msg.tries = (msg.tries or 0) + 1
 			if msg.tries <= 80 then
 				tinsert(sendQ, 1, msg)
+			else
+				M.probe.drop = M.probe.drop + 1
 			end
 		end
 	else
@@ -120,6 +200,7 @@ local function Pump()
 			if ok and sent ~= false then
 				M.stats.sent = M.stats.sent + 1
 				M.stats.lastSend = time()
+				Tally(M.probe.tx, msg)
 			end
 		else
 			tinsert(sendQ, 1, msg)
@@ -511,6 +592,7 @@ local function OnAddon(_, prefix, msg, ctype, sender)
 		-- grammar; mesh just delivers
 		M.stats.heard = M.stats.heard + 1
 		M.stats.lastHear = time()
+		Tally(M.probe.wrx, msg)
 		if GM.Orders and GM.Orders.MeshWhisper then
 			GM.Orders.MeshWhisper(kind, body, sender)
 		end
@@ -521,6 +603,7 @@ local function OnAddon(_, prefix, msg, ctype, sender)
 	local t = time()
 	M.stats.heard = M.stats.heard + 1
 	M.stats.lastHear = t
+	Tally(M.probe.rx, msg)
 	local h = KINDS[kind]
 	if h then h(kind, scope, body, sender, t) end
 end
@@ -682,6 +765,138 @@ function M.Status()
 	end
 end
 
+-- ============ meshprobe report ============
+
+local function Dur(s)
+	s = math.max(0, s or 0)
+	if s < 90 then return format("%ds", floor(s)) end
+	if s < 5400 then return format("%dm", floor(s / 60)) end
+	return format("%.1fh", s / 3600)
+end
+
+local function MR(tab, kind)
+	local e = tab[kind]
+	return e and e.m or 0, e and e.r or 0
+end
+
+-- "tx 3 (45) · rx 2 (30)" — messages, records in parens when
+-- batching makes them differ
+local function TxRx(kind, recs)
+	local p = M.probe
+	local tm, tr = MR(p.tx, kind)
+	local rm, rr = MR(p.rx, kind)
+	if recs then
+		return format("tx %d (%d) · rx %d (%d)", tm, tr, rm, rr)
+	end
+	return format("tx %d · rx %d", tm, rm)
+end
+
+local function TripLine(name, label, quiet)
+	local tr = M.probe.trips[name]
+	if not tr or tr.sent == 0 then return label .. " 0" end
+	local s = format("%s %d/%d", label, tr.ok, tr.sent)
+	if tr.ok > 0 then
+		s = s .. format(" (avg %.1fs, max %.1fs)", tr.rtt / tr.ok,
+			tr.rttMax)
+	end
+	if tr.fail > 0 then s = s .. format(" · %d failed", tr.fail) end
+	if tr.lost > 0 then s = s .. format(" · %d lost", tr.lost) end
+	if tr.quiet > 0 then
+		s = s .. format(" · %d %s", tr.quiet, quiet or "quiet")
+	end
+	if tr.nOpen > 0 then s = s .. format(" · %d open", tr.nOpen) end
+	return s
+end
+
+local function KindSums(tab)
+	local m = 0
+	for _, e in pairs(tab) do m = m + e.m end
+	return m
+end
+
+local function KindList(tx, rx, skip)
+	local ks, seen = {}, {}
+	for _, t in ipairs({ tx, rx }) do
+		for k in pairs(t) do
+			if not seen[k] and not (skip and skip[k]) then
+				seen[k] = true
+				ks[#ks + 1] = k
+			end
+		end
+	end
+	table.sort(ks)
+	local out = {}
+	for _, k in ipairs(ks) do
+		out[#out + 1] = format("%s %d/%d", k, MR(tx, k), (MR(rx, k)))
+	end
+	return #out > 0 and table.concat(out, " ") or "-"
+end
+
+-- the report as lines — model read only; the slash command prints
+function M.ProbeLines()
+	local p, G, OR = M.probe, GM.Gather, GM.Orders
+	local L = {}
+	local chA, chB = ChanID(CH_A) > 0, ChanID(CH_B) > 0
+	local tx = KindSums(p.tx) + KindSums(p.wtx)
+	local rx = KindSums(p.rx) + KindSums(p.wrx)
+	L[#L + 1] = format("meshprobe · %s window · %s/%s · tx %d · rx %d"
+		.. " · queue %d%s%s",
+		Dur(time() - (p.t0 or time())),
+		chA and CH_A or (GM.CC("warn") .. CH_A .. " down|r"),
+		chB and CH_B or (GM.CC("warn") .. CH_B .. " down|r"),
+		tx, rx, #sendQ,
+		p.drop > 0 and format(" · %d dropped", p.drop) or "",
+		p.cut > 0 and format(" · %d suppressed", p.cut) or "")
+	if rx == 0 then
+		L[#L + 1] = GM.CC("warn") .. "nothing heard yet — is a second"
+			.. " install on this realm and both channels?|r"
+	end
+	-- beacons: M = min-buyout diffs (market bus), T = relay
+	-- capability (writ bus); S sales ride alongside M
+	local nb, np = 0, 0
+	for _, m in pairs(OR and OR.relay and OR.relay.peers or {}) do
+		nb = nb + 1
+		for _ in pairs(m) do np = np + 1 end
+	end
+	L[#L + 1] = format("beacons: M %s · S %s · T %s%s · %d peer%s on"
+		.. " %d board%s",
+		TxRx("M", true), TxRx("S", true), TxRx("T"),
+		p.advSkip > 0 and format(" (%d suppressed)", p.advSkip) or "",
+		np, np == 1 and "" or "s", nb, nb == 1 and "" or "s")
+	local merged = G and (G.sharedRx or 0) - (p.nodeBase or 0) or 0
+	local _, grr = MR(p.rx, "G")
+	L[#L + 1] = format("node trickle: G %s · %d merged%s",
+		TxRx("G", true), merged,
+		grr > merged and format(" · %d deduped/rejected", grr - merged)
+			or "")
+	local seen = G and (G.presRx or 0) - (p.presBase or 0) or 0
+	L[#L + 1] = format("presence: L %s · %d heartbeat%s accepted · %d"
+		.. " live peer%s",
+		TxRx("L"), seen, seen == 1 and "" or "s",
+		G and G.PeerCount and G.PeerCount() or 0,
+		(G and G.PeerCount and G.PeerCount() or 0) == 1 and "" or "s")
+	-- writ relay: tunneled side round trips (register -> Y creds,
+	-- op -> confirmed/X, ask -> snapshot stream end) and host side
+	-- forwarding (R in -> Y/X out)
+	L[#L + 1] = "relay trips: " .. TripLine("reg", "creds")
+		.. " · " .. TripLine("snap", "snapshots", "already current")
+		.. " · " .. TripLine("op", "order ops")
+		.. " · " .. TripLine("wop", "writ ops", "no error by TTL")
+	local rin = MR(p.wrx, "R")
+	local yo, xo = MR(p.wtx, "Y"), MR(p.wtx, "X")
+	local out = GM.db and GM.db.relayOut
+	L[#L + 1] = format("relay host: R in %d · Y out %d · X out %d"
+		.. " · %d staged for watcher", rin, yo, xo, out and #out or 0)
+	L[#L + 1] = "kinds tx/rx: channel "
+		.. KindList(p.tx, p.rx, { M = 1, S = 1, T = 1, G = 1, L = 1 })
+		.. " · whisper " .. KindList(p.wtx, p.wrx)
+	return L
+end
+
+function M.Probe()
+	for _, l in ipairs(M.ProbeLines()) do GM.Print(l) end
+end
+
 -- ============ consume handshake + boot ============
 
 -- the brain emits meshAck = max consumed seq; purge staged records
@@ -717,16 +932,18 @@ f:SetScript("OnEvent", function(_, ev, ...)
 		-- board we serve is already covered by enough fresh
 		-- beaconers (Trickle-lite — small swarms keep total
 		-- coverage, big swarms stay quiet)
-		GM.Time.After(30, function()
-			if not (GM.Orders and GM.Orders.BeaconNeeded
-				and not GM.Orders.BeaconNeeded()) then
+		local function advertise()
+			if GM.Orders and GM.Orders.BeaconNeeded
+				and not GM.Orders.BeaconNeeded() then
+				M.probe.advSkip = M.probe.advSkip + 1
+			else
 				M.Advertise()
 			end
+		end
+		GM.Time.After(30, function()
+			advertise()
 			local function advTick()
-				if not (GM.Orders and GM.Orders.BeaconNeeded
-					and not GM.Orders.BeaconNeeded()) then
-					M.Advertise()
-				end
+				advertise()
 				GM.Time.After(280, advTick)
 			end
 			GM.Time.After(280, advTick)

@@ -473,6 +473,17 @@ end)
 Cmd("status", function()
 	if GM.Mesh and GM.Mesh.Status then GM.Mesh.Status() end
 end)
+-- live mesh verification counters — reset opens a clean window so
+-- a two-install test reads only its own traffic
+Cmd("meshprobe", function(arg)
+	if not (GM.Mesh and GM.Mesh.Probe) then return end
+	if strlower(arg or "") == "reset" then
+		GM.Mesh.ProbeReset()
+		GM.Print("meshprobe: counters reset")
+		return
+	end
+	GM.Mesh.Probe()
+end, { prefix = true, help = "mesh traffic counters (reset)" })
 -- onboarding popup doubles as the reconfigure path — a newer staged
 -- request overwrites feeds.json (newest wins)
 Cmd("backend", function()

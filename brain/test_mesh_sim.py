@@ -1490,6 +1490,15 @@ def s34_writ_relay(w):
     check('tunnel-side overlay shows outgoing writ',
           any(o.get('toUUID') == ru and o.get('state') == 'open'
               for o in xo), xo)
+    wop = x.Mesh().probe.trips.wop
+    check('probe writ op trip opened by relayed wpost',
+          wop is not None and int(wop.sent) == 1
+          and int(wop.nOpen) == 1, wop and int(wop.sent))
+    x.advance(601); x.writs('out')
+    check('probe writ op with no X by TTL closes quiet',
+          int(wop.quiet) == 1 and int(wop.lost) == 0
+          and int(wop.nOpen) == 0,
+          (int(wop.quiet), int(wop.lost), int(wop.nOpen)))
 
 
 def s35_roster_stream(w):
@@ -1521,6 +1530,114 @@ def s35_roster_stream(w):
           rs)
     check('streamed roster carries toon names',
           rs and 'Relay' in rs[0]['chars'], rs)
+
+
+def s36_meshprobe(w):
+    """/goblin meshprobe counters must read what the wire carried:
+    per-kind tx == the sender's wire_log rows, rx covers every peer
+    send, and the relay tunnel's register / snapshot / op round
+    trips close with recorded rtt."""
+    x = w.client('Xavier', tracker='a', boards=['main'])
+    r = w.client('Relay', tracker='b', boards=['gob'])
+    r.fire_login(); w.pump()
+    r.OR().Post('gob', 5518, 9, 700, 86400)
+    w.watcher(r); r.reload()
+    x.fire_login()
+    w.watcher(x); x.reload()
+    x.advance(40); r.advance(40); w.pump()
+
+    def probe(c):
+        return c.Mesh().probe
+
+    def tally(tab, kind):
+        e = tab[kind]
+        return (int(e.m), int(e.r)) if e is not None else (0, 0)
+
+    def wire(frm, kind, ctype='CHANNEL'):
+        return sum(1 for m in w.wire_log if m['from'] == frm
+                   and m['kind'] == kind and m['ctype'] == ctype)
+
+    rt = wire('Relay', 'T')
+    check('probe T tx matches wire', rt >= 1
+          and tally(probe(r).tx, 'T')[0] == rt,
+          (rt, tally(probe(r).tx, 'T')))
+    check('probe T rx counts peer beacons',
+          tally(probe(x).rx, 'T')[0] >= rt, tally(probe(x).rx, 'T'))
+    # market bus: M beacon batch + presence + node trickle records
+    r.Mesh().Send('M', r.lua.table_from(['2589:100:5', '2590:200:7']))
+    r.Mesh().Send('L', r.lua.table_from(['1429;100;200']))
+    r.Mesh().Send('G', r.lua.table_from(
+        ['1429;0.5;0.5;1;2;3;herb;Peacebloom',
+         '1429;0.6;0.6;1;2;3;herb;Silverleaf']))
+    w.pump()
+    check('probe M records counted per row',
+          tally(probe(x).rx, 'M') == (1, 2), tally(probe(x).rx, 'M'))
+    check('probe L heartbeat heard', tally(probe(x).rx, 'L')[0] == 1,
+          tally(probe(x).rx, 'L'))
+    check('probe G trickle records heard',
+          tally(probe(x).rx, 'G') == (1, 2), tally(probe(x).rx, 'G'))
+    # snapshot round trip: Q ask -> F/P -> N/W/Z stream end
+    x.OR().RefreshBoard('gob'); w.pump(16)
+    snap = probe(x).trips.snap
+    check('probe snapshot trip closed',
+          snap is not None and int(snap.ok) == 1
+          and int(snap.nOpen) == 0,
+          snap and (int(snap.sent), int(snap.ok), int(snap.nOpen)))
+    # known-answer ask: nothing newer, no F offer -> closes quiet
+    x.advance(11)
+    x.OR().RefreshBoard('gob'); w.pump(16)
+    check('probe current-board ask closes quiet',
+          int(snap.sent) == 2 and int(snap.quiet) == 1
+          and int(snap.nOpen) == 0,
+          (int(snap.sent), int(snap.quiet), int(snap.nOpen)))
+    # register round trip + op, same tunnel as s04
+    x.OR().Op('post', 'gob', x.lua.table_from(
+            {'itemID': 5520, 'qtyTotal': 3, 'pricePerUnit': 200,
+             'claimTTL': 3600, 'poster': 'Xavier', 'backed': True}))
+    w.pump()
+    reg = probe(x).trips.reg
+    check('probe register trip open before Y',
+          reg is not None and int(reg.nOpen) == 1,
+          reg and int(reg.nOpen))
+    r.sv_write()
+    gb.API_STATE_PATH = r.state_path
+    gb.API_BOOK_PATH = r.book_path
+    gb.FEEDS_PATH = r.feeds_path
+    gb.process_relay(None, r.root)
+    w.emit(r); r.reload(); r.advance(16); w.pump()
+    w.pump()
+    check('probe register trip closed on Y creds',
+          int(reg.ok) == 1 and int(reg.nOpen) == 0
+          and float(reg.rttMax) > 0,
+          (int(reg.ok), int(reg.nOpen), float(reg.rttMax)))
+    check('probe host side counted R in / Y out',
+          tally(probe(r).wrx, 'R')[0] == wire('Xavier', 'R', 'WHISPER')
+          and tally(probe(r).wtx, 'Y')[0] == 1,
+          (tally(probe(r).wrx, 'R'), tally(probe(r).wtx, 'Y')))
+    op = probe(x).trips.op
+    check('probe op trip opened by relayed op',
+          op is not None and int(op.sent) == 1 and int(op.nOpen) == 1,
+          op and (int(op.sent), int(op.nOpen)))
+    # X error reply closes an open op as a failure
+    x.Mesh().TripOpen('op', 'rid-x')
+    x.OR().MeshWhisper('X', 'rid-x;5', 'Relay')
+    check('probe op trip failed on X',
+          int(op.fail) == 1 and int(op.nOpen) == 1,
+          (int(op.fail), int(op.nOpen)))
+    # an op no pull ever confirms ages out of the overlay as lost
+    x.advance(601)
+    x.orders('gob')
+    check('probe unconfirmed op trip lost at TTL',
+          int(op.lost) == 1 and int(op.nOpen) == 0,
+          (int(op.ok), int(op.fail), int(op.lost), int(op.nOpen)))
+    lines = list(x.Mesh().ProbeLines().values())
+    check('probe report renders',
+          len(lines) >= 6 and lines[0].startswith('meshprobe')
+          and any('creds 1/1' in l for l in lines), lines)
+    x.Mesh().ProbeReset()
+    check('probe reset zeroes counters',
+          tally(probe(x).rx, 'T') == (0, 0)
+          and probe(x).trips.reg is None)
 
 
 SCENARIOS = [
@@ -1559,6 +1676,7 @@ SCENARIOS = [
     ('writs V hint + lifecycle', s33_writ_lifecycle),
     ('writs relayed wpost tunnel', s34_writ_relay),
     ('writs roster y-stream', s35_roster_stream),
+    ('meshprobe counters', s36_meshprobe),
 ]
 
 
