@@ -16,6 +16,7 @@ GM.Reset = {}
 local R = GM.Reset
 local floor, ceil, max, min = math.floor, math.ceil, math.max, math.min
 local tinsert = table.insert
+local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 
 local AH_CUT = 0.05
 local MIN_VEL_EVENTS = 5 -- TradePlan's veln floor (PR #116)
@@ -35,10 +36,27 @@ end
 
 local function Held(pos) return max(0, (pos.bought or 0) - (pos.sold or 0)) end
 
+-- planned capital not yet spent: the live reset plan's unclicked buy
+-- legs for this item. Derived, never stored — a skipped, cleared or
+-- superseded plan releases its reserve by construction
+function R.Reserved(id)
+	local PQ = GM.PlanQueue
+	local plan = PQ and PQ.plan
+	if not (plan and plan.reset == id) then return 0 end
+	local sum = 0
+	for i = PQ.stepIndex or 1, #plan.steps do
+		local s = plan.steps[i]
+		if s.kind == "buy" then
+			sum = sum + (s.total or (s.unit or 0) * (s.qty or 0))
+		end
+	end
+	return sum
+end
+
 -- capital still at risk: planned buys not yet clicked plus the cost
 -- basis of every unit bought and not yet sold
 function R.PositionExposure(pos)
-	return (pos.reserved or 0) + floor((pos.basis or 0) * Held(pos))
+	return R.Reserved(pos.itemID) + floor((pos.basis or 0) * Held(pos))
 end
 
 function R.Exposure(except)
@@ -87,6 +105,10 @@ function R.Qualify(id, l, ctx)
 	if not anchor then return nil, "no anchor" end
 	if not (GM.AH.IsCommodity and GM.AH.IsCommodity(id)) then
 		return nil, "unstackable"
+	end
+	if GM.Vendoring and GM.Vendoring.IsVendorInfinite
+		and GM.Vendoring.IsVendorInfinite(id) then
+		return nil, "vendor infinite supply"
 	end
 	local ladder, qty, cost = {}, 0, 0
 	for _, a in ipairs(Honest(l)) do
@@ -155,10 +177,42 @@ function R.Sync(pos)
 	end
 	local stale = (Pref("resetStaleDays") or 3) * DAY
 	pos.stale = Now() - (pos.lastSale or pos.t0 or Now()) > stale or nil
-	if (pos.bought or 0) > 0 and pos.sold >= pos.bought and (pos.reserved or 0) == 0 then
+	-- reconcile listed units to the auction snapshot — posts through
+	-- other paths never hit OnStepDone but are position reality
+	pos.posted = (GM.Inventory and GM.Inventory.PostedQty
+		and GM.Inventory.PostedQty(pos.itemID)) or pos.posted
+	-- live threat read: re-evaluate undercutting supply from the
+	-- persisted book on every vm build, not just scan ticks — book
+	-- lots carry no own-flag, so ListedAt filters our own listings
+	local l = GM.AH.BookAsks and GM.AH.BookAsks(pos.itemID)
+	if l then
+		local clean = {}
+		for _, a in ipairs(l) do
+			if not (GM.Inventory and GM.Inventory.ListedAt
+				and GM.Inventory.ListedAt(pos.itemID, a.unit)) then
+				clean[#clean + 1] = a
+			end
+		end
+		local best = clean[1]
+		pos.marketBest = best and best.unit or pos.marketBest
+		pos.threat = Threat(pos, clean)
+	end
+	-- abandoned: the plan left the queue (skipped, cleared, replaced)
+	-- before any buy landed — nothing held, nothing at risk
+	if (pos.bought or 0) == 0 and R.Reserved(pos.itemID) == 0 then
 		R.Positions()[pos.itemID] = nil
-		GM.Print(GM.CC("pos") .. "reset closed — every unit sold: "
-			.. (GM.ItemName and GM.ItemName(pos.itemID) or tostring(pos.itemID)) .. "|r")
+		return "dropped"
+	end
+	-- won: every unit acquired has sold
+	if (pos.bought or 0) > 0 and pos.sold >= pos.bought then
+		R.Positions()[pos.itemID] = nil
+		local est = floor(((st and st.sellAvg) or pos.target or 0)
+			* pos.sold * (1 - AH_CUT)) - (pos.cost or 0)
+		GM.Print(format("%sreset closed — %s: sold %d · est. profit %s%s|r",
+			GM.CC("pos"), (GM.ItemName and GM.ItemName(pos.itemID)
+				or tostring(pos.itemID)),
+			pos.sold, est >= 0 and "+" or "-",
+			GM.Money(math.abs(est))))
 		return "won"
 	end
 end
@@ -173,7 +227,7 @@ local function StackSize(id)
 	local ops = GM.Groups and GM.Groups.GetOps and GM.Groups.GetOps(id, "auctioning")
 	local s = ops and tonumber(ops.stackSize)
 	if s and s > 0 then return s end
-	local _, _, _, _, _, _, _, maxStack = GetItemInfo(id)
+	local _, _, _, _, _, _, _, maxStack = GetInfo(id)
 	return maxStack and maxStack > 1 and maxStack or nil
 end
 
@@ -206,22 +260,52 @@ local function Plan(id, steps, what, spend, ev)
 		spend = spend or 0, ev = ev or 0, name = what }
 end
 
--- user-picked: emit the sweep + relist and start tracking
+-- empty carried-bag slots — the physical bound on one sweep cycle.
+-- EachBagSlot skips empties by design, so count them directly.
+-- nil = the client can't say (no container API)
+local function FreeCarry()
+	local num = C_Container and C_Container.GetContainerNumSlots
+	local info = C_Container and C_Container.GetContainerItemInfo
+	if not (num and info) then return nil end
+	local free = 0
+	for _, bag in ipairs(GM.CarriedContainerList()) do
+		for slot = 1, num(bag) or 0 do
+			if not ((info(bag, slot) or {}).itemID) then
+				free = free + 1
+			end
+		end
+	end
+	return free
+end
+
+-- user-picked: emit the sweep + relist and start tracking. The ladder
+-- sweeps in carry-sized batches — buy what fits, collect, post it,
+-- then the emptied bags take the next batch.
 function R.Emit(id)
 	local opp = R.opps[id]
 	if not opp then return nil, "no qualified reset for this item" end
 	if R.Positions()[id] then return nil, "already tracking this reset" end
 	if opp.cost > R.Headroom() then return nil, "over exposure headroom" end
-	local steps = {}
-	BuyLeg(steps, id, opp.qty, opp.cost)
-	PostSteps(steps, id, opp.qty, opp.target)
+	local free = FreeCarry()
+	if free == 0 then
+		return nil, "bags full — the sweep collects into your bags; free a slot"
+	end
+	local _, _, _, _, _, _, _, maxStack = GetInfo(id)
+	local cap = free and free * (maxStack or 1) or opp.qty
+	local steps, rem = {}, opp.qty
+	while rem > 0 do
+		local n = min(rem, cap)
+		BuyLeg(steps, id, n, ceil(opp.cost * n / opp.qty))
+		PostSteps(steps, id, n, opp.target)
+		rem = rem - n
+	end
 	local plan = Plan(id, steps, "reset", opp.cost, opp.profit)
 	local ok, err = GM.PlanQueue.Enqueue(plan)
 	if not ok then return nil, err end
 	local st = GM.Ledger and GM.Ledger.Stats and GM.Ledger.Stats(id)
 	R.Positions()[id] = {
 		itemID = id, t0 = Now(), anchor = opp.anchor, target = opp.target,
-		reserved = opp.cost, basis = 0, cost = 0,
+		basis = 0, cost = 0, avg = opp.avg,
 		bought = 0, posted = 0, sold = 0, sellBase = st and st.sellQ or 0,
 	}
 	R.opps[id] = nil
@@ -249,7 +333,6 @@ function R.Defend(id)
 	local ok, err = GM.PlanQueue.Enqueue(Plan(id, steps, "defend", cost,
 		floor(pos.target * (1 - AH_CUT) * qty - cost)))
 	if not ok then return nil, err end
-	pos.reserved = (pos.reserved or 0) + cost
 	pos.threat = nil
 	return true
 end
@@ -259,21 +342,45 @@ end
 function R.Abort(id)
 	local pos = R.Positions()[id]
 	if not pos then return nil, "not tracking this item" end
+	-- the live sweep or defense dies with the thesis: its buys must not
+	-- stay one click from spending on an untracked item
+	local PQ = GM.PlanQueue
+	if PQ.plan and PQ.plan.reset == id then
+		-- a staged quote belongs to the dropped buy (it expires
+		-- server-side, as on Skip)
+		local pc = GM.AH.pendingConfirm
+		if pc and pc.itemID == id then GM.AH.pendingConfirm = nil end
+		PQ.Dequeue("clear")
+	end
 	local held = Held(pos)
-	if held <= 0 then return nil, "nothing left to unwind" end
-	local steps = {}
+	local steps, listed = {}, 0
 	for fp, a in pairs(GM.Inventory and GM.Inventory.auctions or {}) do
 		if a.itemID == id and not a.sold and (a.qty or 0) > 0 then
-			tinsert(steps, { kind = "cancel", auctionID = a.aid or a.idx or fp,
-				itemID = id, item = Link(id), qty = a.qty, unit = a.buyout })
+			-- a.keys = one key per identical listing collapsed into
+			-- this row — each needs its own cancel
+			for _, k in ipairs(a.keys or { a.aid or a.idx or fp }) do
+				tinsert(steps, { kind = "cancel", auctionID = k, itemID = id,
+					item = Link(id), qty = a.qty, unit = a.buyout })
+				listed = listed + a.qty
+			end
 		end
 	end
-	local e = GM.ItemEntry(id)
-	PostSteps(steps, id, held, pos.marketBest or (e and e.mb) or pos.anchor,
-		{ unwind = true })
-	local ok, err = GM.PlanQueue.Enqueue(Plan(id, steps, "unwind"))
-	if not ok then return nil, err end
-	pos.unwind, pos.reserved = true, 0
+	if #steps > 0 or held > 0 then
+		-- cancelled listings come back through the mail on this client;
+		-- the collect waits on what was listed, not what's already bagged
+		if #steps > 0 then
+			tinsert(steps, { kind = "mailcollect", itemID = id,
+				item = Link(id), qty = listed,
+				bagBase = GM.BagCount and GM.BagCount(id) or 0,
+				name = "collect from mail" })
+		end
+		local e = GM.ItemEntry(id)
+		PostSteps(steps, id, held, pos.marketBest or (e and e.mb) or pos.anchor,
+			{ unwind = true })
+		local ok, err = GM.PlanQueue.Enqueue(Plan(id, steps, "unwind"))
+		if not ok then return nil, err end
+	end
+	R.Positions()[id] = nil
 	return true
 end
 
@@ -285,17 +392,17 @@ function R.OnStepDone(step)
 		local cost = step.total or (step.unit or 0) * (step.qty or 0)
 		pos.bought = (pos.bought or 0) + (step.qty or 0)
 		pos.cost = (pos.cost or 0) + cost
-		pos.reserved = max(0, (pos.reserved or 0) - cost)
 		pos.basis = pos.cost / max(pos.bought, 1)
 		pos.target = R.Target(pos.anchor, pos.basis, Pref("minProfitMargin") or 0)
-	elseif step.kind == "post" and not step.unwind then
+	elseif step.kind == "post" then
 		pos.posted = (pos.posted or 0) + (step.qty or 0)
 	end
 end
 
 -- click-time price for a reset post. Normal leg: the target, or hold
 -- while new supply sits under it (that calls for a defense, not a
--- relist). Unwind leg: market-best minus undercut, wherever it lands.
+-- relist). Unwind leg: market-best minus undercut, wherever it lands —
+-- abort already dropped the position, so it must not need one.
 function R.RepriceStep(step)
 	local pos = R.Positions()[step.reset]
 	local cheapest = GM.Auctioning and GM.Auctioning.MarketCheapest
@@ -308,8 +415,10 @@ function R.RepriceStep(step)
 		return step.unit
 	end
 	if not pos then return nil, "reset no longer tracked" end
+	-- supply the live sweep has yet to buy is ours, not a threat: a
+	-- multi-batch sweep relists batch 1 before buying batch 2
 	local cut = pos.target * (1 - (Pref("resetDefendPct") or 0))
-	if cheapest and cheapest < cut then
+	if cheapest and cheapest < cut and R.Reserved(step.reset) == 0 then
 		return nil, "supply listed under the reset price — defend first"
 	end
 	step.unit = pos.target
@@ -321,7 +430,10 @@ end
 function R.Rescan(plan)
 	local id = plan and plan.reset
 	if not (id and GM.AH.ScanItem) then return end
-	GM.AH.ScanItem(id, GetItemInfo(id), function() R.SyncAll() end)
+	GM.AH.ScanItem(id, GetInfo(id), function()
+		R.SyncAll()
+		if GM.View then GM.View.Refresh("ah") end
+	end)
 end
 
 -- view model: opportunities by profit, positions with live state

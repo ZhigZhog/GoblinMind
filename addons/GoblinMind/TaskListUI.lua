@@ -98,7 +98,7 @@ local function Tasks()
 				or "reset opportunities qualified",
 			key = alerts > 0 and "warn" or "pos",
 			go = "RESETS",
-			fn = function() GM.View.Toggle("reset") end,
+			fn = function() GM.ResetUI.Open() end,
 		}
 	end
 	-- mail waiting

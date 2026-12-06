@@ -29,6 +29,32 @@ local function MerchantItemID(index)
 	return GM.LinkID(link)
 end
 
+-- learned vendor stock: every merchant visit records which items are
+-- sold in unlimited quantity (numAvailable == -1 on this client).
+-- The reset planner excludes them — infinite supply kills the thesis.
+function V.IsVendorInfinite(id)
+	GoblinMindHistory = GoblinMindHistory or {}
+	local s = GoblinMindHistory.vendorInfinite
+	return s and id and s[id] and true or nil
+end
+
+local function LearnMerchantStock()
+	if not MerchantOpen() then return end
+	local info = C_MerchantFrame and C_MerchantFrame.GetItemInfo
+	local n = GetMerchantNumItems and GetMerchantNumItems() or 0
+	if not (info and n > 0) then return end
+	GoblinMindHistory = GoblinMindHistory or {}
+	local s = GoblinMindHistory.vendorInfinite or {}
+	for i = 1, n do
+		local id = MerchantItemID(i)
+		local inf = id and info(i)
+		if id and inf and inf.numAvailable == -1 then
+			s[id] = true
+		end
+	end
+	GoblinMindHistory.vendorInfinite = s
+end
+
 -- scan merchant stock: items cheaper than our market value
 function V.BuyScan()
 	if not MerchantOpen() then
@@ -342,6 +368,10 @@ pcall(bbf.RegisterEvent, bbf, "BUYBACK_UPDATE")
 bbf:SetScript("OnEvent", function(_, e)
 	if e == "MERCHANT_SHOW" then
 		bbSnap = ReadBuyback()
+		LearnMerchantStock()
+	elseif e == "MERCHANT_UPDATE" then
+		LearnMerchantStock()
+		BuybackDiff()
 	else
 		BuybackDiff()
 	end

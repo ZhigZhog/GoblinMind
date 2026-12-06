@@ -79,6 +79,7 @@ lib:RegisterLocale("GoblinMind", "enUS", {
 	["1H Maces"] = "1H Maces",
 	["1H Swords"] = "1H Swords",
 	["24H"] = "24H",
+	["open the auction house — resets dock at the bottom of its window"] = "open the auction house — resets dock at the bottom of its window",
 	["ABORT"] = "ABORT",
 	["DEFEND"] = "DEFEND",
 	["RESET OPPORTUNITIES"] = "RESET OPPORTUNITIES",

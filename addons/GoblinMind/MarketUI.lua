@@ -681,11 +681,12 @@ local function RefreshIntel(vm)
 	PaintAuto()
 end
 
-local function StepLabel(s)
+local function StepLabel(s, unit)
 	if not s then return "" end
+	unit = unit or s.unit
 	local nm = s.name or (s.itemID and GM.ItemName(s.itemID)) or "?"
 	local tail = (s.qty and s.qty > 0 and (" ×" .. s.qty) or "")
-		.. (s.unit and (" @" .. GM.Money(s.unit)) or "")
+		.. (unit and (" @" .. GM.Money(unit)) or "")
 	return (s.verb or s.kind or "?") .. " " .. nm .. tail
 		.. (s.desc and GM.CC("textDim") .. " — " .. s.desc .. "|r" or "")
 end
@@ -698,7 +699,8 @@ local function RefreshPlan(vm)
 	local armed = steps and idx <= total and steps[idx]
 	local showBtns = false
 	if plan and plan.mode and plan.mode ~= "postscan"
-		and plan.mode ~= "cancelscan" and plan.mode ~= "shopscan" then
+		and plan.mode ~= "cancelscan" and plan.mode ~= "shopscan"
+		and plan.mode ~= "reset" then
 		mp.planPanel:SetTitle("Plan — " .. plan.mode)
 		mp.pArmed:SetText(GM.CC("textDim")
 			.. "runs in the standalone plan window|r")
@@ -712,7 +714,12 @@ local function RefreshPlan(vm)
 		showBtns = true
 		mp.planPanel:SetTitle(format("Plan — Step %d/%d%s", idx, total,
 			plan.mode and (" · " .. plan.mode) or ""))
-		mp.pArmed:SetText(GM.CC("accent") .. "▶ " .. StepLabel(armed) .. "|r")
+		-- a staged commodity quote outranks the emitted estimate: while
+		-- Confirm is armed the line shows what the click will pay
+		local pc = vm.pendingConfirm
+		local unit = pc and pc.quote and pc.itemID == armed.itemID
+			and pc.qty == armed.qty and pc.quote / (armed.qty or 1) or nil
+		mp.pArmed:SetText(GM.CC("accent") .. "▶ " .. StepLabel(armed, unit) .. "|r")
 		mp.pNext:SetText(idx + 1 <= total and GM.CC("textDim")
 			.. "  " .. StepLabel(steps[idx + 1])
 			.. (idx + 2 <= total
