@@ -160,6 +160,10 @@ function R.Sync(pos)
 	end
 	local stale = (Pref("resetStaleDays") or 3) * DAY
 	pos.stale = Now() - (pos.lastSale or pos.t0 or Now()) > stale or nil
+	-- reconcile listed units to the auction snapshot — posts through
+	-- other paths never hit OnStepDone but are position reality
+	pos.posted = (GM.Inventory and GM.Inventory.PostedQty
+		and GM.Inventory.PostedQty(pos.itemID)) or pos.posted
 	-- live threat read: re-evaluate undercutting supply from the
 	-- persisted book on every vm build, not just scan ticks — book
 	-- lots carry no own-flag, so ListedAt filters our own listings
@@ -176,10 +180,19 @@ function R.Sync(pos)
 		pos.marketBest = best and best.unit or pos.marketBest
 		pos.threat = Threat(pos, clean)
 	end
-	if (pos.bought or 0) > 0 and pos.sold >= pos.bought and (pos.reserved or 0) == 0 then
+	-- won: every unit acquired has sold. Reserved is unexecuted
+	-- planned capital — skipped or cleared legs leave it elevated
+	-- forever, so it must NOT gate the close; dropping the position
+	-- releases it from exposure either way.
+	if (pos.bought or 0) > 0 and pos.sold >= pos.bought then
 		R.Positions()[pos.itemID] = nil
-		GM.Print(GM.CC("pos") .. "reset closed — every unit sold: "
-			.. (GM.ItemName and GM.ItemName(pos.itemID) or tostring(pos.itemID)) .. "|r")
+		local est = floor(((st and st.sellAvg) or pos.target or 0)
+			* pos.sold * (1 - AH_CUT)) - (pos.cost or 0)
+		GM.Print(format("%sreset closed — %s: sold %d · est. profit %s%s|r",
+			GM.CC("pos"), (GM.ItemName and GM.ItemName(pos.itemID)
+				or tostring(pos.itemID)),
+			pos.sold, est >= 0 and "+" or "-",
+			GM.Money(math.abs(est))))
 		return "won"
 	end
 end
