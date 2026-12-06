@@ -25,6 +25,18 @@ local function ActionCost(h)
 	return math.min(bid or math.huge, lot or math.huge)
 end
 
+local function PassSoon(h, live, now)
+	if not now then return true end
+	-- soon = expiring inside 2h. Estimates count (transition-pinned
+	-- or midpoint); a 0 tl means "field unpopulated" — not
+	-- "expires now" — and nil means no data (commodities) — both
+	-- can never be "expiring", so they hide.
+	local tl = (live and live.tl and live.tl > 0 and live.tl)
+		or (h.tlex and h.tlex > now and (h.tlex - now))
+		or (h.tl and h.tl > 0 and h.tl)
+	return tl and tl <= 7200 or false
+end
+
 local function PassFilters(h, bid, money, now)
 	-- biddable = the listing has a bid path: live data confirmed an
 	-- auctionID, or the snapshot carried a bid field at all
@@ -33,17 +45,7 @@ local function PassFilters(h, bid, money, now)
 		return false
 	end
 	if money and ActionCost(h) > money then return false end
-	-- soon = expiring inside 2h. Estimates count (transition-pinned
-	-- or midpoint); a 0 tl means "field unpopulated" — not
-	-- "expires now" — and nil means no data (commodities) — both
-	-- can never be "expiring", so they hide.
-	if now then
-		local tl = (h.live and h.live.tl and h.live.tl > 0 and h.live.tl)
-			or (h.tlex and h.tlex > now and (h.tlex - now))
-			or (h.tl and h.tl > 0 and h.tl)
-		if not tl or tl > 7200 then return false end
-	end
-	return true
+	return PassSoon(h, h.live, now)
 end
 
 local function FilterContext()
@@ -54,6 +56,10 @@ end
 
 function N.PassFilters(h)
 	return PassFilters(h, FilterContext())
+end
+
+function N.PassSoon(h, live)
+	return PassSoon(h, live, N.filters.soon and GetTime())
 end
 
 function N.PendingCount()

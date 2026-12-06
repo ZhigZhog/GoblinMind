@@ -30,6 +30,8 @@ local function widget()
 		SetItem = function(self, item) self.id = item.itemID end,
 		SetText = function(self, value) self.value = value end,
 		SetEnabled = function(self, enabled) self.enabled = enabled end,
+		Show = function(self) self.shown = true end,
+		Hide = function(self) self.shown = false end,
 		SetColorTexture = function(self) self.selected = true end,
 		SetZebra = function(self) self.bg.selected = false end,
 		Click = function(self)
@@ -109,6 +111,29 @@ return function(scenario)
 	end
 	if scenario == "ambiguous" then
 		tinsert(lots, { auctionID = 404, quantity = 3, buyoutAmount = 80, minBid = 21 })
+	end
+
+	if scenario == "soon-buy" or scenario == "unfiltered-buy" or scenario == "soon-toggle" then
+		if scenario == "unfiltered-buy" then GM.Sniper.filters.soon = false end
+		first.timeLeftSeconds, lots[2].timeLeftSeconds = 10800, 9200
+		selected.timeLeftSeconds = scenario == "soon-toggle" and 9200 or 1200
+		if rawget(row.buyBtn, "OnClick") then row.buyBtn:Click() else row:Click() end
+		deliver()
+		if scenario == "soon-toggle" then
+			assert(not hit.done and not hit.state and not placed, "SOON discarded an out-of-window bargain")
+			GM.Sniper.filters.soon = false
+			row.buyBtn:Click()
+			deliver()
+		end
+		local immediatelyShown = row.shown
+		GM.SniperUI.Refresh()
+		local armed = hit.live and hit.live.id
+		local expected = scenario == "soon-buy" and 202 or 101
+		assert(not placed and armed == expected and immediatelyShown and row.shown,
+			format("expected lot %d, got %s (visible after scan: %s; after repaint: %s)",
+				expected, tostring(armed), tostring(immediatelyShown), tostring(row.shown)))
+		row.buyBtn:Click()
+		return armed, placed and placed[1], placed and placed[2]
 	end
 
 	if scenario == "modified-buy" or scenario == "modified-bid" then
@@ -241,6 +266,18 @@ class SniperBidTargetTest(unittest.TestCase):
                     got = run_case(runtime, scenario)
                     print(f"{label} {scenario}: {got}", flush=True)
                     self.assertEqual(got, ("shift,ctrl", "ready"))
+
+    def test_buy_respects_soon(self):
+        for label, runtime in (("Lua 5.1", lua51), ("LuaJIT 2.1", luajit21)):
+            for scenario, expected in (
+                ("soon-buy", (202, 202, 240)),
+                ("unfiltered-buy", (101, 101, 100)),
+                ("soon-toggle", (101, 101, 100)),
+            ):
+                with self.subTest(runtime=label, scenario=scenario):
+                    got = run_case(runtime, scenario)
+                    print(f"{label} {scenario}: {got}", flush=True)
+                    self.assertEqual(got, expected)
 
 
 if __name__ == "__main__":

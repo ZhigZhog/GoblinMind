@@ -421,16 +421,26 @@ function S.BuyHit(h)
 			return
 		end
 		h.state = nil
-		local cheapest
+		local cheapest, outsideSoon
 		for _, a in ipairs(asks) do
-			if not a.own and not a.bidOnly then cheapest = a break end
+			if not a.own and not a.bidOnly then
+				if not GM.Sniper or GM.Sniper.PassSoon(h, a) then
+					cheapest = a
+					break
+				end
+				outsideSoon = outsideSoon or a
+			end
 		end
-		if cheapest and cheapest.unit <= ceil(h.unit * 1.02) then
+		local limit = ceil(h.unit * 1.02)
+		if cheapest and cheapest.unit <= limit then
 			h.live = { id = cheapest.id, qty = cheapest.qty,
 				unit = cheapest.unit, total = cheapest.total or cheapest.unit * cheapest.qty,
 				bid = cheapest.bid, minBid = cheapest.minBid,
 				tl = cheapest.tl }
 			h.state = "ready"
+		elseif outsideSoon and outsideSoon.unit <= limit then
+			GM.Print(format("sniper: no %s buyout in the SOON window — toggle SOON to widen",
+				h.name or h.itemID))
 		else
 			GM.Print(format("sniper: %s gone — cheapest now %s",
 				h.name, GM.Money(cheapest and cheapest.unit or 0)))
