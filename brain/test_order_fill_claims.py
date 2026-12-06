@@ -22,7 +22,8 @@ def order_state(order):
     )
 
 
-class OrderFillClaimsTests(unittest.TestCase):
+class OrderBoardCase(unittest.TestCase):
+    """Live server on a temp DB: a poster's order of 10 @100."""
     orders_path = '/v1/boards/writs/orders'
 
     def setUp(self):
@@ -69,6 +70,8 @@ class OrderFillClaimsTests(unittest.TestCase):
             'units': units, 'mailFrom': sender, 'op': op,
         }, self.poster)['order']
 
+
+class OrderFillClaimsTests(OrderBoardCase):
     def test_unmatched_final_fill_releases_even_accepted_claims(self):
         cid = self.claim('Crafter', 4)
         accepted = self.request(self.order_path + '/accept', {
