@@ -3243,29 +3243,35 @@ end
 
 -- does the pool's registry drop table carry one of the caught ids?
 -- Spawn names wrap the species key the registry uses in " School"/
--- " Swarm"/"School of " ("Oily Blackmouth School" -> "Oily Blackmouth")
+-- " Swarm"/"School of " ("Oily Blackmouth School" -> "Oily Blackmouth").
+-- nil = no table for this pool (unknown), false = table, no match
 local function PoolYieldsHave(name, items)
 	local N = GM.Gathering and GM.Gathering.nodes
-	if not N then return false end
+	if not N then return nil end
 	local key = name:gsub(" School$", "")
 	key = key:gsub(" Swarm$", "")
 	key = key:gsub("^School of ", "")
-	for _, d in ipairs(N[name] or N[key] or {}) do
+	local t = N[name] or N[key]
+	if not t then return nil end
+	for _, d in ipairs(t) do
 		if items[d.id] then return true end
 	end
 	return false
 end
 
 -- the co-located spawn row of class `cls` — a species match on the
--- catch wins over distance (Blackmouth + Firefin schools co-locate)
+-- catch wins over distance (Blackmouth + Firefin schools co-locate).
+-- A school whose known table lacks the fish is ruled out: the cast
+-- spot isn't the bobber's, so an open-water fish caught beside
+-- wreckage must not re-type it to an unrelated school
 local function PoolOfClass(nd, cls, items)
 	local best, bd, bm
 	for _, r in ipairs(PoolRows(nd.c)) do
 		if r.name ~= nd.name and PoolClass(r.name) == cls then
 			local dn, dw = r.n - nd.n, r.w - nd.w
 			local d = (dn * dn + dw * dw) ^ 0.5
-			if d <= RETYPE_YD then
-				local m = PoolYieldsHave(r.name, items)
+			local m = PoolYieldsHave(r.name, items)
+			if d <= RETYPE_YD and not (cls == "fish" and m == false) then
 				if not best or (m and not bm)
 					or (m == bm and d < bd) then
 					best, bd, bm = r, d, m
@@ -3276,11 +3282,22 @@ local function PoolOfClass(nd, cls, items)
 	return best
 end
 
-local function RetypePool(nd, items)
+local function RetypePool(nd, items, pool)
 	if not (nd and nd.n and nd.w) then return end
 	-- the merge just re-stamped the nearest row's name; a node the
-	-- catches already typed keeps its decided type
-	if nd.ptype then nd.name = nd.ptype end
+	-- catches already typed keeps its decided type — but only while
+	-- the catch is at ITS spawn point. A neighbouring spawn inside the
+	-- 36yd merge is a different pool: the re-stamp stands, and the
+	-- typing (and any streak) belonged to the old point
+	if nd.ptype then
+		local dn = pool and pool.n and (pool.n - nd.n)
+		local dw = pool and pool.w and (pool.w - nd.w)
+		if dn and dw and (dn * dn + dw * dw) ^ 0.5 > RETYPE_YD then
+			nd.ptype, nd.rtc, nd.rtn = nil, nil, nil
+		else
+			nd.name = nd.ptype
+		end
+	end
 	local cls = CatchClass(items)
 	if not cls then return end
 	if cls == PoolClass(nd.name) then
@@ -3719,7 +3736,7 @@ local function OnLoot()
 						{ mergeYd = 36 })
 					if nd then
 						nd.pool = true
-						RetypePool(nd, items)
+						RetypePool(nd, items, pool)
 					end
 				else
 					-- hit-test only, no name: merging into a recorded

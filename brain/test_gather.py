@@ -3184,6 +3184,35 @@ catch(3004, 6003, FIREFIN)
 catch(3004, 6003, FIREFIN)
 check('fish re-type picks the species-matching school (Firefin)',
       pool_name(3000, 6000) == 'Firefin Snapper School')
+
+# a typed node must not pin its name onto a neighbouring spawn that
+# merges into it (25yd off: inside the 36yd merge, outside RETYPE_YD)
+lua.execute("""
+	-- fresh table: the row index caches on table identity, as a
+	-- brain re-emit replaces it wholesale
+	local P = {}
+	for i, r in ipairs(GoblinMindDB.fishPools) do P[i] = r end
+	GoblinMindDB.fishPools = P
+	P[#P + 1] = { name = \"Oily Blackmouth School\", c = 0, n = 3000, w = 9000, rs = 180 }
+	P[#P + 1] = { name = \"Floating Debris\", c = 0, n = 3000, w = 9000, rs = 180 }
+	P[#P + 1] = { name = \"Firefin Snapper School\", c = 0, n = 3025, w = 9000, rs = 180 }
+	P[#P + 1] = { name = \"Floating Debris\", c = 0, n = 3000, w = 12000, rs = 180 }
+	P[#P + 1] = { name = \"Oily Blackmouth School\", c = 0, n = 3000, w = 12000, rs = 180 }
+""")
+catch(2996, 9000, FISH)
+for _ in range(3):
+    catch(2996, 9000, TRUNK)
+check('neighbour setup: the point re-typed to debris',
+      pool_name(3000, 9000) == 'Floating Debris')
+catch(3029, 9000, FIREFIN)
+check('a neighbouring spawn merging in keeps its own name (no ptype pin)',
+      pool_name(3000, 9000) == 'Firefin Snapper School')
+
+# open-water fish beside wreckage: a school that never drops it is
+# not a re-type target
+catch(2996, 12000, FIREFIN)
+check('mint catch absent from the co-located school table keeps debris',
+      pool_name(3000, 12000) == 'Floating Debris')
 lua.execute("""
 	GoblinMindDB.fishPools = _RT_SAVE_POOLS
 	GM.Gathering.nodes = _RT_SAVE_NODES
