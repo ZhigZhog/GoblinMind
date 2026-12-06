@@ -44,7 +44,43 @@ def run(runtime, source):
         return "ok registration binds the sent peer and accepts its reply once"
     """)
     print(status)
-    return status.startswith('ok ')
+    lua.execute("""
+        local OR = GM.Orders
+        OR.RelayQueueOp("reload", "claim", { oid = "fixture" })
+        OR.RelayPeer("reload", "OldRelay")
+        OR.RelayRegister("reload")
+        assert(not OR.RelayCreds("reload"))
+        assert(GM.db.relayPend.reload[1].f.oid == "fixture")
+    """)
+    lua.execute(source, 'GoblinMind', lua.globals().GM, name='@Orders.lua')
+    recovery = lua.execute("""
+        local OR, sent = GM.Orders, {}
+        GM.Mesh.Whisper = function(peer) sent[#sent + 1] = peer end
+        assert(not OR.relay.reg.reload and not OR.RelayCreds("reload"))
+        assert(GM.db.relayPend.reload[1].f.oid == "fixture")
+        OR.RelayStart()
+        assert(#sent == 0)
+        OR.RelayPeer("reload", "NewRelay")
+        if sent[1] ~= "NewRelay" then
+            return "FAIL startup does not re-register queued work"
+        end
+        OR.RelayPeer("reload", "NewRelay")
+        assert(#sent == 1)
+        local flushed = 0
+        OR.Op = function(verb, board, fields)
+            assert(verb == "claim" and board == "reload"
+                and fields.oid == "fixture")
+            flushed = flushed + 1
+        end
+        OR.RelayCredsSet("reload", 1, "fixture", "test-token", "OldRelay")
+        assert(not OR.RelayCreds("reload") and flushed == 0)
+        OR.MeshWhisper("Y", "reload;1;fixture;test-token", "NewRelay")
+        assert(OR.RelayCreds("reload") and flushed == 1)
+        assert(not GM.db.relayPend.reload and not OR.relay.reg.reload)
+        return "ok startup re-registers and flushes queued work after discovery"
+    """)
+    print(recovery)
+    return status.startswith('ok ') and recovery.startswith('ok ')
 
 
 if __name__ == '__main__':

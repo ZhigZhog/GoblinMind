@@ -2139,6 +2139,11 @@ function OR.RelayStart()
 			GM.db.rboards[k] = nil
 		end
 	end
+	for board, pending in pairs(GM.db.relayPend or {}) do
+		if #pending > 0 and not OR.RelayCreds(board) then
+			OR.RelayRegister(board)
+		end
+	end
 	-- solo REFRESH, reload #2: the staged 'br-' request flushed on
 	-- the first reload; the watcher pulls + patch-emits inside its
 	-- 5s poll, so a reload ~20s out lands on the fresh boards.
