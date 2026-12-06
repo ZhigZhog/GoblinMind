@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 import goblin_brain as gb
 
@@ -84,6 +84,17 @@ class WatchLockTests(unittest.TestCase):
         with patch.object(gb.time, 'time', side_effect=[0, 16]), self.assertRaises(SystemExit):
             gb._watch_single_instance()
         self.assertEqual(self.lock.read_text(encoding='ascii'), str(child.pid))
+
+    def test_linux_reused_pid_with_unreadable_exe_is_not_a_watcher(self):
+        linux = SimpleNamespace(name='posix', fsdecode=os.fsdecode,
+                                path=SimpleNamespace(isdir=lambda path: path == '/proc',
+                                                     basename=os.path.basename))
+        with patch.object(gb, 'os', linux), \
+                patch.object(linux, 'readlink', create=True,
+                             side_effect=PermissionError('exe is not readable')), \
+                patch.object(gb, 'open', mock_open(
+                    read_data=b'/usr/bin/python3\0/opt/unrelated.py\0'), create=True):
+            self.assertFalse(gb._live_watcher(1234))
 
 
 class WatchTests(unittest.TestCase):

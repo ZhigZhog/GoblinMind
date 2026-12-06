@@ -3419,6 +3419,15 @@ EMIT_PERIOD = 3600  # book-mode cadence floor — a quiet install (no
 _WATCH_LOCK_FH = None
 
 
+def _runs_watcher_script(argv):
+    for arg in argv[1:]:
+        if arg in ('-c', '-m', '-'):
+            return False
+        if arg.lower().endswith('.py'):
+            return os.path.basename(arg).lower() == 'goblin_brain.py'
+    return False
+
+
 def _live_watcher(pid):
     if pid <= 0:
         return False
@@ -3442,7 +3451,7 @@ def _live_watcher(pid):
         elif os.path.isdir('/proc'):
             with open(f'/proc/{pid}/cmdline', 'rb') as fh:
                 argv = [os.fsdecode(arg) for arg in fh.read().split(b'\0') if arg]
-            if not argv:
+            if not _runs_watcher_script(argv):
                 return False
             name = os.readlink(f'/proc/{pid}/exe')
         else:
@@ -3462,14 +3471,7 @@ def _live_watcher(pid):
     if not re.fullmatch(r'pythonw?(?:\d+(?:\.\d+)*)?(?:\.exe)?',
                         os.path.basename(name), re.IGNORECASE):
         return False
-    if not argv:  # another user's Python can hide its command line
-        return True
-    for arg in argv[1:]:
-        if arg in ('-c', '-m', '-'):
-            return False
-        if arg.lower().endswith('.py'):
-            return os.path.basename(arg).lower() == 'goblin_brain.py'
-    return False
+    return not argv or _runs_watcher_script(argv)  # command line may be hidden
 
 
 def _watch_single_instance():
