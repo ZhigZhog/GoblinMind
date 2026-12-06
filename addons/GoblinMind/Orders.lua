@@ -1038,7 +1038,7 @@ end
 -- ';' is illegal in char names, board scopes, and rids.
 function OR.MeshEvent(rec)
 	local f = {}
-	for x in rec:gmatch("[^;]*") do f[#f + 1] = x end
+	for x in (rec .. ";"):gmatch("(.-);") do f[#f + 1] = x end
 	local def = LETTER[f[1]]
 	local ev = def and def.parse and def.parse(f)
 	if ev then
@@ -2010,7 +2010,7 @@ end
 -- single entry point for whisper-delivered records
 function OR.MeshWhisper(kind, body, sender)
 	local f = {}
-	for s in (body or ""):gmatch("[^;]*") do f[#f + 1] = s end
+	for s in ((body or "") .. ";"):gmatch("(.-);") do f[#f + 1] = s end
 	if kind == "R" then
 		OR.RelayStage(sender, f)
 	elseif kind == "Q" then

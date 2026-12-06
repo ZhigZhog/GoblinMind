@@ -92,6 +92,7 @@ end
 
 function CreateFrame(kind, name, parent)
 	local f = { _events = {}, _scripts = {} }
+	function f:Hide() end
 	function f:RegisterEvent(ev) self._events[ev] = true end
 	function f:UnregisterEvent(ev) self._events[ev] = nil end
 	function f:SetScript(k, fn) self._scripts[k] = fn end
