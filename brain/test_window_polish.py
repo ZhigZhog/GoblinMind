@@ -100,6 +100,28 @@ check("GoblinUI adapters retain button and segment APIs",
     clicked == ctxButton and width > 0 and height > 0
     and ctxButton:GetText() == "changed" and segments:GetValue() == 2)
 
+local edit_factory, edit_calls = W.Edit, 0
+if edit_factory then
+    W.Edit = function(...)
+        edit_calls = edit_calls + 1
+        return edit_factory(...)
+    end
+end
+local changed, committed
+local edit = GM.ui:EditBox(UIParent, {placeholder = "hint",
+    onChange = function(text) changed = text end,
+    onCommit = function(text) committed = text end})
+W.Edit = edit_factory
+local eb = edit.editBox
+local hint_shown = edit.placeholder:IsShown()
+eb:SetText("input")
+eb._scripts.OnTextChanged(eb, true)
+local dirty = edit:IsDirty()
+eb._scripts.OnEnterPressed(eb)
+check("GoblinUI edit keeps its placeholder, dirty and commit contract",
+    hint_shown and dirty and not edit:IsDirty() and changed == "input" and committed == "input")
+check("GoblinUI edit uses W.Edit", edit_calls == 1)
+
 local panel, title = W.TitledPanel(UIParent, "x", 12, -24, 101, 88)
 check("Titled panel retains native header, count, size and anchors",
     panel.title == title and title:GetText() == "x" and panel.count ~= nil

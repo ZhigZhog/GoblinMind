@@ -247,14 +247,14 @@ end
 function W.Edit(parent, opts)
 	local eb = CreateFrame("EditBox", nil, parent, opts.template)
 	local h = opts.h or 18
-	eb:SetSize(opts.w, h)
+	if opts.w then eb:SetSize(opts.w, h) end
 	eb:SetAutoFocus(false)
 	eb:SetFont(opts.font or GM.FONT, opts.size or 10, "")
-	eb:SetTextColor(GM.RGB("text"))
+	eb:SetTextColor((opts.color or GM.RGB)("text"))
 	local mode = opts.mode
-	local hint = LT(opts.hint)
+	local hint = opts.raw and opts.hint or LT(opts.hint)
 	local inset = opts.inset or (mode == "mark" and 5 or mode == "overlay" and 4 or 6)
-	eb:SetTextInsets(inset, 4, 0, 0)
+	eb:SetTextInsets(inset, opts.rightInset or 4, 0, 0)
 	if mode == "mark" then
 		local bg = eb:CreateTexture(nil, "BACKGROUND")
 		bg:SetAllPoints()
@@ -264,13 +264,22 @@ function W.Edit(parent, opts)
 		mark:SetPoint("TOPLEFT", eb, "TOPLEFT", 0, -1)
 		mark:SetColorTexture(GM.RGB("outlineVar"))
 		eb.mark = mark
-	else
+	elseif not opts.noPanel then
 		GM.Panel(eb, "contLowest")
 	end
+	local function SyncHint(self)
+		self.hint:SetShown(self:GetText() == "" and (not opts.hideHintOnFocus or not self:HasFocus()))
+	end
 	if mode == "overlay" then
-		eb.hint = GM.MakeFontString(eb, GM.FONT, 9, "textDim")
-		eb.hint:SetPoint("LEFT", inset, 0)
+		eb.hint = opts.makeHint and opts.makeHint(eb)
+			or GM.MakeFontString(eb, GM.FONT, 9, "textDim")
+		if not opts.makeHint then eb.hint:SetPoint("LEFT", inset, 0) end
 		eb.hint:SetText(hint)
+		function eb:SetControlText(text)
+			self:SetText(text or "")
+			self.dirty = nil
+			SyncHint(self)
+		end
 	elseif mode ~= "mark" then
 		eb:SetText(hint or "")
 		eb:SetTextColor(GM.RGB(hint and "textDim" or "text"))
@@ -278,7 +287,8 @@ function W.Edit(parent, opts)
 	if mode == "mark" or mode == "overlay" or opts.onChange then
 		eb:SetScript("OnTextChanged", function(self, user)
 			if mode == "overlay" then
-				self.hint:SetShown(self:GetText() == "")
+				SyncHint(self)
+				if opts.trackDirty and user then self.dirty = true end
 			elseif mode == "mark" and user then
 				self.dirty = true
 				W.SetMark(self, "dirty")
@@ -287,8 +297,9 @@ function W.Edit(parent, opts)
 		end)
 	end
 	local focusTint = mode ~= "overlay" and mode ~= "mark"
-	if focusTint or opts.onFocus then
+	if focusTint or opts.hideHintOnFocus or opts.onFocus then
 		eb:SetScript("OnEditFocusGained", function(self)
+			if opts.hideHintOnFocus then SyncHint(self) end
 			if focusTint then
 				if hint and self:GetText() == hint then
 					self:SetText("")
@@ -299,8 +310,10 @@ function W.Edit(parent, opts)
 			if opts.onFocus then opts.onFocus(self) end
 		end)
 	end
-	if focusTint or opts.onBlur then
+	if focusTint or opts.hideHintOnFocus or opts.trackDirty or opts.onBlur then
 		eb:SetScript("OnEditFocusLost", function(self)
+			if opts.hideHintOnFocus then SyncHint(self) end
+			if opts.trackDirty then self.dirty = nil end
 			if focusTint and self._gmBg then
 				self._gmBg:SetColorTexture(GM.RGB("contLowest"))
 			end
@@ -308,12 +321,13 @@ function W.Edit(parent, opts)
 		end)
 	end
 	eb:SetScript("OnEscapePressed", function(self)
-		if mode == "mark" then self.dirty = nil end
+		if mode == "mark" or opts.trackDirty then self.dirty = nil end
 		self:ClearFocus()
 		if opts.onEscape then opts.onEscape() end
 	end)
 	if focusTint or opts.onCommit then
 		eb:SetScript("OnEnterPressed", function(self)
+			if opts.trackDirty then self.dirty = nil self:ClearFocus() end
 			if opts.onCommit then opts.onCommit(self) else self:ClearFocus() end
 		end)
 	end

@@ -84,63 +84,44 @@ function ctxMT:EditBox(parent, opts)
 	opts = opts or {}
 	local node = self:Leaf(parent, {})
 	node._h = internal.CONTROL_H
-	node._dirty = false
-
-	local bg = self:Fill(node.frame, "contLowest")
+	self:Fill(node.frame, "contLowest")
 	self:Border(node.frame, "outlineVar")
 
-	local eb = CreateFrame("EditBox", nil, node.frame)
+	local is = self:TextStyle("input")
+	local eb = self.widgets.Edit(node.frame, {
+		mode = "overlay", raw = true, hint = opts.placeholder or "",
+		noPanel = true, inset = 0, rightInset = 0,
+		font = self:Font(is.font), size = math.floor(is.size * self.textScale + 0.5),
+		color = function(key) return self:Color(key) end,
+		makeHint = function()
+			local ph = node.frame:CreateFontString(nil, "OVERLAY")
+			ph:SetPoint("LEFT", SP.sm, 0)
+			self:ApplyStyle(ph, "input")
+			ph:SetTextColor(self:Color("textDim"))
+			return ph
+		end,
+		hideHintOnFocus = true, trackDirty = true,
+		onChange = opts.onChange and function(input, user)
+			if user then opts.onChange(input:GetText(), node) end
+		end,
+		onCommit = function(input)
+			if opts.onCommit then opts.onCommit(input:GetText(), node) end
+		end,
+	})
 	eb:SetPoint("TOPLEFT", SP.sm, 0)
 	eb:SetPoint("BOTTOMRIGHT", -SP.sm, 0)
-	-- resolve the style by hand — ApplyStyle's font probe would
-	-- briefly swap a "1" into the editbox's text to measure it
-	local is = self:TextStyle("input")
-	eb:SetFont(self:Font(is.font),
-		math.floor(is.size * self.textScale + 0.5), "")
-	eb:SetTextColor(self:Color("text"))
-	eb:SetAutoFocus(false)
-	eb:SetTextInsets(0, 0, 0, 0)
 	node.editBox = eb
-
-	local ph = node.frame:CreateFontString(nil, "OVERLAY")
-	ph:SetPoint("LEFT", SP.sm, 0)
-	self:ApplyStyle(ph, "input")
-	ph:SetTextColor(self:Color("textDim"))
-	ph:SetText(opts.placeholder or "")
-	node.placeholder = ph
-
-	local function syncPh()
-		ph:SetShown((eb:GetText() or "") == "" and not eb:HasFocus())
-	end
-	eb:SetScript("OnTextChanged", function(_, user)
-		if user then
-			node._dirty = true
-			syncPh()
-			if opts.onChange then opts.onChange(eb:GetText(), node) end
-		end
-	end)
-	eb:SetScript("OnEnterPressed", function()
-		node._dirty = false
-		eb:ClearFocus()
-		if opts.onCommit then opts.onCommit(eb:GetText(), node) end
-	end)
-	eb:SetScript("OnEscapePressed", function() eb:ClearFocus() end)
-	eb:SetScript("OnEditFocusGained", syncPh)
-	eb:SetScript("OnEditFocusLost", function()
-		node._dirty = false
-		syncPh()
-	end)
-
-	function node:SetText(t) eb:SetText(t or "") self._dirty = false syncPh() end
+	node.placeholder = eb.hint
+	function node:SetText(t) eb:SetControlText(t) end
 	function node:GetText() return eb:GetText() end
-	function node:IsDirty() return self._dirty end
+	function node:IsDirty() return not not eb.dirty end
 	function node:SetError(err)
 		self:SetBorder(node.frame, err and "err" or "outlineVar")
 	end
 	function node:SetFocus() eb:SetFocus() end
 	function node:measure() return opts.width or 160, node._h end
 
-	syncPh()
+	node:SetText("")
 	return node
 end
 
