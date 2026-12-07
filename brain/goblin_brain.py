@@ -497,7 +497,7 @@ def tsm_items(chunks, realm=None):
             # emitted copper values as "units/day" (vel=6600 on dead
             # items). Absent rate data stays nil, honestly.
             vel = region.get('regionSoldPerDay')
-            out = {'p': p}
+            out = {'p': p, 'p10': int(p * 0.85), 'p90': int(p * 1.15)}
             # v2: pass every source field through with compact keys — the
             # pricing engine resolves db* names to these (see Pricing.lua)
             for k, v in (
