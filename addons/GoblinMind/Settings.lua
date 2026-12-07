@@ -87,24 +87,6 @@ local function Refresh()
 	S.Refresh()
 end
 
-local function Row(parent, label, y)
-	local fs = GM.MakeFontString(parent, GM.FONT, 10, "text")
-	fs:SetPoint("TOPLEFT", 12, -y)
-	fs:SetWidth(200)
-	fs:SetJustifyH("LEFT")
-	fs:SetText(label)
-	return fs
-end
-
-local function RowAt(parent, label, x, y)
-	local fs = GM.MakeFontString(parent, GM.FONT, 10, "text")
-	fs:SetPoint("TOPLEFT", x, -y)
-	fs:SetWidth(170)
-	fs:SetJustifyH("LEFT")
-	fs:SetText(label)
-	return fs
-end
-
 -- ============ profile codec ============
 
 local function Ser(v, buf)
@@ -293,19 +275,11 @@ local function BuildProfDialog()
 	d.title = GM.MakeFontString(d, GM.FONT_BOLD, 13, "accent")
 	d.title:SetPoint("TOPLEFT", 12, -10)
 
-	local eb = CreateFrame("EditBox", nil, d)
+	local eb = W.Edit(d, { w = 456, h = 230, multiline = true, maxLetters = 0,
+		rightInset = 6, verticalInset = 6, background = "contLowest",
+		noFocusTint = true, nativeText = true, keepFocusOnEscape = true,
+		onEscape = function() d:Hide() end })
 	eb:SetPoint("TOPLEFT", 12, -34)
-	eb:SetSize(456, 230)
-	eb:SetAutoFocus(false)
-	eb:SetMultiLine(true)
-	eb:SetMaxLetters(0)
-	eb:SetFont(GM.FONT, 10, "")
-	eb:SetTextColor(GM.RGB("text"))
-	eb:SetTextInsets(6, 6, 6, 6)
-	local bg = eb:CreateTexture(nil, "BACKGROUND")
-	bg:SetAllPoints()
-	bg:SetColorTexture(GM.RGB("contLowest"))
-	eb:SetScript("OnEscapePressed", function() d:Hide() end)
 	d.eb = eb
 
 	d.msg = GM.MakeFontString(d, GM.FONT, 9, "textDim")
@@ -517,7 +491,7 @@ local function Build()
 	-- ===== GENERAL =====
 	local gen = W.Panel(f, { w = 600, h = 232, title = "GENERAL" })
 	ui.gen = gen
-	Row(gen, "Risk budget (% of gold)", 26)
+	W.FieldLabel(gen, "Risk budget (% of gold)", nil, 26)
 	ui.risk = EditBox(gen, 72)
 	ui.risk:SetPoint("TOPLEFT", 240, -22)
 	ui.risk:SetScript("OnEnterPressed", function(self)
@@ -526,7 +500,7 @@ local function Build()
 		self:ClearFocus()
 		S.Refresh()
 	end)
-	Row(gen, "Min profit margin (%)", 50)
+	W.FieldLabel(gen, "Min profit margin (%)", nil, 50)
 	ui.margin = EditBox(gen, 72)
 	ui.margin:SetPoint("TOPLEFT", 240, -46)
 	ui.margin:SetScript("OnEnterPressed", function(self)
@@ -535,7 +509,7 @@ local function Build()
 		self:ClearFocus()
 		S.Refresh()
 	end)
-	Row(gen, "Max days to clear", 74)
+	W.FieldLabel(gen, "Max days to clear", nil, 74)
 	ui.days = EditBox(gen, 72)
 	ui.days:SetPoint("TOPLEFT", 240, -70)
 	ui.days:SetScript("OnEnterPressed", function(self)
@@ -544,7 +518,7 @@ local function Build()
 		self:ClearFocus()
 		S.Refresh()
 	end)
-	Row(gen, "Data stale after (sec)", 98)
+	W.FieldLabel(gen, "Data stale after (sec)", nil, 98)
 	ui.age = EditBox(gen, 72)
 	ui.age:SetPoint("TOPLEFT", 240, -94)
 	ui.age:SetScript("OnEnterPressed", function(self)
@@ -553,7 +527,7 @@ local function Build()
 		self:ClearFocus()
 		S.Refresh()
 	end)
-	Row(gen, "Yell memory (min)", 122)
+	W.FieldLabel(gen, "Yell memory (min)", nil, 122)
 	ui.yellTTL = EditBox(gen, 72)
 	ui.yellTTL:SetPoint("TOPLEFT", 240, -118)
 	ui.yellTTL:SetScript("OnEnterPressed", function(self)
@@ -563,7 +537,7 @@ local function Build()
 		S.Refresh()
 	end)
 
-	RowAt(gen, "Minimap button", 320, 26)
+	W.FieldLabel(gen, "Minimap button", 320, 26, 170)
 	ui.mmHide = W.BoolSegments(gen, Refresh,
 		function() return not GM.Model.Pref("minimapHide") end,
 		function(v)
@@ -571,50 +545,50 @@ local function Build()
 			if GM.minimapBtn then GM.minimapBtn:SetShown(v) end
 		end)
 	ui.mmHide:SetPoint("TOPLEFT", 500, -24)
-	RowAt(gen, "Show beside tooltip", 320, 50)
+	W.FieldLabel(gen, "Show beside tooltip", 320, 50, 170)
 	ui.embed = W.BoolSegments(gen, Refresh,
 		-- the stored flag is INVERTED (embeddedTooltip=true embeds
 		-- into the native tip); the checkbox reads as "side panel"
 		function() return not (GM.Model.Pref("tooltip") or {}).embeddedTooltip end,
 		function(v) GM.Tooltip.SetOption("embeddedTooltip", nil, not v) end)
 	ui.embed:SetPoint("TOPLEFT", 500, -48)
-	RowAt(gen, "Show on modifier", 320, 74)
+	W.FieldLabel(gen, "Show on modifier", 320, 74, 170)
 	ui.mod = W.CycleButton(gen, Refresh, 76,
 		function() return (GM.Model.Pref("tooltip") or {}).tooltipShowModifier or "none" end,
 		function(v) GM.Tooltip.SetOption("tooltipShowModifier", nil, v) end,
 		{ "none", "alt", "ctrl" },
 		{ none = "always", alt = "hold Alt", ctrl = "hold Ctrl" })
 	ui.mod:SetPoint("TOPLEFT", 500, -72)
-	RowAt(gen, "Price format", 320, 98)
+	W.FieldLabel(gen, "Price format", 320, 98, 170)
 	ui.fmt = W.CycleButton(gen, Refresh, 76,
 		function() return (GM.Model.Pref("tooltip") or {}).tooltipPriceFormat or "text" end,
 		function(v) GM.Tooltip.SetOption("tooltipPriceFormat", nil, v) end,
 		{ "text", "icon" }, { text = "text", icon = "coin icons" })
 	ui.fmt:SetPoint("TOPLEFT", 500, -96)
 
-	RowAt(gen, "Trade-yell listener", 320, 120)
+	W.FieldLabel(gen, "Trade-yell listener", 320, 120, 170)
 	ui.yellListen = W.BoolSegments(gen, Refresh,
 		-- default ON; off stores explicit false, on clears the key
 		function() return GM.Model.Pref("yellListen") ~= false end,
 		function(v) GM.Model.SetPref("yellListen", v and nil or false) end)
 	ui.yellListen:SetPoint("TOPLEFT", 500, -118)
-	Row(gen, "Auto-scan while AH open", 146)
+	W.FieldLabel(gen, "Auto-scan while AH open", nil, 146)
 	ui.autoscan = W.BoolSegments(gen, Refresh,
 		function() return GM.AH.AutoScanOn() end,
 		function(v) GM.AH.SetAutoScan(v) end)
 	ui.autoscan:SetPoint("TOPLEFT", 240, -144)
-	Row(gen, "Market item autoscan", 170)
+	W.FieldLabel(gen, "Market item autoscan", nil, 170)
 	ui.mktScan = W.BoolSegments(gen, Refresh,
 		function() return GM.Model.Pref("mktAutoscan") and true or false end,
 		function(v) GM.Model.SetPref("mktAutoscan", v and true or nil) end)
 	ui.mktScan:SetPoint("TOPLEFT", 240, -168)
-	Row(gen, "Hide unlearned recipes", 194)
+	W.FieldLabel(gen, "Hide unlearned recipes", nil, 194)
 	ui.hideUnl = W.BoolSegments(gen, Refresh,
 		function() return GM.Model.Pref("hideUnlearned") and true or false end,
 		function(v) GM.Model.SetPref("hideUnlearned", v and true or nil) end)
 	ui.hideUnl:SetPoint("TOPLEFT", 240, -192)
 
-	RowAt(gen, "Task list window", 320, 146)
+	W.FieldLabel(gen, "Task list window", 320, 146, 170)
 	ui.taskList = W.BoolSegments(gen, Refresh,
 		function() return GM.View.IsShown("tasks") and true or false end,
 		function(v)
@@ -623,7 +597,7 @@ local function Build()
 			end
 		end)
 	ui.taskList:SetPoint("TOPLEFT", 500, -144)
-	RowAt(gen, "First-run guide", 320, 170)
+	W.FieldLabel(gen, "First-run guide", 320, 170, 170)
 	ui.replay = W.ActionBtn(gen, "replay", 76, 18)
 	ui.replay:SetPoint("TOPLEFT", 500, -168)
 	ui.replay:SetScript("OnClick", function()
@@ -798,8 +772,8 @@ local function Build()
 	if GM.GatherMinimap then
 		for i, k in ipairs(GM.GatherMinimap.Layers()) do
 			local col, r = (i - 1) % 4, floor((i - 1) / 4)
-			RowAt(gt, GM.GatherMinimap.LABEL[k] or k,
-				12 + col * 148, 26 + r * 24)
+			W.FieldLabel(gt, GM.GatherMinimap.LABEL[k] or k,
+				12 + col * 148, 26 + r * 24, 170)
 			local seg = W.BoolSegments(gt, Refresh,
 				function() return GM.GatherMinimap.Enabled(k) end,
 				function(v) GM.GatherMinimap.Set(k, v) end)
@@ -814,11 +788,11 @@ local function Build()
 	local hp = W.Panel(f, { w = 600, h = 100, title = "GATHERING · NODE HUD" })
 	if GM.GatherHUD then
 		local H = GM.GatherHUD
-		RowAt(hp, "SHOW", 12, 26)
+		W.FieldLabel(hp, "SHOW", 12, 26, 170)
 		ui.hudOn = W.BoolSegments(hp, Refresh, H.Enabled, H.SetEnabled)
 		ui.hudOn:SetPoint("TOPLEFT", 116, -24)
 		local function hudSegs(label, y, steps, fmt, get, set)
-			RowAt(hp, label, 12, y)
+			W.FieldLabel(hp, label, 12, y, 170)
 			local segs = {}
 			local function paint()
 				local cur = get()
@@ -861,7 +835,7 @@ local function Build()
 		-- separately
 		local steps = { 0.25, 0.5, 0.75, 1 }
 		local function segRow(label, y, get, set)
-			RowAt(ov, label, 12, y)
+			W.FieldLabel(ov, label, 12, y, 170)
 			local segs = {}
 			local function paint()
 				local cur = get()
@@ -893,7 +867,7 @@ local function Build()
 			GM.GatherMinimap.AlphaIcon,
 			GM.GatherMinimap.SetAlphaIcon)
 
-		RowAt(ov, "FILL COLORS", 12, 104)
+		W.FieldLabel(ov, "FILL COLORS", 12, 104, 170)
 		ui.ovSwatch = {}
 		-- click = pick; right-click = back to the builtin color.
 		-- Swatch list = the kind registry — new kinds appear
@@ -974,7 +948,7 @@ local function Build()
 	-- ===== TICKER =====
 	local tk = W.Panel(f, { w = 600, h = 680, title = "TICKER TAPE" })
 	local function tkStore() return GM.Ticker.Opts() end
-	Row(tk, "Width (px — blank = auto)", 22)
+	W.FieldLabel(tk, "Width (px — blank = auto)", nil, 22)
 	ui.tkW = EditBox(tk, 72)
 	ui.tkW:SetPoint("TOPLEFT", 240, -20)
 	ui.tkW:SetScript("OnEnterPressed", function(self)
@@ -983,7 +957,7 @@ local function Build()
 		self:ClearFocus()
 		S.Refresh()
 	end)
-	Row(tk, "Height (px)", 46)
+	W.FieldLabel(tk, "Height (px)", nil, 46)
 	ui.tkH = EditBox(tk, 72)
 	ui.tkH:SetPoint("TOPLEFT", 240, -44)
 	ui.tkH:SetScript("OnEnterPressed", function(self)
@@ -992,7 +966,7 @@ local function Build()
 		self:ClearFocus()
 		S.Refresh()
 	end)
-	Row(tk, "Font size (px)", 70)
+	W.FieldLabel(tk, "Font size (px)", nil, 70)
 	ui.tkF = EditBox(tk, 72)
 	ui.tkF:SetPoint("TOPLEFT", 240, -68)
 	ui.tkF:SetScript("OnEnterPressed", function(self)
@@ -1001,12 +975,12 @@ local function Build()
 		self:ClearFocus()
 		S.Refresh()
 	end)
-	RowAt(tk, "Locked (no drag)", 320, 22)
+	W.FieldLabel(tk, "Locked (no drag)", 320, 22, 170)
 	ui.tkLock = W.BoolSegments(tk, Refresh,
 		function() return tkStore().locked end,
 		function(v) tkStore().locked = v end)
 	ui.tkLock:SetPoint("TOPLEFT", 500, -20)
-	RowAt(tk, "Click-through", 320, 46)
+	W.FieldLabel(tk, "Click-through", 320, 46, 170)
 	ui.tkClick = W.BoolSegments(tk, Refresh,
 		function() return tkStore().click end,
 		function(v)
@@ -1014,7 +988,7 @@ local function Build()
 			GM.Ticker.Apply()
 		end)
 	ui.tkClick:SetPoint("TOPLEFT", 500, -44)
-	RowAt(tk, "Show ticker", 320, 70)
+	W.FieldLabel(tk, "Show ticker", 320, 70, 170)
 	ui.tkOn = W.BoolSegments(tk, Refresh,
 		function() return tkStore().on and true or false end,
 		function(v)
@@ -1022,7 +996,7 @@ local function Build()
 			GM.Ticker.Apply()
 		end)
 	ui.tkOn:SetPoint("TOPLEFT", 500, -68)
-	Row(tk, "Dim idle %", 94)
+	W.FieldLabel(tk, "Dim idle %", nil, 94)
 	ui.tkDimA = EditBox(tk, 60)
 	ui.tkDimA:SetPoint("TOPLEFT", 240, -92)
 	ui.tkDimA:SetScript("OnEnterPressed", function(self)
@@ -1034,7 +1008,7 @@ local function Build()
 		self:ClearFocus()
 		S.Refresh()
 	end)
-	Row(tk, "Dim hover %", 118)
+	W.FieldLabel(tk, "Dim hover %", nil, 118)
 	ui.tkDimH = EditBox(tk, 60)
 	ui.tkDimH:SetPoint("TOPLEFT", 240, -116)
 	ui.tkDimH:SetScript("OnEnterPressed", function(self)

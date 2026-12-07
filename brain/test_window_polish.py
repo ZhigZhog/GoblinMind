@@ -76,6 +76,26 @@ def window_runtime(runtime, ref=None):
 
 SCENARIO = r"""
 local W = GM.Widgets
+check("Canonical field labels preserve the Settings label geometry",
+    W.FieldLabel ~= nil and (function()
+        local regular = W.FieldLabel(UIParent, "regular", nil, 26)
+        local column = W.FieldLabel(UIParent, "column", 320, 50, 170)
+        return regular.points[1].x == 12 and regular.points[1].y == -26
+            and regular:GetWidth() == 200 and regular.justify == "LEFT"
+            and column.points[1].x == 320 and column.points[1].y == -50
+            and column:GetWidth() == 170 and column:GetText() == "column"
+    end)())
+check("Canonical plain edits retain custom ink and commit on Enter",
+    W.Edit ~= nil and (function()
+        local value
+        local edit = W.Edit(UIParent, { w = 34, h = 16, textColor = "accent",
+            text = "42", noFocusTint = true, nativeInsets = true,
+            onCommit = function(self) value = self:GetText() end })
+        edit._scripts.OnEnterPressed(edit)
+        local r, g, b = GM.RGB("accent")
+        return value == "42" and edit._scripts.OnEditFocusGained == nil
+            and edit.color[1] == r and edit.color[2] == g and edit.color[3] == b
+    end)())
 check("Settings segments preserve their geometry and repaint before notifying",
     W.BoolSegments ~= nil and (function()
         local value, notified = false, false

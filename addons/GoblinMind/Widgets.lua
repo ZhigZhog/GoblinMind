@@ -23,6 +23,15 @@ end
 
 local HL_R, HL_G, HL_B = nil
 
+function W.FieldLabel(parent, text, x, y, width)
+	local fs = GM.MakeFontString(parent, GM.FONT, 10, "text")
+	fs:SetPoint("TOPLEFT", x or 12, -y)
+	fs:SetWidth(width or 200)
+	fs:SetJustifyH("LEFT")
+	fs:SetText(text)
+	return fs
+end
+
 function W.ChartLabel(parent, art, x, y, text, color, size, justify)
 	local fs = GM.MakeFontString(parent, GM.FONT, size or 9, color or "textDim")
 	tinsert(art, fs)
@@ -262,11 +271,16 @@ function W.Edit(parent, opts)
 	if opts.w then eb:SetSize(opts.w, h) end
 	eb:SetAutoFocus(false)
 	eb:SetFont(opts.font or GM.FONT, opts.size or 10, "")
-	eb:SetTextColor((opts.color or GM.RGB)("text"))
+	local textColor = opts.textColor or "text"
+	eb:SetTextColor((opts.color or GM.RGB)(textColor))
 	local mode = opts.mode
 	local hint = opts.raw and opts.hint or LT(opts.hint)
 	local inset = opts.inset or (mode == "mark" and 5 or mode == "overlay" and 4 or 6)
-	eb:SetTextInsets(inset, opts.rightInset or 4, 0, 0)
+	if not opts.nativeInsets then
+		eb:SetTextInsets(inset, opts.rightInset or 4, opts.verticalInset or 0, opts.verticalInset or 0)
+	end
+	if opts.multiline then eb:SetMultiLine(true) end
+	if opts.maxLetters then eb:SetMaxLetters(opts.maxLetters) end
 	if mode == "mark" then
 		local bg = eb:CreateTexture(nil, "BACKGROUND")
 		bg:SetAllPoints()
@@ -276,8 +290,12 @@ function W.Edit(parent, opts)
 		mark:SetPoint("TOPLEFT", eb, "TOPLEFT", 0, -1)
 		mark:SetColorTexture(GM.RGB("outlineVar"))
 		eb.mark = mark
+	elseif opts.background then
+		local bg = eb:CreateTexture(nil, "BACKGROUND")
+		bg:SetAllPoints()
+		bg:SetColorTexture(GM.RGB(opts.background))
 	elseif not opts.noPanel then
-		GM.Panel(eb, "contLowest")
+		GM.Panel(eb, opts.fill or "contLowest")
 	end
 	local function SyncHint(self)
 		self.hint:SetShown(self:GetText() == "" and (not opts.hideHintOnFocus or not self:HasFocus()))
@@ -292,9 +310,9 @@ function W.Edit(parent, opts)
 			self.dirty = nil
 			SyncHint(self)
 		end
-	elseif mode ~= "mark" then
-		eb:SetText(hint or "")
-		eb:SetTextColor(GM.RGB(hint and "textDim" or "text"))
+	elseif mode ~= "mark" and (not opts.nativeText or opts.text ~= nil) then
+		eb:SetText(opts.text or hint or "")
+		eb:SetTextColor(GM.RGB(hint and "textDim" or textColor))
 	end
 	if mode == "mark" or mode == "overlay" or opts.onChange then
 		eb:SetScript("OnTextChanged", function(self, user)
@@ -308,7 +326,7 @@ function W.Edit(parent, opts)
 			if opts.onChange then opts.onChange(self, user) end
 		end)
 	end
-	local focusTint = mode ~= "overlay" and mode ~= "mark"
+	local focusTint = not opts.noFocusTint and mode ~= "overlay" and mode ~= "mark"
 	if focusTint or opts.hideHintOnFocus or opts.onFocus then
 		eb:SetScript("OnEditFocusGained", function(self)
 			if opts.hideHintOnFocus then SyncHint(self) end
@@ -334,10 +352,10 @@ function W.Edit(parent, opts)
 	end
 	eb:SetScript("OnEscapePressed", function(self)
 		if mode == "mark" or opts.trackDirty then self.dirty = nil end
-		self:ClearFocus()
+		if not opts.keepFocusOnEscape then self:ClearFocus() end
 		if opts.onEscape then opts.onEscape() end
 	end)
-	if focusTint or opts.onCommit then
+	if focusTint or opts.clearOnEnter or opts.onCommit then
 		eb:SetScript("OnEnterPressed", function(self)
 			if opts.trackDirty then self.dirty = nil self:ClearFocus() end
 			if opts.onCommit then opts.onCommit(self) else self:ClearFocus() end

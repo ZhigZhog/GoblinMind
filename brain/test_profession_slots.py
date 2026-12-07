@@ -53,6 +53,14 @@ def make_env(runtime, ref, setup=""):
             return frame
         end
         local colPanel = GM.Widgets.ColPanel
+        GM.Widgets.Edit = function(parent, opts)
+            local edit = CreateFrame("EditBox", nil, parent)
+            edit:SetSize(opts.w, opts.h)
+            edit:SetScript("OnEditFocusGained", opts.onFocus)
+            edit:SetScript("OnEditFocusLost", opts.onBlur)
+            edit:SetScript("OnEnterPressed", opts.onCommit)
+            return edit
+        end
         function GM.Widgets.ColPanel(...)
             local panel, title = colPanel(...)
             panel.titleFs = title

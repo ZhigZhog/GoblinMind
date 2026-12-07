@@ -158,17 +158,9 @@ local function Build()
 	-- browser from Lua, so copy-out is the reliable path; LaunchURL
 	-- gets a shot first in case Forever honors it (protected on most
 	-- clients → issecurefunction gate, same as Screenshot)
-	local urlBox = CreateFrame("EditBox", nil, f)
-	urlBox:SetSize(196, 18)
-	urlBox:SetAutoFocus(false)
-	urlBox:SetFont(GM.FONT, 9, "")
-	urlBox:SetTextColor(GM.RGB("textDim"))
-	urlBox:SetTextInsets(6, 4, 0, 0)
-	urlBox:SetText(ISSUES_URL)
+	local urlBox = W.Edit(f, { w = 196, size = 9, textColor = "textDim",
+		text = ISSUES_URL, noFocusTint = true, clearOnEnter = true })
 	urlBox:SetCursorPosition(0)
-	GM.Panel(urlBox, "contLowest")
-	urlBox:SetScript("OnEscapePressed", function() urlBox:ClearFocus() end)
-	urlBox:SetScript("OnEnterPressed", function() urlBox:ClearFocus() end)
 	local issues = Btn(f, 82, "ISSUES ↗", function()
 		if type(LaunchURL) == "function" and issecurefunction
 			and not issecurefunction(LaunchURL) then

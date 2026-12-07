@@ -450,40 +450,32 @@ local function BuildUI()
 		r.name:SetPoint("LEFT", 6, 0)
 		r.name:SetWidth(130)
 		r.name:SetJustifyH("LEFT")
-		r.qty = CreateFrame("EditBox", nil, r)
-		r.qty:SetSize(34, ROW_H - 4)
+		r.qty = W.Edit(r, { w = 34, h = ROW_H - 4, font = GM.FONT_BOLD,
+			textColor = "accent", fill = "contLow", noFocusTint = true,
+			nativeInsets = true, nativeText = true,
+			onFocus = function(self)
+				self:SetText(self._q and tostring(self._q) or "")
+				self:HighlightText()
+			end,
+			onCommit = function(self)
+				local n = tonumber((self:GetText():gsub("%D", "")))
+				if n and self._id then
+					GM.Crafting.QueueSet(self._id, n)
+				end
+				self:ClearFocus()
+				CU.Refresh()
+			end,
+			onBlur = function(self)
+				if self._q then self:SetText("×" .. self._q) end
+			end })
 		r.qty:SetPoint("LEFT", 138, 0)
 		r.name:SetWordWrap(false)
 		r.skipped = GM.MakeFontString(r, GM.FONT, 9, "warn")
 		r.skipped:SetPoint("RIGHT", -6, 0)
 		r.skipped:SetText(L("Skipped"))
 		r.skipped:Hide()
-		r.qty:SetAutoFocus(false)
-		r.qty:SetFont(GM.FONT_BOLD, 10, "")
-		r.qty:SetTextColor(GM.RGB("accent"))
 		r.qty:SetJustifyH("RIGHT")
 		r.qty:EnableMouse(true)
-		GM.Panel(r.qty, "contLow") -- visible field — reads as editable
-		r.qty:SetScript("OnEditFocusGained", function(self)
-			-- bare digits + select-all: typing REPLACES the count —
-			-- leaving "×18" in place meant typing 5 parsed as 185
-			self:SetText(self._q and tostring(self._q) or "")
-			self:HighlightText()
-		end)
-		r.qty:SetScript("OnEnterPressed", function(self)
-			local n = tonumber((self:GetText():gsub("%D", "")))
-			if n and self._id then
-				GM.Crafting.QueueSet(self._id, n) -- 0 clears the row
-			end
-			self:ClearFocus()
-			CU.Refresh()
-		end)
-		r.qty:SetScript("OnEscapePressed", function(self)
-			self:ClearFocus()
-		end)
-		r.qty:SetScript("OnEditFocusLost", function(self)
-			if self._q then self:SetText("×" .. self._q) end
-		end)
 		W.Tip(r.qty, function()
 			return { "queued quantity",
 				"click · type a number · Enter commits · Esc reverts",
