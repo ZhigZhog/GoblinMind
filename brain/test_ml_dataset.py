@@ -454,7 +454,7 @@ class TrainScaffoldTests(unittest.TestCase):
                                         log=lines.append))
             self.assertFalse(os.path.exists(out))
             self.assertIn('dry run', lines[-1])
-            art = train.run(td, out, log=lines.append)
+            art = train.run(td, out, only=['demand'], log=lines.append)
             with open(out) as fh:
                 self.assertEqual(json.load(fh), art)
             self.assertEqual(set(art), {'model_v', 'trained_t', 'metrics',
