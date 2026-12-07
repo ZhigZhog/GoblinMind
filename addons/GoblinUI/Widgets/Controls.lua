@@ -10,6 +10,12 @@ local internal = lib._internal
 local ctxMT = internal.ctxMT.__index
 local SP = internal.SP
 
+local function ButtonLabel(ctx, button)
+	local label = button:CreateFontString(nil, "OVERLAY")
+	ctx:ApplyStyle(label, "button")
+	return label
+end
+
 -- ============ Button ============
 -- ctx:Button(parent, {text=, variant='accent'|'quiet'|'ghost'|
 -- 'danger', onClick=, tooltip=, height=, disabled=}) -> node
@@ -23,83 +29,43 @@ local BTN_PAINT = {
 function ctxMT:Button(parent, opts)
 	opts = opts or {}
 	local node = self:Leaf(parent, {})
-	node._variant = opts.variant or "accent"
-	node._enabled = opts.disabled ~= true
-	node._selected = false
-	node._busy = false
 	node._h = opts.height or internal.CONTROL_H
 
-	local b = CreateFrame("Button", nil, node.frame)
-	b:SetAllPoints()
-	b:EnableMouse(true)
-	node.button = b
-
-	local lbl = b:CreateFontString(nil, "OVERLAY")
-	lbl:SetPoint("CENTER", 0, 0)
-	-- style-driven (paint() owns color — ApplyStyle's is overridden)
-	self:ApplyStyle(lbl, "button")
-	lbl:SetText(opts.text or "")
-	node.label = lbl
-
-	local function paint(hover)
-		local p = BTN_PAINT[node._variant] or BTN_PAINT.accent
-		if not node._enabled then
-			self:Fill(b, "contMedium")
-			lbl:SetTextColor(self:Color("outlineVar"))
-		elseif node._busy then
-			self:Fill(b, "contHigh")
-			lbl:SetTextColor(self:Color("textDim"))
-		elseif node._selected then
-			self:Fill(b, "accent")
-			lbl:SetTextColor(self:Color("onAccent"))
-		else
-			self:Fill(b, hover and p.hover or p.fill)
-			local r, g, bl = self:Color(p.text)
-			lbl:SetTextColor(r, g, bl,
-				hover and node._variant == "ghost" and 1 or 1)
-		end
-	end
-	node._paint = paint
-
-	b:SetScript("OnEnter", function()
-		paint(true)
-		if opts.tooltip then
-			GameTooltip:SetOwner(b, "ANCHOR_TOP")
+	local p = BTN_PAINT[opts.variant] or BTN_PAINT.accent
+	local b = self.widgets.Button(node.frame, {
+		label = opts.text or "", raw = true,
+		makeLabel = function(frame) return ButtonLabel(self, frame) end,
+		color = function(key) return self:Color(key) end,
+		paintFill = function(frame, key) self:Fill(frame, key) end,
+		fill = p.fill, textColor = p.text, hoverFill = p.hover,
+		disabledFill = "contMedium", disabledColor = "outlineVar",
+		busyFill = "contHigh", busyColor = "textDim",
+		selectedFill = "accent", selectedColor = "onAccent",
+		disabled = opts.disabled == true, disabledBeforeBusy = true,
+		resetHoverOnState = true, disableMouse = true, stickyBusyText = true,
+		onClick = function() if opts.onClick then opts.onClick(node) end end,
+		onEnter = opts.tooltip and function(frame)
+			GameTooltip:SetOwner(frame, "ANCHOR_TOP")
 			GameTooltip:SetText(opts.tooltip)
 			GameTooltip:Show()
-		end
-	end)
-	b:SetScript("OnLeave", function()
-		paint(false)
-		if opts.tooltip then GameTooltip:Hide() end
-	end)
-	b:SetScript("OnClick", function()
-		if node._enabled and not node._busy and opts.onClick then
-			opts.onClick(node)
-		end
-	end)
+		end,
+		onLeave = opts.tooltip and function() GameTooltip:Hide() end,
+	})
+	b:SetAllPoints()
+	node.button = b
+	local lbl = b.text
+	node.label = lbl
 
 	function node:SetText(t)
-		lbl:SetText(t)
+		b:SetControlText(t)
 		self:InvalidateLayout()
 	end
 	function node:GetText() return lbl:GetText() end
-	function node:SetEnabled(e)
-		self._enabled = e and true or false
-		paint(false)
-		b:EnableMouse(e and true or false)
-	end
-	function node:IsEnabled() return self._enabled end
-	function node:SetBusy(bu, busyText)
-		self._busy = bu and true or false
-		if busyText then lbl:SetText(busyText) end
-		paint(false)
-	end
-	function node:SetSelected(s)
-		self._selected = s and true or false
-		paint(false)
-	end
-	function node:IsSelected() return self._selected end
+	function node:SetEnabled(e) b:SetControlEnabled(e) end
+	function node:IsEnabled() return b:IsControlEnabled() end
+	function node:SetBusy(bu, busyText) b:SetControlBusy(bu, busyText) end
+	function node:SetSelected(s) b:SetControlSelected(s) end
+	function node:IsSelected() return b:IsControlSelected() end
 
 	-- natural width = label + horizontal padding
 	function node:measure()
@@ -107,7 +73,6 @@ function ctxMT:Button(parent, opts)
 		return math.max(internal.CONTROL_H, w), node._h
 	end
 
-	paint(false)
 	return node
 end
 
@@ -190,18 +155,17 @@ function ctxMT:SegmentedControl(parent, opts)
 
 	local n = #opts.options
 	for i, label in ipairs(opts.options) do
-		local b = CreateFrame("Button", nil, node.frame)
-		b:SetPoint("TOPLEFT", (i - 1) * 0, 0) -- positioned on arrange
-		b:SetHeight(node._h or internal.CONTROL_H)
-		local lbl = b:CreateFontString(nil, "OVERLAY")
-		lbl:SetPoint("CENTER", 0, 0)
-		self:ApplyStyle(lbl, "button")
-		lbl:SetText(label)
-		b._lbl = lbl
-		b:SetScript("OnClick", function()
-			node:SetValue(i)
-			if opts.onChange then opts.onChange(i) end
-		end)
+		local b = self.widgets.Button(node.frame, {
+			label = label, raw = true,
+			makeLabel = function(frame) return ButtonLabel(self, frame) end,
+			color = function(key) return self:Color(key) end,
+			paintFill = function(frame, key) self:Fill(frame, key) end,
+			fill = "contHigh", selectedFill = "accent", selectedColor = "onAccent",
+			onClick = function()
+				node:SetValue(i)
+				if opts.onChange then opts.onChange(i) end
+			end,
+		})
 		segs[i] = b
 	end
 	node._segs = segs
@@ -209,9 +173,7 @@ function ctxMT:SegmentedControl(parent, opts)
 
 	local function paint()
 		for i, b in ipairs(segs) do
-			local sel = i == node._value
-			self:Fill(b, sel and "accent" or "contHigh")
-			b._lbl:SetTextColor(self:Color(sel and "onAccent" or "textDim"))
+			b:SetControlSelected(i == node._value)
 		end
 	end
 	node._paint = paint
@@ -233,7 +195,7 @@ function ctxMT:SegmentedControl(parent, opts)
 	function node:measure()
 		local w = 0
 		for _, b in ipairs(segs) do
-			w = w + b._lbl:GetStringWidth() + SP.lg * 2
+			w = w + b.text:GetStringWidth() + SP.lg * 2
 		end
 		return math.max(w, n * internal.CONTROL_H), node._h
 	end

@@ -156,7 +156,7 @@ function W.Button(parent, opts)
 
 	local function Paint()
 		local fill, ink = opts.fill, baseText
-		if busy then
+		if busy and (enabled or not opts.disabledBeforeBusy) then
 			fill, ink = opts.busyFill or fill, opts.busyColor or ink
 		elseif not enabled then
 			fill, ink = opts.disabledFill or fill, opts.disabledColor or ink
@@ -174,24 +174,34 @@ function W.Button(parent, opts)
 
 	function b:SetControlText(value)
 		label = value
-		self.text:SetText((busy and busyText) or label or "")
+		self.text:SetText((busy and not opts.stickyBusyText and busyText) or label or "")
 	end
 	function b:SetAction(fn) action = fn end
+	function b:IsControlEnabled() return enabled end
+	function b:IsControlSelected() return not not selected end
 	function b:SetControlEnabled(value)
 		enabled = not not value
 		pressed = nil
+		if opts.resetHoverOnState then hovered = nil end
 		self:SetEnabled(enabled and not busy)
+		if opts.disableMouse then self:EnableMouse(enabled) end
 		Paint()
 	end
 	function b:SetControlBusy(value, text)
 		busy, busyText = not not value, text
 		pressed = nil
+		if opts.resetHoverOnState then hovered = nil end
 		self:SetEnabled(enabled and not busy)
-		if label ~= nil or busyText ~= nil then self:SetControlText(label) end
+		if opts.stickyBusyText then
+			if text then self:SetControlText(text) end
+		elseif label ~= nil or busyText ~= nil then
+			self:SetControlText(label)
+		end
 		Paint()
 	end
 	function b:SetControlSelected(value)
 		selected = not not value
+		if opts.resetHoverOnState then hovered = nil end
 		Paint()
 	end
 	b:SetScript("OnClick", function(self, ...)
@@ -225,6 +235,8 @@ function W.Button(parent, opts)
 	if opts.disabled then b:SetControlEnabled(false) else Paint() end
 	return b
 end
+
+if GM.ui then GM.ui.widgets = W end
 
 function W.Btn(parent, w, label, fn)
 	return W.Button(parent, { w = w, label = label, onClick = fn,

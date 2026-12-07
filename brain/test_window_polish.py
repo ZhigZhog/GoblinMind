@@ -65,7 +65,8 @@ def window_runtime(runtime, ref=None):
                   .decode("utf-8") if ref else (ROOT / path).read_text(encoding="utf-8"))
         lua.execute(source, *args, name=f"@{path}")
 
-    for module in ("Libs/LibStub", "Core/Core", "Core/Theme", "Layout/Layout", "Widgets/Lists"):
+    for module in ("Libs/LibStub", "Core/Core", "Core/Theme", "Layout/Layout", "Text/Text",
+                   "Widgets/Lists", "Widgets/Panels", "Widgets/Controls"):
         load(f"addons/GoblinUI/{module}.lua")
     for module in ("Theme", "Time", "GoblinUIHost", "ViewMgr", "Model", "Widgets",
                    "Dashboard", "ResetUI", "AHUI", "Shopping", "MyAuctions", "WritsUI"):
@@ -75,6 +76,30 @@ def window_runtime(runtime, ref=None):
 
 SCENARIO = r"""
 local W = GM.Widgets
+local calls = 0
+local button_factory = W.Button
+if button_factory then
+    W.Button = function(...)
+        calls = calls + 1
+        return button_factory(...)
+    end
+end
+local clicked
+local ctxButton = GM.ui:Button(UIParent, {text = "auto", variant = "ghost",
+    onClick = function(node) clicked = node end})
+local segments = GM.ui:SegmentedControl(UIParent, {options = {"A", "B"}})
+W.Button = button_factory
+check("GoblinUI interactive controls share the W.Button factory", calls == 3)
+local width, height = ctxButton:measure()
+ctxButton.button:Click()
+ctxButton:SetBusy(true, "busy")
+ctxButton:SetText("changed")
+ctxButton:SetBusy(false)
+segments._segs[2]:Click()
+check("GoblinUI adapters retain button and segment APIs",
+    clicked == ctxButton and width > 0 and height > 0
+    and ctxButton:GetText() == "changed" and segments:GetValue() == 2)
+
 local panel, title = W.TitledPanel(UIParent, "x", 12, -24, 101, 88)
 check("Titled panel retains native header, count, size and anchors",
     panel.title == title and title:GetText() == "x" and panel.count ~= nil
