@@ -8,7 +8,7 @@ market terminal, buyout ladder, reset planner, session takeovers —
 TSM-styled dark UI with higher-contrast secondary and error text,
 **no TSM required**.
 
-**1.0.0-rc1** — see [GitHub Releases](https://github.com/ZhigZhog/GoblinMind/releases)
+**1.0.0-rc2** — see [GitHub Releases](https://github.com/ZhigZhog/GoblinMind/releases)
 for downloads and the [changelog](CHANGELOG.md) for what's new.
 See the [roadmap](ROADMAP.md) for what's next.
 Expect rough edges; see [Bug reports](#bug-reports) for reporting options.
