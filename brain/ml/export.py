@@ -1,6 +1,6 @@
 """Trained weights -> the ml_models.json artifact the watcher loads.
 
-    {"model_v": 2, "trained_t": <unix ts>, "metrics": {...},
+    {"model_v": 3, "trained_t": <unix ts>, "metrics": {...},
      "weights": {"<model>": {...}}}
 
 `model_v` is the contract version: bump it whenever the shape of

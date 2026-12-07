@@ -275,7 +275,7 @@ ML_MODELS_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'ml_models.json')
 # the ml_models.json contract this brain reads (brain/ml/export.py
 # writes it); any other version is refused and the heuristics stand
-ML_MODEL_V = 2
+ML_MODEL_V = 3
 _ML_CACHE = {}
 
 
@@ -2713,6 +2713,11 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             tsm_consumed.add(realm)
         book_fresh = latest_t >= tsm_realm_age or not tsm_scope_items
         tsm_asof = max(tsm_realm_age, tsm_region_age)
+        model_scope = hist_scope[scope]
+        model_history = hist.get(model_scope, {})
+        calibration = (predictor.refresh(now, model_history, vendor_inf or None,
+                                         drop_sources or None, tsm_scope_items, tsm_asof)
+                       if predictor and predictor.scope == model_scope else None)
         merged = dict(tsm_scope_items)
         for iid, e in items.items():
             prior = tsm_scope_items.get(iid) or {}
@@ -2748,16 +2753,16 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 for k in ('mb', 'sup', 'p', 'mkt', 'vel') + own:
                     if m.get(k) is None and e.get(k) is not None:
                         m[k] = e[k]
-            if (predictor and predictor.scope == hist_scope[scope]
+            if (calibration is not None
                     and (book_fresh or not any(
                         prior.get(k) is not None for k in ('p', 'mkt')))):
                 # A TSM snapshot observed after this book cannot be its prior.
                 row = value_features(
-                    hist.get(hist_scope[scope], {}).get(str(iid), ()),
+                    model_history.get(str(iid), ()),
                     now, iid, vendor_inf or None, drop_sources or None,
                     prior if 0 < tsm_asof <= observed_at[iid] else {},
                     expected=(observed_at[iid], e.get('mb'), e.get('sup')))
-                q = predictor.infer(hist_scope[scope], row)
+                q = predictor.infer(model_scope, row, calibration)
                 if q and (not anchor or anchor / 25 <= q['p10']
                           <= q['p90'] <= anchor * 25):
                     m.update(q)

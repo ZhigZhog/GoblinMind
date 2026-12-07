@@ -1,13 +1,17 @@
 """Replay next-snapshot value estimation on a purged chronological tail."""
 from bisect import bisect_right
+from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import heapq
 import math
 import os
 
 import goblin_brain as gb
 from ml import dataset
-from value_model import DAY, Predictor, feature_row, finite
+from value_model import (CALIBRATION_STEP, CALIBRATION_WINDOW, FEATURES,
+                         GAP_FEATURE, Predictor, calibration_time,
+                         conformal_offsets, feature_row, finite, residuals)
 
 
 @dataclass(frozen=True)
@@ -17,6 +21,70 @@ class Example:
     target: int
     heuristic: int
     row: tuple | None
+
+
+HORIZONS = ('<1h', '1–6h', '6–24h', '>24h')
+
+
+def horizon(seconds):
+    if seconds < 3600:
+        return HORIZONS[0]
+    if seconds < 6 * 3600:
+        return HORIZONS[1]
+    return HORIZONS[2] if seconds <= 24 * 3600 else HORIZONS[3]
+
+
+@dataclass
+class Tally:
+    n: int = 0
+    predicted: int = 0
+    model_error: int = 0
+    base_error: int = 0
+    covered: int = 0
+    below: int = 0
+    above: int = 0
+    above_unchanged: int = 0
+    above_p90_lt_mb: int = 0
+    p90_lt_mb: int = 0
+    boundary_ties: int = 0
+    ood: int = 0
+    gap_ood: int = 0
+
+    def add(self, e, q, offsets, gap_ood=False):
+        self.n += 1
+        self.base_error += abs(e.target - e.heuristic)
+        self.model_error += abs(e.target - (q['p50'] if q else e.heuristic))
+        if e.row is not None and offsets is None:
+            self.ood += 1
+        self.gap_ood += gap_ood
+        if q is None:
+            return
+        self.predicted += 1
+        mb = e.row[0]
+        below = e.target < q['p10']
+        above = e.target > q['p90']
+        self.covered += q['p10'] <= e.target <= q['p90']
+        self.below += below
+        self.above += above
+        self.above_unchanged += above and e.target == mb
+        self.above_p90_lt_mb += above and q['p90'] < mb
+        self.p90_lt_mb += q['p90'] < mb
+        self.boundary_ties += e.target == q['p10'] or e.target == q['p90']
+
+    def metrics(self):
+        coverage = self.covered / self.predicted if self.predicted else 0.0
+        return {'n': self.n, 'predicted': self.predicted, 'covered': self.covered,
+                'p50_mae': self.model_error / self.n if self.n else None,
+                'heuristic_mae': self.base_error / self.n if self.n else None,
+                'coverage': coverage,
+                'coverage_all': self.covered / self.n if self.n else 0.0,
+                'below_p10': self.below, 'above_p90': self.above,
+                'above_unchanged': self.above_unchanged,
+                'above_p90_lt_mb': self.above_p90_lt_mb,
+                'p90_lt_mb': self.p90_lt_mb, 'boundary_ties': self.boundary_ties,
+                'ood': self.ood, 'gap_ood': self.gap_ood,
+                'accepted': bool(self.n and self.model_error <= self.base_error
+                                 and 0.75 <= coverage <= 0.85)}
 
 
 def examples(inputs, scope):
@@ -56,27 +124,66 @@ def split(rows):
     return train, test, cut, end
 
 
-def evaluate(weights, scope, test):
+def calibration_split(rows, cut):
+    """Reserve the last quarter of the pre-tail timeline for calibration."""
+    start = min(e.at for e in rows)
+    validation_start = start + math.ceil((cut - start) * 0.75)
+    fit = [e for e in rows if e.label_at < validation_start]
+    validation = [e for e in rows
+                  if validation_start <= e.at <= e.label_at < cut]
+    return fit, validation, validation_start
+
+
+def evaluate(weights, scope, replay, cut, cal_start):
     predictor = Predictor(weights)
-    model_error = base_error = covered = predicted = 0
-    below = above = 0
-    for e in test:
-        q = predictor.infer(scope, e.row)
-        base_error += abs(e.target - e.heuristic)
-        model_error += abs(e.target - (q['p50'] if q else e.heuristic))
-        if q:
-            predicted += 1
-            covered += q['p10'] <= e.target <= q['p90']
-            below += e.target < q['p10']
-            above += e.target > q['p90']
-    n = len(test)
-    coverage = covered / predicted if predicted else 0.0
-    return {'n': n, 'predicted': predicted,
-            'p50_mae': model_error / n if n else None,
-            'heuristic_mae': base_error / n if n else None,
-            'coverage': coverage, 'below_p10': below, 'above_p90': above,
-            'accepted': bool(n and model_error <= base_error
-                             and 0.75 <= coverage <= 0.85)}
+    gap_index = FEATURES.index(GAP_FEATURE)
+    _, _, gap_min, gap_max = predictor.stats[predictor.names.index(GAP_FEATURE)]
+    pending, resolved = [], deque()
+    seed = None
+    seed_time = calibration_time(cut)
+    asof = calibration = None
+    total = Tally()
+    horizons = {key: Tally() for key in HORIZONS}
+    days = defaultdict(Tally)
+
+    def advance(t):
+        while pending and pending[0][0] < t:
+            label_at, _, price, offsets, target = heapq.heappop(pending)
+            if label_at >= t - CALIBRATION_WINDOW:
+                resolved.append((label_at, residuals(price, offsets, target)))
+        while resolved and resolved[0][0] < t - CALIBRATION_WINDOW:
+            resolved.popleft()
+        return conformal_offsets(score for _, score in resolved)
+
+    for seq, e in enumerate(sorted(replay, key=lambda e: e.at)):
+        if e.at < cal_start:
+            continue
+        if e.at >= cut and seed is None:
+            initial = calibration if asof == seed_time else advance(seed_time)
+            if initial is None:
+                raise ValueError('not enough resolved pre-tail labels for calibration')
+            seed = {'start': cal_start, 'as_of': seed_time, 'offsets': list(initial)}
+        bucket = calibration_time(e.at)
+        if bucket != asof:
+            calibration = advance(bucket)
+            asof = bucket
+        offsets = predictor.log_quantiles(scope, e.row)
+        if e.at >= cut:
+            local = calibration
+            if local is None and asof - seed_time < CALIBRATION_WINDOW:
+                local = seed['offsets']
+            q = (predictor.prices(e.row[0], offsets, local)
+                 if offsets is not None and local is not None else None)
+            gap_ood = e.row is not None and not gap_min <= e.row[1][gap_index] <= gap_max
+            total.add(e, q, offsets, gap_ood)
+            horizons[horizon(e.label_at - e.at)].add(e, q, offsets, gap_ood)
+            days[e.at // 86400].add(e, q, offsets, gap_ood)
+        if offsets is not None:
+            heapq.heappush(pending, (e.label_at, seq, e.row[0], offsets, e.target))
+
+    return dict(total.metrics(), horizons={k: v.metrics() for k, v in horizons.items()},
+                days={datetime.fromtimestamp(k * 86400, timezone.utc).date().isoformat():
+                      v.metrics() for k, v in days.items()}), seed
 
 
 def report(metrics, path):
@@ -85,13 +192,41 @@ def report(metrics, path):
 
     m = metrics
     status = 'PASS' if m['accepted'] else 'FAIL'
+
+    def breakdown(groups):
+        lines = []
+        for key, v in groups.items():
+            if v['n']:
+                coverage = f"{v['coverage']:.2%}" if v['predicted'] else 'n/a'
+                lines.append(
+                    f"| {key} | {v['n']:,} | {v['predicted']:,} | {v['gap_ood']:,} | "
+                    f"{v['p50_mae']:,.2f} | {v['heuristic_mae']:,.2f} | "
+                    f"{coverage} | {v['coverage_all']:.2%} |")
+        return '\n'.join(lines)
+
     body = f"""# M.B value-model backtest
 
 Scope: `{m['scope']}`. Device: `{m['device']}`. Gate: **{status}**.
 
 Held-out tail: {utc(m['cut'])} through {utc(m['end'])} (last ~25% of elapsed
-time); training rows: {m['train_n']:,}. Training labels at or after the
-cutoff and test features before it are excluded.
+time). Fit rows: {m['train_n']:,}; fit labels precede the calibration window.
+
+Calibration begins {utc(m['calibration']['start'])}. Pre-tail seed as of
+{utc(m['calibration']['as_of'])}: lower {m['calibration']['offsets'][0]:+.6f},
+upper {m['calibration']['offsets'][1]:+.6f} (signed log-price adjustments).
+No tail labels enter the fit or exported seed. During replay, each side
+uses a 90% conformal order statistic on residuals from labels resolved
+strictly before the hour, over the trailing {CALIBRATION_WINDOW // 3600}h.
+The interval includes the current ask and the predicted median; residuals
+account for those bounds. The point estimator stays frozen.
+
+The watcher refreshes the same {CALIBRATION_STEP // 60}-minute calibration
+on its first book emit in each UTC hour, from locally retained full-resolution
+history for the trained scope. It caches the offsets in memory and reconstructs
+them after restart. Late snapshots can contribute only once present locally.
+TSM priors newer than a historical feature row are ignored. If there are too
+few in-support labels, it uses the exported pre-tail seed for at most one
+calibration window after the seed time, then falls back to heuristic pricing.
 
 | Holdout n | Model predictions | p50 MAE (copper) | Heuristic MAE (copper) | p10–p90 coverage |
 | ---: | ---: | ---: | ---: | ---: |
@@ -101,6 +236,23 @@ Coverage is measured on emitted intervals ({m['below_p10']:,} below p10;
 {m['above_p90']:,} above p90). Both MAEs use all held-out rows, including
 heuristic fallback when inference abstains. Acceptance requires p50 MAE at
 most the heuristic's and coverage within 75–85% (80% nominal).
+
+Counting each fallback as a miss, overall coverage is **{m['coverage_all']:.2%}**.
+Intervals were scored inclusively; {m['boundary_ties']:,} labels exactly tied
+an endpoint. Of the above-p90 misses, {m['above_unchanged']:,} had unchanged
+min-buyout and {m['above_p90_lt_mb']:,} had p90 below the current ask.
+
+The cadence feature is the log of one plus the seconds since the item's
+previous valid snapshot within seven days (zero if none). The realized next
+gap is used only to group the evaluation, never as a model input.
+
+| Realized label horizon | Rows | Intervals | Prior gap outside fit range | p50 MAE | Heuristic MAE | Emitted coverage | Coverage counting fallbacks as misses |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+{breakdown(m['horizons'])}
+
+| Prediction date (UTC) | Rows | Intervals | Prior gap outside fit range | p50 MAE | Heuristic MAE | Emitted coverage | Coverage counting fallbacks as misses |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+{breakdown(m['days'])}
 
 The label is the next observed min-buyout, not an actual sale or a
 fixed-horizon forecast. TSM priors must predate the feature row and are
@@ -118,12 +270,18 @@ selected only with sufficient training coverage. Exported features:
 def run(data_dir, model, device, report_path):
     inputs = dataset.load_inputs(data_dir)
     scope = dataset.pick_scope({'hist': inputs['hist']})
-    train, test, cut, end = split(list(examples(inputs, scope)))
+    rows = list(examples(inputs, scope))
+    train, test, cut, end = split(rows)
     if not train or not test:
         raise ValueError('value training requires labeled observations on both '
                          'sides of the timeline cutoff')
-    weights = model.fit(train, scope, device)
-    metrics = dict(evaluate(weights, scope, test), scope=scope, cut=cut,
-                   end=end, train_n=len(train), device=device,
+    fit, validation, cal_start = calibration_split(train, cut)
+    if not fit or not validation:
+        raise ValueError('value training requires a separate pre-tail calibration window')
+    weights = model.fit(fit, scope, device)
+    metrics, seed = evaluate(weights, scope, rows, cut, cal_start)
+    weights['calibration'] = seed
+    metrics = dict(metrics, scope=scope, cut=cut, calibration=seed,
+                   end=end, train_n=len(fit), device=device,
                    features=weights['features'])
     return weights, metrics, report(metrics, report_path)

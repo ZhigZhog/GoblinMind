@@ -9,7 +9,9 @@ from unittest.mock import patch
 
 import goblin_brain as gb
 from ml import backtest, export, train
-from value_model import FEATURES, MAX_MODEL_AGE
+from value_model import (CALIBRATION_STEP, CALIBRATION_WINDOW, FEATURES,
+                         GAP_FEATURE, MAX_INTERVAL_SHRINK, MAX_MODEL_AGE,
+                         Predictor, calibration_time)
 
 SCOPE = 'Test-Alliance'
 NOW = 1796500000
@@ -22,6 +24,8 @@ def weights():
         'stats': [[0, 1, -10, 10] for _ in FEATURES[:-2]],
         'first': [[0] * (len(FEATURES) - 1)],
         'last': [[math.log(p), 0] for p in (0.8, 1.1, 1.4)],
+        'calibration': {'start': NOW - 2 * CALIBRATION_WINDOW,
+                        'as_of': calibration_time(NOW), 'offsets': [0., 0.]},
     }
 
 
@@ -71,6 +75,46 @@ class ValueEmitTests(unittest.TestCase):
                          [110] * 4)
         self.assertEqual((row['mb'], row['sup']), (100, 4))
 
+    def test_calibrated_interval_keeps_the_median(self):
+        model = weights()
+        model['calibration']['offsets'] = [math.log(1.1), math.log(1.2)]
+        row = self.emit(model=model)
+        self.assertEqual([row[k] for k in ('p10', 'p50', 'p90')], [73, 110, 168])
+        self.assertEqual(row['p'], 110)
+
+    def test_persistence_is_on_interval_boundary_when_model_expects_a_drop(self):
+        model = weights()
+        model['last'] = [[math.log(p), 0] for p in (0.6, 0.8, 0.9)]
+        row = self.emit(model=model)
+        self.assertEqual([row[k] for k in ('p10', 'p50', 'p90')], [60, 80, 100])
+
+    def test_hourly_refresh_matches_replay_and_ignores_unresolved_labels(self):
+        cut, step = calibration_time(NOW), CALIBRATION_STEP
+        start = cut - 2 * step
+        row = (100, [0] * len(FEATURES))
+        model = weights()
+        inputs = [backtest.Example(start, cut - 1, 100, 100, row)] * 9
+        inputs.extend([backtest.Example(start, cut, 200, 100, row),
+                       backtest.Example(cut, cut + step, 150, 100, row),
+                       backtest.Example(cut + step, cut + 2 * step, 150, 100, row)])
+        metrics, seed = backtest.evaluate(model, SCOPE, inputs, cut, start)
+        self.assertEqual(metrics['coverage'], 0.5)
+        self.assertEqual(metrics['above_p90'], 1)
+        self.assertEqual(metrics['p50_mae'], 40)
+        model['calibration'] = seed
+        predictor = Predictor(model)
+        history = {str(i): [[start, 100, 4], [cut - 1, 100, 4]]
+                   for i in range(1, 10)}
+        history['10'] = [[start, 100, 4], [cut, 200, 4]]
+        history['11'] = [[cut, 100, 4], [cut + step, 150, 4]]
+        for t, upper in ((cut, 110), (cut + step - 1, 110), (cut + step, 200)):
+            with self.subTest(t=t):
+                calibration = predictor.refresh(t, history, set(), {}, {}, 0)
+                q = predictor.infer(SCOPE, row, calibration)
+                self.assertEqual(q, {'p10': 100, 'p50': 110, 'p90': upper})
+        self.assertIsNone(predictor.refresh(
+            cut + CALIBRATION_WINDOW + step, history, set(), {}, {}, 0))
+
     def test_abstention_keeps_existing_price_fields(self):
         for options, expected in (
                 ({'supply': ''}, 100),
@@ -96,6 +140,26 @@ class ValueEmitTests(unittest.TestCase):
 
 
 class ValueBacktestTests(unittest.TestCase):
+    def test_calibration_window_purges_both_boundaries(self):
+        rows = [backtest.Example(a, b, 100, 100, None)
+                for a, b in [(0, 1), (70, 75), (75, 80), (99, 100), (100, 101)]]
+        fit, validation, start = backtest.calibration_split(rows, 100)
+        self.assertEqual((fit, validation, start), ([rows[0]], [rows[2]], 75))
+
+    def test_cqr_can_shrink_an_overwide_interval(self):
+        model = weights()
+        row = (100, [0] * len(FEATURES))
+        cut = calibration_time(NOW)
+        validation = [backtest.Example(cut - 2, cut - 1, y, 100, row)
+                      for y in [110] * 8 + [100]]
+        tail = [backtest.Example(cut, cut + 1, 110, 100, row)]
+        _, seed = backtest.evaluate(model, SCOPE, validation + tail, cut, cut - 2)
+        self.assertEqual(seed['offsets'], [MAX_INTERVAL_SHRINK] * 2)
+        predictor = Predictor(model)
+        before = predictor.infer(SCOPE, row, (0, 0))
+        after = predictor.infer(SCOPE, row, seed['offsets'])
+        self.assertEqual(after, {'p10': 100, 'p50': before['p50'], 'p90': 110})
+
     def test_features_and_split_do_not_read_future(self):
         inputs = {
             'hist': {SCOPE: {str(ITEM): [[70, 100, 4], [80, 120, 4],
@@ -110,9 +174,26 @@ class ValueBacktestTests(unittest.TestCase):
                          (100, 120, 100))
         self.assertIsNone(rows[2].row[1][-2])
         self.assertIsNotNone(rows[3].row[1][-2])
+        gap = FEATURES.index(GAP_FEATURE)
+        self.assertEqual(rows[0].row[1][gap], 0.0)
+        self.assertAlmostEqual(rows[2].row[1][gap], math.log1p(10))
+        self.assertAlmostEqual(rows[3].row[1][gap], math.log1p(20))
         fit, holdout, cutoff, end = backtest.split(rows)
         self.assertEqual(([e.label_at for e in fit], [e.at for e in holdout],
                           cutoff, end), ([80, 90, 110], [120], 115, 130))
+
+    def test_coverage_counts_copper_endpoints_and_separates_fallbacks(self):
+        tally = backtest.Tally()
+        row = (109, [0] * len(FEATURES))
+        interval = {'p10': 100, 'p50': 110, 'p90': 120}
+        for y in (100, 120):
+            tally.add(backtest.Example(1, 2, y, 125, row), interval, (0., 0., 0.))
+        tally.add(backtest.Example(1, 2, 110, 125, row), None, None, gap_ood=True)
+        metrics = tally.metrics()
+        self.assertEqual((metrics['covered'], metrics['boundary_ties']), (2, 2))
+        self.assertEqual(metrics['coverage'], 1)
+        self.assertEqual(metrics['coverage_all'], 2 / 3)
+        self.assertEqual(metrics['gap_ood'], 1)
 
     def test_failed_gate_does_not_replace_artifact(self):
         with tempfile.TemporaryDirectory() as td:
