@@ -118,7 +118,8 @@ local function FadeSurface(node, fill, border)
 		surface:EnableMouse(false)
 		surface:SetFrameLevel(node:GetFrameLevel())
 		surface:SetFrameStrata(node:GetFrameStrata())
-		GM.Panel(surface, fill, border)
+		local paint = node._windowPaint or GM.Panel
+		paint(surface, fill, border)
 		node._closeSurface = surface
 		node:HookScript("OnShow", function()
 			W.CancelAnim(surface)
@@ -1973,54 +1974,72 @@ end
 --     title/close/tabs (PlanQueue's title strip is bespoke)
 -- Returns frame, titleFS, closeBtn.
 function W.Window(o)
-	local f = CreateFrame("Frame", o.name, UIParent)
+	local f = CreateFrame("Frame", o.name, UIParent, o.template)
 	f:SetSize(o.w or 640, o.h or 480)
-	f:SetPoint("CENTER", o.x or 0, o.y or 0)
+	if o.point then
+		f:SetPoint(o.point, UIParent, o.point, o.x or 0, o.y or 0)
+	else
+		f:SetPoint("CENTER", o.x or 0, o.y or 0)
+	end
 	-- "normal" window strata on this client (PlanQueue's note): HIGH +
 	-- Toplevel stacks with TSM/Ellesmere panels. Toplevel's auto-raise
 	-- is unreliable here, so clicks raise manually — last-clicked wins.
 	f:SetFrameStrata(o.strata or "HIGH")
 	f:SetToplevel(true)
-	f:SetMovable(true)
 	f:EnableMouse(true)
-	f:RegisterForDrag("LeftButton")
-	f:SetScript("OnDragStart", f.StartMoving)
-	f:SetScript("OnDragStop", f.StopMovingOrSizing)
+	if o.minWidth and f.SetResizeBounds then f:SetResizeBounds(o.minWidth, o.minHeight) end
 	f:SetClampedToScreen(true)
 	if o.level then f:SetFrameLevel(o.level) end
-	f:SetScript("OnMouseDown", function(fr)
-		if fr.Raise then fr:Raise()
-		elseif RaiseFrame then RaiseFrame(fr) end
-	end)
+	if o.raise ~= false then
+		f:SetScript("OnMouseDown", function(fr)
+			if fr.Raise then fr:Raise()
+			elseif RaiseFrame then RaiseFrame(fr) end
+		end)
+	end
 	f._windowFill, f._windowBorder = o.fill or "contLow", o.border or "outlineVar"
-	GM.Panel(f, f._windowFill, f._windowBorder)
-	if o.name then tinsert(UISpecialFrames, o.name) end
+	f._windowPaint = o.paint
+	local paint = o.paint or GM.Panel
+	paint(f, f._windowFill, f._windowBorder)
+	if o.name and o.escape ~= false then tinsert(UISpecialFrames, o.name) end
 	f:Hide()
 	if o.onHide then f:SetScript("OnHide", o.onHide) end
 	W.FadeOnShow(f)
+	local header = f
+	if o.headerHeight then
+		header = CreateFrame("Frame", nil, f)
+		header:SetPoint("TOPLEFT", 0, 0)
+		header:SetPoint("TOPRIGHT", 0, 0)
+		header:SetHeight(o.headerHeight)
+		if o.paintHeader then o.paintHeader(header) end
+	end
+	if o.movable ~= false then
+		f:SetMovable(true)
+		if header ~= f then header:EnableMouse(true) end
+		header:RegisterForDrag("LeftButton")
+		header:SetScript("OnDragStart", function() f:StartMoving() end)
+		header:SetScript("OnDragStop", function() f:StopMovingOrSizing() end)
+	end
 	if o.noChrome then return f end
 
-	local title = GM.MakeFontString(f, GM.FONT_BOLD, 13, "accent")
-	title:SetPoint("TOPLEFT", 12, -10)
-	title:SetText(LT(o.title or ""))
+	local title = o.makeTitle and o.makeTitle(header)
+		or GM.MakeFontString(header, GM.FONT_BOLD, 13, "accent")
+	if not o.makeTitle then title:SetPoint("TOPLEFT", 12, -10) end
+	title:SetText(o.raw and (o.title or "") or LT(o.title or ""))
 	f.titleFs = title
 
-	local close = CreateFrame("Button", nil, f)
-	close:SetSize(16, 16)
-	close:SetPoint("TOPRIGHT", -6, -6)
-	close.text = GM.MakeFontString(close, GM.FONT_BOLD, 12, "textDim")
-	close.text:SetPoint("CENTER")
-	close.text:SetText("x")
-	close:SetScript("OnClick", function()
-		if o.onClose then o.onClose() end
-		W.CloseWindow(f)
-	end)
+	local closeOpts = o.close or { w = 16, h = 16, label = "x", raw = true, size = 12 }
+	closeOpts.onClick = function()
+		if o.onClose then o.onClose(f) end
+		if not (o.onClose and o.overrideClose) then W.CloseWindow(f) end
+	end
+	local close = W.Button(header, closeOpts)
+	close:SetPoint("TOPRIGHT", o.headerHeight and 0 or -6, o.headerHeight and 0 or -6)
 	f.closeBtn = close
 
 	if o.tab and GM.Dashboard and GM.Dashboard.AddTabs then
 		GM.Dashboard.AddTabs(f, title, o.tab)
 	end
-	return f, title, close
+	return f, title, close, header
 end
 
 -- Blizzard-style coin input: three digit boxes with persistent

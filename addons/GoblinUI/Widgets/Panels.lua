@@ -128,69 +128,46 @@ end
 -- absolutely — it's a root, not a managed child.
 function ctxMT:Window(name, opts)
 	opts = opts or {}
-	local f = CreateFrame("Frame", name or ("GoblinUIWin" ..
-		(self._winN and self._winN + 1 or 1)), UIParent,
-		"BackdropTemplate")
 	self._winN = (self._winN or 0) + 1
-	f:SetSize(opts.width or 640, opts.height or 480)
-	f:SetPoint(opts.point or "CENTER", UIParent, opts.point
-		or "CENTER", opts.x or 0, opts.y or 0)
-	f:SetFrameStrata(opts.strata or "DIALOG")
-	f:SetToplevel(true)
-	f:SetClampedToScreen(true)
-	f:EnableMouse(true)
-	if f.SetResizeBounds then
-		f:SetResizeBounds(opts.minWidth or 320,
-			opts.minHeight or 240)
+	local function color(key) return self:Color(key) end
+	local function label(parent, key)
+		local fs = parent:CreateFontString(nil, "OVERLAY")
+		fs:SetFont(self:Font("semibold"), 16 * self.textScale, "")
+		fs:SetTextColor(color(key))
+		return fs
 	end
-	f:Hide()
-	self:Fill(f, "surface")
-	self:Border(f, "outlineVar")
-
-	-- title bar
-	local hdr = CreateFrame("Frame", nil, f)
-	hdr:SetPoint("TOPLEFT", 0, 0)
-	hdr:SetPoint("TOPRIGHT", 0, 0)
-	hdr:SetHeight(internal.WIN_HEADER_H)
-	self:Fill(hdr, "contMedium")
-	local dv = hdr:CreateTexture(nil, "BORDER")
-	dv:SetPoint("BOTTOMLEFT", 0, 0)
-	dv:SetPoint("BOTTOMRIGHT", 0, 0)
-	dv:SetHeight(1)
-	dv:SetColorTexture(self:Color("outlineVar"))
-	local ttl = hdr:CreateFontString(nil, "OVERLAY")
-	ttl:SetPoint("LEFT", SP.lg, 0)
-	ttl:SetFont(self:Font("semibold"), 16 * self.textScale, "")
-	ttl:SetTextColor(self:Color("accent"))
-	ttl:SetText(opts.title or "")
-
-	-- close button — small native control in the header corner
-	local close = CreateFrame("Button", nil, hdr)
-	close:SetSize(internal.CONTROL_H, internal.WIN_HEADER_H)
-	close:SetPoint("TOPRIGHT", 0, 0)
-	local cx = close:CreateFontString(nil, "OVERLAY")
-	cx:SetPoint("CENTER", 0, 0)
-	cx:SetFont(self:Font("semibold"), 16 * self.textScale, "")
-	cx:SetTextColor(self:Color("textDim"))
-	cx:SetText("×")
-	close:SetScript("OnEnter", function()
-		cx:SetTextColor(self:Color("text"))
-	end)
-	close:SetScript("OnLeave", function()
-		cx:SetTextColor(self:Color("textDim"))
-	end)
-	close:SetScript("OnClick", function()
-		if opts.onClose then opts.onClose(f) else f:Hide() end
-	end)
-
-	-- movable via the header
-	if opts.movable ~= false then
-		f:SetMovable(true)
-		hdr:EnableMouse(true)
-		hdr:RegisterForDrag("LeftButton")
-		hdr:SetScript("OnDragStart", function() f:StartMoving() end)
-		hdr:SetScript("OnDragStop", function() f:StopMovingOrSizing() end)
-	end
+	local f, ttl, _, hdr = self.widgets.Window({
+		name = name or "GoblinUIWin" .. self._winN, template = "BackdropTemplate",
+		w = opts.width, h = opts.height, x = opts.x, y = opts.y,
+		point = opts.point or "CENTER", strata = opts.strata or "DIALOG",
+		minWidth = opts.minWidth or 320, minHeight = opts.minHeight or 240,
+		movable = opts.movable, escape = false, raise = false,
+		title = opts.title, raw = true, fill = "surface", border = "outlineVar",
+		headerHeight = internal.WIN_HEADER_H,
+		onClose = opts.onClose, overrideClose = true,
+		paint = function(frame, fill, border)
+			self:Fill(frame, fill)
+			self:Border(frame, border)
+		end,
+		paintHeader = function(header)
+			self:Fill(header, "contMedium")
+			local divider = header:CreateTexture(nil, "BORDER")
+			divider:SetPoint("BOTTOMLEFT", 0, 0)
+			divider:SetPoint("BOTTOMRIGHT", 0, 0)
+			divider:SetHeight(1)
+			divider:SetColorTexture(color("outlineVar"))
+		end,
+		makeTitle = function(header)
+			local fs = label(header, "accent")
+			fs:SetPoint("LEFT", SP.lg, 0)
+			return fs
+		end,
+		close = {
+			w = internal.CONTROL_H, h = internal.WIN_HEADER_H,
+			label = "×", raw = true, hoverColor = "text", color = color,
+			makeLabel = function(button) return label(button, "textDim") end,
+		},
+	})
 
 	-- body = managed Column filling under the header
 	local body = CreateFrame("Frame", nil, f)

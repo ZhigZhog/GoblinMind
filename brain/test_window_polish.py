@@ -147,6 +147,23 @@ check("GoblinUI panel retains its header, count and managed body",
     and managed.body.frame:GetParent() == managed._bodyFrame)
 check("GoblinUI panel shares the W.Panel factory", panel_calls == 1)
 
+local window_factory, window_calls = W.Window, 0
+W.Window = function(...)
+    window_calls = window_calls + 1
+    return window_factory(...)
+end
+local managed_window = GM.ui:Window(nil, {title = "Chart", width = 320, height = 240})
+W.Window = window_factory
+managed_window:Show()
+local close = find_text(managed_window.header, "×")
+local shown = managed_window:IsShown()
+close.parent:Click()
+check("GoblinUI window retains managed chrome and close behavior",
+    shown and not managed_window:IsShown()
+    and managed_window.titleFS:GetText() == "Chart"
+    and managed_window.frame:GetWidth() == 320 and managed_window.frame:GetHeight() == 240)
+check("GoblinUI window uses W.Window", window_calls == 1)
+
 local panel, title = W.TitledPanel(UIParent, "x", 12, -24, 101, 88)
 check("Titled panel retains native header, count, size and anchors",
     panel.title == title and title:GetText() == "x" and panel.count ~= nil
