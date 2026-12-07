@@ -50,6 +50,12 @@ end
 GM.Widgets = {
 	Zebra = noop,
 	ItemSlot = function() return CreateFrame("Frame") end,
+	ChartLabel = function(parent, art, _, _, text)
+		local label = parent:CreateFontString()
+		label:SetText(text)
+		table.insert(art, label)
+		return label
+	end,
 }
 
 local function node()
