@@ -65,11 +65,10 @@ end
 -- one to reuse it, or type a new name + OK
 local function CatPrompt(title, cb)
 	if not ui.catBox then
-		local p = CreateFrame("Frame", nil, ui.frame)
+		local p = W.Panel(ui.frame, { fill = "contHigh" })
 		p:SetSize(260, 64)
 		p:SetPoint("BOTTOMLEFT", 10, 30)
 		p:SetFrameStrata("DIALOG")
-		GM.Panel(p, "contHigh")
 		p.title = GM.MakeFontString(p, GM.FONT_BOLD, 9, "accent")
 		p.title:SetPoint("TOPLEFT", 8, -6)
 		p.eb = EditBox(p, 176, "category name…")

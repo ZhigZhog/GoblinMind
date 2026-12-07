@@ -430,11 +430,10 @@ local function Build()
 	-- leaf in the host's column root; a tab switch toggles leaf
 	-- visibility — the same mechanism the reload banner uses, so the
 	-- layout reflows itself
-	local rail = CreateFrame("Frame", nil, f)
+	local rail = W.Panel(f, { fill = "contLowest" })
 	rail:SetPoint("TOPLEFT", 10, -34)
 	rail:SetPoint("BOTTOMLEFT", 10, 10)
 	rail:SetWidth(112)
-	GM.Panel(rail, "contLowest")
 	local host = CreateFrame("Frame", nil, f)
 	host:SetPoint("TOPLEFT", 130, -34)
 	host:SetPoint("BOTTOMRIGHT", -10, 10)

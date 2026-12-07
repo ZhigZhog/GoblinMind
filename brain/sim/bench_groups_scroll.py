@@ -49,6 +49,7 @@ function CreateFrame(_, _, parent)
 end
 
 GM.Widgets = {
+    Panel = function(parent) return CreateFrame("Frame", nil, parent) end,
     RowButton = function(parent) return CreateFrame("Button", nil, parent) end,
     Button = function(parent)
         local b = CreateFrame("Button", nil, parent)

@@ -530,10 +530,9 @@ local function BuildUI()
 
 	ui.opRows = {}
 	for i, opType in ipairs(GM.Groups.OP_TYPES) do
-		local row = CreateFrame("Frame", nil, ops)
+		local row = W.Panel(ops, { fill = "contLowest" })
 		row:SetSize(560, 22)
 		row:SetPoint("TOPLEFT", 6, -30 - (i - 1) * 26)
-		GM.Panel(row, "contLowest")
 		row.opType = opType
 
 		row.lab = GM.MakeFontString(row, GM.FONT_BOLD, 10, "textDim")

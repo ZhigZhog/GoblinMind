@@ -700,14 +700,13 @@ local function Build()
 	-- ============ filter popover ============
 	-- client-side filters over the shared browse array — changes
 	-- re-render instantly, no re-query
-	local fb = CreateFrame("Frame", nil, f)
+	local fb = W.Panel(f, { fill = "contHigh", border = "outlineVar" })
 	-- 166: CLEAR's top edge used to shave the max-price copper box
 	fb:SetSize(216, 166)
 	-- pops under its button — a fixed frame offset put it over the
 	-- pane header and buried the toggle that closes it
 	fb:SetPoint("TOPRIGHT", ui.fltBtn, "BOTTOMRIGHT", 0, -4)
 	fb:SetFrameStrata("DIALOG")
-	GM.Panel(fb, "contHigh", "outlineVar")
 	fb:Hide()
 	ui.filterBox = fb
 	ui.filters = ui.filters or {}
@@ -873,7 +872,7 @@ local function Build()
 
 	-- ============ saved searches ============
 	-- name prompt — {name, q, f} goes into GM.db.ahSearches
-	local nb = CreateFrame("Frame", nil, f)
+	local nb = W.Panel(f, { fill = "contHigh", border = "outlineVar" })
 	nb:SetSize(216, 44)
 	-- right of the saved-searches popover and well above it in level —
 	-- it used to open exactly beneath sb and look dead. The add
@@ -881,7 +880,6 @@ local function Build()
 	nb:SetPoint("TOPLEFT", lp, "TOPLEFT", 232, -20)
 	nb:SetFrameStrata("DIALOG")
 	nb:SetFrameLevel(500)
-	GM.Panel(nb, "contHigh", "outlineVar")
 	nb:Hide()
 	ui.nameBox = nb
 	local nbT = GM.MakeFontString(nb, GM.FONT_BOLD, 9, "accent")
@@ -958,14 +956,13 @@ local function Build()
 			{ L("Junk"), 0 }, { L("Reagents"), 1 }, { L("Pets"), 2 },
 			{ L("Holiday"), 3 }, { L("Mounts"), 5 }, { L("Other"), 4 } } },
 	}
-	local bb = CreateFrame("Frame", nil, f)
+	local bb = W.Panel(f, { fill = "contHigh", border = "outlineVar" })
 	bb:SetSize(336, 24 + 17 * 18 + 8)
 	-- too wide to drop under BROWSE without clipping off-window —
 	-- left-aligns inside the pane, below the header so the toggle
 	-- buttons stay clickable
 	bb:SetPoint("TOPLEFT", lp, "TOPLEFT", 8, -20)
 	bb:SetFrameStrata("DIALOG")
-	GM.Panel(bb, "contHigh", "outlineVar")
 	bb:Hide()
 	ui.browseBox = bb
 	local bbT = GM.MakeFontString(bb, GM.FONT_BOLD, 9, "accent")
@@ -1025,13 +1022,12 @@ local function Build()
 	AU.BuildBrowseSubs()
 
 	-- ============ post dialog ============
-	local pd = CreateFrame("Frame", nil, f)
+	local pd = W.Panel(f, { fill = "contHigh", border = "outlineVar" })
 	-- 290: the price GoldEdit paints ~26px past its declared width —
 	-- at 250 the trailing "c" label spilled off the dialog edge
 	pd:SetSize(290, 176)
 	pd:SetPoint("CENTER", 0, 30)
 	pd:SetFrameStrata("FULLSCREEN_DIALOG")
-	GM.Panel(pd, "contHigh", "outlineVar")
 	pd:Hide()
 	ui.postD = pd
 	local pdT = GM.MakeFontString(pd, GM.FONT_BOLD, 11, "accent")
@@ -1130,11 +1126,10 @@ end
 -- saved-searches dropdown — rebuilt each open so deletions vanish
 function BuildSavedBox()
 	if not ui.savedBox then
-		local sb = CreateFrame("Frame", nil, ui.frame)
+		local sb = W.Panel(ui.frame, { fill = "contHigh", border = "outlineVar" })
 		sb:SetSize(216, 8 + 8 * 18 + 22)
 		sb:SetPoint("TOPRIGHT", ui.saveBtn, "BOTTOMRIGHT", 0, -4)
 		sb:SetFrameStrata("DIALOG")
-		GM.Panel(sb, "contHigh", "outlineVar")
 		sb.rows = {}
 		for i = 1, 8 do
 			local b = Btn(sb, 168, "", nil)
@@ -1190,11 +1185,10 @@ end
 -- unscoped, SHOPPING SCAN refuses to run
 function BuildGroupsBox()
 	if not ui.groupsBox then
-		local gb = CreateFrame("Frame", nil, ui.frame)
+		local gb = W.Panel(ui.frame, { fill = "contHigh", border = "outlineVar" })
 		gb:SetSize(240, 22 + 14 * 18 + 28)
 		gb:SetPoint("TOPRIGHT", ui.grpBtn, "BOTTOMRIGHT", 0, -4)
 		gb:SetFrameStrata("DIALOG")
-		GM.Panel(gb, "contHigh", "outlineVar")
 		local t = GM.MakeFontString(gb, GM.FONT_BOLD, 9, "accent")
 		t:SetPoint("TOPLEFT", 8, -6)
 		t:SetText("SCAN GROUPS")
