@@ -17,10 +17,6 @@ end
 
 -- ============ widget helpers ============
 
-local function EditBox(parent, w, h)
-	return W.DirtyEditBox(parent, w, h, GU.Refresh)
-end
-
 local Btn = W.ActionBtn
 local Tip = W.Tip
 
@@ -210,7 +206,7 @@ local function BuildUI()
 		end)
 		ui.treeRows[i] = row
 	end
-	ui.newBox = EditBox(treeP, 172)
+	ui.newBox = W.DirtyEditBox(treeP, 172, nil, GU.Refresh)
 	ui.newBox:SetPoint("BOTTOMLEFT", 6, 52)
 	ui.newBox:SetText(NEWG_LBL)
 	ui.newBox:SetTextColor(GM.RGB("textDim"))
@@ -313,7 +309,7 @@ local function BuildUI()
 	-- shown/ungrouped stats live on the bottom hint line — a title
 	-- string here collides with both
 	catT:SetText("")
-	ui.search = EditBox(catP, 200)
+	ui.search = W.DirtyEditBox(catP, 200, nil, GU.Refresh)
 	ui.search:SetPoint("TOPLEFT", 8, -2)
 	ui.search:SetHeight(16)
 	ui.search:SetScript("OnTextChanged", function(self, user)

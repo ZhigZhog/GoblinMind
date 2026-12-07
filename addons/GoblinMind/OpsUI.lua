@@ -18,10 +18,6 @@ local EXPR_SOURCES = { "dbmarket", "vendorsell", "crafting", "matprice",
 
 local ROW_H = 18
 
-local function EditBox(parent, w, h)
-	return W.DirtyEditBox(parent, w, h, OU.Refresh)
-end
-
 local Segment = W.Segment
 local PaintSeg = W.PaintSeg
 
@@ -265,7 +261,7 @@ local function BuildUI()
 		ui.opRows[i] = r
 	end
 
-	local newEb = EditBox(opP, 130)
+	local newEb = W.DirtyEditBox(opP, 130, nil, OU.Refresh)
 	newEb:SetPoint("BOTTOMLEFT", 8, 8)
 	newEb:SetText(NEWOP_LBL)
 	newEb:SetTextColor(GM.RGB("textDim"))
@@ -360,7 +356,7 @@ local function BuildUI()
 	ui.fieldHost = fldP
 
 	-- op actions: rename / duplicate / delete under the fields panel
-	local renEb = EditBox(fldP, 150)
+	local renEb = W.DirtyEditBox(fldP, 150, nil, OU.Refresh)
 	renEb:SetPoint("BOTTOMLEFT", 8, 8)
 	ui.renEb = renEb
 	renEb:SetScript("OnEnterPressed", function(self)
@@ -503,7 +499,7 @@ local function BuildFieldRow(fldP, fd, idx)
 	elseif w == "stepper" then
 		row.minus = Segment(host, "-", 18); row.minus:SetPoint("TOPLEFT", VAL_X, 0)
 		row.plus  = Segment(host, "+", 18); row.plus:SetPoint("TOPLEFT", VAL_X + VAL_W - 18, 0)
-		row.eb = EditBox(host, VAL_W - 40, ROW_H)
+		row.eb = W.DirtyEditBox(host, VAL_W - 40, ROW_H, OU.Refresh)
 		row.eb:SetPoint("TOPLEFT", VAL_X + 20, 0)
 		row.minus:SetScript("OnClick", function()
 			local cur = tonumber(row.eb:GetText()) or 0
@@ -514,10 +510,10 @@ local function BuildFieldRow(fldP, fd, idx)
 			CommitDiscrete(fd, cur + 1)
 		end)
 	elseif w == "num" then
-		row.eb = EditBox(host, VAL_W, ROW_H)
+		row.eb = W.DirtyEditBox(host, VAL_W, ROW_H, OU.Refresh)
 		row.eb:SetPoint("TOPLEFT", VAL_X, 0)
 	elseif w == "expr" then
-		row.eb = EditBox(host, VAL_W - 22, ROW_H)
+		row.eb = W.DirtyEditBox(host, VAL_W - 22, ROW_H, OU.Refresh)
 		row.eb:SetPoint("TOPLEFT", VAL_X, 0)
 		-- glyph, not a letter: "v" hits LT()'s unregistered-key
 		-- diagnostic; the triangle reads as a dropdown chevron
@@ -540,7 +536,7 @@ local function BuildFieldRow(fldP, fd, idx)
 				"Replaces the draft — press Enter to save" }
 		end)
 	elseif w == "recip" then
-		row.eb = EditBox(host, VAL_W - 22, ROW_H)
+		row.eb = W.DirtyEditBox(host, VAL_W - 22, ROW_H, OU.Refresh)
 		row.eb:SetPoint("TOPLEFT", VAL_X, 0)
 		row.aux = Segment(host, "T", 18)
 		row.aux:SetPoint("TOPLEFT", VAL_X + VAL_W - 20, 0)

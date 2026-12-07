@@ -115,53 +115,88 @@ function W.Btn(parent, w, label, fn)
 		textWidth = w - 8, wrap = false })
 end
 
--- editbox with hint placeholder, bordered
-function W.EditBox(parent, w, hint)
-	local eb = CreateFrame("EditBox", nil, parent)
-	eb:SetSize(w, 18)
+function W.Edit(parent, opts)
+	local eb = CreateFrame("EditBox", nil, parent, opts.template)
+	local h = opts.h or 18
+	eb:SetSize(opts.w, h)
 	eb:SetAutoFocus(false)
-	eb:SetFont(GM.FONT, 10, "")
+	eb:SetFont(opts.font or GM.FONT, opts.size or 10, "")
 	eb:SetTextColor(GM.RGB("text"))
-	eb:SetTextInsets(6, 4, 0, 0)
-	GM.Panel(eb, "contLowest")
-	local lh = LT(hint)
-	eb:SetText(lh or "")
-	eb:SetTextColor(GM.RGB(hint and "textDim" or "text"))
-	eb:SetScript("OnEditFocusGained", function()
-		if lh and eb:GetText() == lh then
-			eb:SetText("")
-			eb:SetTextColor(GM.RGB("text"))
-		end
-		-- focused fields read as active: brighten the fill
-		if eb._gmBg then eb._gmBg:SetColorTexture(GM.RGB("contMedium")) end
+	local mode = opts.mode
+	local hint = LT(opts.hint)
+	local inset = opts.inset or (mode == "mark" and 5 or mode == "overlay" and 4 or 6)
+	eb:SetTextInsets(inset, 4, 0, 0)
+	if mode == "mark" then
+		local bg = eb:CreateTexture(nil, "BACKGROUND")
+		bg:SetAllPoints()
+		bg:SetColorTexture(GM.RGB("contLowest"))
+		local mark = eb:CreateTexture(nil, "ARTWORK")
+		mark:SetSize(2, h - 2)
+		mark:SetPoint("TOPLEFT", eb, "TOPLEFT", 0, -1)
+		mark:SetColorTexture(GM.RGB("outlineVar"))
+		eb.mark = mark
+	else
+		GM.Panel(eb, "contLowest")
+	end
+	if mode == "overlay" then
+		eb.hint = GM.MakeFontString(eb, GM.FONT, 9, "textDim")
+		eb.hint:SetPoint("LEFT", inset, 0)
+		eb.hint:SetText(hint)
+	elseif mode ~= "mark" then
+		eb:SetText(hint or "")
+		eb:SetTextColor(GM.RGB(hint and "textDim" or "text"))
+	end
+	if mode == "mark" or mode == "overlay" or opts.onChange then
+		eb:SetScript("OnTextChanged", function(self, user)
+			if mode == "overlay" then
+				self.hint:SetShown(self:GetText() == "")
+			elseif mode == "mark" and user then
+				self.dirty = true
+				W.SetMark(self, "dirty")
+			end
+			if opts.onChange then opts.onChange(self, user) end
+		end)
+	end
+	local focusTint = mode ~= "overlay" and mode ~= "mark"
+	if focusTint or opts.onFocus then
+		eb:SetScript("OnEditFocusGained", function(self)
+			if focusTint then
+				if hint and self:GetText() == hint then
+					self:SetText("")
+					self:SetTextColor(GM.RGB("text"))
+				end
+				if self._gmBg then self._gmBg:SetColorTexture(GM.RGB("contMedium")) end
+			end
+			if opts.onFocus then opts.onFocus(self) end
+		end)
+	end
+	if focusTint or opts.onBlur then
+		eb:SetScript("OnEditFocusLost", function(self)
+			if focusTint and self._gmBg then
+				self._gmBg:SetColorTexture(GM.RGB("contLowest"))
+			end
+			if opts.onBlur then opts.onBlur(self) end
+		end)
+	end
+	eb:SetScript("OnEscapePressed", function(self)
+		if mode == "mark" then self.dirty = nil end
+		self:ClearFocus()
+		if opts.onEscape then opts.onEscape() end
 	end)
-	eb:SetScript("OnEditFocusLost", function()
-		if eb._gmBg then eb._gmBg:SetColorTexture(GM.RGB("contLowest")) end
-	end)
-	eb:SetScript("OnEscapePressed", function() eb:ClearFocus() end)
-	eb:SetScript("OnEnterPressed", function() eb:ClearFocus() end)
+	if focusTint or opts.onCommit then
+		eb:SetScript("OnEnterPressed", function(self)
+			if opts.onCommit then opts.onCommit(self) else self:ClearFocus() end
+		end)
+	end
 	return eb
 end
 
--- same bordered editbox, but the hint is an OVERLAY fontstring —
--- it survives focus and reads as a label instead of pre-filled
--- text (W.EditBox clears its hint on focus)
+function W.EditBox(parent, w, hint)
+	return W.Edit(parent, { w = w, hint = hint })
+end
+
 function W.HintEdit(parent, w, hint)
-	local e = CreateFrame("EditBox", nil, parent)
-	e:SetSize(w, 18)
-	e:SetAutoFocus(false)
-	e:SetFont(GM.FONT, 10, "")
-	e:SetTextColor(GM.RGB("text"))
-	e:SetTextInsets(4, 4, 0, 0)
-	GM.Panel(e, "contLowest")
-	e.hint = GM.MakeFontString(e, GM.FONT, 9, "textDim")
-	e.hint:SetPoint("LEFT", 4, 0)
-	e.hint:SetText(LT(hint))
-	e:SetScript("OnTextChanged", function(s)
-		s.hint:SetShown(s:GetText() == "")
-	end)
-	e:SetScript("OnEscapePressed", function(s) s:ClearFocus() end)
-	return e
+	return W.Edit(parent, { w = w, hint = hint, mode = "overlay" })
 end
 
 -- canonical display for money input: "10g", "5s", "1g 2s 30c"
@@ -526,32 +561,7 @@ end
 -- Was an identical pair in GroupsUI/OpsUI (GroupsUI layers its own
 -- OnEditFocusGained capture on top via SetScript).
 function W.DirtyEditBox(parent, w, h, onEscape)
-	local eb = CreateFrame("EditBox", nil, parent)
-	eb:SetSize(w, h or 20)
-	eb:SetAutoFocus(false)
-	eb:SetFont(GM.FONT, 10, "")
-	eb:SetTextColor(GM.RGB("text"))
-	eb:SetTextInsets(5, 4, 0, 0)
-	local bg = eb:CreateTexture(nil, "BACKGROUND")
-	bg:SetAllPoints()
-	bg:SetColorTexture(GM.RGB("contLowest"))
-	local mark = eb:CreateTexture(nil, "ARTWORK")
-	mark:SetSize(2, (h or 20) - 2)
-	mark:SetPoint("TOPLEFT", eb, "TOPLEFT", 0, -1)
-	mark:SetColorTexture(GM.RGB("outlineVar"))
-	eb.mark = mark
-	eb:SetScript("OnEscapePressed", function(self)
-		self.dirty = nil
-		self:ClearFocus()
-		if onEscape then onEscape() end
-	end)
-	eb:SetScript("OnTextChanged", function(self, user)
-		if user then
-			self.dirty = true
-			self.mark:SetColorTexture(GM.RGB("accent"))
-		end
-	end)
-	return eb
+	return W.Edit(parent, { w = w, h = h or 20, mode = "mark", onEscape = onEscape })
 end
 
 -- dirty-mark paint for W.DirtyEditBox: the 2px edge strip reads
