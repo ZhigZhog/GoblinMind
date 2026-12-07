@@ -1071,17 +1071,37 @@ function W.Panel(parent, opts)
 		if opts.h then p:SetSize(opts.w, opts.h) else p:SetWidth(opts.w) end
 	end
 	if opts.clip then p:SetClipsChildren(true) end
-	if opts.fill ~= false then GM.Panel(p, opts.fill or "contLowest", opts.border) end
+	if opts.fill ~= false then (opts.paint or GM.Panel)(p, opts.fill or "contLowest", opts.border) end
 	p._panelFill, p._panelBorder = opts.fill or "contLowest", opts.border
 	if opts.animate then W.FadeOnShow(p) end
 	if opts.title == nil then return p end
-	local t = GM.MakeFontString(p, GM.FONT_BOLD, 9, "secondary")
-	t:SetPoint("TOPLEFT", 8, -6)
-	t:SetText(LT(opts.title))
-	t:SetWordWrap(false)
+	local t, count
+	if opts.headerHeight then
+		local hdr = CreateFrame("Frame", nil, p)
+		hdr:SetPoint("TOPLEFT", 0, 0)
+		hdr:SetPoint("TOPRIGHT", 0, 0)
+		hdr:SetHeight(opts.headerHeight)
+		opts.paint(hdr, "contMedium", false)
+		t = opts.makeLabel(hdr, "title")
+		t:SetPoint("LEFT", opts.pad, 0)
+		count = opts.makeLabel(hdr, "count")
+		count:SetPoint("RIGHT", -opts.pad, 0)
+		local divider = hdr:CreateTexture(nil, "BORDER")
+		divider:SetPoint("BOTTOMLEFT", 0, 0)
+		divider:SetPoint("BOTTOMRIGHT", 0, 0)
+		divider:SetHeight(1)
+		divider:SetColorTexture(opts.color("outlineVar"))
+		p.header = hdr
+	else
+		t = GM.MakeFontString(p, GM.FONT_BOLD, 9, "secondary")
+		t:SetPoint("TOPLEFT", 8, -6)
+		t:SetWordWrap(false)
+		count = GM.MakeFontString(p, GM.FONT, 9, "textDim")
+		count:SetPoint("TOPRIGHT", -8, -7)
+	end
+	t:SetText(opts.raw and opts.title or LT(opts.title))
 	p.title, p.titleFs = t, t
-	p.count = GM.MakeFontString(p, GM.FONT, 9, "textDim")
-	p.count:SetPoint("TOPRIGHT", -8, -7)
+	p.count = count
 	return p, t
 end
 

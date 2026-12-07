@@ -67,59 +67,34 @@ end
 -- dense data panes that can't spend 44px on a label
 function ctxMT:Panel(parent, opts)
 	opts = opts or {}
-	local self2 = self
-	-- leaf: the panel owns no container children (the body is its
-	-- own arrange root), so natural measurement goes through here
-	local cont = self:Leaf(parent, {})
-	local shell = cont.frame
-	self:Fill(shell, opts.fill or "contLow")
-	if opts.border ~= false then
-		self:Border(shell, "outlineVar")
-	end
-
 	local pad = Space(opts.pad ~= nil and opts.pad or "md")
-	local headerH = 0
-	if opts.title then
-		headerH = opts.slim and 22 or internal.HEADER_H
-	end
-
-	-- header: title (left) + count text (right) in a fixed strip
-	if opts.title then
-		local hdr = CreateFrame("Frame", nil, shell)
-		hdr:SetPoint("TOPLEFT", 0, 0)
-		hdr:SetPoint("TOPRIGHT", 0, 0)
-		hdr:SetHeight(headerH)
-		self:Fill(hdr, "contMedium")
-		local ttl = hdr:CreateFontString(nil, "OVERLAY")
-		ttl:SetPoint("LEFT", pad, 0)
-		if opts.slim then
-			self:ApplyStyle(ttl, "panelTitle")
-		else
-			ttl:SetFont(self:Font("semibold"),
-				16 * self.textScale, "")
-			ttl:SetTextColor(self:Color("text"))
-		end
-		ttl:SetText(opts.title)
-		local cnt = hdr:CreateFontString(nil, "OVERLAY")
-		cnt:SetPoint("RIGHT", -pad, 0)
-		if opts.slim then
-			self:ApplyStyle(cnt, "panelCount")
-		else
-			cnt:SetFont(self:Font("regular"),
-				14 * self.textScale, "")
-			cnt:SetTextColor(self:Color("textDim"))
-		end
-		cont._header = hdr
-		cont._titleFS = ttl
-		cont._countFS = cnt
-		function cont:SetTitle(t) ttl:SetText(t) end
-		function cont:SetCount(c) cnt:SetText(c or "") end
-		-- divider under the header
-		local dv = hdr:CreateTexture(nil, "BORDER")
-		dv:SetPoint("BOTTOMLEFT", 0, 0)
-		dv:SetPoint("BOTTOMRIGHT", 0, 0)
-		dv:SetHeight(1)
-		dv:SetColorTexture(self:Color("outlineVar"))
+	local headerH = opts.title and (opts.slim and 22 or internal.HEADER_H) or 0
+	local shell = self.widgets.Panel(type(parent) == "table" and parent.frame or parent, {
+		title = opts.title or nil, raw = true, fill = opts.fill or "contLow",
+		border = opts.border ~= false, pad = pad, headerHeight = headerH,
+		paint = function(frame, fill, border)
+			self:Fill(frame, fill)
+			if border then self:Border(frame, "outlineVar") end
+		end,
+		color = function(key) return self:Color(key) end,
+		makeLabel = function(frame, role)
+			local label = frame:CreateFontString(nil, "OVERLAY")
+			local title = role == "title"
+			if opts.slim then
+				self:ApplyStyle(label, title and "panelTitle" or "panelCount")
+			else
+				label:SetFont(self:Font(title and "semibold" or "regular"),
+					(title and 16 or 14) * self.textScale, "")
+				label:SetTextColor(self:Color(title and "text" or "textDim"))
+			end
+			return label
+		end,
+	})
+	local cont = self:Leaf(parent, { frame = shell })
+	if shell.header then
+		cont._header, cont._titleFS, cont._countFS = shell.header, shell.title, shell.count
+		function cont:SetTitle(t) shell.title:SetText(t) end
+		function cont:SetCount(c) shell.count:SetText(c or "") end
 	end
 
 	-- body: managed column inset by pad under the header

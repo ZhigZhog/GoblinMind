@@ -122,6 +122,22 @@ check("GoblinUI edit keeps its placeholder, dirty and commit contract",
     hint_shown and dirty and not edit:IsDirty() and changed == "input" and committed == "input")
 check("GoblinUI edit uses W.Edit", edit_calls == 1)
 
+local panel_factory, panel_calls = W.Panel, 0
+if panel_factory then
+    W.Panel = function(...)
+        panel_calls = panel_calls + 1
+        return panel_factory(...)
+    end
+end
+local managed = GM.ui:Panel(UIParent, {title = "Depth", slim = true, pad = "xs"})
+W.Panel = panel_factory
+managed:SetCount(12)
+check("GoblinUI panel retains its header, count and managed body",
+    managed._header:GetHeight() == 22 and managed._titleFS:GetText() == "Depth"
+    and tonumber(managed._countFS:GetText()) == 12
+    and managed.body.frame:GetParent() == managed._bodyFrame)
+check("GoblinUI panel shares the W.Panel factory", panel_calls == 1)
+
 local panel, title = W.TitledPanel(UIParent, "x", 12, -24, 101, 88)
 check("Titled panel retains native header, count, size and anchors",
     panel.title == title and title:GetText() == "x" and panel.count ~= nil
