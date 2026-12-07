@@ -12,7 +12,11 @@
 - Keep fresh reset opportunities through `/reload`, show why candidates didn't qualify, and warn at login if your price data lacks reset signals. The price watcher keeps the last good data and recovers from stale locks. (#128)
 - Hide expired or below-margin reset opportunities and prevent their buys. An unrelated Linux process no longer blocks the price watcher from starting. (#129)
 - Confirm or cancel commodity purchases in the Market Ask Book, with the quoted total shown before you commit. The embedded Market Plan also refreshes when its quote arrives. (#134)
-- Buy out an ask ladder on its own: shift-click an ask's **BUY** in the Market Ask Book, or run `/goblin ladder <price> [qty]`, to buy every lot up to that unit price one click at a time, within your gold and bag space.
+- Buy out an ask ladder without starting a reset: shift-click **BUY** in the Market Ask Book, or run `/goblin ladder <price> [qty]`, to buy the cheapest lots up to your price and quantity limits, within your gold and bag space. (#138)
+- Sniper rows have separate **Buy** and **Bid +1c** buttons. Clicking the row only selects it. (#141)
+- See whether **POST SCAN** and **CANCEL SCAN** cover all items or selected groups before you run them. (#143)
+- See how much a buy exceeds its budget in the Market plan before confirming the override. (#144)
+- The Reset panel collapses when empty, Shopping explains why **SCAN** is unavailable, and My Auctions keeps a steady height and shows when its data was refreshed. (#145)
 
 ### Tradeskill leveling and crafting
 
@@ -20,6 +24,8 @@
 - Keep crafted-output posting steps open until all stacks are listed, skipping bound copies. (#114)
 - Keep a one-off bulk sale from making slow-selling recipes look more profitable in **LEVEL PLAN**. (#116)
 - Set leveling-plan auction prices when you click to post, using current prices and your posting rules without undercutting your own auctions. (#117)
+- **Craftable Only** and **Can Learn** no longer cancel each other out. Clear filters in one click and see when no recipes match. (#140)
+- Preview skipped recipes and missing materials before adding craftable steps. Clearer button labels distinguish previewing, adding steps, and building the execution plan. (#142)
 
 ### Gathering, fishing, and loot
 
@@ -34,6 +40,11 @@
 - Fix shared gathering spots, peer discovery, board updates, and writ mail being misread by the game client. (#130)
 - Accept remote-board sign-in replies only from the player contacted for registration, and resume pending registrations after `/reload`. (#132)
 - Accept writ replies only from the other player on the writ, distinguishing same-first-name characters when both surnames are known. (#133)
+
+### Interface
+
+- The main-window **Market** tab is now **Shopping**, separate from the Auction House's **Market**. Compact tabs show full names on hover, and submitting an Auction House search opens **Shop**. (#137)
+- Secondary labels and errors are easier to read against dark panels and buttons. (#139)
 
 ## 0.4.0-beta — 2026-12-01
 
