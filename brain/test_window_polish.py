@@ -123,6 +123,18 @@ check("Canonical plain edits retain custom ink and commit on Enter",
         return value == "42" and edit._scripts.OnEditFocusGained == nil
             and edit.color[1] == r and edit.color[2] == g and edit.color[3] == b
     end)())
+check("planner and managed progress bars share fill behavior without changing endpoints",
+    W.Progress ~= nil and (function()
+        local bar = W.Progress(UIParent, { height = 2 })
+        W.SetProgress(bar, 100, 0.4, true)
+        local visible = bar:IsShown() and bar:GetWidth() == 40 and bar:GetHeight() == 2
+        W.SetProgress(bar, 100, 1, true)
+        local managed = W.Progress(UIParent, {})
+        W.SetProgress(managed, 100, 0)
+        local min = managed:GetWidth()
+        W.SetProgress(managed, 100, 2)
+        return visible and not bar:IsShown() and min == 1 and managed:GetWidth() == 100
+    end)())
 check("pooled item rows can replace and clear their action",
     W.RowButton ~= nil and (function()
         local row = W.ItemRow(UIParent, {})

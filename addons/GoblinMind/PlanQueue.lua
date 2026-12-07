@@ -308,11 +308,8 @@ local function Build()
 	ui.summary2:SetJustifyH("LEFT")
 	ui.summary:SetWordWrap(false)
 	-- thin progress bar along the bottom edge of the summary strip
-	ui.prog = ui.sumBar:CreateTexture(nil, "ARTWORK")
-	ui.prog:SetPoint("BOTTOMLEFT", 0, 0)
+	ui.prog = GM.Widgets.Progress(ui.sumBar, { height = 2 })
 	ui.summary2:SetWordWrap(false)
-	ui.prog:SetHeight(2)
-	ui.prog:SetColorTexture(GM.RGB("accent"))
 	ui.prog:Hide()
 
 	-- buttons align under the left column (the plan table's edge)
@@ -586,13 +583,7 @@ end
 -- render on the same accent strip under the summary panel.
 ApplyProg = function()
 	if not ui.prog then return end
-	local frac = ui.scanFrac or ui.planFrac
-	if frac and frac > 0 and frac < 1 then
-		ui.prog:SetWidth(LEFT_W * frac)
-		ui.prog:Show()
-	else
-		ui.prog:Hide()
-	end
+	GM.Widgets.SetProgress(ui.prog, LEFT_W, ui.scanFrac or ui.planFrac, true)
 end
 
 -- scan progress bar: frac in (0,1) shows it, anything else hides it

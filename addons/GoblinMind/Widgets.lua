@@ -714,9 +714,7 @@ function W.LinkChip(parent, w, h)
 end
 
 -- paneled action button, larger variant (contHigh + FONT_BOLD 10
--- accent, centered). No handlers wired — callers SetScript their own
--- OnClick; CraftingUI's secure OPEN overlay needs a bare button to
--- cover. Was an identical Btn triple in CraftingUI/GroupsUI/OpsUI.
+-- accent, centered). Callers bind actions with SetAction.
 function W.ActionBtn(parent, label, w, h, raw)
 	return W.Button(parent, { w = w, h = h, label = label, raw = raw,
 		fill = "contHigh", size = 10, textColor = "accent",
@@ -2443,6 +2441,29 @@ end
 -- pct}; price/vel fall back to GM.ItemEntry's market fields
 -- unless opts.auto = false. opts.onClick fires only on a plain
 -- left click — modified clicks belong to the default chain.
+function W.Progress(parent, opts)
+	if opts.fill then opts.paint(parent, opts.fill) end
+	local bar = parent:CreateTexture(nil, "ARTWORK")
+	if opts.height then
+		bar:SetPoint("BOTTOMLEFT", 0, 0)
+		bar:SetHeight(opts.height)
+	else
+		bar:SetPoint("TOPLEFT", 0, 0)
+		bar:SetPoint("BOTTOMLEFT", 0, 0)
+	end
+	bar:SetColorTexture((opts.color or GM.RGB)("accent"))
+	return bar
+end
+
+function W.SetProgress(bar, width, value, hideAtEnds)
+	if hideAtEnds and not (value and value > 0 and value < 1) then
+		bar:Hide()
+	else
+		bar:SetWidth(math.max(hideAtEnds and 0 or 1, width * math.min(1, math.max(0, value))))
+		if hideAtEnds then bar:Show() end
+	end
+end
+
 function W.ItemRow(parent, opts)
 	opts = opts or {}
 	local h = opts.h or 18

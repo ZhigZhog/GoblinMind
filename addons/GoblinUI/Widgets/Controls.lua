@@ -326,20 +326,19 @@ function ctxMT:Progress(parent, opts)
 	local node = self:Leaf(parent, {})
 	node._h = opts.height or SP.sm
 	node._v = opts.value or 0
-	self:Fill(node.frame, "contLowest")
-	local bar = node.frame:CreateTexture(nil, "ARTWORK")
-	bar:SetPoint("TOPLEFT", 0, 0)
-	bar:SetPoint("BOTTOMLEFT", 0, 0)
-	bar:SetColorTexture(self:Color("accent"))
+	local widgets = self.widgets
+	local bar = widgets.Progress(node.frame, { fill = "contLowest",
+		paint = function(frame, key) self:Fill(frame, key) end,
+		color = function(key) return self:Color(key) end })
 	node.bar = bar
 	function node:onArrange(w)
-		bar:SetWidth(math.max(1, w * math.min(1, math.max(0, self._v))))
+		widgets.SetProgress(bar, w, self._v)
 	end
 	function node:SetValue(v)
 		self._v = v
 		local w = self.frame:GetWidth()
 		if w > 0 then
-			bar:SetWidth(math.max(1, w * math.min(1, math.max(0, v))))
+			widgets.SetProgress(bar, w, v)
 		end
 	end
 	function node:GetValue() return self._v end

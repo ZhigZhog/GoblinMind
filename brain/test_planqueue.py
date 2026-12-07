@@ -179,7 +179,7 @@ GM.Gathering.ItemVetoed = function(id)
 end
 ''')
 src = open('addons/GoblinMind/PlanQueue.lua', encoding='utf-8').read()
-loader = lua.eval('function(src) return load(src, "PlanQueue") end')(src)
+loader = lua.eval('function(src) return (loadstring or load)(src, "PlanQueue") end')(src)
 lua.execute('GM.Print = GM.Print or function() end GM.View = GM.View or {} GM.View.Register = GM.View.Register or function() end')
 lua.execute(r'''
 local function frameish()
