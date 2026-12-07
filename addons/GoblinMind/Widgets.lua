@@ -2358,6 +2358,23 @@ end
 -- Same item contract as W.ItemRow: SetItem(id|{id,name}), hover
 -- tooltip, modified clicks. opts.onClick = plain left click
 -- (modified clicks are consumed by the chain).
+function W.TextRow(parent, opts)
+	local row = CreateFrame("Frame", nil, parent)
+	row:SetHeight(opts.h)
+	if opts.fill then GM.Panel(row, opts.fill, opts.border) end
+	for _, col in ipairs(opts.cols) do
+		local fs = GM.MakeFontString(row, col.font or GM.FONT, col.size or 10, col.color or "text")
+		if col.rightFirst then fs:SetPoint("RIGHT", col.right, 0) end
+		if col.left then fs:SetPoint("LEFT", col.left, 0) end
+		if col.right and not col.rightFirst then fs:SetPoint("RIGHT", col.right, 0) end
+		if col.w then fs:SetWidth(col.w) end
+		if col.align then fs:SetJustifyH(col.align) end
+		fs:SetWordWrap(false)
+		row[col.key] = fs
+	end
+	return row
+end
+
 function W.ColumnRow(parent, opts)
 	opts = opts or {}
 	local h = opts.h or 20

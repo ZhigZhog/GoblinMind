@@ -546,6 +546,11 @@ def run(label, runtime, ref):
         Btn = function(...) return RESET_TEST_BTN(...) end,
         Button = function(...) return RESET_TEST_BTN(...) end,
         Panel = function(...) return CreateFrame("Frame", nil, ...) end,
+        TextRow = function(parent, opts)
+            local row = CreateFrame("Frame", nil, parent)
+            for _, col in ipairs(opts.cols) do row[col.key] = GM.MakeFontString(row) end
+            return row
+        end,
         SetPanelShown = function(frame, shown) frame:SetShown(shown) end,
         NewAppearance = function() end,
     }""")

@@ -52,21 +52,13 @@ local function Report(ok, err)
 	GM.View.Refresh("ah")
 end
 
-local function Row(parent, i, y0, opportunity)
-	local row = CreateFrame("Frame", nil, parent)
-	row:SetHeight(ROW_H)
+local function BuildActionRow(parent, i, y0, opportunity)
+	local row = W.TextRow(parent, { h = ROW_H, cols = {
+		{ key = "name", left = 8, w = 200, align = "LEFT" },
+		{ key = "math", left = 216, right = -128, color = "textDim", align = "LEFT" },
+	} })
 	row:SetPoint("TOPLEFT", 0, y0 - (i - 1) * ROW_H)
 	row:SetPoint("TOPRIGHT", 0, y0 - (i - 1) * ROW_H)
-	row.name = GM.MakeFontString(row, GM.FONT, 10, "text")
-	row.name:SetPoint("LEFT", 8, 0)
-	row.name:SetWidth(200)
-	row.name:SetJustifyH("LEFT")
-	row.name:SetWordWrap(false)
-	row.math = GM.MakeFontString(row, GM.FONT, 10, "textDim")
-	row.math:SetPoint("LEFT", 216, 0)
-	row.math:SetPoint("RIGHT", -128, 0)
-	row.math:SetJustifyH("LEFT")
-	row.math:SetWordWrap(false)
 	row.a = W.Button(row, { w = 56, h = 16, fill = "contHigh",
 		hoverFill = "contHighest", hoverColor = "text", textWidth = 48, wrap = false,
 		clickPulse = opportunity })
@@ -139,8 +131,8 @@ function RU.Build(parent)
 		"resetStaleDays", 1, 1)
 	ui.opp, ui.pos = {}, {}
 	for i = 1, MAX_ROWS do
-		ui.opp[i] = Row(f, i, -6 - HEAD_H, true)
-		ui.pos[i] = Row(f, i, posY - HEAD_H)
+		ui.opp[i] = BuildActionRow(f, i, -6 - HEAD_H, true)
+		ui.pos[i] = BuildActionRow(f, i, posY - HEAD_H)
 	end
 	ui.emptyOpp = Empty(f, -6 - HEAD_H - 4,
 		GM.L("none qualified — scans fill this in"))

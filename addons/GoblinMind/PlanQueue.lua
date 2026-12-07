@@ -39,38 +39,23 @@ local function Segment(parent, x1, y1, x2, y2, key)
 end
 
 local function BuildRow(parent, i)
-	local row = CreateFrame("Frame", nil, parent)
-	row:SetHeight(22)
+	local row = GM.Widgets.TextRow(parent, { h = 22,
+		fill = i % 2 == 0 and "contLow" or "contLowest", border = "contLowest",
+		cols = {
+			{ key = "num", left = 10, w = 18, font = GM.FONT_MED, size = 11, color = "textDim", align = "LEFT" },
+			{ key = "act", left = 34, w = 100, font = GM.FONT_MED, size = 11, align = "LEFT" },
+			{ key = "qty", left = 140, right = -176, size = 11, color = "textDim" },
+			{ key = "price", left = 288, right = -10, rightFirst = true, font = GM.FONT_MED, size = 11, align = "RIGHT" },
+		},
+	})
 	row:SetPoint("TOPLEFT", 4, -4 - (i - 1) * 22)
 	row:SetPoint("TOPRIGHT", -4, -4 - (i - 1) * 22)
-	GM.Panel(row, i % 2 == 0 and "contLow" or "contLowest", "contLowest")
 	row.edge = row:CreateTexture(nil, "ARTWORK")
 	row.edge:SetPoint("TOPLEFT")
 	row.edge:SetPoint("BOTTOMLEFT")
 	row.edge:SetWidth(3)
 	row.edge:SetColorTexture(GM.RGB("accent"))
 	row.edge:Hide()
-	row.num   = GM.MakeFontString(row, GM.FONT_MED, 11, "textDim")
-	row.num:SetPoint("LEFT", 10, 0)
-	row.num:SetWidth(18)
-	row.num:SetJustifyH("LEFT")
-	row.num:SetWordWrap(false)
-	row.act   = GM.MakeFontString(row, GM.FONT_MED, 11, "text")
-	row.act:SetPoint("LEFT", 34, 0)
-	row.act:SetWidth(100)
-	row.act:SetJustifyH("LEFT")
-	row.act:SetWordWrap(false)
-	row.qty   = GM.MakeFontString(row, GM.FONT, 11, "textDim")
-	row.qty:SetPoint("LEFT", 140, 0)
-	-- both text columns get hard bounds: a long name clips right,
-	-- a long desc clips left instead of sliding under the name
-	row.qty:SetPoint("RIGHT", -176, 0)
-	row.qty:SetWordWrap(false)
-	row.price = GM.MakeFontString(row, GM.FONT_MED, 11, "text")
-	row.price:SetPoint("RIGHT", -10, 0)
-	row.price:SetPoint("LEFT", 288, 0)
-	row.price:SetWordWrap(false)
-	row.price:SetJustifyH("RIGHT")
 	return row
 end
 

@@ -85,6 +85,15 @@ check("Chart labels use the shared widget and retain their art anchors",
             and point.point == "BOTTOMRIGHT" and point.rel == "BOTTOMLEFT"
             and point.x == 17 and point.y == 29
     end)())
+check("Plain rows share a widget with fixed or dual-anchored columns",
+    W.TextRow ~= nil and (function()
+        local row = W.TextRow(UIParent, { h = 20, cols = {
+            { key = "a", left = 8, w = 100, align = "LEFT" },
+            { key = "b", left = 120, right = -30, align = "RIGHT" },
+        } })
+        return row:GetHeight() == 20 and row.a:GetWidth() == 100
+            and row.b.points[1].x == 120 and row.b.points[2].x == -30
+    end)())
 local calls = 0
 local button_factory = W.Button
 if button_factory then
