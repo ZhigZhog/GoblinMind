@@ -11,7 +11,8 @@ import goblin_brain as gb
 from ml import dataset
 from value_model import (CALIBRATION_STEP, CALIBRATION_WINDOW, FEATURES,
                          GAP_FEATURE, Predictor, calibration_time,
-                         conformal_offsets, feature_row, finite, residuals)
+                         conformal_offsets, feature_row, finite, observed_prior,
+                         residuals)
 
 
 @dataclass(frozen=True)
@@ -87,10 +88,21 @@ class Tally:
                                  and 0.75 <= coverage <= 0.85)}
 
 
-def examples(inputs, scope):
+def tsm_snapshot(data_dir, scope):
+    path = os.path.join(data_dir, 'AppData.lua')
+    if os.path.isfile(path):
+        realms, _, realm_at, region_at = gb.tsm_items(gb.read_chunks(path))
+        if len(realms) == 1:
+            realm, items = next(iter(realms.items()))
+            if realm.rsplit('-', 1)[-1] == scope.rsplit('-', 1)[-1]:
+                return items, realm_at, region_at
+    return {}, 0, 0
+
+
+def examples(inputs, scope, tsm=None):
     """Use only full-resolution records: daily medians are not next asks."""
-    priors = inputs['priors'].get(scope, {})
-    prior_t = (inputs.get('priors_t') or {}).get(scope)
+    priors, realm_at, region_at = tsm or ({}, 0, 0)
+    prior_at = max(realm_at, region_at)
     drops = {int(i): v for i, v in inputs['drops'].items()}
     vendor_inf = inputs['vendor_inf']
     for iid, series in inputs['hist'].get(scope, {}).items():
@@ -111,7 +123,7 @@ def examples(inputs, scope):
             if baseline is None:
                 continue
             row = feature_row(known, at, iid, vendor_inf, drops,
-                              prior if prior_t and prior_t <= at else {})
+                              observed_prior(prior, prior_at, at))
             yield Example(at, label_at, nxt[1], baseline, row)
 
 
@@ -255,8 +267,9 @@ gap is used only to group the evaluation, never as a model input.
 {breakdown(m['days'])}
 
 The label is the next observed min-buyout, not an actual sale or a
-fixed-horizon forecast. TSM priors must predate the feature row and are
-selected only with sufficient training coverage. Exported features:
+fixed-horizon forecast. Priors come only from a raw TSM AppData snapshot
+known by the feature time and are selected only with sufficient training
+coverage. Exported features:
 {', '.join(m['features'])}.
 """
     tmp = os.fspath(path) + '.tmp'
@@ -270,7 +283,7 @@ selected only with sufficient training coverage. Exported features:
 def run(data_dir, model, device, report_path):
     inputs = dataset.load_inputs(data_dir)
     scope = dataset.pick_scope({'hist': inputs['hist']})
-    rows = list(examples(inputs, scope))
+    rows = list(examples(inputs, scope, tsm_snapshot(data_dir, scope))) if scope else []
     train, test, cut, end = split(rows)
     if not train or not test:
         raise ValueError('value training requires labeled observations on both '

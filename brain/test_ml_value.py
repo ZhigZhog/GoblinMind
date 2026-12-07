@@ -170,11 +170,20 @@ class ValueBacktestTests(unittest.TestCase):
             'priors_t': {SCOPE: 100},
             'vendor_inf': set(), 'drops': {},
         }
-        rows = list(backtest.examples(inputs, SCOPE))
+        book_rows = list(backtest.examples(inputs, SCOPE))
+        self.assertIsNone(book_rows[3].row[1][-2])
+        with tempfile.TemporaryDirectory() as td:
+            snap = Path(td) / 'AppData.lua'
+            snap.write_text(
+                'LoadData("AUCTIONDB_NON_COMMODITY", "TSM-Alliance", '
+                '[[return {downloadTime=100,fields={"itemString","historical"},'
+                'data={{"i:2008","4M"}}}]])\n', encoding='utf-8')
+            tsm = backtest.tsm_snapshot(td, SCOPE)
+        rows = list(backtest.examples(inputs, SCOPE, tsm))
         self.assertEqual((rows[0].row[0], rows[0].target, rows[0].heuristic),
                          (100, 120, 100))
         self.assertIsNone(rows[2].row[1][-2])
-        self.assertIsNotNone(rows[3].row[1][-2])
+        self.assertAlmostEqual(rows[3].row[1][-2], math.log(150 / 150))
         gap = FEATURES.index(GAP_FEATURE)
         self.assertEqual(rows[0].row[1][gap], 0.0)
         self.assertAlmostEqual(rows[2].row[1][gap], math.log1p(10))

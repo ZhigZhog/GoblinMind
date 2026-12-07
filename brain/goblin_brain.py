@@ -416,7 +416,7 @@ def _load_value_model(now):
         except (TypeError, KeyError, ValueError, OverflowError) as exc:
             LOG.warning('ml_models.json value model refused (%s) — heuristics only', exc)
             _ML_CACHE['predictor'] = None
-    return _ML_CACHE['predictor'], value_model.feature_row
+    return _ML_CACHE['predictor'], value_model
 
 
 def load_vendor_inf():
@@ -2658,7 +2658,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     tsm_faction = realm.rsplit('-', 1)[-1] if realm else None
     tsm_consumed = set()
 
-    predictor, value_features = _load_value_model(now)
+    predictor, value_model = _load_value_model(now)
     vendor_inf, drop_sources = load_vendor_inf(), load_drop_sources()
     realms = {}
     for scope, books in books_by_scope.items():
@@ -2757,10 +2757,10 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                     and (book_fresh or not any(
                         prior.get(k) is not None for k in ('p', 'mkt')))):
                 # A TSM snapshot observed after this book cannot be its prior.
-                row = value_features(
+                row = value_model.feature_row(
                     model_history.get(str(iid), ()),
                     now, iid, vendor_inf or None, drop_sources or None,
-                    prior if 0 < tsm_asof <= observed_at[iid] else {},
+                    value_model.observed_prior(prior, tsm_asof, observed_at[iid]),
                     expected=(observed_at[iid], e.get('mb'), e.get('sup')))
                 q = predictor.infer(model_scope, row, calibration)
                 if q and (not anchor or anchor / 25 <= q['p10']

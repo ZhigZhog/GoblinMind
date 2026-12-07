@@ -34,6 +34,10 @@ def calibration_time(now):
     return int(now) // CALIBRATION_STEP * CALIBRATION_STEP
 
 
+def observed_prior(prior, observed_at, at):
+    return prior if observed_at and 0 < observed_at <= at else {}
+
+
 def residuals(price, offsets, target):
     log_target = math.log(target / price)
     lo, mid, hi = offsets
@@ -155,7 +159,7 @@ class Predictor:
                     continue
                 i = bisect_left(times, at - 7 * DAY, 0, j)
                 row = feature_row(series[i:j], at, iid, vendor_inf, drops,
-                                  priors.get(key, {}) if 0 < prior_at <= at else {})
+                                  observed_prior(priors.get(key, {}), prior_at, at))
                 offsets = self.log_quantiles(self.scope, row)
                 if offsets is not None:
                     yield residuals(row[0], offsets, label[1])
