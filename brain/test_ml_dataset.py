@@ -92,6 +92,18 @@ class SaleEventStoreTests(unittest.TestCase):
         self.assertIsNone(self.state['sales'])
         self.assertFalse((self.dir / 'sale_events.json.tmp').exists())
 
+    def test_failed_save_keeps_the_lot_checkpoint(self):
+        now = int(gb.time.time())
+        gb.delta_record({REALM: {'lotsT': now - 600,
+                                 'lots': {'7:4:50:3': 2}}})
+        with patch.object(gb, 'save_sale_events', return_value=False):
+            gb.delta_record({REALM: {'lotsT': now - 300,
+                                     'lots': {'7:4:50:3': 1}}})
+        self.assertEqual(self.state['lotsT'][REALM], now - 600)
+        gb.delta_record({REALM: {'lotsT': now, 'lots': {'7:4:50:3': 1}}})
+        self.assertEqual([e[1:3] for e in self.stored()[REALM]['7']],
+                         [[4, 50]])
+
     def test_events_fold_dedup_on_full_signature(self):
         ev = {'-Alliance': {'7': [[100, 4, 50, 1, 3, 's'],
                                   [100, 2, 60, 1, 3, 'i']]},

@@ -2322,9 +2322,11 @@ def _delta_record(books):
                 e for e in ev if now - e[0] < HIST_KEEP]
         prev[scope] = new_lots
         prev_t[scope] = book_t
+    if not save_sale_events(sales):
+        return  # lot checkpoint stays put — the next pass re-diffs it
     st['lots'] = prev
     st['lotsT'] = prev_t
-    if save_sale_events(sales) and st.get('sales') is not None:
+    if st.get('sales') is not None:
         st['sales'] = None  # promoted — api_state stops carrying it
         _api_put(st, 'lots', 'lotsT', 'sales')
     else:
