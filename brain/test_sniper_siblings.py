@@ -15,6 +15,9 @@ local function noop() end
 local widgetMethods = {
 	SetPoint = noop, SetSize = noop, EnableMouseWheel = noop,
 	SetEnabled = noop, SetTextColor = noop, SetZebra = noop, Add = noop,
+	SetControlEnabled = noop,
+	SetControlText = function(self, text) self.text:SetText(text) end,
+	SetAction = function(self, fn) self:SetScript("OnClick", fn) end,
 	SetColorTexture = noop, SetAlpha = noop,
 	SetText = function(self, text) self.value = text end,
 	SetShown = function(self, shown) self.shown = shown end,

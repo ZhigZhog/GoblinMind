@@ -267,9 +267,11 @@ end
 
 if GM.ui then GM.ui.widgets = W end
 
-function W.Btn(parent, w, label, fn)
+function W.Btn(parent, w, label, fn, opts)
+	opts = opts or {}
 	return W.Button(parent, { w = w, label = label, onClick = fn,
 		fill = "contHigh", hoverFill = "contHighest", hoverColor = "text",
+		disabledAlpha = opts.disabledAlpha,
 		textWidth = w - 8, wrap = false })
 end
 
@@ -2583,9 +2585,7 @@ function W.ColumnRow(parent, opts)
 	opts = opts or {}
 	local h = opts.h or 20
 	local iconSz = opts.icon or 16
-	local row = CreateFrame("Button", nil, parent)
-	row:SetHeight(h)
-	if opts.w then row:SetWidth(opts.w) end
+	local row = W.RowButton(parent, { w = opts.w, h = h })
 	row.bg = row:CreateTexture(nil, "BACKGROUND")
 	row.bg:SetAllPoints()
 	W.HoverTint(row)
@@ -2630,7 +2630,7 @@ function W.ColumnRow(parent, opts)
 	end)
 	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	if opts.onClick then
-		row:SetScript("OnClick", function(self)
+		row:SetAction(function(self)
 			if IsModifiedClick() or not self.id then return end
 			opts.onClick(self, self.id)
 		end)
