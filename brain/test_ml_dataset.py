@@ -116,5 +116,46 @@ class SaleEventStoreTests(unittest.TestCase):
             gb.delta_stats('-Alliance', self.stored())[7]['veln'], 1)
 
 
+DAY = 86400
+
+
+class TieredRetentionTests(unittest.TestCase):
+    NOW = 2000 * DAY + 3600  # an hour into a UTC day
+
+    def test_old_days_roll_into_daily_medians(self):
+        old = 1980 * DAY  # 20 days back: past the 14d tier
+        hist = {REALM: {'7': [[old + 10, 100, 4, 1], [old + 20, 300, 6, 3],
+                              [old + 30, 200, None, 2],
+                              [self.NOW - 60, 90, 1, 1]]}}
+        daily = {}
+        self.assertEqual(gb.roll_book_hist(hist, daily, self.NOW), (3, 1, 0))
+        self.assertEqual(hist[REALM]['7'], [[self.NOW - 60, 90, 1, 1]])
+        date = gb.time.strftime('%Y-%m-%d', gb.time.gmtime(old))
+        self.assertEqual(daily[REALM]['7'], [[date, 200, 5, 3, 3]])
+        self.assertEqual(gb.roll_book_hist(hist, daily, self.NOW), (0, 0, 0))
+
+    def test_partial_day_at_cutoff_stays_full_resolution(self):
+        cut_day = (self.NOW - gb.HIST_KEEP) // DAY * DAY
+        hist = {REALM: {'7': [[cut_day + 5, 100, 1, 1]]}}
+        self.assertEqual(gb.roll_book_hist(hist, {}, self.NOW), (0, 0, 0))
+        self.assertEqual(len(hist[REALM]['7']), 1)
+
+    def test_daily_tier_culls_past_90_days(self):
+        stale = gb.time.strftime('%Y-%m-%d', gb.time.gmtime(1900 * DAY))
+        fresh = gb.time.strftime('%Y-%m-%d', gb.time.gmtime(1950 * DAY))
+        daily = {REALM: {'7': [[stale, 1, 1, 1, 1], [fresh, 2, 2, 2, 2]],
+                         '8': [[stale, 1, 1, 1, 1]]}}
+        self.assertEqual(gb.roll_book_hist({}, daily, self.NOW), (0, 0, 2))
+        self.assertEqual(daily, {REALM: {'7': [[fresh, 2, 2, 2, 2]]}})
+
+    def test_rerolled_day_is_not_double_counted(self):
+        old = 1980 * DAY
+        date = gb.time.strftime('%Y-%m-%d', gb.time.gmtime(old))
+        daily = {REALM: {'7': [[date, 100, 1, 1, 1]]}}
+        hist = {REALM: {'7': [[old + 5, 999, 9, 9]]}}
+        gb.roll_book_hist(hist, daily, self.NOW)
+        self.assertEqual(daily[REALM]['7'], [[date, 100, 1, 1, 1]])
+
+
 if __name__ == '__main__':
     unittest.main()

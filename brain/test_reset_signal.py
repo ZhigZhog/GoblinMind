@@ -93,6 +93,7 @@ class BookEmitResetTests(unittest.TestCase):
             API_BOOK_PATH=str(self.root / 'book.json'),
             HIST_PATH=str(self.root / 'history.json'),
             SALES_PATH=str(self.root / 'sales.json'),
+            HIST_DAILY_PATH=str(self.root / 'daily.json'),
             FILED_PATH=str(self.root / 'filed.json'),
             read_chunks=lambda path: {},
             delta_stats=lambda scope, sales=None: {ITEM: {'vel': 20, 'veln': 14}})

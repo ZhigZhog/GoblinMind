@@ -109,7 +109,7 @@ Primary data = the in-house book feed below.
   Implicit member rows hide the x — removal = catalogue assign.
 - **Ship boundary**: `brain/feeds.json`, `brain/brain.log`,
   `brain/filed_bugs.json`, `brain/book_history.json`,
-  `brain/sale_events.json` are local-only
+  `brain/book_daily.json`, `brain/sale_events.json` are local-only
   (untracked + ignored). `feeds.example.json` is the template.
   SavedVariables live in WTF — never inside the addon folder — so
   personal groups/settings can't ship by construction.
