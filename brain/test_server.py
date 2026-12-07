@@ -451,6 +451,9 @@ def check_server(base, tmp):
           a_i is not None and S in a_i['scopes'], a_i)
 
     print('== keyed registration ==')
+    c, r = req(base, '/v1/register', {'name': 'pre-gate'})
+    tok_before_gate = r.get('token')
+    check('register before enabling gate', c == 200 and tok_before_gate, c)
     with open(gs.CFG_PATH, 'w') as fh:
         json.dump({'install_secret': 'sekrit'}, fh)
     c, _ = req(base, '/v1/register', {'name': 'c'})
@@ -460,7 +463,7 @@ def check_server(base, tmp):
     c, r = req(base, '/v1/register', {'name': 'c', 'key': 'sekrit'})
     check('right key -> 200 + token', c == 200 and r.get('token'), r)
     c, _ = req(base, '/v1/upload',
-               {'scope': S, 't': now, 'items': {'2': item()}}, tok_a)
+               {'scope': S, 't': now, 'items': {'2': item()}}, tok_before_gate)
     check('existing tokens unaffected by gate', c == 200, c)
 
     print('== crowd drop stats ==')
