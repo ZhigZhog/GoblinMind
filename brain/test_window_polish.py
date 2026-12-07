@@ -76,6 +76,39 @@ def window_runtime(runtime, ref=None):
 
 SCENARIO = r"""
 local W = GM.Widgets
+check("Settings segments preserve their geometry and repaint before notifying",
+    W.BoolSegments ~= nil and (function()
+        local value, notified = false, false
+        local on, off
+        local group = W.BoolSegments(UIParent, function()
+            notified = value and on:IsControlSelected() and not off:IsControlSelected()
+        end, function() return value end, function(v) value = v end)
+        local buttons = {}
+        for _, child in ipairs(group.children) do
+            if child.kind == "Button" then table.insert(buttons, child) end
+        end
+        on, off = buttons[1], buttons[2]
+        local initial = not on:IsControlSelected() and off:IsControlSelected()
+        on:Click()
+        return initial and notified and group:GetWidth() == 76 and group:GetHeight() == 18
+            and on:GetWidth() == 38 and off:GetWidth() == 38 and off.points[1].x == 1
+            and on.text:GetText() == "On" and off.text:GetText() == "Off"
+    end)())
+check("Settings cycle buttons wrap and recover from values outside the cycle",
+    W.CycleButton ~= nil and (function()
+        local value, notifications = "custom", 0
+        local button = W.CycleButton(UIParent, function() notifications = notifications + 1 end,
+            84, function() return value end, function(v) value = v end,
+            {"simple", "trader"}, {custom = "Custom", simple = "Simple"})
+        local initial = button.text:GetText()
+        button:Click()
+        local first = button.text:GetText()
+        button:Click()
+        local second = button.text:GetText()
+        button:Click()
+        return initial == "Custom" and first == "Simple" and second == "trader"
+            and value == "simple" and notifications == 3 and button:GetWidth() == 84
+    end)())
 check("Chart labels use the shared widget and retain their art anchors",
     W.ChartLabel ~= nil and (function()
         local art = {}

@@ -83,65 +83,8 @@ end
 
 local EditBox = W.EditBox
 
--- On/Off pair of segment buttons; get()→bool, set(b)
-local function BoolSeg(parent, get, set)
-	local holder = CreateFrame("Frame", nil, parent)
-	holder:SetSize(76, 18)
-	local on = CreateFrame("Button", nil, holder)
-	on:SetSize(38, 18)
-	on:SetPoint("LEFT")
-	GM.Panel(on, "contHigh")
-	on.text = GM.MakeFontString(on, GM.FONT_MED, 9, "textDim")
-	on.text:SetPoint("CENTER")
-	on.text:SetText("On")
-	local off = CreateFrame("Button", nil, holder)
-	off:SetSize(38, 18)
-	off:SetPoint("LEFT", on, "RIGHT", 1, 0)
-	GM.Panel(off, "contHigh")
-	off.text = GM.MakeFontString(off, GM.FONT_MED, 9, "textDim")
-	off.text:SetPoint("CENTER")
-	off.text:SetText("Off")
-	local function paint()
-		local v = get()
-		on.text:SetTextColor(GM.RGB(v and "accent" or "textDim"))
-		off.text:SetTextColor(GM.RGB(not v and "accent" or "textDim"))
-	end
-	on:SetScript("OnClick", function() set(true) paint() S.Refresh() end)
-	off:SetScript("OnClick", function() set(false) paint() S.Refresh() end)
-	holder.paint = paint
-	paint()
-	return holder
-end
-
--- single button cycling a domain; get()→value
-local function CycleBtn(parent, w, get, set, domain, disp)
-	local b = CreateFrame("Button", nil, parent)
-	b:SetSize(w or 76, 18)
-	GM.Panel(b, "contHigh")
-	b.text = GM.MakeFontString(b, GM.FONT_MED, 9, "textDim")
-	b.text:SetPoint("CENTER")
-	local function paint()
-		local v = get()
-		b.text:SetText(disp and disp[v] or tostring(v))
-		b.text:SetTextColor(GM.RGB("text"))
-	end
-	b:SetScript("OnClick", function()
-		local cur = get()
-		for i, v in ipairs(domain) do
-			if v == cur then
-				set(domain[i % #domain + 1])
-				paint()
-				S.Refresh()
-				return
-			end
-		end
-		set(domain[1])
-		paint()
-		S.Refresh()
-	end)
-	b.paint = paint
-	paint()
-	return b
+local function Refresh()
+	S.Refresh()
 end
 
 local function Row(parent, label, y)
@@ -621,7 +564,7 @@ local function Build()
 	end)
 
 	RowAt(gen, "Minimap button", 320, 26)
-	ui.mmHide = BoolSeg(gen,
+	ui.mmHide = W.BoolSegments(gen, Refresh,
 		function() return not GM.Model.Pref("minimapHide") end,
 		function(v)
 			GM.Model.SetPref("minimapHide", not v)
@@ -629,50 +572,50 @@ local function Build()
 		end)
 	ui.mmHide:SetPoint("TOPLEFT", 500, -24)
 	RowAt(gen, "Show beside tooltip", 320, 50)
-	ui.embed = BoolSeg(gen,
+	ui.embed = W.BoolSegments(gen, Refresh,
 		-- the stored flag is INVERTED (embeddedTooltip=true embeds
 		-- into the native tip); the checkbox reads as "side panel"
 		function() return not (GM.Model.Pref("tooltip") or {}).embeddedTooltip end,
 		function(v) GM.Tooltip.SetOption("embeddedTooltip", nil, not v) end)
 	ui.embed:SetPoint("TOPLEFT", 500, -48)
 	RowAt(gen, "Show on modifier", 320, 74)
-	ui.mod = CycleBtn(gen, 76,
+	ui.mod = W.CycleButton(gen, Refresh, 76,
 		function() return (GM.Model.Pref("tooltip") or {}).tooltipShowModifier or "none" end,
 		function(v) GM.Tooltip.SetOption("tooltipShowModifier", nil, v) end,
 		{ "none", "alt", "ctrl" },
 		{ none = "always", alt = "hold Alt", ctrl = "hold Ctrl" })
 	ui.mod:SetPoint("TOPLEFT", 500, -72)
 	RowAt(gen, "Price format", 320, 98)
-	ui.fmt = CycleBtn(gen, 76,
+	ui.fmt = W.CycleButton(gen, Refresh, 76,
 		function() return (GM.Model.Pref("tooltip") or {}).tooltipPriceFormat or "text" end,
 		function(v) GM.Tooltip.SetOption("tooltipPriceFormat", nil, v) end,
 		{ "text", "icon" }, { text = "text", icon = "coin icons" })
 	ui.fmt:SetPoint("TOPLEFT", 500, -96)
 
 	RowAt(gen, "Trade-yell listener", 320, 120)
-	ui.yellListen = BoolSeg(gen,
+	ui.yellListen = W.BoolSegments(gen, Refresh,
 		-- default ON; off stores explicit false, on clears the key
 		function() return GM.Model.Pref("yellListen") ~= false end,
 		function(v) GM.Model.SetPref("yellListen", v and nil or false) end)
 	ui.yellListen:SetPoint("TOPLEFT", 500, -118)
 	Row(gen, "Auto-scan while AH open", 146)
-	ui.autoscan = BoolSeg(gen,
+	ui.autoscan = W.BoolSegments(gen, Refresh,
 		function() return GM.AH.AutoScanOn() end,
 		function(v) GM.AH.SetAutoScan(v) end)
 	ui.autoscan:SetPoint("TOPLEFT", 240, -144)
 	Row(gen, "Market item autoscan", 170)
-	ui.mktScan = BoolSeg(gen,
+	ui.mktScan = W.BoolSegments(gen, Refresh,
 		function() return GM.Model.Pref("mktAutoscan") and true or false end,
 		function(v) GM.Model.SetPref("mktAutoscan", v and true or nil) end)
 	ui.mktScan:SetPoint("TOPLEFT", 240, -168)
 	Row(gen, "Hide unlearned recipes", 194)
-	ui.hideUnl = BoolSeg(gen,
+	ui.hideUnl = W.BoolSegments(gen, Refresh,
 		function() return GM.Model.Pref("hideUnlearned") and true or false end,
 		function(v) GM.Model.SetPref("hideUnlearned", v and true or nil) end)
 	ui.hideUnl:SetPoint("TOPLEFT", 240, -192)
 
 	RowAt(gen, "Task list window", 320, 146)
-	ui.taskList = BoolSeg(gen,
+	ui.taskList = W.BoolSegments(gen, Refresh,
 		function() return GM.View.IsShown("tasks") and true or false end,
 		function(v)
 			if v ~= (GM.View.IsShown("tasks") and true or false) then
@@ -697,7 +640,7 @@ local function Build()
 	local dl = GM.MakeFontString(tt, GM.FONT, 9, "textDim")
 	dl:SetPoint("TOPRIGHT", -96, -4)
 	dl:SetText("Tooltip detail")
-	ui.detail = CycleBtn(tt, 84,
+	ui.detail = W.CycleButton(tt, Refresh, 84,
 		function() return GM.Tooltip.CurrentPreset() end,
 		function(v) GM.Tooltip.ApplyPreset(v) end,
 		{ "simple", "trader", "everything" },
@@ -857,7 +800,7 @@ local function Build()
 			local col, r = (i - 1) % 4, floor((i - 1) / 4)
 			RowAt(gt, GM.GatherMinimap.LABEL[k] or k,
 				12 + col * 148, 26 + r * 24)
-			local seg = BoolSeg(gt,
+			local seg = W.BoolSegments(gt, Refresh,
 				function() return GM.GatherMinimap.Enabled(k) end,
 				function(v) GM.GatherMinimap.Set(k, v) end)
 			seg:SetPoint("TOPLEFT", 12 + col * 148 + 64, -24 - r * 24)
@@ -872,7 +815,7 @@ local function Build()
 	if GM.GatherHUD then
 		local H = GM.GatherHUD
 		RowAt(hp, "SHOW", 12, 26)
-		ui.hudOn = BoolSeg(hp, H.Enabled, H.SetEnabled)
+		ui.hudOn = W.BoolSegments(hp, Refresh, H.Enabled, H.SetEnabled)
 		ui.hudOn:SetPoint("TOPLEFT", 116, -24)
 		local function hudSegs(label, y, steps, fmt, get, set)
 			RowAt(hp, label, 12, y)
@@ -1059,12 +1002,12 @@ local function Build()
 		S.Refresh()
 	end)
 	RowAt(tk, "Locked (no drag)", 320, 22)
-	ui.tkLock = BoolSeg(tk,
+	ui.tkLock = W.BoolSegments(tk, Refresh,
 		function() return tkStore().locked end,
 		function(v) tkStore().locked = v end)
 	ui.tkLock:SetPoint("TOPLEFT", 500, -20)
 	RowAt(tk, "Click-through", 320, 46)
-	ui.tkClick = BoolSeg(tk,
+	ui.tkClick = W.BoolSegments(tk, Refresh,
 		function() return tkStore().click end,
 		function(v)
 			tkStore().click = v
@@ -1072,7 +1015,7 @@ local function Build()
 		end)
 	ui.tkClick:SetPoint("TOPLEFT", 500, -44)
 	RowAt(tk, "Show ticker", 320, 70)
-	ui.tkOn = BoolSeg(tk,
+	ui.tkOn = W.BoolSegments(tk, Refresh,
 		function() return tkStore().on and true or false end,
 		function(v)
 			tkStore().on = v
@@ -1346,9 +1289,9 @@ local function BuildTooltipRows()
 			hov:SetScript("OnLeave", GM.Widgets.HintHide)
 			local ctl
 			if d.kind == "bool" then
-				ctl = BoolSeg(ui.ttHost, d.get, d.set)
+				ctl = W.BoolSegments(ui.ttHost, Refresh, d.get, d.set)
 			else
-				ctl = CycleBtn(ui.ttHost, 84, d.get, d.set,
+				ctl = W.CycleButton(ui.ttHost, Refresh, 84, d.get, d.set,
 					d.domain, ENUM_DISP)
 			end
 			ctl:SetPoint("TOPLEFT", 496, y)

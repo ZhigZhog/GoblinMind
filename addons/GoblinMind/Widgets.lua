@@ -755,6 +755,55 @@ function W.PaintSeg(b, selected)
 	b:SetControlSelected(selected)
 end
 
+function W.BoolSegments(parent, onChange, get, set)
+	local holder = CreateFrame("Frame", nil, parent)
+	holder:SetSize(76, 18)
+	local function Segment(label, value)
+		return W.Button(holder, { w = 38, h = 18, font = GM.FONT_MED,
+			label = label, raw = true, fill = "contHigh", selectedColor = "accent",
+			onClick = function()
+				set(value)
+				holder.paint()
+				onChange()
+			end })
+	end
+	local on = Segment("On", true)
+	local off = Segment("Off", false)
+	on:SetPoint("LEFT")
+	off:SetPoint("LEFT", on, "RIGHT", 1, 0)
+	function holder.paint()
+		local value = get()
+		on:SetControlSelected(value)
+		off:SetControlSelected(not value)
+	end
+	holder.paint()
+	return holder
+end
+
+function W.CycleButton(parent, onChange, w, get, set, domain, display)
+	local b = W.Button(parent, { w = w or 76, h = 18, font = GM.FONT_MED,
+		fill = "contHigh", textColor = "text" })
+	function b.paint()
+		local value = get()
+		b:SetControlText(display and display[value] or tostring(value))
+	end
+	b:SetAction(function()
+		local value = get()
+		local nextValue = domain[1]
+		for i, v in ipairs(domain) do
+			if v == value then
+				nextValue = domain[i % #domain + 1]
+				break
+			end
+		end
+		set(nextValue)
+		b.paint()
+		onChange()
+	end)
+	b.paint()
+	return b
+end
+
 -- scanline fill of a polygon: each horizontal band lays one pooled
 -- rect between its left/right outline crossings, so the shaded
 -- area IS the shape — unified Stellaris-style blob, not a dot
