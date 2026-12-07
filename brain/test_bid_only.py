@@ -71,7 +71,13 @@ local function widget()
 	return setmetatable({
 		SetText = function(self, value) self.value = value end,
 		SetScript = function(self, event, fn) self[event] = fn end,
+		SetAction = function(self, fn) self.OnClick = fn end,
 	}, { __index = function() return function() end end })
+end
+local function click(button)
+	local handler = rawget(button, "OnClick")
+	assert(handler, "click target has no bound action")
+	handler(button)
 end
 local function rows(count)
 	local result = {}
@@ -161,10 +167,10 @@ return {
 		scan(false, function()
 			if zeroBuyout then lots = { zero } end
 			GM.AHUI.Refresh()
-			ui.rows[1]:OnClick()
+			click(ui.rows[1])
 		end)
 		local button = ui.askRows[1].act
-		button:OnClick()
+		click(button)
 		acceptBid()
 		return button.text.value, placed and placed[1], placed and placed[2], ledgerKind
 	end,
