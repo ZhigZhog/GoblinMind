@@ -5,6 +5,7 @@
 	<Script file="Locales\enUS.lua"/>
 	<Script file="Layout\Layout.lua"/>
 	<Script file="Text\Text.lua"/>
+	<Script file="Widgets\Backend.lua"/>
 	<Script file="Widgets\Panels.lua"/>
 	<Script file="Widgets\Controls.lua"/>
 	<Script file="Widgets\Overlays.lua"/>

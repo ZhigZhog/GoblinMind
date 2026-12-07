@@ -151,7 +151,7 @@ local function BuildUI()
 	-- programmatic hide) must keep the session alive: killing it was
 	-- the "open sound, close sound, frozen OPEN" bug — the window hid
 	-- right after the spell opened the line and took the line with it.
-	f:SetScript("OnHide", function()
+	f:HookScript("OnHide", function()
 		-- DefaultFrame() is declared below this scope — inline it.
 		-- IsShown can return secret values on protected frames —
 		-- read + compare inside one pcall (FramePark convention)
