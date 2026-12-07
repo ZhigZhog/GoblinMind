@@ -6,6 +6,10 @@
 
 - The release includes unlimited merchant stock data, so the reset planner can rule out items vendors sell in unlimited quantities even if you haven't visited those vendors. (#154)
 
+### Interface
+
+- Fix missing-label warnings for the Gathering HUD's range buttons and some banking, crafting, and operations controls. (#157)
+
 ## 1.0.0-rc1 — 2026-12-07
 
 ### Auctions and market resets
