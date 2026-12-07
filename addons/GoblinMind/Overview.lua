@@ -126,7 +126,7 @@ local function MakeTable(parent, cols, onClick)
 		row:SetScript("OnLeave", function()
 			GameTooltip:Hide() GM.Widgets.HintHide()
 		end)
-		row:SetScript("OnClick", function()
+		row:SetAction(function()
 			if IsModifiedClick() then
 				if row.id then GM.Ops.Click(row.id) end
 			elseif row.id and onClick then
@@ -988,7 +988,7 @@ local function Build()
 		font = GM.FONT_MED, size = 9, textColor = "secondary", fill = "contMedium" })
 	char:SetPoint("TOPRIGHT", close, "TOPLEFT", -8, -1)
 	char.text:SetWidth(140)
-	char:SetScript("OnClick", function()
+	char:SetAction(function()
 		local chars = GM.Ledger.Chars()
 		if #chars < 2 then return end
 		for i, ck in ipairs(chars) do
@@ -1135,7 +1135,7 @@ local function Build()
 	for i, lab in ipairs(wins) do
 		local seg = W.Segment(chart, lab, 34, 16)
 		seg:SetPoint("TOPRIGHT", -10 - (#wins - i) * 38, -20)
-		seg:SetScript("OnClick", function()
+		seg:SetAction(function()
 			ui.chartWin = lab
 			for j, s in ipairs(ui.winSegs) do
 				W.PaintSeg(s, wins[j] == lab)
@@ -1160,7 +1160,7 @@ local function Build()
 		-- the first account row's in/out column
 		seg:SetPoint("TOPRIGHT", -10 - (#avs - i) * 76, -4)
 		local idx = i
-		seg:SetScript("OnClick", function()
+		seg:SetAction(function()
 			ui.acctView = idx == 2 and "journal" or "accounts"
 			for j, s in ipairs(ui.acctSegs) do
 				W.PaintSeg(s, j == idx)
@@ -1277,7 +1277,7 @@ local function Build()
 		font = GM.FONT_MED, size = 9, textColor = "textDim", fill = "contHigh" })
 	itP.back:SetPoint("TOPRIGHT", -10, -22)
 	itP.back.text:SetText("« BACK")
-	itP.back:SetScript("OnClick", function()
+	itP.back:SetAction(function()
 		ui.page = ui.prevPage or "activity"
 		OV.Refresh()
 	end)
@@ -1285,7 +1285,7 @@ local function Build()
 		font = GM.FONT_MED, size = 9, textColor = "textDim", fill = "contHigh" })
 	itP.target:SetPoint("RIGHT", itP.back, "LEFT", -6, 0)
 	itP.target.text:SetText("TARGET")
-	itP.target:SetScript("OnClick", function()
+	itP.target:SetAction(function()
 		if ui.itemID then
 			GM.PlanQueue.SetItem(ui.itemID)
 			GM.PlanQueue.Show()

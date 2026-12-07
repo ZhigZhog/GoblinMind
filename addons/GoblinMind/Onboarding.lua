@@ -100,7 +100,7 @@ local function Build()
 
 	local close = W.XBtn(f, 16)
 	close:SetPoint("TOPRIGHT", -6, -6)
-	close:SetScript("OnClick", function() f:Hide() end)
+	close:SetAction(function() f:Hide() end)
 	-- every hide that isn't the DONE button = dismissed mid-flow;
 	-- MaybeShow re-opens it at login until the wizard is finished
 	f:SetScript("OnHide", function()

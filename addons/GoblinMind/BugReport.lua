@@ -91,7 +91,7 @@ local function Build()
 
 	local close = W.XBtn(f, 16)
 	close:SetPoint("TOPRIGHT", -6, -6)
-	close:SetScript("OnClick", function() f:Hide() end)
+	close:SetAction(function() f:Hide() end)
 
 	local hint = GM.MakeFontString(f, GM.FONT, 9, "textDim")
 	hint:SetPoint("TOPLEFT", 12, -30)

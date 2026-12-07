@@ -231,7 +231,7 @@ function DU.Refresh(vm)
 				DU.Refresh()
 			end)
 			end
-			row:SetScript("OnClick", function()
+			row:SetAction(function()
 				if not r.id then return end
 				-- the widget's modified-click hook already ran the
 				-- default chain on mousedown — just gate the

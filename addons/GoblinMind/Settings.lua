@@ -590,7 +590,7 @@ local function Build()
 	W.FieldLabel(gen, "First-run guide", 320, 170, 170)
 	ui.replay = W.ActionBtn(gen, "replay", 76, 18)
 	ui.replay:SetPoint("TOPLEFT", 500, -168)
-	ui.replay:SetScript("OnClick", function()
+	ui.replay:SetAction(function()
 		GM.Model.SetPref("obDone", nil)
 		GM.Model.SetPref("obDismissed", nil)
 		if GM.Onboard and GM.Onboard.MaybeShow then GM.Onboard.MaybeShow() end
@@ -778,7 +778,7 @@ local function Build()
 			for i, v in ipairs(steps) do
 				local seg = W.Segment(hp, fmt(v), 52, 18)
 				seg:SetPoint("TOPLEFT", 116 + (i - 1) * 56, -(y - 2))
-				seg:SetScript("OnClick", function() set(v) paint() end)
+				seg:SetAction(function() set(v) paint() end)
 				segs[i] = seg
 			end
 			paint()
@@ -824,7 +824,7 @@ local function Build()
 					format("%d%%", s * 100), 52, 18)
 				seg:SetPoint("TOPLEFT",
 					116 + (i - 1) * 56, -(y - 2))
-				seg:SetScript("OnClick", function()
+				seg:SetAction(function()
 					set(s) paint()
 				end)
 				segs[i] = seg
@@ -1016,7 +1016,7 @@ local function Build()
 		r.name:SetJustifyH("LEFT")
 		local x = W.XBtn(r, 14)
 		x:SetPoint("RIGHT", -4, 0)
-		x:SetScript("OnClick", function()
+		x:SetAction(function()
 			if r.id then GM.Ticker.Del(r.id) end
 			S.Refresh()
 		end)

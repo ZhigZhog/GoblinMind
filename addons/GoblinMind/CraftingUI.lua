@@ -84,7 +84,7 @@ local function CatPrompt(title, cb)
 			p.eb:ClearFocus()
 			p:Hide()
 		end
-		ok:SetScript("OnClick", function() finish(p.eb:GetText()) end)
+		ok:SetAction(function() finish(p.eb:GetText()) end)
 		p.eb:SetScript("OnEnterPressed", function() ok:Click() end)
 		-- existing categories — dropdown rows under the input
 		p.catBtns = {}
@@ -108,7 +108,7 @@ local function CatPrompt(title, cb)
 			b:Show()
 			b.text:SetText(c.name .. "  ×" .. c.n)
 			local name = c.name
-			b:SetScript("OnClick", function()
+			b:SetAction(function()
 				if p.cb then p.cb(name) end
 				p.eb:SetText("")
 				p.eb:ClearFocus()
@@ -198,7 +198,7 @@ local function BuildUI()
 		local b = Btn(f, text, w, 16)
 		ui.filters[key] = b
 		b:SetPoint("LEFT", anchor, "RIGHT", 8, 0)
-		b:SetScript("OnClick", function()
+		b:SetAction(function()
 			ui[key] = not ui[key] or nil
 			if exclusive and ui[key] then ui[exclusive] = nil end
 			ui.recOff = 0
@@ -220,14 +220,14 @@ local function BuildUI()
 			"Brings the default professions frame back and hides this",
 			"window. The GOBLINMIND button on that frame switches back." }
 	end)
-	blizz:SetScript("OnClick", function()
+	blizz:SetAction(function()
 		ui.wantDefault = true
 		ui.frame:Hide() -- OnHide → RestoreDefault parks it back on-screen
 	end)
 	local clearFilters = Btn(f, L("Clear filters"), 110, 16, true)
 	ui.clearFilters = clearFilters
 	clearFilters:SetPoint("LEFT", blizz, "RIGHT", 8, 0)
-	clearFilters:SetScript("OnClick", function()
+	clearFilters:SetAction(function()
 		ui.matsOnly, ui.skillUp, ui.canLearn, ui.recOff = nil, nil, nil, 0
 		ui.search:ClearFocus()
 		if ui.search:GetText() ~= L(SEARCH_HINT) then
@@ -268,7 +268,7 @@ local function BuildUI()
 			"from your current skill to the rank cap —",
 			"preview it here, then queue the steps" }
 	end)
-	planBtn:SetScript("OnClick", function()
+	planBtn:SetAction(function()
 		local prof = ui.selProf or ui.selCatProf
 		if not prof then
 			Footer("select a profession first", true) return
@@ -295,7 +295,7 @@ local function BuildUI()
 	local addCat = Btn(profP, "+ CATEGORY", 92, 16)
 	addCat:SetPoint("BOTTOMLEFT", 8, 6)
 	addCat.text:SetTextColor(GM.RGB("secondary"))
-	addCat:SetScript("OnClick", function()
+	addCat:SetAction(function()
 		CatPrompt("new category", function(name)
 			GM.Crafting.CatCreate(name)
 			ui.selCat, ui.selProf, ui.selCatProf, ui.recOff =
@@ -398,11 +398,11 @@ local function BuildUI()
 	recUp:SetPoint("TOPRIGHT", -124, -4)
 	local recDn = Btn(recP, "▼", 22, 14)
 	recDn:SetPoint("TOPRIGHT", -100, -4)
-	recUp:SetScript("OnClick", function()
+	recUp:SetAction(function()
 		ui.recOff = math.max(0, (ui.recOff or 0) - LIST_ROWS)
 		CU.Refresh()
 	end)
-	recDn:SetScript("OnClick", function()
+	recDn:SetAction(function()
 		ui.recOff = (ui.recOff or 0) + LIST_ROWS
 		CU.Refresh()
 	end)
@@ -618,7 +618,7 @@ local function BuildUI()
 	ui.craftHint:SetPoint("LEFT", ui.craft1, "RIGHT", 8, 0)
 	ui.craftHint:SetWidth(136)
 	ui.craftHint:SetJustifyH("LEFT")
-	ui.craft1:SetScript("OnClick", function()
+	ui.craft1:SetAction(function()
 		if ui.foreign then return CU.ForeignRequest() end
 		if not ui.sel then return end
 		local n = GM.Crafting.Craftable(ui.sel)
@@ -641,7 +641,7 @@ local function BuildUI()
 			"Adds this recipe's reagent checklist to the quest",
 			"tracker, same as Blizzard's Track Recipe button." }
 	end)
-	ui.trackBtn:SetScript("OnClick", function()
+	ui.trackBtn:SetAction(function()
 		if not ui.sel then return end
 		local set = C_TradeSkillUI and C_TradeSkillUI.SetRecipeTracked
 		if not set then
@@ -678,7 +678,7 @@ local function BuildUI()
 			"Categories list at the bottom of the professions panel —",
 			"right-click a category to delete it." }
 	end)
-	ui.catBtn:SetScript("OnClick", function()
+	ui.catBtn:SetAction(function()
 		if not ui.sel then return end
 		local id = ui.sel
 		CatPrompt("category for " .. (GoblinMindCrafting.recipes[id]
@@ -694,7 +694,7 @@ local function BuildUI()
 	emit:SetPoint("BOTTOMRIGHT", -8, 6)
 	GM.Panel(emit, "accent")
 	emit.text:SetTextColor(GM.RGB("contLowest"))
-	emit:SetScript("OnClick", function()
+	emit:SetAction(function()
 		-- pcall: a math/UI error in the emit path must surface in the
 		-- footer, not die silently inside the click handler — and the
 		-- plan window opens before Refresh so a refresh fault can't
@@ -715,7 +715,7 @@ local function BuildUI()
 	emit.text:SetWordWrap(true)
 	clear:SetPoint("RIGHT", emit, "LEFT", -6, 0)
 	ui.emitBtn, ui.clearBtn = emit, clear
-	clear:SetScript("OnClick", function()
+	clear:SetAction(function()
 		GM.Crafting.QueueClear()
 		CU.Refresh()
 		Footer("queue cleared")
@@ -726,7 +726,7 @@ local function BuildUI()
 	qplan.text:SetWordWrap(true)
 	GM.Panel(qplan, "accent")
 	qplan.text:SetTextColor(GM.RGB("contLowest"))
-	qplan:SetScript("OnClick", function()
+	qplan:SetAction(function()
 		local plan = ui.plan
 		if not plan then return end
 		local res, err = GM.Trade.QueuePlan(plan)
@@ -743,7 +743,7 @@ local function BuildUI()
 	-- deliberately unextractable, so they can never register)
 	local xplan = Btn(qP, "x", 22, nil, true)
 	xplan:SetPoint("RIGHT", qplan, "LEFT", -6, 0)
-	xplan:SetScript("OnClick", function()
+	xplan:SetAction(function()
 		ui.plan, ui.planProf = nil, nil
 		CU.Refresh()
 	end)
@@ -1092,7 +1092,7 @@ function CU.Refresh(vm)
 			r.text:SetText(p.label)
 			r.text:SetTextColor(GM.RGB("textDim"))
 			r.sub:SetText("")
-			r:SetScript("OnClick", nil)
+			r:SetAction(nil)
 		elseif p then
 			r:Show()
 			local sel = p.cat and ui.selCat == p.cat
@@ -1111,7 +1111,7 @@ function CU.Refresh(vm)
 					.. " · " .. p.n)
 				or p.n)
 			local key, cat = p.prof, p.cat
-			r:SetScript("OnClick", function(_, btn)
+			r:SetAction(function(_, btn)
 				if cat and btn == "RightButton" then
 					GM.Crafting.CatDelete(cat)
 					if ui.selCat == cat then
@@ -1169,7 +1169,7 @@ function CU.Refresh(vm)
 			r.can:SetText("")
 			r.qbtn:Hide()
 			local cls = row.cls
-			r:SetScript("OnClick", function()
+			r:SetAction(function()
 				ui.recCollapsed = ui.recCollapsed or {}
 				ui.recCollapsed[cls] = not ui.recCollapsed[cls] or nil
 				CU.Refresh()
@@ -1262,7 +1262,7 @@ function CU.Refresh(vm)
 				end)
 			end
 			local id = row.recipeID
-			r:SetScript("OnClick", function(_, btn)
+			r:SetAction(function(_, btn)
 				-- right-click in a category view pulls the recipe out
 				if IsModifiedClick() and row.itemID then
 					GM.Ops.Click(row.itemID)
@@ -1333,7 +1333,7 @@ function CU.Refresh(vm)
 				r.profit:SetTextColor(GM.RGB("textDim"))
 				r.plus:Hide() r.minus:Hide()
 				r.del:Hide() r.craft:Hide()
-				r:SetScript("OnClick", nil)
+				r:SetAction(nil)
 			else
 				r._q, r._id = nil, nil
 				r:Hide()
@@ -1365,13 +1365,13 @@ function CU.Refresh(vm)
 			r.profit:SetText(p and GM.Signed(p) or "—")
 			r.profit:SetTextColor(GM.RGB("textDim"))
 			r.plus:Show() r.minus:Show() r.del:Show() r.craft:Show()
-			r.plus:SetScript("OnClick", function()
+			r.plus:SetAction(function()
 				GM.Crafting.QueueAdd(id, 1) CU.Refresh()
 			end)
-			r.minus:SetScript("OnClick", function()
+			r.minus:SetAction(function()
 				GM.Crafting.QueueAdd(id, -1) CU.Refresh()
 			end)
-			r.del:SetScript("OnClick", function()
+			r.del:SetAction(function()
 				GM.Crafting.QueueSet(id, 0) CU.Refresh()
 			end)
 			-- » = craft the queued amount in one call — Blizzard's
@@ -1382,7 +1382,7 @@ function CU.Refresh(vm)
 			GateCraft(r.craft, id, q.qty, (q.craftable or 0) > 0)
 			r.craft.text:SetTextColor(GM.RGB(
 				(q.craftable or 0) > 0 and "accent" or "textDim"))
-			r.craft:SetScript("OnClick", function()
+			r.craft:SetAction(function()
 				if (q.craftable or 0) < 1 then
 					Footer("no materials on hand", true)
 					return
@@ -1391,7 +1391,7 @@ function CU.Refresh(vm)
 				if not ok then Footer(err, true) end
 				CU.Refresh()
 			end)
-			r:SetScript("OnClick", function()
+			r:SetAction(function()
 				if IsModifiedClick() and q.itemID then
 					GM.Ops.Click(q.itemID)
 				else

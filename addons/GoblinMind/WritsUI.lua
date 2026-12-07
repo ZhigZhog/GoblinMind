@@ -385,7 +385,7 @@ function WU.Build(f)
 	for i, m in ipairs(modes) do
 		local b = MkBtn(sp, m[2], 76, 13)
 		b:SetPoint("TOPRIGHT", -4 - (#modes - i) * 80, -16)
-		b:SetScript("OnClick", function()
+		b:SetAction(function()
 			ui.mode = m[1]
 			ui.scroll = 0
 			ui.drill = nil
@@ -413,7 +413,7 @@ function WU.Build(f)
 	-- back out of a crafter drill
 	ui.drillBack = MkBtn(sp, "« CRAFTERS", 88, 13)
 	ui.drillBack:SetPoint("TOPLEFT", 206, -16)
-	ui.drillBack:SetScript("OnClick", function()
+	ui.drillBack:SetAction(function()
 		ui.drill = nil
 		WU.Paint("shops")
 	end)
@@ -549,7 +549,7 @@ function WU.Build(f)
 	ui.wMsg:SetJustifyH("LEFT")
 	ui.wClear = MkBtn(wp, "CLEAR", 58, 13)
 	ui.wClear:SetPoint("TOPRIGHT", -8, -14)
-	ui.wClear:SetScript("OnClick", function()
+	ui.wClear:SetAction(function()
 		local n = W.ClearDone()
 		ui.wMsg:SetText(n > 0 and (n .. " cleared")
 			or "nothing to clear")
@@ -735,7 +735,7 @@ local function openRequest(row, e)
 		sug.mats and GoldText(sug.mats) or "—",
 		sug.market and GoldText(sug.market) or "—")
 		or "no market data — set a price or send OFFER")
-	pop.send:SetScript("OnClick", function()
+	pop.send:SetAction(function()
 		local qty = math.max(1, math.floor(
 			tonumber(pop.qty:GetText()) or 1))
 		local price = pop.gold:GetCopper()
@@ -808,7 +808,7 @@ local function ShopsPaint(vm)
 				b:SetPoint("TOPLEFT", x, -34)
 				b.text:SetTextColor(GM.RGB(
 					ui.prof == p and "accent" or "textDim"))
-				b:SetScript("OnClick", function()
+				b:SetAction(function()
 					ui.prof = (ui.prof == p) and nil or p
 					ui.scroll = 0
 					WU.Paint("shops")
@@ -859,7 +859,7 @@ local function ShopsPaint(vm)
 			r.act.text:SetTextColor(GM.RGB("accent"))
 			r.act:Show()
 			local ros = e
-			r.act:SetScript("OnClick", function()
+			r.act:SetAction(function()
 				ui.drill = ros
 				ui.scroll = 0
 				WU.Paint("shops")
@@ -947,7 +947,7 @@ local function ShopsPaint(vm)
 					r.act.text:SetText("MAIL")
 					r.act.text:SetTextColor(GM.RGB("accent"))
 					r.act:Show()
-					r.act:SetScript("OnClick", function()
+					r.act:SetAction(function()
 						local wid = W.MailRequest(y.char, {
 							name = l.name,
 							ref = l.id and l.kind ~= "item"
@@ -993,7 +993,7 @@ local function ShopsPaint(vm)
 				r.act.text:SetText("WHISPER")
 				r.act.text:SetTextColor(GM.RGB("accent"))
 				r.act:Show()
-				r.act:SetScript("OnClick", function()
+				r.act:SetAction(function()
 					-- SendTell takes the target as a unit arg —
 					-- "/w <text>" word-splits and eats surnames
 					-- ("Mygiraffe Mage" whispers "Mage" to Mygiraffe)
@@ -1003,7 +1003,7 @@ local function ShopsPaint(vm)
 					end
 				end)
 				r.act2:Show()
-				r.act2:SetScript("OnClick", function()
+				r.act2:SetAction(function()
 					local wid = W.MailRequest(y.char, {
 						name = y.linkName or y.text:sub(1, 40),
 						ref = y.ref, itemID = y.itemID, qty = 1,
@@ -1027,7 +1027,7 @@ local function ShopsPaint(vm)
 				r.act.text:SetTextColor(GM.RGB("accent"))
 				r.act:Show()
 				local ent = e
-				r.act:SetScript("OnClick", function()
+				r.act:SetAction(function()
 					openRequest(r, ent)
 				end)
 			end
@@ -1076,7 +1076,7 @@ local function writRowPaint(r, w, me)
 	r.state:Show(); r.age:Show()
 	local pend = w._pendOp
 	r.fold:SetText(ui.expanded[w.id or "?"] and "-" or "+")
-	r.fold:SetScript("OnClick", function()
+	r.fold:SetAction(function()
 		local k = w.id or "?"
 		ui.expanded[k] = not ui.expanded[k] or nil
 		WU.Paint("writs")
@@ -1106,7 +1106,7 @@ local function writRowPaint(r, w, me)
 		b.text:SetTextColor(GM.RGB(
 			(lbl == "DECLINE" or lbl == "CANCEL" or lbl == "WITHDRAW")
 				and "err" or "accent"))
-		b:SetScript("OnClick", function()
+		b:SetAction(function()
 			WU.Act(w, lbl)
 		end)
 	end
@@ -1193,7 +1193,7 @@ local function detailRowPaint(r, w, me)
 		r.a1.text:SetText("SEND QUOTE")
 		r.a1.text:SetTextColor(GM.RGB("warn"))
 		r.a1:Show()
-		r.a1:SetScript("OnClick", function()
+		r.a1:SetAction(function()
 			WU.Act(w, "SEND QUOTE")
 		end)
 	end

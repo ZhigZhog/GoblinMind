@@ -35,6 +35,7 @@ GM.Widgets = {
 	RowButton = function(parent)
 		local row = CreateFrame("Button", nil, parent)
 		row.bg = row:CreateTexture()
+		row.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
 		return row
 	end,
 	Button = function(parent)

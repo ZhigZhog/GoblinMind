@@ -489,7 +489,7 @@ local function BuildWindow()
 
 	local close = W.XBtn(f, 16)
 	close:SetPoint("TOPRIGHT", -6, -6)
-	close:SetScript("OnClick", function() f:Hide() end)
+	close:SetAction(function() f:Hide() end)
 
 	f.refresh = I.Mount(f)
 

@@ -112,7 +112,7 @@ local function Build()
 	-- Fixed anchor: ui.hint's left edge slides with text length.
 	ui.refreshBtn = MkBtn(f, "REFRESH", 66, 15)
 	ui.refreshBtn:SetPoint("TOPRIGHT", -12, -30)
-	ui.refreshBtn:SetScript("OnClick", function()
+	ui.refreshBtn:SetAction(function()
 		ui.hint:SetText(OR.RefreshBoard(ui.board))
 	end)
 
@@ -178,7 +178,7 @@ local function Build()
 	ui.postMsg:SetPoint("RIGHT", post, "RIGHT", -8, 0)
 	ui.postMsg:SetJustifyH("LEFT")
 	ui.postMsg:SetWordWrap(false)
-	ui.postBtn:SetScript("OnClick", function() OU.Post() end)
+	ui.postBtn:SetAction(function() OU.Post() end)
 	OU.SetItem(nil)
 
 	-- ===== storefront spine =====
@@ -210,7 +210,7 @@ local function Build()
 
 	ui.modeBtn = MkBtn(list, "FIND ITEM", 74, 13)
 	ui.modeBtn:SetPoint("TOPRIGHT", -4, -2)
-	ui.modeBtn:SetScript("OnClick", function()
+	ui.modeBtn:SetAction(function()
 		ui.view = VIEW_NEXT[ui.view] or "orders"
 		ui.browseScroll = 0
 		if ui.view ~= "search" then ui.searchItem = nil end
@@ -237,7 +237,7 @@ local function Build()
 	ui.search:Hide()
 	ui.searchBack = MkBtn(list, "« ITEMS", 60, 13)
 	ui.searchBack:SetPoint("BOTTOMLEFT", 6, 3)
-	ui.searchBack:SetScript("OnClick", function()
+	ui.searchBack:SetAction(function()
 		ui.searchItem = nil
 		ui.browseScroll = 0
 		OU.Refresh()
@@ -800,7 +800,7 @@ local function SecRow(r, e)
 	r.cbg:Show()
 	r.fold:SetText(ui.fold[e.sec] and "+" or "-")
 	r.fold:Show()
-	r.fold:SetScript("OnClick", function()
+	r.fold:SetAction(function()
 		ui.fold[e.sec] = not ui.fold[e.sec] or nil
 		OU.Refresh()
 	end)
@@ -810,7 +810,7 @@ local function SecRow(r, e)
 	r.status:Show()
 	r.gact:SetShown(e.batchable and not ui.fold[e.sec])
 	r.gact.text:SetText(ui.batch[e.sec] and "BATCH ▾" or "BATCH")
-	r.gact:SetScript("OnClick", function()
+	r.gact:SetAction(function()
 		ui.batch[e.sec] = not ui.batch[e.sec] or nil
 		OU.Refresh()
 	end)
@@ -823,7 +823,7 @@ local function ItemRow(r, e, vm)
 	local open = ui.open == ref
 	r.fold:SetText(open and "-" or "+")
 	r.fold:Show()
-	r.fold:SetScript("OnClick", function()
+	r.fold:SetAction(function()
 		ui.open = open and nil or ref
 		OU.Refresh()
 	end)
@@ -857,7 +857,7 @@ local function SvcRow(r, e, vm)
 	local open = ui.open == ref
 	r.fold:SetText(open and "-" or "+")
 	r.fold:Show()
-	r.fold:SetScript("OnClick", function()
+	r.fold:SetAction(function()
 		ui.open = open and nil or ref
 		OU.Refresh()
 	end)
@@ -900,7 +900,7 @@ local function PlanBtn(r, itemID, units, right)
 	r.cacc.text:SetText("PLAN")
 	r.cacc:ClearAllPoints()
 	r.cacc:SetPoint("RIGHT", right or -56, 0)
-	r.cacc:SetScript("OnClick", function()
+	r.cacc:SetAction(function()
 		local n = units()
 		OR.PlanFill(itemID, n)
 		ui.postMsg:SetText(string.format(
@@ -936,7 +936,7 @@ local function WantRow(r, e, vm)
 	r.claim.text:SetText(mine and "CANCEL" or "CLAIM")
 	r.claim:SetWidth(48)
 	r.claim:SetShown(o._pendOp ~= "cancel")
-	r.claim:SetScript("OnClick", function()
+	r.claim:SetAction(function()
 		if mine then
 			OR.Cancel(o.board, o.id, nil)
 			OR.ReserveRelease(o.id)
@@ -997,24 +997,24 @@ local function CommitRow(r, e, vm)
 	r.cforce:SetShown(mine)
 	r.cmats:SetShown(mine and o.mats == "prepaid"
 		and not c.matsGot and c._pendOp ~= "mrecv")
-	r.cmats:SetScript("OnClick", function()
+	r.cmats:SetAction(function()
 		local ok = OR.MailMats and OR.MailMats(o, c)
 		ui.postMsg:SetText(ok
 			and "mats mailed — fingerprint staged on accept"
 			or "mats send failed — attach items at a mailbox")
 		OU.Refresh()
 	end)
-	r.cacc:SetScript("OnClick", function()
+	r.cacc:SetAction(function()
 		OR.Accept(o.board, o.id, c.id)
 		ui.postMsg:SetText("accept staged (flush to apply)")
 		OU.Refresh()
 	end)
-	r.cdeny:SetScript("OnClick", function()
+	r.cdeny:SetAction(function()
 		OR.Deny(o.board, o.id, c.id)
 		ui.postMsg:SetText("deny staged — no stat hit")
 		OU.Refresh()
 	end)
-	r.cforce:SetScript("OnClick", function()
+	r.cforce:SetAction(function()
 		OR.Force(o.board, o.id, c.id)
 		ui.postMsg:SetText("force cancel staged — counts against vendor")
 		OU.Refresh()
@@ -1043,7 +1043,7 @@ local function MineRow(r, e, vm)
 	r.claim:SetWidth(64)
 	r.claim.text:SetWidth(56)
 	r.claim:Show()
-	r.claim:SetScript("OnClick", function()
+	r.claim:SetAction(function()
 		if GM.MailUI and GM.MailUI.PrepareWrit then
 			GM.MailUI.PrepareWrit(o.poster, o.itemID,
 				(c.units or 1) - (c.unitsFilled or 0),
@@ -1071,14 +1071,14 @@ local function CodRow(r, e, vm)
 	r.cdeny:ClearAllPoints()
 	r.cdeny:SetPoint("RIGHT", -2, 0)
 	r.cdeny:SetShown(hit.order ~= nil)
-	r.cacc:SetScript("OnClick", function()
+	r.cacc:SetAction(function()
 		if hit.order and OR.AcceptCOD(hit) then
 			ui.postMsg:SetText("fill staged (flush to apply)")
 			OR.ReserveRetire(hit.order.id, hit.cod)
 		end
 		OU.Refresh()
 	end)
-	r.cdeny:SetScript("OnClick", function()
+	r.cdeny:SetAction(function()
 		if hit.order and OR.RejectCOD(hit) then
 			ui.postMsg:SetText("reject staged (flush to apply)")
 		end
@@ -1105,7 +1105,7 @@ local function DetBtn(r, j, lbl, key, fn)
 	local b = r.b[j]
 	b.text:SetText(lbl)
 	b.text:SetTextColor(GM.RGB(key or "text"))
-	b:SetScript("OnClick", fn)
+	b:SetAction(fn)
 	b:Show()
 end
 
@@ -1158,7 +1158,7 @@ local function DetRow(r, e, vm)
 		end
 	end
 	r.mats:SetShown(not live)
-	r.mats:SetScript("OnClick", function()
+	r.mats:SetAction(function()
 		local nx = { buyer = "crafter", crafter = "prepaid",
 			prepaid = "buyer" }
 		local v = nx[(r.mats.text:GetText() or "")
@@ -1174,7 +1174,7 @@ local function DetRow(r, e, vm)
 		s:ClearFocus()
 	end)
 	r.sug:Show()
-	r.sug:SetScript("OnClick", function()
+	r.sug:SetAction(function()
 		local n = tonumber(r.qty:GetText()) or tonumber(t.qty) or 1
 		local sug = W.Suggest(ref, n)
 		if sug and sug.price then
@@ -1529,7 +1529,7 @@ local function SearchPaint()
 			r.claim.text:SetText("CLAIM")
 			r.claim:SetWidth(48)
 			r.claim:Show()
-			r.claim:SetScript("OnClick", function()
+			r.claim:SetAction(function()
 				local units = math.max(1, math.floor(
 					tonumber(ui.claimQty:GetText()) or 1))
 				OR.Claim(e.board, e.oid, units)
@@ -1639,7 +1639,7 @@ function OU.Refresh(vm)
 			btn.text:SetTextColor(GM.RGB("textDim"))
 		end
 		local bn = b
-		btn:SetScript("OnClick", function()
+		btn:SetAction(function()
 			ui.board = bn; ui.scroll = 0; OU.Refresh()
 		end)
 		ui.boardBtns[i] = btn

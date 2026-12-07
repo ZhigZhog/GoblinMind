@@ -78,6 +78,7 @@ GM.Widgets = {
     end,
     ActionBtn = function(_, label)
         local button = CreateFrame("Button")
+        button.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
         button.text = GM.MakeFontString()
         if label == "FIND ITEM" then mode = button end
         return button

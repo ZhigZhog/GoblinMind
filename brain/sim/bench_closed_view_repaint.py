@@ -71,6 +71,7 @@ local function button(_, text, _, click)
     frame.text = CreateFrame()
     frame.text:SetText(text)
     frame:SetScript("OnClick", click)
+    frame.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
     return frame
 end
 local function panel()

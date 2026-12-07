@@ -2447,10 +2447,7 @@ function W.ItemRow(parent, opts)
 	opts = opts or {}
 	local h = opts.h or 18
 	local iconSz = opts.icon or (h - 4)
-	local row = CreateFrame("Button", nil, parent)
-	row:SetHeight(h)
-	if opts.w then row:SetWidth(opts.w) end
-	W.HoverTint(row)
+	local row = W.RowButton(parent, { h = h, w = opts.w, highlight = true })
 
 	row.icon = row:CreateTexture(nil, "ARTWORK")
 	row.icon:SetSize(iconSz, iconSz)
@@ -2497,7 +2494,7 @@ function W.ItemRow(parent, opts)
 	end)
 	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	if opts.onClick then
-		row:SetScript("OnClick", function(self)
+		row:SetAction(function(self)
 			if IsModifiedClick() or not self.id then return end
 			opts.onClick(self, self.id)
 		end)

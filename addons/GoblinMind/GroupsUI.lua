@@ -110,7 +110,7 @@ local function BuildUI()
 		b.text:SetWordWrap(false)
 		b.text:SetText(p[1])
 		b.key = p[2]
-		b:SetScript("OnClick", function() ui.page = p[2] GU.Refresh() end)
+		b:SetAction(function() ui.page = p[2] GU.Refresh() end)
 		ui.pageSegs[i] = b
 	end
 
@@ -153,7 +153,7 @@ local function BuildUI()
 		row.text:SetWidth(168)
 		row.text:SetJustifyH("LEFT")
 		row.text:SetWordWrap(false)
-		row:SetScript("OnClick", function(self)
+		row:SetAction(function(self)
 			-- a drop resolving on this row shouldn't also select it —
 			-- ui.drag is still set when the release's OnClick fires
 			if ui.drag
@@ -206,7 +206,7 @@ local function BuildUI()
 	end)
 	local addG = Btn(treeP, "+", 18, 18)
 	addG:SetPoint("BOTTOMLEFT", 6, 30)
-	addG:SetScript("OnClick", function()
+	addG:SetAction(function()
 		local v = strtrim(ui.newBox:GetText() or "")
 		if v == "" or v == NEWG_LBL then return end
 		local leaf = GM.Groups.Ensure(v)
@@ -216,7 +216,7 @@ local function BuildUI()
 	end)
 	local renG = Btn(treeP, "REN", 32, 18)
 	renG:SetPoint("LEFT", addG, "RIGHT", 2, 0)
-	renG:SetScript("OnClick", function()
+	renG:SetAction(function()
 		local v = strtrim(ui.newBox:GetText() or "")
 		if v == "" or v == NEWG_LBL or not ui.editPath then return end
 		local _, err = GM.Groups.Rename(ui.editPath, v)
@@ -233,7 +233,7 @@ local function BuildUI()
 	local delG = Btn(treeP, "DEL", 44, 18)
 	ui.delBtn = delG
 	delG:SetPoint("LEFT", renG, "RIGHT", 2, 0)
-	delG:SetScript("OnClick", function(self)
+	delG:SetAction(function(self)
 		local path = editPath()
 		if path == "Base Group" then return end
 		if ui.delArm ~= path then
@@ -252,7 +252,7 @@ local function BuildUI()
 		"Click twice to confirm" } end)
 	local protG = Btn(treeP, "PROT", 36, 18)
 	protG:SetPoint("LEFT", delG, "RIGHT", 2, 0)
-	protG:SetScript("OnClick", function()
+	protG:SetAction(function()
 		if not ui.editPath then return end
 		local g = GM.Groups.db.groups[ui.editPath]
 		if not g then return end
@@ -458,7 +458,7 @@ local function BuildUI()
 			d.title:SetPoint("TOPLEFT", 12, -10)
 			local close = W.XBtn(d, 16)
 			close:SetPoint("TOPRIGHT", -6, -6)
-			close:SetScript("OnClick", function() d:Hide() end)
+			close:SetAction(function() d:Hide() end)
 			local scroll, eb = W.ScrollEdit(d, 524)
 			scroll:SetPoint("TOPLEFT", 10, -30)
 			scroll:SetPoint("BOTTOMRIGHT", -10, 40)
@@ -481,7 +481,7 @@ local function BuildUI()
 		d.title:SetText(mode == "import" and "IMPORT GROUPS"
 			or "EXPORT GROUPS")
 		d.ok.text:SetText(mode == "import" and "IMPORT" or "CLOSE")
-		d.ok:SetScript("OnClick", function()
+		d.ok:SetAction(function()
 			if mode == "export" then d:Hide() return end
 			local ok, n = GM.Groups.Import(d.eb:GetText())
 			if ok then
@@ -505,13 +505,13 @@ local function BuildUI()
 	-- fitted the 186px column on one line and read "R… D… P…"
 	local impG = Btn(treeP, "IMP", 34, 18)
 	impG:SetPoint("BOTTOMLEFT", 6, 8)
-	impG:SetScript("OnClick", function() ShowXfer("import") end)
+	impG:SetAction(function() ShowXfer("import") end)
 	Tip(impG, function() return { "Import groups",
 		"TSM exports, group: lists, or bare item ids",
 		"paste → IMPORT" } end)
 	local expG = Btn(treeP, "EXP", 34, 18)
 	expG:SetPoint("LEFT", impG, "RIGHT", 2, 0)
-	expG:SetScript("OnClick", function() ShowXfer("export") end)
+	expG:SetAction(function() ShowXfer("export") end)
 	Tip(expG, function() return { "Export groups",
 		"TSM-compatible format — paste straight into TSM",
 		"Base Group items export ungrouped" } end)
@@ -556,7 +556,7 @@ local function BuildUI()
 
 		row.edit = Btn(row, "EDIT", 44, 16)
 		row.edit:SetPoint("RIGHT", -6, 0)
-		row.edit:SetScript("OnClick", function()
+		row.edit:SetAction(function()
 			GM.OpsUI.OpenGroup(editPath(), opType)
 		end)
 		Tip(row.edit, function()
@@ -762,13 +762,13 @@ function GU.RefreshMembers(vm)
 				row.x:Hide()
 			else
 				row.x:Show()
-				row.x:SetScript("OnClick", function()
+				row.x:SetAction(function()
 					GM.Groups.Unassign(id)
 					ui.catDirty = true
 					GU.Refresh()
 				end)
 			end
-			row:SetScript("OnClick", nil)
+			row:SetAction(nil)
 		else
 			row:Hide()
 		end
@@ -836,7 +836,7 @@ function GU.RefreshCatalogue(skipRebuild, vm)
 			row.x:Hide()
 			row.name:SetTextColor(GM.NameColor(
 				not e.grp and e.id, "textDim"))
-			row:SetScript("OnClick", function()
+			row:SetAction(function()
 				if ui.drag
 					or (ui.lastDrop and GetTime() - ui.lastDrop < 0.3) then
 					return

@@ -197,7 +197,7 @@ function TU.Refresh(vm)
 		row.txt:SetText(GM.CC(task.key or "text") .. task.text .. "|r")
 		if task.go then
 			row.go.text:SetText(task.go)
-			row.go:SetScript("OnClick", task.fn)
+			row.go:SetAction(task.fn)
 			row.go:Show()
 			row.txt:SetWidth(210)
 		else

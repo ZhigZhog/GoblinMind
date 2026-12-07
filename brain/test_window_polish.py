@@ -123,6 +123,18 @@ check("Canonical plain edits retain custom ink and commit on Enter",
         return value == "42" and edit._scripts.OnEditFocusGained == nil
             and edit.color[1] == r and edit.color[2] == g and edit.color[3] == b
     end)())
+check("pooled item rows can replace and clear their action",
+    W.RowButton ~= nil and (function()
+        local row = W.ItemRow(UIParent, {})
+        local calls = 0
+        row:SetAction(function(self) if self == row then calls = calls + 1 end end)
+        row:Click()
+        row:SetAction(function() calls = calls + 10 end)
+        row:Click()
+        row:SetAction(nil)
+        row:Click()
+        return calls == 11
+    end)())
 check("Settings segments preserve their geometry and repaint before notifying",
     W.BoolSegments ~= nil and (function()
         local value, notified = false, false

@@ -459,7 +459,7 @@ function MA.RefreshPosted(vm)
 				and format("%dh%02dm", floor(tl / 3600), floor(tl % 3600 / 60))
 				or tl >= 60 and format("%dm", floor(tl / 60))
 				or "<1m") or "—")
-			row:SetScript("OnClick", function()
+			row:SetAction(function()
 				if not r.id then return end
 				if IsModifiedClick() then GM.Ops.Click(r)
 				else GM.TargetItem(r.id, r.link, r.key) end
@@ -512,7 +512,7 @@ function MA.RefreshPosted(vm)
 			else
 				row.act:Hide()
 			end
-			row:SetScript("OnClick", function()
+			row:SetAction(function()
 				if not r.id then return end
 				if IsModifiedClick() then GM.Ops.Click(r)
 				else GM.TargetItem(r.id, r.link, r.key) end
@@ -574,7 +574,7 @@ function MA.RefreshBags(vm)
 				ui.excl[id] = not ui.excl[id] and true or nil
 				MA.Refresh()
 			end)
-			row:SetScript("OnClick", function()
+			row:SetAction(function()
 				if not r.id then return end
 				if IsModifiedClick() then GM.Ops.Click(r)
 				else GM.TargetItem(r.id, r.link, r.key) end

@@ -753,7 +753,7 @@ local function Build()
 				-- colors would hide a text-color highlight
 				b.text:SetText((i == selIx
 					and GM.CC("accent") .. "» |r" or "") .. opt)
-				b:SetScript("OnClick", function()
+				b:SetAction(function()
 					onPick(i)
 					db:Hide()
 					db.anchor = nil
@@ -1006,7 +1006,7 @@ local function Build()
 				b.text:SetText(s[1])
 				local cls, sub, label =
 					root[2], s[2], root[1] .. " / " .. s[1]
-				b:SetScript("OnClick", function()
+				b:SetAction(function()
 					ui.search:SetText("")
 					GM.AH.ShopSearch("",
 						{ { classID = cls, subClassID = sub } }, label)
@@ -1166,7 +1166,7 @@ function BuildSavedBox()
 			r.b:Show() r.x:Show()
 			r.b.text:SetText(sv.name or "?")
 			local q, f = sv.q, sv.f
-			r.b:SetScript("OnClick", function()
+			r.b:SetAction(function()
 				ui.search:SetText(q or "")
 				ui.filters = {}
 				for k, v in pairs(f or {}) do ui.filters[k] = v end
@@ -1175,7 +1175,7 @@ function BuildSavedBox()
 				DoSearch()
 			end)
 			local ix = i
-			r.x:SetScript("OnClick", function()
+			r.x:SetAction(function()
 				tremove(GM.Model.Pref("ahSearches") or {}, ix)
 				BuildSavedBox()
 			end)
@@ -1250,7 +1250,7 @@ function BuildGroupsBox()
 				or GM.CC("textDim") .. "[ ] |r")
 				.. strrep("  ", depth) .. GM.Groups.Leaf(g.path)
 				.. GM.CC("secondary") .. "  ×" .. g.n .. "|r")
-			b:SetScript("OnClick", function()
+			b:SetAction(function()
 				local sg = GM.Model.Pref("scanGroups", {})
 				sg[g.path] = (not sg[g.path]) or nil
 				if not next(sg) then
@@ -1374,7 +1374,7 @@ function AU.Refresh(vm)
 					row.act:Hide()
 				end
 				local sel = r
-				row:SetScript("OnClick", function()
+				row:SetAction(function()
 					if IsModifiedClick() then
 						if sel.id then GM.Ops.Click(sel) end
 						return
@@ -1517,7 +1517,7 @@ function AU.Refresh(vm)
 						{ aid = aid, qty = r.qty })
 					AU.Refresh()
 				end)
-				row:SetScript("OnClick", function()
+				row:SetAction(function()
 					if not r.id then return end
 					if IsModifiedClick() then GM.Ops.Click(r)
 					else GM.TargetItem(r.id, r.link, r.key) end
@@ -1567,7 +1567,7 @@ function AU.Refresh(vm)
 				else
 					row.act:Hide()
 				end
-				row:SetScript("OnClick", function()
+				row:SetAction(function()
 					if not r.id then return end
 					if IsModifiedClick() then GM.Ops.Click(r)
 					else GM.TargetItem(r.id, r.link, r.key) end

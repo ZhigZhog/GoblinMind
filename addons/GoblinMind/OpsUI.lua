@@ -143,7 +143,7 @@ local function BuildUI()
 		r:SetPoint("TOPLEFT", 8, -24 - (i - 1) * (ROW_H + 2))
 		r.text:SetText(ot)
 		r.key = ot
-		r:SetScript("OnClick", function()
+		r:SetAction(function()
 			ui.selType = ot
 			ui.selName = nil
 			OU.Refresh()
@@ -159,7 +159,7 @@ local function BuildUI()
 	ui.groupRow = ListRow(opP, 184, 104)
 	ui.groupRow:SetPoint("TOPLEFT", 8, -24)
 	ui.groupRow.text:SetText("‹group overrides›")
-	ui.groupRow:SetScript("OnClick", function()
+	ui.groupRow:SetAction(function()
 		ui.groupMode = true
 		ui.selGroup = ui.selGroup or "Base Group"
 		OU.Refresh()
@@ -184,7 +184,7 @@ local function BuildUI()
 	end)
 	local newBtn = Btn(opP, "+", 24)
 	newBtn:SetPoint("LEFT", newEb, "RIGHT", 4, 0)
-	newBtn:SetScript("OnClick", function()
+	newBtn:SetAction(function()
 		local name = newEb:GetText()
 		if name == NEWOP_LBL then name = "" end
 		local ok, err = GM.Groups.CreateOp(SelType(), name)
@@ -219,7 +219,7 @@ local function BuildUI()
 	local assignBtn = Btn(fldP, "ASSIGN", 54, 16)
 	assignBtn:SetPoint("TOPRIGHT", -8, -20)
 	assignBtn.text:SetFont(GM.FONT_BOLD, 9, "")
-	assignBtn:SetScript("OnClick", function(self)
+	assignBtn:SetAction(function(self)
 		if not CurOp() then return end
 		local entries = {}
 		for _, g in ipairs(GM.Groups.List()) do
@@ -249,7 +249,7 @@ local function BuildUI()
 	ui.grpBtn = Btn(fldP, "GROUP ▾", 76, 16)
 	ui.grpBtn:SetPoint("TOPRIGHT", -8, -20)
 	ui.grpBtn.text:SetFont(GM.FONT_BOLD, 9, "")
-	ui.grpBtn:SetScript("OnClick", function(self)
+	ui.grpBtn:SetAction(function(self)
 		local entries = {}
 		for _, g in ipairs(GM.Groups.List()) do
 			local path = g.path
@@ -282,7 +282,7 @@ local function BuildUI()
 	end)
 	local dupBtn = Btn(fldP, "DUP", 44)
 	dupBtn:SetPoint("LEFT", renEb, "RIGHT", 6, 0)
-	dupBtn:SetScript("OnClick", function()
+	dupBtn:SetAction(function()
 		local ok, new = GM.Groups.DuplicateOp(SelType(), SelName())
 		if ok then ui.selName = new end
 		OU.Refresh()
@@ -292,7 +292,7 @@ local function BuildUI()
 	local delBtn = Btn(fldP, "DEL", 44)
 	delBtn:SetPoint("LEFT", dupBtn, "RIGHT", 6, 0)
 	delBtn.text:SetTextColor(GM.RGB("err"))
-	delBtn:SetScript("OnClick", function(self)
+	delBtn:SetAction(function(self)
 		if not self.armed then
 			self.armed = true
 			self.text:SetText("?")
@@ -391,8 +391,8 @@ local function BuildFieldRow(fldP, fd, idx)
 	if w == "bool" then
 		row.on  = Segment(host, "On", 68);  row.on:SetPoint("TOPLEFT", VAL_X, 0)
 		row.off = Segment(host, "Off", 68); row.off:SetPoint("TOPLEFT", VAL_X + 70, 0)
-		row.on:SetScript("OnClick", function() CommitDiscrete(fd, true) end)
-		row.off:SetScript("OnClick", function() CommitDiscrete(fd, false) end)
+		row.on:SetAction(function() CommitDiscrete(fd, true) end)
+		row.off:SetAction(function() CommitDiscrete(fd, false) end)
 	elseif w == "seg" then
 		row.segs = {}
 		local widths = #fd[6].opts == 3 and { 45, 45, 46 } or { 68, 68 }
@@ -400,7 +400,7 @@ local function BuildFieldRow(fldP, fd, idx)
 		for i, opt in ipairs(fd[6].opts) do
 			local b = Segment(host, opt[1], widths[i])
 			b:SetPoint("TOPLEFT", x, 0)
-			b:SetScript("OnClick", function() CommitDiscrete(fd, opt[2]) end)
+			b:SetAction(function() CommitDiscrete(fd, opt[2]) end)
 			b.optValue = opt[2]
 			row.segs[i] = b
 			x = x + widths[i] + 2
@@ -410,11 +410,11 @@ local function BuildFieldRow(fldP, fd, idx)
 		row.plus  = Segment(host, "+", 18); row.plus:SetPoint("TOPLEFT", VAL_X + VAL_W - 18, 0)
 		row.eb = W.DirtyEditBox(host, VAL_W - 40, ROW_H, OU.Refresh)
 		row.eb:SetPoint("TOPLEFT", VAL_X + 20, 0)
-		row.minus:SetScript("OnClick", function()
+		row.minus:SetAction(function()
 			local cur = tonumber(row.eb:GetText()) or 0
 			CommitDiscrete(fd, math.max((fd[6] and fd[6].min) or 0, cur - 1))
 		end)
-		row.plus:SetScript("OnClick", function()
+		row.plus:SetAction(function()
 			local cur = tonumber(row.eb:GetText()) or 0
 			CommitDiscrete(fd, cur + 1)
 		end)
@@ -428,7 +428,7 @@ local function BuildFieldRow(fldP, fd, idx)
 		-- diagnostic; the triangle reads as a dropdown chevron
 		row.aux = Segment(host, "▼", 18)
 		row.aux:SetPoint("TOPLEFT", VAL_X + VAL_W - 20, 0)
-		row.aux:SetScript("OnClick", function(self)
+		row.aux:SetAction(function(self)
 			local entries = {}
 			for _, src in ipairs(EXPR_SOURCES) do
 				entries[#entries + 1] = { label = "100% " .. src, cb = function()
@@ -450,7 +450,7 @@ local function BuildFieldRow(fldP, fd, idx)
 		row.eb:SetPoint("TOPLEFT", VAL_X, 0)
 		row.aux = Segment(host, "T", 18)
 		row.aux:SetPoint("TOPLEFT", VAL_X + VAL_W - 20, 0)
-		row.aux:SetScript("OnClick", function()
+		row.aux:SetAction(function()
 			if not (UnitIsPlayer("target") and UnitName("target")) then return end
 			local name, realm = UnitName("target")
 			row.eb:SetText((realm and #realm > 0) and (name .. "-" .. realm) or name)
@@ -631,7 +631,7 @@ function OU.Refresh(vm)
 				and (o.users .. (o.users == 1 and " grp" or " grps")) or "")
 				.. (vm.prot[o.name] and " ·" or ""))
 			local name = o.name
-			r:SetScript("OnClick", function()
+			r:SetAction(function()
 				ui.selName = name
 				ui.groupMode = nil -- picking a named op leaves group mode
 				OU.Refresh()

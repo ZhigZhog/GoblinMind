@@ -521,7 +521,7 @@ function VU.Refresh(vm)
 			row.c2:SetText("")
 			row.c3:SetText("")
 			local cls = r.cls
-			row:SetScript("OnClick", function()
+			row:SetAction(function()
 				ui.collapsed[cls] = not ui.collapsed[cls] or nil
 				VU.Refresh()
 			end)
@@ -543,7 +543,7 @@ function VU.Refresh(vm)
 			row.c1:SetText("×" .. (r.qty or 1))
 			-- rows are recycled — shed a previous header's collapse
 			-- handler before the page branch installs its own (sell)
-			row:SetScript("OnClick", nil)
+			row:SetAction(nil)
 			if ui.page == "buy" then
 				local shown = 0
 				if r.alt then
@@ -602,7 +602,7 @@ function VU.Refresh(vm)
 					GM.MerchantBuy(idx, r.qty or 1)
 					VU.Refresh()
 				end)
-				row:SetScript("OnClick", function()
+				row:SetAction(function()
 					if IsModifiedClick() and r.id then
 						GM.Ops.Click(r)
 					end
@@ -625,7 +625,7 @@ function VU.Refresh(vm)
 						VU.Refresh()
 					end
 				end)
-				row:SetScript("OnClick", function(_, btn)
+				row:SetAction(function(_, btn)
 					if btn == "RightButton" then
 						GM.Vendoring.BlacklistToggle(r.id)
 						VU.Refresh()
@@ -649,7 +649,7 @@ function VU.Refresh(vm)
 					pcall(BuybackItem, idx)
 					VU.Refresh()
 				end)
-				row:SetScript("OnClick", function()
+				row:SetAction(function()
 					if IsModifiedClick() and r.id then
 						GM.Ops.Click(r)
 					end

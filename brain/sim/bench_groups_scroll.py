@@ -35,6 +35,7 @@ function widget:GetFrameLevel() return 1 end
 function widget:SetText(text) self.textValue = text end
 function widget:GetText() return self.textValue or "" end
 function widget:SetScript(event, fn) self.scripts[event] = fn end
+function widget:SetAction(fn) self:SetScript("OnClick", fn) end
 function widget:SetShown(shown) self.shown = shown end
 function widget:Show() self.shown = true end
 function widget:Hide() self.shown = false end

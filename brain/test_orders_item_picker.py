@@ -84,6 +84,7 @@ GM = {
         end,
         ActionBtn = function(_, text)
             local w = widget()
+            w.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
             w.text = widget()
             w.text:SetText(text)
             if text == "FIND ITEM" then mode = w end
