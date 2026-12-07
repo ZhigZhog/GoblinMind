@@ -2763,8 +2763,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                     value_model.observed_prior(prior, tsm_asof, observed_at[iid]),
                     expected=(observed_at[iid], e.get('mb'), e.get('sup')))
                 q = predictor.infer(model_scope, row, calibration)
-                if q and (not anchor or anchor / 25 <= q['p10']
-                          <= q['p90'] <= anchor * 25):
+                if value_model.accepts_interval(q, anchor):
                     m.update(q)
             # vel divergence bound: TSM's regionSoldPerDay is a REGION
             # figure — it can sit orders of magnitude from a realm-

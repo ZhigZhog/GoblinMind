@@ -38,6 +38,11 @@ def observed_prior(prior, observed_at, at):
     return prior if observed_at and 0 < observed_at <= at else {}
 
 
+def accepts_interval(quantiles, anchor):
+    return bool(quantiles and (not anchor or anchor / 25 <= quantiles['p10']
+                               <= quantiles['p90'] <= anchor * 25))
+
+
 def residuals(price, offsets, target):
     log_target = math.log(target / price)
     lo, mid, hi = offsets

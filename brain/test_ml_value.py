@@ -52,7 +52,7 @@ class ValueEmitTests(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def emit(self, *, age=60, mb=100, supply='sup=4,', scope=SCOPE,
-             trained=NOW - 100, model=None):
+             trained=NOW - 100, model=None, prior=200):
         self.sv.write_text(
             f'GoblinMindSettings = {{books={{["{scope}"]={{t={NOW - 1},'
             f'items={{[{ITEM}]={{mb={mb},{supply}n=1}}}}}}}}}}',
@@ -60,7 +60,7 @@ class ValueEmitTests(unittest.TestCase):
         art = export.artifact({'value': weights() if model is None else model},
                               {}, trained_t=trained)
         self.artifact.write_text(json.dumps(art), encoding='utf-8')
-        tsm = ({SCOPE: {ITEM: {'p': 200, 'mkt': 200, 'hist': 190}}},
+        tsm = ({SCOPE: {ITEM: {'p': prior, 'mkt': prior, 'hist': 190}}},
                NOW - age, NOW - age, 0)
         with patch.object(gb, 'tsm_items', return_value=tsm):
             gb.cmd_book(str(self.feed), [str(self.out)], realm=SCOPE,
@@ -88,6 +88,11 @@ class ValueEmitTests(unittest.TestCase):
         model['last'] = [[math.log(p), 0] for p in (0.6, 0.8, 0.9)]
         row = self.emit(model=model)
         self.assertEqual([row[k] for k in ('p10', 'p50', 'p90')], [60, 80, 100])
+
+    def test_emit_rejects_an_interval_diverging_from_the_tsm_anchor(self):
+        row = self.emit(prior=5)
+        self.assertFalse({'p10', 'p50', 'p90'} & row.keys())
+        self.assertEqual(row['p'], 100)
 
     def test_hourly_refresh_matches_replay_and_ignores_unresolved_labels(self):
         cut, step = calibration_time(NOW), CALIBRATION_STEP
@@ -184,6 +189,8 @@ class ValueBacktestTests(unittest.TestCase):
                          (100, 120, 100))
         self.assertIsNone(rows[2].row[1][-2])
         self.assertAlmostEqual(rows[3].row[1][-2], math.log(150 / 150))
+        self.assertIsNone(rows[2].anchor)
+        self.assertEqual(rows[3].anchor, 150)
         gap = FEATURES.index(GAP_FEATURE)
         self.assertEqual(rows[0].row[1][gap], 0.0)
         self.assertAlmostEqual(rows[2].row[1][gap], math.log1p(10))
@@ -204,6 +211,17 @@ class ValueBacktestTests(unittest.TestCase):
         self.assertEqual(metrics['coverage'], 1)
         self.assertEqual(metrics['coverage_all'], 2 / 3)
         self.assertEqual(metrics['gap_ood'], 1)
+
+    def test_replay_rejects_the_same_divergent_interval_as_emit(self):
+        cut = calibration_time(NOW)
+        row = (100, [0] * len(FEATURES))
+        validation = [backtest.Example(cut - 2, cut - 1, 140, 100, row)] * 9
+        tail = [backtest.Example(cut, cut + 1, 140, 100, row, anchor)
+                for anchor in (5, 200)]
+        metrics, _ = backtest.evaluate(weights(), SCOPE, validation + tail, cut, cut - 2)
+        self.assertEqual(metrics['predicted'], 1)
+        self.assertEqual(metrics['coverage_all'], 0.5)
+        self.assertEqual(metrics['p50_mae'], 35)
 
     def test_failed_gate_does_not_replace_artifact(self):
         with tempfile.TemporaryDirectory() as td:

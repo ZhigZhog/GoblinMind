@@ -10,7 +10,7 @@ import os
 import goblin_brain as gb
 from ml import dataset
 from value_model import (CALIBRATION_STEP, CALIBRATION_WINDOW, FEATURES,
-                         GAP_FEATURE, Predictor, calibration_time,
+                         GAP_FEATURE, Predictor, accepts_interval, calibration_time,
                          conformal_offsets, feature_row, finite, observed_prior,
                          residuals)
 
@@ -22,6 +22,7 @@ class Example:
     target: int
     heuristic: int
     row: tuple | None
+    anchor: int | None = None
 
 
 HORIZONS = ('<1h', '1–6h', '6–24h', '>24h')
@@ -124,7 +125,9 @@ def examples(inputs, scope, tsm=None):
                 continue
             row = feature_row(known, at, iid, vendor_inf, drops,
                               observed_prior(prior, prior_at, at))
-            yield Example(at, label_at, nxt[1], baseline, row)
+            anchor_prior = observed_prior(prior, realm_at, at)
+            anchor = anchor_prior.get('mkt') or anchor_prior.get('hist')
+            yield Example(at, label_at, nxt[1], baseline, row, anchor)
 
 
 def split(rows):
@@ -186,6 +189,8 @@ def evaluate(weights, scope, replay, cut, cal_start):
                 local = seed['offsets']
             q = (predictor.prices(e.row[0], offsets, local)
                  if offsets is not None and local is not None else None)
+            if not accepts_interval(q, e.anchor):
+                q = None
             gap_ood = e.row is not None and not gap_min <= e.row[1][gap_index] <= gap_max
             total.add(e, q, offsets, gap_ood)
             horizons[horizon(e.label_at - e.at)].add(e, q, offsets, gap_ood)
