@@ -1,6 +1,12 @@
 # GoblinMind changelog
 
-## 1.0.0-rc1 — Unreleased
+## 1.0.0-rc2 — Unreleased
+
+### Auctions and market resets
+
+- The release includes unlimited merchant stock data, so the reset planner can rule out items vendors sell in unlimited quantities even if you haven't visited those vendors. (#154)
+
+## 1.0.0-rc1 — 2026-12-07
 
 ### Auctions and market resets
 
