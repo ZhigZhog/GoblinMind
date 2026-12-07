@@ -76,6 +76,21 @@ def window_runtime(runtime, ref=None):
 
 SCENARIO = r"""
 local W = GM.Widgets
+check("Button option restores selection ink after hover",
+    W.Button ~= nil and (function()
+        local b = W.Button(UIParent, { w = 40, h = 20, label = "x", textColor = "textDim",
+            hoverColor = "text", selectedColor = "accent", hoverSelected = true })
+        local function color(key)
+            local r, g, v = GM.RGB(key)
+            return b.text.color[1] == r and b.text.color[2] == g and b.text.color[3] == v
+        end
+        b:SetControlSelected(true)
+        local selected = color("accent")
+        b._scripts.OnEnter(b)
+        local hovered = color("text")
+        b._scripts.OnLeave(b)
+        return selected and hovered and color("accent")
+    end)())
 check("Tooltip replacement preserves widget hooks and managed rich content",
     W.RichHintShow ~= nil and (function()
         local calls = 0

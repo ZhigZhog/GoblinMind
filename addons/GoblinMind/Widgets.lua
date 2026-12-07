@@ -190,7 +190,7 @@ function W.Button(parent, opts)
 			fill, ink = opts.disabledFill or fill, opts.disabledColor or ink
 		elseif pressed and opts.pressFill then
 			fill, ink = opts.pressFill, opts.pressColor or ink
-		elseif selected then
+		elseif selected and not (opts.hoverSelected and hovered) then
 			fill, ink = opts.selectedFill or fill, opts.selectedColor or ink
 		elseif hovered then
 			fill, ink = opts.hoverFill or fill, opts.hoverColor or ink

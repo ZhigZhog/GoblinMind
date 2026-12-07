@@ -261,21 +261,17 @@ local function Build()
 		VU.Refresh()
 	end)
 	ui.search:SetPoint("TOPLEFT", 12, -56)
-	ui.flipsBtn = Btn(f, 76, "FLIPS ONLY", function()
-		ui.flipsOnly = not ui.flipsOnly or nil
-		ui.flipsBtn.text:SetTextColor(GM.RGB(ui.flipsOnly and "accent"
-			or "textDim"))
-		ui.scroll = 0
-		VU.Refresh()
-	end)
+	ui.flipsBtn = W.Button(f, { w = 76, label = "FLIPS ONLY", textWidth = 68, wrap = false,
+		fill = "contHigh", hoverFill = "contHighest", hoverColor = "text",
+		textColor = "textDim", selectedColor = "accent", hoverSelected = true,
+		tip = "Only vendor stock priced under 85% of market",
+		onClick = function(self)
+			ui.flipsOnly = not ui.flipsOnly or nil
+			self:SetControlSelected(ui.flipsOnly)
+			ui.scroll = 0
+			VU.Refresh()
+		end })
 	ui.flipsBtn:SetPoint("LEFT", ui.search, "RIGHT", 8, 0)
-	ui.flipsBtn.text:SetTextColor(GM.RGB("textDim"))
-	-- W.Btn's hover leave resets to textDim — re-assert the ON color
-	ui.flipsBtn:HookScript("OnLeave", function()
-		ui.flipsBtn.text:SetTextColor(GM.RGB(
-			ui.flipsOnly and "accent" or "textDim"))
-	end)
-	Tip(ui.flipsBtn, "Only vendor stock priced under 85% of market")
 	ui.collapseBtn = Btn(f, 100, "COLLAPSE ALL", function()
 		-- flip the current majority: anything expanded collapses;
 		-- an all-collapsed tree re-expands
