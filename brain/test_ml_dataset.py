@@ -504,6 +504,12 @@ class TrainScaffoldTests(unittest.TestCase):
                               art['metrics']['models'].values()}, {'stub'})
             self.assertEqual(set(art['weights']['norm']),
                              set(F.FEATURE_NAMES))
+            fitted = dict(art, weights={'value': {'scope': REALM}})
+            Path(out).write_text(json.dumps(fitted), encoding='utf-8')
+            original = Path(out).read_bytes()
+            self.assertIsNone(train.run(td, out, only=['demand'], log=lines.append))
+            self.assertEqual(Path(out).read_bytes(), original)
+            self.assertIn('existing artifact left unchanged', lines[-1])
 
 
 class ModelArtifactTests(unittest.TestCase):

@@ -106,6 +106,10 @@ def run(data_dir, out, dry_run=False, device='auto', only=None, k=3,
     if dry_run:
         log('dry run: nothing written (%.1fs)' % (time.time() - t0))
         return None
+    if not any(m['status'] == 'trained' for m in metrics['models'].values()) \
+            and os.path.exists(out):
+        log('no models trained; existing artifact left unchanged')
+        return None
     art = export.artifact(weights, metrics)
     export.write(art, out)
     log('wrote %s (model_v %d, %.1fs)' % (out, art['model_v'],
