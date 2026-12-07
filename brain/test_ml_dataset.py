@@ -157,5 +157,33 @@ class TieredRetentionTests(unittest.TestCase):
         self.assertEqual(daily[REALM]['7'], [[date, 100, 1, 1, 1]])
 
 
+LEDGER_SV = """GoblinMindLedger = {
+    ["byChar"] = {
+        ["Zhig"] = {
+            ["transactions"] = {
+                { ["i"] = 5498, ["ty"] = "sell", ["u"] = 218,
+                  ["t"] = 1795211866, ["q"] = 2,
+                  ["x"] = { ["auctionID"] = 148052990 } },
+                { ["i"] = 3864, ["ty"] = "buy", ["u"] = 50,
+                  ["t"] = 1795211900, ["q"] = 1 },
+                { ["i"] = 3864, ["ty"] = "sell", ["u"] = 1220,
+                  ["t"] = 1795211925 },
+            },
+        },
+    },
+    ["itemStats"] = { [5498] = { ["buyQ"] = 10 } },
+}
+"""
+
+
+class LedgerSellTests(unittest.TestCase):
+    def test_per_transaction_sells_reach_the_brain(self):
+        ledger = gb._parse_sv_tables(LEDGER_SV, ['GoblinMindLedger'])[
+            'GoblinMindLedger']
+        self.assertEqual(list(gb.ledger_sells(ledger['byChar'])),
+                         [('Zhig', 5498, 1795211866, 2, 218),
+                          ('Zhig', 3864, 1795211925, 1, 1220)])
+
+
 if __name__ == '__main__':
     unittest.main()

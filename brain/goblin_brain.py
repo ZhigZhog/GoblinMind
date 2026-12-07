@@ -833,6 +833,21 @@ def load_sv_tables(path, names):
     return {}
 
 
+def ledger_sells(bychar):
+    """Per-transaction sell truth from GoblinMindLedger.byChar — the
+    only "actually sold" labels. Ledger.lua writes one row per sale
+    ({t, ty='sell', i, q, u, x={auctionID}}, TX_CAP 5000 per char), so
+    the brain sees price, qty and time per sale, not just the itemStats
+    aggregates. Yields (char_key, itemID, ts, qty, unit_price)."""
+    for ck, char in bychar.items():
+        tx = (char or {}).get('transactions') or {}
+        for row in (tx.values() if isinstance(tx, dict) else tx):
+            if (isinstance(row, dict) and row.get('ty') == 'sell'
+                    and row.get('i')):
+                yield (ck, int(row['i']), int(row.get('t') or 0),
+                       int(row.get('q') or 1), row.get('u'))
+
+
 def canon_scopes(scopes):
     """{scope: canonical scope}. On Forever GetNormalizedRealmName can
     answer "", so GM.Scope() writes '-Alliance' while the realm's own
@@ -2497,19 +2512,16 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     # velocity per scope — a char's sells attribute to the scope whose
     # realm matches their char key ("Name-Realm" display form)
     vel = {}
-    for ck, char in ledger_bychar.items():
+    for ck, iid, t, qty, _unit in ledger_sells(ledger_bychar):
+        if now - t >= VEL_DAYS * 86400:
+            continue
         crealm = ck.rsplit('-', 1)[-1] if '-' in ck else ''
-        for tx in (char.get('transactions') or {}).values():
-            if (tx.get('ty') != 'sell'
-                    or now - (tx.get('t') or 0) >= VEL_DAYS * 86400):
-                continue
-            targets = [s for s in books_by_scope
-                       if _norm(s.rsplit('-', 1)[0])
-                       == _norm(crealm)] or list(books_by_scope)
-            for s in targets:
-                v = vel.setdefault(s, {})
-                iid = int(tx['i'])
-                v[iid] = v.get(iid, 0) + int(tx.get('q') or 1)
+        targets = [s for s in books_by_scope
+                   if _norm(s.rsplit('-', 1)[0])
+                   == _norm(crealm)] or list(books_by_scope)
+        for s in targets:
+            v = vel.setdefault(s, {})
+            v[iid] = v.get(iid, 0) + qty
 
     # clobber guard: a parse that found no books means the SV was
     # read mid-write, the addon migrated formats, or the player just
