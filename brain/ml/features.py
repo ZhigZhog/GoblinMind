@@ -3,8 +3,10 @@
 Each entry is (name, source, transform, description). `transform`
 names what normalization applies before a model sees the column:
 'log1p' for copper prices, supplies and counts (heavy-tailed), 'none'
-for flags and bounded values. dataset.py fills columns in this order.
+for flags and bounded values. dataset.py fills columns in this order;
+norm_stats / normalize turn them into model inputs.
 """
+import math
 
 WINDOWS = (1, 3, 7)
 
@@ -83,3 +85,44 @@ TARGET_NAMES = [t[0] for t in TARGETS]
 def manifest_entries(defs):
     return [{'name': n, 'source': s, 'transform': tr, 'desc': d}
             for n, s, tr, d in defs]
+
+
+def transform(kind, v):
+    """One column's pre-normalization transform, pure Python so the
+    watcher can apply it at inference without numpy."""
+    if v is None or v != v:
+        return float('nan')
+    return math.log1p(max(v, 0.0)) if kind == 'log1p' else float(v)
+
+
+def norm_stats(X, defs=None):
+    """{name: {'transform', 'mean', 'std', 'cover'}} over the transformed
+    columns of a rows x len(defs) numpy array, NaNs ignored. Rides the
+    artifact so inference normalizes exactly as training did."""
+    import numpy as np
+
+    defs = FEATURES if defs is None else defs
+    out = {}
+    for j, (name, _src, kind, _desc) in enumerate(defs):
+        col = X[:, j].astype(np.float64)
+        ok = ~np.isnan(col)
+        vals = np.log1p(np.clip(col[ok], 0, None)) if kind == 'log1p' \
+            else col[ok]
+        mean = float(vals.mean()) if vals.size else 0.0
+        std = float(vals.std()) if vals.size else 0.0
+        out[name] = {'transform': kind, 'mean': mean,
+                     'std': std if std > 1e-9 else 1.0,
+                     'cover': float(ok.mean()) if col.size else 0.0}
+    return out
+
+
+def normalize(row, stats, names=None):
+    """Transformed + standardized feature row (NaN stays NaN — the
+    model decides how to treat gaps)."""
+    names = FEATURE_NAMES if names is None else names
+    out = []
+    for name, v in zip(names, row):
+        s = stats[name]
+        t = transform(s['transform'], v)
+        out.append((t - s['mean']) / s['std'] if t == t else t)
+    return out

@@ -10,6 +10,7 @@ join against a small slice of the real files; without it those
 checks skip.
 """
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -339,6 +340,51 @@ class BundleSliceTests(unittest.TestCase):
                          before)
         again = gb.roll_book_hist(hist, daily, now)
         self.assertEqual(again[:2], (0, 0))
+
+
+class TrainScaffoldTests(unittest.TestCase):
+    def test_watcher_import_stays_stdlib(self):
+        import subprocess
+        code = ('import sys, goblin_brain; '
+                "bad = {'numpy', 'torch', 'ml'} & set(sys.modules); "
+                'sys.exit(sorted(bad) or 0)')
+        r = subprocess.run([sys.executable, '-c', code],
+                           cwd=os.path.dirname(os.path.abspath(__file__)),
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_normalize_matches_transform(self):
+        stats = {'mb_last': {'transform': 'log1p', 'mean': 1.0, 'std': 2.0},
+                 'dow': {'transform': 'none', 'mean': 3.0, 'std': 1.0}}
+        out = F.normalize([99.0, 5.0], stats, ['mb_last', 'dow'])
+        self.assertAlmostEqual(out[0], (math.log1p(99.0) - 1.0) / 2.0)
+        self.assertEqual(out[1], 2.0)
+        self.assertTrue(math.isnan(F.normalize([None], stats, ['dow'])[0]))
+
+    def test_dry_run_writes_nothing_and_train_exports_stubs(self):
+        try:
+            import numpy  # noqa: F401
+        except ImportError:
+            self.skipTest('numpy not installed')
+        from ml import train
+        with tempfile.TemporaryDirectory() as td:
+            ds.write(DatasetJoinTests().build(), td)
+            out = os.path.join(td, 'ml_models.json')
+            lines = []
+            self.assertIsNone(train.run(td, out, dry_run=True,
+                                        log=lines.append))
+            self.assertFalse(os.path.exists(out))
+            self.assertIn('dry run', lines[-1])
+            art = train.run(td, out, log=lines.append)
+            with open(out) as fh:
+                self.assertEqual(json.load(fh), art)
+            self.assertEqual(set(art), {'model_v', 'trained_t', 'metrics',
+                                        'weights'})
+            self.assertEqual(art['metrics']['rows'], 4)
+            self.assertEqual({m['status'] for m in
+                              art['metrics']['models'].values()}, {'stub'})
+            self.assertEqual(set(art['weights']['norm']),
+                             set(F.FEATURE_NAMES))
 
 
 if __name__ == '__main__':

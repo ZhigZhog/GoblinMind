@@ -4233,10 +4233,24 @@ FEED_CMDS = {'dump', 'watch', 'bugs', 'book', 'emit'}
 OUT_CMDS = {'watch', 'bugs', 'book', 'emit'}
 
 
+def _run_ml_train(argv):
+    # dev-machine training (brain/ml/, never shipped) — imported here
+    # only, so numpy/torch never load on the watcher path
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        from ml import train
+    except ImportError as e:
+        sys.exit('ml-train needs the brain/ml/ package and numpy '
+                 '(dev tree only): %s' % e)
+    train.main(argv)
+
+
 def main():
     argv = sys.argv[1:]
     if not argv:
         argv = _bare_watch_args()
+    if argv[0] == 'ml-train':
+        return _run_ml_train(argv[1:])
     ap = argparse.ArgumentParser()
     ap.add_argument('cmd', choices=sorted(COMMANDS))
     ap.add_argument('appdata', nargs='?',

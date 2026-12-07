@@ -1,0 +1,38 @@
+"""Trained weights -> the ml_models.json artifact the watcher loads.
+
+    {"model_v": 1, "trained_t": <unix ts>, "metrics": {...},
+     "weights": {"norm": {feature: stats}, "<model>": {...}}}
+
+`model_v` is the contract version: bump it whenever the shape of
+`weights` or a model's infer() input changes, so a watcher holding an
+older or newer artifact refuses it and keeps the heuristics.
+"""
+import json
+import os
+import sys
+import time
+
+BRAIN = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BRAIN not in sys.path:
+    sys.path.insert(0, BRAIN)
+
+import goblin_brain as gb  # noqa: E402
+
+MODEL_V = 1
+
+
+def artifact(weights, metrics, trained_t=None):
+    return {'model_v': MODEL_V,
+            'trained_t': int(time.time() if trained_t is None else trained_t),
+            'metrics': metrics, 'weights': weights}
+
+
+def write(art, path):
+    """Atomic write; float NaN/inf are rejected (the watcher's json
+    parse must never see a non-standard token)."""
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as fh:
+        json.dump(art, fh, indent=1, allow_nan=False)
+        fh.write('\n')
+    gb._atomic_replace(tmp, path)
+    return path
