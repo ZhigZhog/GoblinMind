@@ -317,6 +317,21 @@ check("queuing a reset removes its stored opportunity", R.Emit(id) ~= nil and sa
 reset()
 PQ.plan = nil
 GM.AH.bookSubs[1](rows, book)
+assert(saved())
+R.opps = {}
+GoblinMindDB = { vendorInf = { [id] = 1 } }
+check("fresh ladder rejects emitted unlimited stock", why(), "vendor infinite supply")
+fire_event("PLAYER_LOGIN")
+check("login drops saved opportunities for emitted unlimited stock",
+	R.opps[id] == nil and saved() == nil, true)
+local vendorPlan, vendorErr = R.Emit(id)
+check("restored unlimited stock cannot queue a reset",
+	vendorPlan and "queued" or vendorErr, "no qualified reset for this item")
+GoblinMindDB = nil
+
+reset()
+PQ.plan = nil
+GM.AH.bookSubs[1](rows, book)
 R.opps = {}
 GoblinMindSettings.minProfitMargin = 3
 fire_event("PLAYER_LOGIN")

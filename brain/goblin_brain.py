@@ -268,6 +268,8 @@ FISH_POOLS_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'fish_pools.json')
 DROP_SOURCES_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'drop_sources.json')
+VENDOR_INF_PATH = os.path.join(os.path.dirname(
+    os.path.abspath(__file__)), 'vendor_inf.json')
 
 
 def load_recipe_sources():
@@ -351,6 +353,18 @@ def load_vendor_buy(path):
     for iid, cost in re.findall(r'\["i:(\d+)"\]\s*=\s*(\d+)', m.group(1)):
         out[int(iid)] = int(cost)
     return out
+
+
+def load_vendor_inf():
+    """infinite-supply item set — a frozen artifact (`vendor_inf.json`,
+    built by import_vendor_db.py from npc_vendor maxcount=0 rows).
+    A reset needs a supply ceiling; anything a merchant restocks
+    forever has none. Emitted as {id: 1} for O(1) client lookups."""
+    try:
+        with open(VENDOR_INF_PATH, encoding='utf-8') as fh:
+            return {int(i): 1 for i in json.load(fh)}
+    except (OSError, ValueError):
+        return {}
 
 
 def tsm_items(chunks, realm=None):
@@ -475,6 +489,7 @@ def cmd_emit(path, out_path, realm=None):
         'realms': realms,
         'items': flat.get('items', {}),
         'vendorBuy': load_vendor_buy(path),  # TSM VendorSell.Retail → id=cost
+        'vendorInf': load_vendor_inf(),
         'recipeSources': load_recipe_sources(),
         'skillBands': load_recipe_bands(),
         'fishPools': load_fish_pools(),
@@ -2547,6 +2562,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         'vendorBuy': load_vendor_buy(os.path.join(
             _sv_root(sv_arg, root), 'Interface', 'AddOns',
             'TradeSkillMaster_AppHelper', 'AppData.lua')),
+        'vendorInf': load_vendor_inf(),
         'recipeSources': load_recipe_sources(),
         'skillBands': load_recipe_bands(),
         'fishPools': load_fish_pools(),
