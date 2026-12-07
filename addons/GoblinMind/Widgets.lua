@@ -265,6 +265,16 @@ function W.Button(parent, opts)
 	return b
 end
 
+function W.CheckButton(parent, opts)
+	local b = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+	b:SetSize(opts.w, opts.h)
+	b.text = GM.MakeFontString(b, GM.FONT, 9, "textDim")
+	b.text:SetPoint("LEFT", b, "RIGHT", 0, 0)
+	b.text:SetText(opts.label)
+	if opts.onClick then b:HookScript("OnClick", opts.onClick) end
+	return b
+end
+
 if GM.ui then GM.ui.widgets = W end
 
 function W.Btn(parent, w, label, fn, opts)

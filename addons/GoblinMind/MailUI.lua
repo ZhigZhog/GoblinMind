@@ -327,17 +327,11 @@ local function Build()
 	-- COD toggle: when set the copper box feeds SetSendMailCOD
 	-- (payment on delivery) instead of SetSendMailMoney — the writ
 	-- board's escrow mechanism
-	ui.cod = CreateFrame("CheckButton", nil, ui.sendBar,
-		"UICheckButtonTemplate")
-	ui.cod:SetSize(18, 18)
+	ui.cod = W.CheckButton(ui.sendBar, { w = 18, h = 18, label = "COD", onClick = GateSend })
 	-- GoldEdit paints ~19px past its declared width (the trailing
 	-- "c" label) — anchor off the painted edge, not the frame
 	ui.cod:SetPoint("LEFT", ui.money, "LEFT",
 		(ui.money.effW or 108) + 8, 0)
-	ui.cod.text = GM.MakeFontString(ui.cod, GM.FONT, 9, "textDim")
-	ui.cod.text:SetPoint("LEFT", ui.cod, "RIGHT", 0, 0)
-	ui.cod.text:SetText("COD")
-	ui.cod:HookScript("OnClick", GateSend)
 	ui.send = Btn(ui.sendBar, 52, "SEND", function() MU.Send() end, { textColor = "accent" })
 	ui.send:SetPoint("LEFT", ui.cod.text, "RIGHT", 6, 0)
 	local clear = Btn(ui.sendBar, 52, "CLEAR", function()
