@@ -67,6 +67,7 @@ def setup_logging(verbose=False, log_path=None):
 
 CHUNK_RE = re.compile(
     r'select\(2, \.\.\.\)\.LoadData\("([^"]+)","([^"]+)",\[\[(.*)\]\]\)')
+APPDATA_SETTLE_SECONDS = 20
 
 
 # ---------- mini Lua table-literal parser ----------
@@ -2342,8 +2343,17 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     tsm_realm_age = tsm_region_age = 0
     if os.path.basename(sv_arg).lower() != 'goblinmind.lua' \
             and os.path.exists(sv_arg):
+        if for_release:
+            before = os.stat(sv_arg)
+            if time.time() - before.st_mtime < APPDATA_SETTLE_SECONDS:
+                raise ValueError(f'AppData.lua is still settling; retry after '
+                                 f'{APPDATA_SETTLE_SECONDS} seconds: {sv_arg}')
         tsm_by_scope, _, tsm_realm_age, tsm_region_age = \
             tsm_items(read_chunks(sv_arg), realm)
+        if for_release:
+            after = os.stat(sv_arg)
+            if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
+                raise ValueError(f'AppData.lua changed during the book emit; retry: {sv_arg}')
     if for_release and not any(tsm_by_scope.values()):
         raise ValueError(f'no auction items in {sv_arg}')
 
@@ -3555,7 +3565,7 @@ def _watch_single_instance():
         return
 
 
-def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
+def cmd_watch(appdata, outs, interval=5, settle=APPDATA_SETTLE_SECONDS, feed='tsm',
               root=None, feedname=None, realm=None):
     """Poll AppData mtime; emit after the file goes quiet. The TSM
     desktop app rewrites chunks non-atomically, so a fresh mtime is
@@ -4032,7 +4042,7 @@ def main():
                          'path, or a GoblinMind.lua SV path')
     ap.add_argument('out', nargs='*')
     ap.add_argument('--interval', type=float, default=5)
-    ap.add_argument('--settle', type=float, default=20)
+    ap.add_argument('--settle', type=float, default=APPDATA_SETTLE_SECONDS)
     ap.add_argument('--feed', choices=['tsm', 'book'], default='tsm',
                     help='watch: data source — tsm AppData or the '
                          'in-house book feed')

@@ -60,6 +60,11 @@ class PackageReleaseTests(unittest.TestCase):
             'data={{2008,9C,V8},{2009,CG,J8}}}]])\n',
             encoding="utf-8",
         )
+        self.settle_appdata()
+
+    def settle_appdata(self):
+        settled_at = time.time() - 60
+        os.utime(self.appdata, (settled_at, settled_at))
 
     def write_book(self, timestamp):
         self.sv.write_text(
@@ -133,6 +138,7 @@ class PackageReleaseTests(unittest.TestCase):
             with self.subTest(exists=exists):
                 if exists:
                     self.appdata.touch()
+                    self.settle_appdata()
                 result = self.package(str(self.appdata))
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn(error, result.stderr)
@@ -151,6 +157,18 @@ class PackageReleaseTests(unittest.TestCase):
                               result.stderr)
                 self.assertFalse(self.archive.exists())
                 self.assertEqual(self.data.read_bytes(), STALE)
+
+    def test_recent_appdata_with_unfinished_chunk_is_rejected(self):
+        started = int(time.time())
+        self.write_book(started)
+        self.write_appdata(started - 60)
+        with self.appdata.open("a", encoding="utf-8") as appdata:
+            appdata.write('select(2, ...).LoadData("AUCTIONDB_COMMODITY",')
+
+        result = self.package(str(self.appdata))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("AppData.lua is still settling", result.stderr)
+        self.assertFalse(self.archive.exists())
 
 
 if __name__ == "__main__":
