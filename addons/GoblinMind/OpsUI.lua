@@ -192,10 +192,6 @@ end
 local WIN_W, WIN_H = 860, 560
 local TYPE_ROWS, OP_ROWS = 9, 18
 
-local function Panel(parent, x, w, title)
-	return W.ColPanel(parent, x, w, title, -34)
-end
-
 local function ListRow(parent, w, textW)
 	local r = CreateFrame("Button", nil, parent)
 	r:SetSize(w, ROW_H)
@@ -225,7 +221,7 @@ local function BuildUI()
 	ui.frame = f
 
 	-- left: op types
-	local typeP = Panel(f, 10, 140, "TYPE")
+	local typeP = W.ColPanel(f, 10, 140, "TYPE", -34)
 	ui.typeRows = {}
 	for i, ot in ipairs(GM.Groups.OP_TYPES) do
 		local r = ListRow(typeP, 124)
@@ -243,7 +239,7 @@ local function BuildUI()
 	-- middle: named ops of the selected type. Row 1 is a pinned
 	-- pseudo-entry that swaps the fields pane to the per-group
 	-- override editor (the merged GROUPS-tab ops surface)
-	local opP = Panel(f, 156, 200, "OPERATIONS")
+	local opP = W.ColPanel(f, 156, 200, "OPERATIONS", -34)
 	ui.opPanel = opP
 	ui.groupRow = ListRow(opP, 184, 104)
 	ui.groupRow:SetPoint("TOPLEFT", 8, -24)
@@ -291,7 +287,7 @@ local function BuildUI()
 	end)
 
 	-- right: fields for the selected op
-	local fldP = Panel(f, 362, WIN_W - 372, "FIELDS")
+	local fldP = W.ColPanel(f, 362, WIN_W - 372, "FIELDS", -34)
 	ui.fldPanel = fldP
 	ui.fldHeader = GM.MakeFontString(fldP, GM.FONT_BOLD, 10, "accent")
 	ui.fldHeader:SetPoint("TOPLEFT", 8, -20)

@@ -162,13 +162,6 @@ end
 
 -- ============ home view ============
 
-local function Panel(f, point, w, h, title)
-	local p = W.TitledPanel(f, title)
-	p:SetSize(w, h)
-	p:SetPoint(unpack(point))
-	return p
-end
-
 local function TaskLines()
 	local out = {}
 	-- owned auctions / undercuts
@@ -228,7 +221,7 @@ function DB.MountHome(host)
 	if w <= 0 then w = 680 end
 	local half = (w - 10) / 2
 
-	local tasks = Panel(host, { "TOPLEFT", 0, 0 }, half, 170, "TASKS")
+	local tasks = W.TitledPanel(host, "TASKS", 0, 0, half, 170)
 	local taskRows = {}
 	for i = 1, 6 do
 		local fs = GM.MakeFontString(tasks, GM.FONT, 10, "text")
@@ -239,7 +232,7 @@ function DB.MountHome(host)
 		taskRows[i] = fs
 	end
 
-	local acct = Panel(host, { "TOPLEFT", half + 10, 0 }, half, 170, "ACCOUNT")
+	local acct = W.TitledPanel(host, "ACCOUNT", half + 10, 0, half, 170)
 	local gold = GM.MakeFontString(acct, GM.FONT_BOLD, 14, "accent")
 	gold:SetPoint("TOPLEFT", 10, -26)
 	local acctSub = GM.MakeFontString(acct, GM.FONT, 9, "secondary")
@@ -259,7 +252,7 @@ function DB.MountHome(host)
 	acctSub2:SetWordWrap(false)
 
 	-- BUDGETS: envelope accounts — name · kind · alloc · left · reset/del
-	local bud = Panel(host, { "TOPLEFT", 0, -178 }, w, 162, "BUDGETS")
+	local bud = W.TitledPanel(host, "BUDGETS", 0, -178, w, 162)
 	local toLedger = CreateFrame("Button", nil, bud)
 	toLedger:SetSize(60, 14)
 	toLedger:SetPoint("TOPRIGHT", -6, -5)
@@ -289,7 +282,7 @@ function DB.MountHome(host)
 	local addRow = Wd.AcctAdd(bud)
 	addRow:SetPoint("BOTTOMLEFT", 12, 8)
 
-	local recent = Panel(host, { "TOPLEFT", 0, -348 }, w, 118, "RECENT LEDGER")
+	local recent = W.TitledPanel(host, "RECENT LEDGER", 0, -348, w, 118)
 	local recentRows = {}
 	for i = 1, 5 do
 		local fs = GM.MakeFontString(recent, GM.FONT, 10, "textDim")

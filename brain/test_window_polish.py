@@ -73,6 +73,17 @@ def window_runtime(runtime, ref=None):
 
 SCENARIO = r"""
 local W = GM.Widgets
+local panel, title = W.TitledPanel(UIParent, "x", 12, -24, 101, 88)
+check("Titled panel retains native header, count, size and anchors",
+    panel.title == title and title:GetText() == "x" and panel.count ~= nil
+    and panel:GetWidth() == 101 and panel:GetHeight() == 88
+    and panel.points[1].x == 12 and panel.points[1].y == -24)
+local column = W.ColPanel(UIParent, 13, 100, "x", 0, 0)
+check("Column panel retains its header and column anchors",
+    column.titleFs:GetText() == "x" and column.count ~= nil and column:GetWidth() == 100
+    and column.points[1].x == 13 and column.points[1].y == 0 and column.points[2].y == 0)
+check("Both panel presets use one constructor API", type(W.Panel) == "function")
+
 local hits = 0
 local button = W.Btn(UIParent, 72, "x", function() hits = hits + 1 end)
 button:Click()

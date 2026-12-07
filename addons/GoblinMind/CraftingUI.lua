@@ -28,10 +28,6 @@ local PROF_W, REC_W = 180, 440
 local PROF_ROWS, LIST_ROWS = 16, 21
 local QUEUE_DETAIL_ROWS = 9
 
-local function Panel(parent, x, w, title)
-	return W.ColPanel(parent, x, w, title, -52) -- toolbar row sits at -32..-48
-end
-
 local EditBox = W.EditBox
 local SEARCH_HINT = "filter recipes…"
 
@@ -249,7 +245,7 @@ local function BuildUI()
 	end)
 
 	-- left: professions (+ user categories)
-	local profP = Panel(f, 10, PROF_W, "PROFESSIONS")
+	local profP = W.ColPanel(f, 10, PROF_W, "PROFESSIONS")
 	ui.profP = profP
 	ui.profRows = {}
 	for i = 1, PROF_ROWS do
@@ -316,7 +312,7 @@ local function BuildUI()
 	end)
 
 	-- middle: recipes of the selected profession
-	local recP = Panel(f, 10 + PROF_W + 6, REC_W, "RECIPES")
+	local recP = W.ColPanel(f, 10 + PROF_W + 6, REC_W, "RECIPES")
 	ui.recP = recP
 	-- column headers riding under the panel title — the tree's
 	-- group bands share these columns
@@ -439,7 +435,7 @@ local function BuildUI()
 	ui.recEmptyHint:SetText(L("Open a profession window to capture its recipes."))
 
 	-- right: the queue
-	local qP = Panel(f, 10 + PROF_W + 6 + REC_W + 6,
+	local qP = W.ColPanel(f, 10 + PROF_W + 6 + REC_W + 6,
 		WIN_W - PROF_W - REC_W - 38, "QUEUE")
 	ui.qP = qP
 	ui.qRows = {}

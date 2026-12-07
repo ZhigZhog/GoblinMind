@@ -36,11 +36,6 @@ local TREE_ROWS, LIST_ROWS = 22, 20
 -- constant, not five driftable literals
 local NEWG_LBL = (GM.L or function(s) return s end)("new group path…")
 
-local function ColPanel(parent, x, w, title)
-	local p = W.ColPanel(parent, x, w, title, 0, 0)
-	return p, p.titleFs
-end
-
 -- item row: the shared W.ItemRow (icon, rarity name, tooltip,
 -- modified clicks) + this panel's sub-line, right text, remove
 -- button, and drag-to-move pickup
@@ -73,7 +68,7 @@ local function ItemRow(parent, w)
 end
 
 local function ListPanel(parent, x, w, title, onWheel)
-	local p, t = ColPanel(parent, x, w, title)
+	local p = W.ColPanel(parent, x, w, title, 0, 0)
 	p:EnableMouseWheel(true)
 	p:SetScript("OnMouseWheel", onWheel)
 	local rows = {}
@@ -82,7 +77,7 @@ local function ListPanel(parent, x, w, title, onWheel)
 		row:SetPoint("TOPLEFT", 8, -24 - (i - 1) * 23)
 		rows[i] = row
 	end
-	return p, t, rows
+	return p, p.titleFs, rows
 end
 
 local RowName -- defined below with the name-cache helpers
@@ -129,7 +124,8 @@ local function BuildUI()
 	ui.pageItems = items
 
 	-- col A: group tree + management
-	local treeP, treeT = ColPanel(items, 0, 186, "GROUPS")
+	local treeP = W.ColPanel(items, 0, 186, "GROUPS", 0, 0)
+	local treeT = treeP.titleFs
 	ui.treePanel = treeP
 	treeP:EnableMouseWheel(true)
 	treeP:SetScript("OnMouseWheel", function(_, d)

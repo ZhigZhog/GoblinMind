@@ -920,20 +920,30 @@ end
 -- positions under the toolbar row — CraftingUI uses -52, OpsUI -34.
 -- Was two near-identical Panel()s; p.titleFs and p.count are both set
 -- so either consumer's field name resolves.
-function W.ColPanel(parent, x, w, title, topY, botY)
-	local p = CreateFrame("Frame", nil, parent)
-	p:SetPoint("TOPLEFT", x, topY or -52)
-	p:SetPoint("BOTTOM", 0, botY or 30)
-	p:SetWidth(w)
-	GM.Panel(p, "contLowest")
-	p:SetClipsChildren(true)
+function W.Panel(parent, opts)
+	local p = CreateFrame("Frame", nil, parent, opts.template)
+	if opts.x then p:SetPoint("TOPLEFT", opts.x, opts.y or 0) end
+	if opts.bottom then p:SetPoint("BOTTOM", 0, opts.bottom) end
+	if opts.w then
+		if opts.h then p:SetSize(opts.w, opts.h) else p:SetWidth(opts.w) end
+	end
+	if opts.clip then p:SetClipsChildren(true) end
+	if opts.fill ~= false then GM.Panel(p, opts.fill or "contLowest", opts.border) end
+	if opts.title == nil then return p end
 	local t = GM.MakeFontString(p, GM.FONT_BOLD, 9, "secondary")
 	t:SetPoint("TOPLEFT", 8, -6)
-	t:SetText(LT(title))
-	p.titleFs = t
+	t:SetText(LT(opts.title))
+	t:SetWordWrap(false)
+	p.title, p.titleFs = t, t
 	p.count = GM.MakeFontString(p, GM.FONT, 9, "textDim")
 	p.count:SetPoint("TOPRIGHT", -8, -7)
-	t:SetWordWrap(false)
+	return p, t
+end
+
+function W.ColPanel(parent, x, w, title, topY, botY)
+	local p = W.Panel(parent, {
+		x = x, y = topY or -52, bottom = botY or 30, w = w, title = title, clip = true,
+	})
 	return p
 end
 
@@ -949,20 +959,7 @@ end
 -- collisions note in AGENTS.md). Returns (panel, titleFS) — the
 -- title fs lets callers recolor/wrap.
 function W.TitledPanel(f, title, x, y, w, h)
-	local p = CreateFrame("Frame", nil, f)
-	if x then
-		p:SetPoint("TOPLEFT", x, y or 0)
-		if w then p:SetSize(w, h or 20) end
-	end
-	GM.Panel(p, "contLowest")
-	local t = GM.MakeFontString(p, GM.FONT_BOLD, 9, "secondary")
-	t:SetPoint("TOPLEFT", 8, -6)
-	t:SetWordWrap(false)
-	t:SetText(LT(title))
-	p.title = t
-	p.count = GM.MakeFontString(p, GM.FONT, 9, "textDim")
-	p.count:SetPoint("TOPRIGHT", -8, -7)
-	return p, t
+	return W.Panel(f, { title = title, x = x, y = y, w = x and w, h = h or 20 })
 end
 
 function W.SwitchBtn(native, onClick, onShow)

@@ -23,13 +23,6 @@ local PAGES = {
 	{ "ACCOUNTS", "accounts" },
 }
 
-local function Panel(f, x, y, w, h, title)
-	local p, t = W.TitledPanel(f, title)
-	p:SetSize(w, h)
-	p:SetPoint("TOPLEFT", x, y)
-	return p, t
-end
-
 -- rotated-texture line segment (chart series / pie spokes) —
 -- key = theme color name or an {r,g,b} triple (per-char wealth
 -- series ride the char's own color, not the theme accent)
@@ -1015,7 +1008,7 @@ local function Build()
 	ui.charBtn = char
 
 	-- ===== left nav =====
-	local nav = Panel(f, 10, -34, 110, 516, "PAGES")
+	local nav = W.TitledPanel(f, "PAGES", 10, -34, 110, 516)
 	ui.navBtns = {}
 	for i, p in ipairs(PAGES) do
 		local b = CreateFrame("Button", nil, nav)
@@ -1053,7 +1046,7 @@ local function Build()
 	end
 
 	-- ---- page: activity ----
-	local actP = Panel(host, 0, 0, 724, 516, "ACTIVITY LOG")
+	local actP = W.TitledPanel(host, "ACTIVITY LOG", 0, 0, 724, 516)
 	actP:EnableMouseWheel(true)
 	actP:SetScript("OnMouseWheel", function(_, d)
 		ui.scroll = math.max(0, ui.scroll - d * 3)
@@ -1071,7 +1064,7 @@ local function Build()
 	end
 
 	-- ---- page: inventory ----
-	local invP = Panel(host, 0, 0, 724, 516, "INVENTORY — STOCK BY VALUE")
+	local invP = W.TitledPanel(host, "INVENTORY — STOCK BY VALUE", 0, 0, 724, 516)
 	ui.pageInventory = invP
 	ui.tInventory = MakeTable(invP, {
 		{ "ITEM", 24, 240 }, { "BAGS+BANK", 270, 70 },
@@ -1079,7 +1072,7 @@ local function Build()
 	}, function(id) OV.ShowItem(id) end)
 
 	-- ---- page: sales ----
-	local salP = Panel(host, 0, 0, 724, 516, "REVENUE — SALES")
+	local salP = W.TitledPanel(host, "REVENUE — SALES", 0, 0, 724, 516)
 	ui.pageSales = salP
 	ui.tSales = MakeTable(salP, {
 		{ "ITEM", 24, 240 }, { "SOLD", 270, 70 },
@@ -1087,7 +1080,7 @@ local function Build()
 	}, function(id) OV.ShowItem(id) end)
 
 	-- ---- page: resale ----
-	local resP = Panel(host, 0, 0, 724, 516, "REVENUE — RESALE (BUY→SELL MARGIN)")
+	local resP = W.TitledPanel(host, "REVENUE — RESALE (BUY→SELL MARGIN)", 0, 0, 724, 516)
 	ui.pageResale = resP
 	ui.tResale = MakeTable(resP, {
 		{ "ITEM", 24, 220 }, { "SOLD", 250, 60 },
@@ -1096,7 +1089,7 @@ local function Build()
 	}, function(id) OV.ShowItem(id) end)
 
 	-- ---- page: expenses ----
-	local expP = Panel(host, 0, 0, 724, 516, "EXPENSES — PURCHASES")
+	local expP = W.TitledPanel(host, "EXPENSES — PURCHASES", 0, 0, 724, 516)
 	ui.pageExpenses = expP
 	ui.tExpenses = MakeTable(expP, {
 		{ "ITEM", 24, 240 }, { "BOUGHT", 270, 80 },
@@ -1104,7 +1097,7 @@ local function Build()
 	}, function(id) OV.ShowItem(id) end)
 
 	-- ---- page: failed ----
-	local failP = Panel(host, 0, 0, 724, 516, "FAILED AUCTIONS")
+	local failP = W.TitledPanel(host, "FAILED AUCTIONS", 0, 0, 724, 516)
 	ui.pageFailed = failP
 	ui.tFailed = MakeTable(failP, {
 		{ "ITEM", 24, 240 }, { "EXPIRED", 280, 80 },
@@ -1112,9 +1105,9 @@ local function Build()
 	}, function(id) OV.ShowItem(id) end)
 
 	-- ---- page: accounts (wealth + function controls) ----
-	local acctP = Panel(host, 0, 0, 724, 516, "ACCOUNTS")
+	local acctP = W.TitledPanel(host, "ACCOUNTS", 0, 0, 724, 516)
 	ui.pageAccounts = acctP
-	local chart = Panel(acctP, 6, -20, 712, 212, "WEALTH")
+	local chart = W.TitledPanel(acctP, "WEALTH", 6, -20, 712, 212)
 	if chart.SetClipsChildren then chart:SetClipsChildren(true) end
 	ui.chart = chart
 	ui.chartMsg = GM.MakeFontString(chart, GM.FONT, 10, "textDim")
@@ -1160,8 +1153,7 @@ local function Build()
 		ui.winSegs[i] = seg
 		W.PaintSeg(seg, lab == "ALL")
 	end
-	local accts, acctT = Panel(acctP, 6, -240, 712, 270,
-		"ACCOUNTS · FUNCTION")
+	local accts, acctT = W.TitledPanel(acctP, "ACCOUNTS · FUNCTION", 6, -240, 712, 270)
 	ui.acctTitle = acctT
 	-- view toggle: budget accounts vs the double-entry journal —
 	-- one panel, same char filter; journal rows carry each tx's
@@ -1264,7 +1256,7 @@ local function Build()
 		.. "right column: 7-day in/out")
 
 	-- ---- page: item detail (drill-in) ----
-	local itP = Panel(host, 0, 0, 724, 516, "ITEM")
+	local itP = W.TitledPanel(host, "ITEM", 0, 0, 724, 516)
 	ui.pageItem = itP
 	itP.icon = itP:CreateTexture(nil, "ARTWORK")
 	itP.icon:SetSize(32, 32)

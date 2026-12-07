@@ -81,12 +81,6 @@ function S.Relayout()
 	ui.barLeaf:SetVisible(S.needReload and true or false)
 end
 
-local function Panel(f, x, y, w, h, title)
-	local p = W.TitledPanel(f, title)
-	p:SetSize(w, h)
-	return p
-end
-
 local EditBox = W.EditBox
 
 -- On/Off pair of segment buttons; get()→bool, set(b)
@@ -578,7 +572,7 @@ local function Build()
 	if S.needReload then bar:Show() end
 
 	-- ===== GENERAL =====
-	local gen = Panel(f, 10, -34, 600, 232, "GENERAL")
+	local gen = W.Panel(f, { w = 600, h = 232, title = "GENERAL" })
 	ui.gen = gen
 	Row(gen, "Risk budget (% of gold)", 26)
 	ui.risk = EditBox(gen, 72)
@@ -696,7 +690,7 @@ local function Build()
 	end)
 
 	-- ===== TOOLTIP LINES =====
-	local tt = Panel(f, 10, -192, 600, 256, "TOOLTIP LINES")
+	local tt = W.Panel(f, { w = 600, h = 256, title = "TOOLTIP LINES" })
 	ui.ttPanel = tt
 	-- preset sits with the grid it presets; display is derived —
 	-- any hand-toggled row reads "Custom"
@@ -735,7 +729,7 @@ local function Build()
 	ui.ttHost = ui.ttInner
 
 	-- ===== PROFILE =====
-	local prof = Panel(f, 10, -456, 600, 118, "PROFILE · EXPORT / IMPORT")
+	local prof = W.Panel(f, { w = 600, h = 118, title = "PROFILE · EXPORT / IMPORT" })
 	local expBtn = CreateFrame("Button", nil, prof)
 	expBtn:SetSize(90, 22)
 	expBtn:SetPoint("TOPLEFT", 12, -24)
@@ -779,7 +773,7 @@ local function Build()
 	-- GUI for what used to be slash-only (/goblin price set/unset):
 	-- name + expression rows into GoblinMindPrices.customSources,
 	-- validated through the real parser on add
-	local src = Panel(f, 10, -580, 600, 148, "CUSTOM PRICE SOURCES")
+	local src = W.Panel(f, { w = 600, h = 148, title = "CUSTOM PRICE SOURCES" })
 	ui.srcName = EditBox(src, 110)
 	ui.srcName:SetPoint("TOPLEFT", 12, -26)
 	ui.srcExpr = EditBox(src, 300)
@@ -856,7 +850,7 @@ local function Build()
 	-- the same layer toggles the gather window's MINIMAP: dropdown
 	-- owns; both write GoblinMindGather.mm through
 	-- GatherMinimap.Set so they can't disagree
-	local gt = Panel(f, 10, -734, 600, 96, "GATHERING · MINIMAP LAYERS")
+	local gt = W.Panel(f, { w = 600, h = 96, title = "GATHERING · MINIMAP LAYERS" })
 	ui.mmLayers = {}
 	if GM.GatherMinimap then
 		for i, k in ipairs(GM.GatherMinimap.Layers()) do
@@ -874,7 +868,7 @@ local function Build()
 	-- floating node HUD: on/off, yard range, its own opacity
 	-- channel — GatherHUD owns the keys (same mm surface as the
 	-- overlay alpha* channels)
-	local hp = Panel(f, 10, -818, 600, 100, "GATHERING · NODE HUD")
+	local hp = W.Panel(f, { w = 600, h = 100, title = "GATHERING · NODE HUD" })
 	if GM.GatherHUD then
 		local H = GM.GatherHUD
 		RowAt(hp, "SHOW", 12, 26)
@@ -917,7 +911,7 @@ local function Build()
 	-- colors. Same mm table the layer toggles write — colors flow
 	-- through G.KindCol so rows, labels, discs, and blobs all
 	-- honor a pick
-	local ov = Panel(f, 10, -818, 600, 142, "GATHERING · MAP OVERLAY")
+	local ov = W.Panel(f, { w = 600, h = 142, title = "GATHERING · MAP OVERLAY" })
 	if GM.GatherMinimap and GM.Gather then
 		-- three opacity channels: zone blobs/borders, farm icons
 		-- + labels, node spawn clusters — settings persist
@@ -1035,7 +1029,7 @@ local function Build()
 	-- row list the onboarding wizard shows). Panel itself only
 	-- reports what detection sees; the window does the work
 	-- ===== TICKER =====
-	local tk = Panel(f, 10, -966, 600, 680, "TICKER TAPE")
+	local tk = W.Panel(f, { w = 600, h = 680, title = "TICKER TAPE" })
 	local function tkStore() return GM.Ticker.Opts() end
 	Row(tk, "Width (px — blank = auto)", 22)
 	ui.tkW = EditBox(tk, 72)
@@ -1149,7 +1143,7 @@ local function Build()
 	local cks = GM.Budget and GM.Budget.CharsOrdered
 		and GM.Budget.CharsOrdered() or {}
 	local cpH = 30 + math.max(1, #cks) * 22
-	local cp = Panel(f, 10, -1060, 600, cpH, "CHARACTERS · LEDGER")
+	local cp = W.Panel(f, { w = 600, h = cpH, title = "CHARACTERS · LEDGER" })
 	local function paintCharRow(r)
 		r.name:SetText(GM.Budget.Crest(r.ck)
 			.. GM.Budget.CharCC(r.ck)
@@ -1250,8 +1244,7 @@ local function Build()
 	end
 	ui.paintCharRow = paintCharRow
 
-	local imp = Panel(f, 10, -1060, 600, 60,
-		"IMPORT FROM OTHER ADDONS")
+	local imp = W.Panel(f, { w = 600, h = 60, title = "IMPORT FROM OTHER ADDONS" })
 	ui.impScan = CreateFrame("Button", nil, imp)
 	ui.impScan:SetSize(110, 22)
 	ui.impScan:SetPoint("TOPLEFT", 12, -24)
