@@ -77,7 +77,7 @@ def main():
     with TemporaryDirectory() as tmp:
         feed = Path(tmp, 'AppData.lua')
         feed.write_text(
-            f'LoadData("AUCTIONDB_NON_COMMODITY", "Normal-Alliance", '
+            'select(2, ...).LoadData("AUCTIONDB_NON_COMMODITY","Normal-Alliance",'
             f'[[return {{downloadTime={NOW - 60},fields={{"itemString","marketValue"}},'
             f'data={{{{"i:{CEILING_ITEM}","V8"}}}}}}]])\n', encoding='utf-8')
         expected = None

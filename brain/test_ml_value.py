@@ -180,7 +180,7 @@ class ValueBacktestTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             snap = Path(td) / 'AppData.lua'
             snap.write_text(
-                'LoadData("AUCTIONDB_NON_COMMODITY", "TSM-Alliance", '
+                'select(2, ...).LoadData("AUCTIONDB_NON_COMMODITY","TSM-Alliance",'
                 '[[return {downloadTime=100,fields={"itemString","historical"},'
                 'data={{"i:2008","4M"}}}]])\n', encoding='utf-8')
             tsm = backtest.tsm_snapshot(td, SCOPE)

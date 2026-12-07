@@ -282,7 +282,7 @@ print('== solver value inputs ==')
 learned, upper, fallback, fallback_upper = lua.execute("""
     GM.Auctioning = { Cheapest = function() end }
     GM.AH.IsCommodity = function() return false end
-    GM.Groups = { GetOps = function() return {} end, EvalOp = function() end }
+    GM.Groups = { GetOps = function() return {} end, EvalOp = function() return nil end }
     GM.Inventory = {}
     GM.Model = { Pref = function() end }
     GM.BagCount = function() return 0 end
