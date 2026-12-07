@@ -207,7 +207,8 @@ end
 -- group scope for scans: the AH window's GROUPS selection is a set
 -- of paths; membership covers the whole subtree (picking a parent
 -- scans its children). Base Group = the ungrouped item set.
--- nil = nothing selected → scans stay unscoped (all items).
+-- nil = nothing selected → POST/CANCEL stay unscoped (all items);
+-- ShoppingScan refuses without a selection.
 function A.ScanGroupIds()
 	local sel = GM.db and GM.db.scanGroups
 	if not sel or not next(sel) then return end
