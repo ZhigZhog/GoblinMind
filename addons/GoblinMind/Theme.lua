@@ -3,8 +3,7 @@ local _, GM = ...
 -- GoblinMind palette — neutral surfaces + gold accent, the
 -- TSM-derived scheme ratified for the GoblinUI rebuild (see
 -- WoWVault/Proposals/goblin-ui-design-system.md §6.2). Keys are the
--- GoblinUI palette contract; the library default ships the same
--- ramp so GoblinUI's own widgets paint identically out of the box.
+-- GoblinUI palette contract and feed the host context.
 GM.C = {
 	surface        = "0e1313",
 	surfaceVariant = "363c3c",
@@ -18,10 +17,10 @@ GM.C = {
 	text           = "ecf4f3",
 	textDim        = "b8bfbf",
 	primary        = "b9bfbf",
-	secondary      = "77818d",
+	secondary      = "a8b2bf",
 	accent         = "e1ba00",
 	accentDark     = "654000",
-	err            = "fd392e",
+	err            = "ff8b80",
 	pos            = "08d36b",
 	warn           = "ff9707",
 	onAccent       = "090e0e",

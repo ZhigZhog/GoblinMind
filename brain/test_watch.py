@@ -3,11 +3,13 @@
 from builtins import open as real_open
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 import goblin_brain as gb
 
@@ -30,6 +32,69 @@ class InlineThread:
     def start(self):
         with patch.object(gb, '_EMIT_LOCAL', SimpleNamespace()):
             self.target()
+
+
+class WatchLockTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='watcher lock ')
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.script = self.root / 'goblin_brain.py'
+        self.lock = self.root / 'watcher.lock'
+        env = patch.multiple(gb, __file__=str(self.script), _WATCH_LOCK_FH=None)
+        env.start()
+        self.addCleanup(env.stop)
+        self.addCleanup(self.close_lock)
+
+    def close_lock(self):
+        if gb._WATCH_LOCK_FH:
+            gb._WATCH_LOCK_FH.close()
+
+    def start_python(self, *args):
+        proc = subprocess.Popen([sys.executable, '-u', *args],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.stdin.close)
+        self.addCleanup(proc.wait, 5)
+        self.addCleanup(proc.terminate)
+        self.assertEqual(proc.stdout.readline().strip(), b'ready')
+        return proc
+
+    def check_replaced(self, pid):
+        self.lock.write_text(str(pid), encoding='ascii')
+        old = self.root / 'old.lock'
+        os.link(self.lock, old)
+        gb._watch_single_instance()
+        self.assertEqual(self.lock.read_text(encoding='ascii'), str(os.getpid()))
+        self.assertEqual(old.read_text(encoding='ascii'), str(pid))
+
+    def test_dead_watcher_pid_file_is_removed(self):
+        with subprocess.Popen([sys.executable, '-c', 'pass']) as child:
+            self.assertEqual(child.wait(timeout=5), 0)
+        self.check_replaced(child.pid)
+
+    def test_live_unrelated_python_does_not_own_watcher_lock(self):
+        child = self.start_python('-c', 'print("ready"); input()')
+        self.check_replaced(child.pid)
+
+    def test_live_watcher_pid_is_not_overwritten(self):
+        self.script.write_text('print("ready"); input()\n', encoding='ascii')
+        child = self.start_python(str(self.script))
+        self.lock.write_text(str(child.pid), encoding='ascii')
+        with patch.object(gb.time, 'time', side_effect=[0, 16]), self.assertRaises(SystemExit):
+            gb._watch_single_instance()
+        self.assertEqual(self.lock.read_text(encoding='ascii'), str(child.pid))
+
+    def test_linux_reused_pid_with_unreadable_exe_is_not_a_watcher(self):
+        linux = SimpleNamespace(name='posix', fsdecode=os.fsdecode,
+                                path=SimpleNamespace(isdir=lambda path: path == '/proc',
+                                                     basename=os.path.basename))
+        with patch.object(gb, 'os', linux), \
+                patch.object(linux, 'readlink', create=True,
+                             side_effect=PermissionError('exe is not readable')), \
+                patch.object(gb, 'open', mock_open(
+                    read_data=b'/usr/bin/python3\0/opt/unrelated.py\0'), create=True):
+            self.assertFalse(gb._live_watcher(1234))
 
 
 class WatchTests(unittest.TestCase):

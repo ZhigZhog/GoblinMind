@@ -23,7 +23,7 @@ local MIN_VEL_EVENTS = 5 -- TradePlan's veln floor (PR #116)
 local DAY = 86400
 
 R.opps = {}     -- itemID -> qualified opportunity (latest ladder)
-R.rejects = {}  -- itemID -> reason, for bargains that failed to qualify
+R.rejects = {}  -- itemID -> reason, for signaled items that failed to qualify
 
 local function Pref(k) return GM.Model and GM.Model.Pref(k) end
 local Now = GM.Time.Now
@@ -36,6 +36,48 @@ function R.Positions()
 	GoblinMindHistory = GoblinMindHistory or {}
 	GoblinMindHistory.resets = GoblinMindHistory.resets or {}
 	return GoblinMindHistory.resets
+end
+
+local function StoredOpps()
+	local byScope = GoblinMindHistory and GoblinMindHistory.resetOpps
+	return byScope and byScope[GM.Scope()]
+end
+
+local function MeetsMargin(opp)
+	return opp.margin >= (Pref("minProfitMargin") or 0)
+end
+
+local function LadderFresh(opp)
+	return not opp.fromBook or GM.AH.BookSnapshotFresh(opp.t)
+end
+
+function R.RestoreOpps()
+	local saved = StoredOpps()
+	if not saved then return end
+	local positions = StoredPositions() or {}
+	local book = GM.AH.book or {}
+	for id, opp in pairs(saved) do
+		if not positions[id] and book[id] and GM.AH.BookSnapshotFresh(opp.t) then
+			if MeetsMargin(opp) then
+				opp.fromBook = true
+				R.opps[id] = opp
+			end
+		else
+			saved[id] = nil
+		end
+	end
+end
+
+local function SaveOpp(id, opp)
+	local saved = StoredOpps()
+	if not saved then
+		if not opp then return end
+		local scope = GM.Scope()
+		GoblinMindHistory.resetOpps = GoblinMindHistory.resetOpps or {}
+		saved = {}
+		GoblinMindHistory.resetOpps[scope] = saved
+	end
+	saved[id] = opp
 end
 
 local function Held(pos) return max(0, (pos.bought or 0) - (pos.sold or 0)) end
@@ -89,7 +131,8 @@ local function Velocity(id)
 	return e and e.vel, false
 end
 
-local function Honest(l)
+-- the lots a buy may take: listed by someone else, with a buyout
+function R.Honest(l)
 	local out = {}
 	for _, a in ipairs(l) do
 		if not a.own and not a.bidOnly and a.unit and a.unit > 0
@@ -99,13 +142,30 @@ local function Honest(l)
 	end
 	return out
 end
+local Honest = R.Honest
 
--- pure qualification over one sorted ladder. Returns opp | nil, reason
-function R.Qualify(id, l, ctx)
-	ctx = ctx or {}
+local function Signal(id)
 	local e = GM.ItemEntry(id)
-	local sig = e and type(e.reset) == "table" and e.reset
-	local anchor = sig and sig.a
+	return e and type(e.reset) == "table" and e.reset or nil
+end
+
+function R.CheckPayload()
+	local malformed
+	for _, row in pairs(GM.EmittedItems() or {}) do
+		local sig = row.reset
+		if sig ~= nil then
+			if type(sig) == "table" and type(sig.a) == "number"
+				and type(sig.as) == "string" then return end
+			malformed = true
+		end
+	end
+	if malformed then
+		GM.Print("reset data is out of date — run the current GoblinMind watcher, then /reload")
+	end
+end
+
+local function Qualify(id, l, sig, ctx)
+	local anchor = sig and type(sig.a) == "number" and sig.a
 	if not anchor then return nil, "no anchor" end
 	if not (GM.AH.IsCommodity and GM.AH.IsCommodity(id)) then
 		return nil, "unstackable"
@@ -145,6 +205,11 @@ function R.Qualify(id, l, ctx)
 	}
 end
 
+-- pure qualification over one sorted ladder. Returns opp | nil, reason
+function R.Qualify(id, l, ctx)
+	return Qualify(id, l, Signal(id), ctx or {})
+end
+
 -- the defense read: new supply under the reset price
 local function Threat(pos, l)
 	local cut = pos.target * (1 - (Pref("resetDefendPct") or 0))
@@ -157,7 +222,7 @@ local function Threat(pos, l)
 end
 
 -- Intel.AnalyzeLadder's hook: the ladder is sorted and in hand
-function R.OnLadder(id, l, scanT)
+function R.OnLadder(id, l, scanT, fromBook)
 	if not (id and l) then return end
 	local pos = R.Positions()[id]
 	if pos then
@@ -167,10 +232,12 @@ function R.OnLadder(id, l, scanT)
 		pos.seen = scanT
 		return
 	end
-	local opp, why = R.Qualify(id, l, { t = scanT })
+	local sig = Signal(id)
+	local opp, why = Qualify(id, l, sig, { t = scanT })
+	if opp then opp.fromBook = fromBook end
 	R.opps[id] = opp
-	R.rejects[id] = not opp and why ~= "no anchor" and why ~= "unstackable"
-		and why ~= "nothing under the anchor" and why or nil
+	SaveOpp(id, fromBook and opp or nil)
+	R.rejects[id] = not opp and sig and next(sig) and why or nil
 end
 
 -- a targeted scan newer than the book: OnLadder already read its
@@ -277,7 +344,7 @@ end
 -- empty carried-bag slots — the physical bound on one sweep cycle.
 -- EachBagSlot skips empties by design, so count them directly.
 -- nil = the client can't say (no container API)
-local function FreeCarry()
+function R.FreeCarry()
 	local num = C_Container and C_Container.GetContainerNumSlots
 	local info = C_Container and C_Container.GetContainerItemInfo
 	if not (num and info) then return nil end
@@ -298,9 +365,11 @@ end
 function R.Emit(id)
 	local opp = R.opps[id]
 	if not opp then return nil, "no qualified reset for this item" end
+	if not LadderFresh(opp) then return nil, "reset ladder expired — scan again" end
 	if R.Positions()[id] then return nil, "already tracking this reset" end
 	if opp.cost > R.Headroom() then return nil, "over exposure headroom" end
-	local free = FreeCarry()
+	if not MeetsMargin(opp) then return nil, "under margin floor" end
+	local free = R.FreeCarry()
 	if free == 0 then
 		return nil, "bags full — the sweep collects into your bags; free a slot"
 	end
@@ -323,6 +392,7 @@ function R.Emit(id)
 		bought = 0, posted = 0, sold = 0, sellBase = st and st.sellQ or 0,
 	}
 	R.opps[id] = nil
+	SaveOpp(id, nil)
 	return plan
 end
 
@@ -364,7 +434,7 @@ function R.Abort(id)
 		-- server-side, as on Skip); a confirmed one is a purchase in
 		-- flight that the success event still has to book
 		local pc = GM.AH.pendingConfirm
-		if pc and pc.itemID == id and not pc.sent then
+		if pc and pc.itemID == id and not pc.sent and not pc.marketAsk then
 			GM.AH.pendingConfirm = nil
 		end
 		PQ.Dequeue("clear")
@@ -460,7 +530,9 @@ end
 -- view model: opportunities by profit, positions with live state
 function R.Data()
 	local opps, rows = {}, {}
-	for _, o in pairs(R.opps) do opps[#opps + 1] = o end
+	for _, o in pairs(R.opps) do
+		if LadderFresh(o) and MeetsMargin(o) then opps[#opps + 1] = o end
+	end
 	table.sort(opps, function(a, b) return a.profit > b.profit end)
 	for _, p in pairs(StoredPositions() or {}) do
 		local row = {}

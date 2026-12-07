@@ -48,6 +48,7 @@ wipe = function(t) for k in pairs(t) do t[k] = nil end end
 function time() return math.floor(_NOW.t) end
 function GetTime() return _NOW.t end
 function UnitName(who) return _NAME end
+function IsShiftKeyDown() return false end
 function GetMoney()
 	return (GoblinMindSettings or {})._money or 0
 end
@@ -92,6 +93,7 @@ end
 
 function CreateFrame(kind, name, parent)
 	local f = { _events = {}, _scripts = {} }
+	function f:Hide() end
 	function f:RegisterEvent(ev) self._events[ev] = true end
 	function f:UnregisterEvent(ev) self._events[ev] = nil end
 	function f:SetScript(k, fn) self._scripts[k] = fn end

@@ -12,6 +12,7 @@ local _, GM = ...
 --          item auctions; commodities stage a StartCommoditiesPurchase
 --          quote, then CONFIRM commits (the plan queue's two-click flow).
 --   MINE — owned auctions from Inventory's cache, CANCEL per row.
+--   MARKET — the targeted item's price history, live depth and intel.
 --
 -- Toolbar keeps the plan-queue surfaces one click away: FULL SCAN
 -- (ReplicateItems book), POST SCAN, CANCEL SCAN. BLIZZARD UI hands the
@@ -74,12 +75,15 @@ end
 local function DoSearch()
 	local q = strtrim(ui.search:GetText() or "")
 	if q == "" or q == "search…" then return end
+	local changedPage = ui.page ~= "shop"
+	ui.page = "shop"
 	if not (C_AuctionHouse.SendBrowseQuery and C_AuctionHouse.GetBrowseResults) then
 		ui.status = "browse query unavailable on this client"
 		AU.Refresh()
 		return
 	end
 	GM.AH.ShopSearch(q)
+	if changedPage then AU.Refresh() end
 end
 
 -- the SHOP pane's row source: GM.AH.ShopState() owns the whole query
@@ -146,7 +150,7 @@ end
 function AU.BuyN()
 	if ui.stagedBuy then
 		local pc = GM.AH.pendingConfirm
-		if pc and ui.sel and pc.itemID == ui.sel.id then
+		if pc and not pc.marketAsk and ui.sel and pc.itemID == ui.sel.id then
 			GM.AH.Execute({ kind = "confirm" })
 		else
 			ui.status = "staged quote was replaced — stage the buy again"
@@ -276,6 +280,9 @@ local function Build()
 			end
 			AU.Refresh()
 		end)
+	Tip(ui.pageTabs.btns.shop, "Search and buy Auction House listings.")
+	Tip(ui.pageTabs.btns.mine, "Manage your listings and active bids.")
+	Tip(ui.pageTabs.btns.market, "Inspect price history, live depth and intel for the targeted item.")
 	local full = Btn(f, 68, "FULL SCAN", function() GM.AH.FullScan() end)
 	Tip(full, function()
 		return { "Full book scan",
@@ -294,6 +301,9 @@ local function Build()
 			"Cancels your undercut auctions (ops-gated).",
 			"With GROUPS checked, only their listings scan." }
 	end)
+	local scope = CreateFrame("Frame", nil, f)
+	ui.scanScope = GM.MakeFontString(scope, GM.FONT_MED, 9, "text")
+	ui.scanScope:SetPoint("LEFT")
 	local snip = Btn(f, 56, "SNIPER", function() GM.View.Toggle("sniper") end)
 	Tip(snip, function()
 		return { "Sniper",
@@ -352,7 +362,8 @@ local function Build()
 	ui.saveBtn:SetSize(46, 14)
 	ui.saveBtn:SetPoint("TOPRIGHT", -6, -4)
 	-- GROUPS scopes POST/CANCEL/SHOPPING scans — checkbox multi-
-	-- select persisted in GM.db.scanGroups; empty = unscoped
+	-- select persisted in GM.db.scanGroups; empty = POST/CANCEL
+	-- unscoped, SHOPPING SCAN refuses to run
 	ui.grpBtn = Btn(lp, 64, "GROUPS", function()
 		ui.browseBox:Hide()
 		ui.filterBox:Hide()
@@ -366,7 +377,9 @@ local function Build()
 		return { "Scan groups",
 			"Check groups to scope POST, CANCEL, and",
 			"SHOPPING scans to their items (subgroups",
-			"included). Nothing checked = scan everything." }
+			"included). With nothing checked, POST and",
+			"CANCEL scan everything; SHOPPING SCAN",
+			"needs at least one checked group." }
 	end)
 	lp:EnableMouseWheel(true)
 	lp:SetScript("OnMouseWheel", function(_, d)
@@ -688,14 +701,20 @@ local function Build()
 	})
 	local bar = u:Row(root, { gap = "sm" })
 	root:Add(bar, { height = 24 })
-	local function AdoptBar(fr, w, h)
-		bar:Add(u:Adopt(fr, { width = w, height = h or 20 }),
+	local function AdoptBar(fr, w, h, row)
+		row = row or bar
+		row:Add(u:Adopt(fr, { width = w, height = h or 20 }),
 			{ width = w, height = h or 20, align = "center" })
 	end
 	AdoptBar(ui.search, 150, 18)
 	AdoptBar(tabHost, 186, 20)
-	AdoptBar(full, 68) AdoptBar(post, 76)
-	AdoptBar(cancel, 82) AdoptBar(snip, 56)
+	AdoptBar(full, 68)
+	local scopedScans = u:Row(bar, { gap = "xs" })
+	bar:Add(scopedScans, { height = 20 })
+	AdoptBar(post, 76, 20, scopedScans)
+	AdoptBar(cancel, 82, 20, scopedScans)
+	AdoptBar(scope, 58, 20, scopedScans)
+	AdoptBar(snip, 56)
 	bar:Add(u:Leaf(bar), { width = "fill" }) -- spacer → BLIZZARD UI right
 	AdoptBar(blizz, 84)
 
@@ -719,8 +738,9 @@ local function Build()
 			{ width = "fill", height = "fill" })
 	end
 	if ui.rs then
-		root:Add(u:Adopt(ui.rs, { height = GM.ResetUI.HEIGHT }),
-			{ width = "fill", height = GM.ResetUI.HEIGHT })
+		ui.rsHeight = ui.rs:GetHeight()
+		ui.rsLeaf = root:Add(u:Adopt(ui.rs, {}),
+			{ width = "fill", height = ui.rsHeight })
 	end
 	ui.shopRow = shopRow
 	-- pin the starting page before the first arrange — Refresh owns
@@ -1218,7 +1238,8 @@ function BuildSavedBox()
 end
 
 -- group scope for POST/CANCEL/SHOPPING scans — checkbox rows per
--- group persisted in GM.db.scanGroups; empty = scans stay unscoped
+-- group persisted in GM.db.scanGroups; empty = POST/CANCEL stay
+-- unscoped, SHOPPING SCAN refuses to run
 function BuildGroupsBox()
 	if not ui.groupsBox then
 		local gb = CreateFrame("Frame", nil, ui.frame)
@@ -1309,10 +1330,13 @@ end
 -- pendingConfirm re-read inside row OnClick stays live — a vm
 -- frozen at refresh time would be stale by the click
 local function Data()
+	local scanGroups = 0
+	for _ in pairs(GM.Model.Pref("scanGroups") or {}) do
+		scanGroups = scanGroups + 1
+	end
 	local vm = {
 		open = AHOpen(),
-		scanGroups = next(GM.Model.Pref("scanGroups") or {})
-			and true or false,
+		scanGroups = scanGroups,
 		pendingConfirm = GM.AH.pendingConfirm,
 	}
 	if ui.page == "shop" then
@@ -1340,11 +1364,12 @@ function AU.Refresh(vm)
 	end
 	local open = vm.open
 	ui.pageTabs.set(ui.page)
-	-- GROUPS reads accent when a scan scope is active — otherwise
-	-- scans cover everything and the button stays plain text
+	-- Post/Cancel share the selection; Full Scan always scans the book.
 	if ui.grpBtn and ui.grpBtn.text then
-		local scoped = vm.scanGroups
+		local scoped = vm.scanGroups > 0
 		ui.grpBtn.text:SetTextColor(GM.RGB(scoped and "accent" or "text"))
+		ui.scanScope:SetText(scoped and format("%d group%s", vm.scanGroups,
+			vm.scanGroups == 1 and "" or "s") or "All items")
 	end
 
 	-- page visibility: exactly one host occupies the fill slot —
@@ -1353,7 +1378,13 @@ function AU.Refresh(vm)
 	ui.shopRow:SetVisible(ui.page == "shop")
 	ui.mineCol:SetVisible(ui.page == "mine")
 	if ui.mpLeaf then ui.mpLeaf:SetVisible(ui.page == "market") end
-	if ui.rs then GM.ResetUI.Refresh(vm.reset) end
+	if ui.rsLeaf then
+		local h = GM.ResetUI.Refresh(vm.reset)
+		if h and h ~= ui.rsHeight then
+			ui.rsHeight = h
+			ui.rsLeaf:SetLayout({ width = "fill", height = h })
+		end
+	end
 
 	if ui.page == "shop" then
 		ui.lHead:SetText(GM.AH.shop.label
@@ -1467,7 +1498,7 @@ function AU.Refresh(vm)
 				row.act:SetScript("OnClick", function()
 					if confirming then
 						local pc = GM.AH.pendingConfirm
-						if pc and ui.sel and pc.itemID == ui.sel.id then
+						if pc and not pc.marketAsk and ui.sel and pc.itemID == ui.sel.id then
 							GM.AH.Execute({ kind = "confirm" })
 						else
 							ui.status = "staged quote was replaced — stage the buy again"
@@ -1602,11 +1633,10 @@ function AU.Refresh(vm)
 			#rows, #rows == 1 and "" or "s",
 			uc > 0 and format(" · %s%d undercut|r", GM.CC("warn"), uc) or ""))
 	elseif ui.page == "market" then
-		ui.foot:SetText("market terminal — every ask, every seller, "
-			.. "every manipulation signal")
+		ui.foot:SetText("MARKET — price history, live listings and intel for the selected item")
 		if GM.MarketUI then GM.MarketUI.Refresh() end
 	end
-	-- scan progress mirrors into the footer on both pages — live while
+	-- scan progress mirrors into the footer on all pages — live while
 	-- a scan is moving, then the completion line for ~15s (it arrives
 	-- after the busy flag drops, so gating on busy alone never shows it)
 	if ui.scanMsg and (ScanBusy()
@@ -1671,6 +1701,42 @@ end
 GM.Cmd("reset", function()
 	GM.View.Show("ah")
 end, { help = "reset planner: opens the AH window's reset section" })
+
+-- /goblin ladder <price> [qty]: buy out the planner item's ask
+-- ladder up to a unit price, from a fresh scan of the item
+GM.Cmd("ladder", function(arg)
+	local price, qty = (arg or ""):match("^(%S+)%s*(%d*)$")
+	local cap = price and GM.Budget.ParseMoney(price)
+	if not (cap and cap > 0) then
+		GM.Print(GM.L("usage: /goblin ladder <max unit price, e.g. 12g50s> [qty]"))
+		return
+	end
+	local id = GM.PlanQueue.itemID
+	if not id then
+		GM.Print(GM.CC("warn") .. GM.L("pick an item in the planner first") .. "|r")
+		return
+	end
+	if not GM.AH.open then
+		GM.Print(GM.CC("warn") .. GM.L("open the auction house first") .. "|r")
+		return
+	end
+	GM.AH.ScanItem(id, GM.ItemName(id), function(asks)
+		local ok, err = GM.Ladder.Emit(id, asks,
+			{ maxUnit = cap, maxQty = tonumber(qty), key = GM.PlanQueue.itemKey })
+		if not ok then GM.Print(GM.CC("warn") .. err .. "|r") end
+	end, GM.PlanQueue.itemKey)
+end, { prefix = true, help = "buyout ladder: buy the planner item's asks up to a unit price" })
+
+GM.Cmd("reset dump", function()
+	local counts, reasons = {}, {}
+	for _, why in pairs(GM.Reset.rejects) do
+		if not counts[why] then reasons[#reasons + 1] = why end
+		counts[why] = (counts[why] or 0) + 1
+	end
+	table.sort(reasons)
+	if #reasons == 0 then GM.Print("reset: no ladder rejections recorded") end
+	for _, why in ipairs(reasons) do GM.Print(format("reset: %s (%d)", why, counts[why])) end
+end, { help = "reset diagnostics: counts ladder rejections by reason" })
 
 function AU.Show()
 	Build()
@@ -1737,7 +1803,6 @@ local function LinkHook(link)
 	if not id then return false end
 	local name = GM.ItemDisplayName(id, link)
 	if not name then return false end
-	ui.page = "shop"
 	ui.search:SetText(name)
 	ui.search:SetTextColor(GM.RGB("text"))
 	ui.scroll = 0

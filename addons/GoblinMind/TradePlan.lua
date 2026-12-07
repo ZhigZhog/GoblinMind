@@ -478,6 +478,21 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 	}
 end
 
+function T.PlanShortfalls(plan)
+	local shortfalls = {}
+	for _, m in ipairs(plan.mats or {}) do
+		local short = (m.qty or 0) - (m.have or 0)
+		if short > 0 then
+			tinsert(shortfalls, {
+				itemID = m.itemID, qty = short,
+				price = m.price, src = m.src,
+			})
+		end
+	end
+	table.sort(shortfalls, function(a, b) return a.itemID < b.itemID end)
+	return shortfalls
+end
+
 -- QueuePlan(plan) — the P5 hand-off: every craft step into the
 -- crafting queue through C.QueueSet (its own gate drops unlearned
 -- recipes — those stay informational in the plan's learn list).
@@ -516,17 +531,10 @@ function T.QueuePlan(plan)
 		GoblinMindCrafting.queueSeq = seq
 	end
 	local farm = {}
-	for _, m in ipairs(plan.mats or {}) do
+	for _, m in ipairs(T.PlanShortfalls(plan)) do
 		if m.src == "farm" then
-			local short = (m.qty or 0) - (m.have or 0)
-			if short > 0 then
-				tinsert(farm, {
-					itemID = m.itemID, qty = short,
-					price = m.price, src = m.src,
-				})
-			end
+			tinsert(farm, m)
 		end
 	end
-	table.sort(farm, function(a, b) return a.itemID < b.itemID end)
 	return { queued = queued, skipped = skipped, farm = farm }
 end

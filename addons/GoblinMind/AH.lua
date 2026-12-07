@@ -50,6 +50,27 @@ local cancelLedger = {} -- [key] = {count, cap, t}
 local function RefreshUIs()
 	GM.View.Refresh("planner")
 	GM.View.Refresh("market")
+	if GM.MarketUI then GM.MarketUI.Refresh() end
+end
+
+local function DropMarketQuote(pc, status)
+	GM.AH.pendingConfirm = nil
+	pc.status = status
+	if GM.Ledger and GM.Ledger.Unexpect then
+		GM.Ledger.Unexpect(pc.itemID, "buy")
+	end
+end
+
+function GM.AH.CancelMarketQuote(pc, status)
+	if not (pc and pc.marketAsk and GM.AH.pendingConfirm == pc and not pc.sent) then
+		return false
+	end
+	DropMarketQuote(pc, status or "Quote canceled")
+	if GM.AH.open and C_AuctionHouse.CancelCommoditiesPurchase then
+		C_AuctionHouse.CancelCommoditiesPurchase()
+	end
+	RefreshUIs()
+	return true
 end
 
 local f = CreateFrame("Frame")
@@ -134,11 +155,20 @@ f:SetScript("OnEvent", function(_, event, ...)
 		end
 	elseif event == "PLAYER_LOGIN" then
 		GM.AH.RestoreBook()
+		if GM.Reset then
+			GM.Reset.RestoreOpps()
+			GM.Reset.CheckPayload()
+		end
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		GM.AH.open = false
 		CancelFinish()
 		GM.AH.asks = nil
-		GM.AH.pendingConfirm = nil
+		local pc = GM.AH.pendingConfirm
+		if pc and pc.marketAsk and not pc.sent then
+			DropMarketQuote(pc, "Auction house closed")
+		else
+			GM.AH.pendingConfirm = nil
+		end
 		-- peers stay open and degrade to their AH-closed states —
 		-- only the session takeover (AHUI) closes with the frame
 	elseif event == "REPLICATE_ITEM_LIST_UPDATE" or event == "AUCTION_ITEM_LIST_UPDATE" then
@@ -204,13 +234,29 @@ f:SetScript("OnEvent", function(_, event, ...)
 		-- arg is the quoted total for the staged quantity
 		local totalPrice = select(2, ...)
 		local pc = GM.AH.pendingConfirm
-		if pc then
+		if pc and not pc.sent and totalPrice and totalPrice > 0 then
 			-- TSM's wrapper only resolves the buy when the quoted
 			-- unit matches what the buy expected (bait pulled / cheap
 			-- lots eaten between request and confirm must not buy at
 			-- the drifted price). <= passes — a cheaper quote is a
 			-- bargain, not a trap
 			local unit = math.ceil((totalPrice or 0) / math.max(pc.qty or 1, 1))
+			-- a buyout ladder's ceiling is the player's limit, not an
+			-- estimate: a quote averaging past it is never confirmable
+			if pc.maxUnit and unit > pc.maxUnit then
+				GM.AH.pendingConfirm = nil
+				if GM.Ledger and GM.Ledger.Unexpect then
+					GM.Ledger.Unexpect(pc.itemID, "buy")
+				end
+				if C_AuctionHouse.CancelCommoditiesPurchase then
+					C_AuctionHouse.CancelCommoditiesPurchase()
+				end
+				GM.Print(GM.CC("warn") .. format(
+					"quote %s ea is over the ladder ceiling %s — RESCAN|r",
+					GM.Money(unit), GM.Money(pc.maxUnit)))
+				RefreshUIs()
+				return
+			end
 			if pc.unit and unit > pc.unit then
 				-- the quote IS the freshest ask in the game — the
 				-- scan ladder that set pc.unit lags it, so aborting
@@ -226,10 +272,32 @@ f:SetScript("OnEvent", function(_, event, ...)
 				pc.quote = totalPrice
 				GM.Print("quote ready — total " .. GM.Money(totalPrice or 0) .. " — click CONFIRM")
 			end
+			if pc.marketAsk then
+				local remaining = C_AuctionHouse.GetQuoteDurationRemaining
+				local duration = remaining and remaining() or 30
+				if duration <= 0 then
+					GM.AH.CancelMarketQuote(pc, "Quote expired — try again")
+					return
+				end
+				pc.expires = GM.Time.Now() + duration
+				local expires = pc.expires
+				GM.Time.After(duration, function()
+					if pc.expires == expires then
+						GM.AH.CancelMarketQuote(pc, "Quote expired — try again")
+					end
+				end)
+			end
 			RefreshUIs()
 		end
 	elseif event == "COMMODITY_PRICE_UNAVAILABLE" then
 		local pc = GM.AH.pendingConfirm
+		if not pc then return end
+		if pc.marketAsk then
+			DropMarketQuote(pc, pc.sent and "Purchase failed — try again"
+				or pc.quote and "Quote expired — try again" or "Quote unavailable — try again")
+			RefreshUIs()
+			return
+		end
 		GM.AH.pendingConfirm = nil
 		if pc and GM.Ledger and GM.Ledger.Unexpect then
 			GM.Ledger.Unexpect(pc.itemID, "buy") end
@@ -241,6 +309,11 @@ f:SetScript("OnEvent", function(_, event, ...)
 		RefreshUIs()
 	elseif event == "COMMODITY_PURCHASE_FAILED" then
 		local pc = GM.AH.pendingConfirm
+		if pc and pc.marketAsk then
+			DropMarketQuote(pc, "Purchase failed — try again")
+			RefreshUIs()
+			return
+		end
 		GM.AH.pendingConfirm = nil
 		if pc and GM.Ledger and GM.Ledger.Unexpect then
 			GM.Ledger.Unexpect(pc.itemID, "buy") end
@@ -251,6 +324,10 @@ f:SetScript("OnEvent", function(_, event, ...)
 		RefreshUIs()
 	elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
 		local pc = GM.AH.pendingConfirm
+		if pc and pc.marketAsk then
+			if not pc.sent then return end
+			pc.status = "Purchase complete"
+		end
 		if pc then
 			GM.Ledger.Record("buy", { itemID = pc.itemID, qty = pc.qty,
 				unit = pc.quote and math.floor(pc.quote / pc.qty) or nil })
@@ -427,6 +504,7 @@ end
 -- stays GetTime() for the sub-second resolution QGAP needs
 GM.AH.scanT = {} -- itemID -> time() of last delivered targeted scan
 GM.AH.scanN = {} -- itemID -> rows that scan delivered
+local BOOK_ASK_TTL = 900
 
 function GM.AH.ScanAge(itemID)
 	local t = itemID and GM.AH.scanT[itemID]
@@ -440,8 +518,13 @@ function GM.AH.FreshSource(itemID)
 	local s = GM.AH.ScanAge(itemID)
 	local l = GM.AH.bookLotsT and (time() - GM.AH.bookLotsT) or math.huge
 	if s <= l then return "scan", s end
-	if l <= 900 then return "book", l end
+	if l <= BOOK_ASK_TTL then return "book", l end
 	return "emit", math.huge
+end
+
+function GM.AH.BookSnapshotFresh(t)
+	return t and t > 0 and t == GM.AH.bookT
+		and GM.Time.Since(t) <= BOOK_ASK_TTL
 end
 
 -- === Scans (read-only; safe to call from UI, no protection on queries) ===
@@ -839,7 +922,7 @@ end
 -- consumers can downgrade buy/intel
 function GM.AH.BookAsks(bookKey)
 	if not (bookKey and GM.AH.bookLots and GM.AH.bookLotsT) then return end
-	if time() - GM.AH.bookLotsT > 900 then return end
+	if time() - GM.AH.bookLotsT > BOOK_ASK_TTL then return end
 	local asks = {}
 	-- variant fps are "v<id>:<sfx>:<lvl>:qty:unit:tlb" — matching by
 	-- prefix and splitting the remainder keeps both key shapes right
@@ -1855,22 +1938,36 @@ end
 
 -- === Executors: ONE protected call per hardware click, nothing more ===
 
+function GM.AH.CommodityQuoteBusy(marketAsk)
+	local pc = GM.AH.pendingConfirm
+	return pc and (pc.sent or pc.marketAsk or marketAsk)
+end
+
 function GM.AH.Execute(step)
 	if not GM.AH.open then
 		GM.Print("open the auction house first")
 		return false
 	end
 	if step.kind == "buy" and step.commodity then
+		if GM.AH.CommodityQuoteBusy(step.marketAsk) then
+			GM.Print("resolve the current commodity purchase first")
+			return false
+		end
 		-- StartCommoditiesPurchase(itemID, quantity, expectedUnitPrice)
 		GM.Print(format("requesting quote for %d× @ %s ea…", step.qty, GM.Money(step.unit)))
-		C_AuctionHouse.StartCommoditiesPurchase(step.itemID, step.qty, step.unit)
 		-- pc.unit rides for the quote-drift check on PRICE_UPDATED
-		local pc = { itemID = step.itemID, qty = step.qty, unit = step.unit }
+		local pc = { itemID = step.itemID, qty = step.qty, unit = step.unit,
+			marketAsk = step.marketAsk, maxUnit = step.maxUnit }
 		GM.AH.pendingConfirm = pc
+		C_AuctionHouse.StartCommoditiesPurchase(step.itemID, step.qty, step.unit)
 		-- if no quote lands the staged flow is dead on this client —
 		-- splice in per-lot buyouts automatically
 		GM.Time.After(4, function()
 			if GM.AH.pendingConfirm == pc and not pc.quote then
+				if pc.marketAsk then
+					GM.AH.CancelMarketQuote(pc, "Quote unavailable — try again")
+					return
+				end
 				GM.AH.pendingConfirm = nil
 				if GM.Ledger and GM.Ledger.Unexpect then
 					GM.Ledger.Unexpect(pc.itemID, "buy") end
@@ -1882,7 +1979,7 @@ function GM.AH.Execute(step)
 				RefreshUIs()
 			end
 		end)
-		return "confirm"
+		return "confirm", pc
 	elseif step.kind == "buy" then
 		if not step.auctionID then
 			GM.Print(GM.CC("err") .. "missing auction id — hit RESCAN|r")
@@ -1920,12 +2017,21 @@ function GM.AH.Execute(step)
 		C_AuctionHouse.PlaceBid(aid, bid.total)
 		return true
 	elseif step.kind == "confirm" then
-		if not GM.AH.pendingConfirm then return false end
+		local pc = GM.AH.pendingConfirm
+		if not pc or not pc.quote or pc.sent then return false end
+		if pc.marketAsk then
+			if step.quote ~= pc then return false end
+			local remaining = C_AuctionHouse.GetQuoteDurationRemaining
+			if (remaining and remaining() <= 0) or pc.expires <= GM.Time.Now() then
+				GM.AH.CancelMarketQuote(pc, "Quote expired — try again")
+				return false
+			end
+		end
 		GM.Print("confirming purchase…")
 		-- sent = awaiting the server: the success event books the buy
 		-- from this stage, so nothing may drop it any more
-		GM.AH.pendingConfirm.sent = true
-		C_AuctionHouse.ConfirmCommoditiesPurchase(GM.AH.pendingConfirm.itemID, GM.AH.pendingConfirm.qty)
+		pc.sent = true
+		C_AuctionHouse.ConfirmCommoditiesPurchase(pc.itemID, pc.qty)
 		return true
 	elseif step.kind == "post" then
 		if pendingBatchPost then

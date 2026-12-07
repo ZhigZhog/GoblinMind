@@ -165,6 +165,12 @@ local function ScanAsks()
 	end, M.itemKey)
 end
 
+local function LeaveAskBook()
+	local pc = M.quote
+	M.quote = nil
+	GM.AH.CancelMarketQuote(pc)
+end
+
 function MU.SetItem(id, link, key)
 	local ctx = GM.Ctx(id, link, key)
 	if not ctx then return end
@@ -188,6 +194,7 @@ function MU.SetItem(id, link, key)
 		or (pk and pk.itemSuffix or 0) ~= (key and key.itemSuffix or 0) then
 		GM.PlanQueue.SetItem(id, link, key)
 	end
+	if changed then LeaveAskBook() end
 	if MU.Refresh then MU.Refresh() end
 end
 
@@ -491,13 +498,30 @@ local function BindAskRow(row, a, idx)
 	if a.own or a.fromBook then row.act:Hide()
 	else
 		row.act:Show()
-		row.act.text:SetText("BUY")
+		local pc = GM.AH.pendingConfirm
+		local active = pc and pc.marketAsk == a
+		local blocked = pc and (pc.marketAsk or not a.id)
+		row.act.text:SetText(active and "…" or "BUY")
+		row.act:SetEnabled(GM.AH.open and not blocked)
 		row.act:SetScript("OnClick", function()
+			if not mp:IsVisible() or a ~= row.a then return end
+			-- shift: buy out every lot from the cheapest up to this one
+			if IsShiftKeyDown() then
+				local ok, err = GM.Ladder.Emit(M.itemID, M.asks,
+					{ maxUnit = a.unit, key = M.itemKey })
+				if not ok then GM.Print(GM.CC("warn") .. err .. "|r") end
+				MU.Refresh()
+				return
+			end
 			if a.id then
 				GM.Ops.Buy(M.ctx or M.itemID, a)
 			else
-				GM.Ops.Buy(M.ctx or M.itemID,
-					{ commodity = true, qty = a.qty, unit = a.unit })
+				local _, pc = GM.Ops.Buy(M.ctx or M.itemID,
+					{ commodity = true, qty = a.qty, unit = a.unit, marketAsk = a })
+				if pc then
+					M.quote = pc
+					GM.View.Refresh("planner")
+				end
 			end
 			MU.Refresh()
 		end)
@@ -507,6 +531,15 @@ end
 
 local function RefreshAskBook(vm)
 	local asks = M.asks or {}
+	local pc = M.quote
+	local active = pc and vm.pendingConfirm == pc
+	mp.quoteBar:SetVisible(pc ~= nil)
+	mp.quoteConfirm:SetVisible(active and pc.quote ~= nil and not pc.sent)
+	mp.quoteCancel:SetVisible(active and not pc.sent)
+	mp.quoteText:SetText(pc and (pc.status
+		or pc.sent and "Confirming purchase…"
+		or pc.quote and format("×%d for %s", pc.qty, GM.Money(pc.quote))
+		or format("Requesting quote… ×%d", pc.qty)) or "")
 	mp.askPanel:SetTitle("Ask Book")
 	-- scan age rides the count — AUTO's cycle becomes visible: the
 	-- seconds climb to ~60 then reset when the ladder rescans
@@ -592,7 +625,7 @@ end
 local autoAcc = 0
 local autoF = CreateFrame("Frame")
 autoF:SetScript("OnUpdate", function(_, dt)
-	if not AutoItemOn() or not (mp and mp:IsShown())
+	if not AutoItemOn() or not (mp and mp:IsVisible())
 		or not (M.itemID and GM.AH.open) then
 		autoAcc = 0
 		return
@@ -700,7 +733,7 @@ local function RefreshPlan(vm)
 	local showBtns = false
 	if plan and plan.mode and plan.mode ~= "postscan"
 		and plan.mode ~= "cancelscan" and plan.mode ~= "shopscan"
-		and plan.mode ~= "reset" then
+		and plan.mode ~= "reset" and plan.mode ~= "ladder" then
 		mp.planPanel:SetTitle("Plan — " .. plan.mode)
 		mp.pArmed:SetText(GM.CC("textDim")
 			.. "runs in the standalone plan window|r")
@@ -717,7 +750,7 @@ local function RefreshPlan(vm)
 		-- a staged commodity quote outranks the emitted estimate: while
 		-- Confirm is armed the line shows what the click will pay
 		local pc = vm.pendingConfirm
-		local unit = pc and pc.quote and pc.itemID == armed.itemID
+		local unit = pc and not pc.marketAsk and pc.quote and pc.itemID == armed.itemID
 			and pc.qty == armed.qty and pc.quote / (armed.qty or 1) or nil
 		mp.pArmed:SetText(GM.CC("accent") .. "▶ " .. StepLabel(armed, unit) .. "|r")
 		mp.pNext:SetText(idx + 1 <= total and GM.CC("textDim")
@@ -725,8 +758,13 @@ local function RefreshPlan(vm)
 			.. (idx + 2 <= total
 				and format("  …+%d more", total - idx - 1) or "")
 			.. "|r" or "")
-		mp.exec:SetText(vm.pendingConfirm and "Confirm"
+		-- same precedence as the standalone planner: the quote, then
+		-- the budget envelope's one-click override, then the loss gate
+		mp.exec:SetText(pc and pc.marketAsk and "Quote in Ask Book"
+			or pc and "Confirm"
+			or vm.budgetWarn and ("Over budget −" .. GM.Money(vm.budgetWarn) .. " · Confirm")
 			or GM.PlanQueue.lossConfirm and "Confirm" or "Execute")
+		mp.exec:SetEnabled(not (pc and (pc.marketAsk or not pc.quote or pc.sent)))
 		mp.prog:SetValue(total > 0 and (idx - 1) / total or 0)
 	end
 	mp.exec:SetVisible(showBtns)
@@ -754,11 +792,12 @@ local function Data()
 		plan = GM.PlanQueue.plan,
 		stepIndex = GM.PlanQueue.stepIndex,
 		pendingConfirm = GM.AH.pendingConfirm,
+		budgetWarn = GM.PlanQueue.budgetWarn,
 	}
 end
 
 function MU.Refresh()
-	if not (mp and mp:IsShown()) then return end
+	if not (mp and mp:IsVisible()) then return end
 	-- planner retargets follow into the page too (plan window /
 	-- /goblin [link] / scan-plan step items) — one direction check,
 	-- no loop: SetItem only re-syncs PQ when the ids differ
@@ -802,6 +841,7 @@ function MU.Build(f, ahui)
 	-- no self-anchoring: AHUI adopts mp into the page-fill slot and
 	-- the layout owns its bounds
 	mp:Hide()
+	mp:SetScript("OnHide", LeaveAskBook)
 
 	local u = GM.ui
 	local L = GM.L
@@ -884,6 +924,27 @@ function MU.Build(f, ahui)
 	-- ask book: a real List — pooled rows, scroll owned by the lib
 	mp.askPanel = u:Panel(mid, { title = L("Ask Book"), slim = true, pad = "xs" })
 	mid:Add(mp.askPanel, { width = "fill", height = "fill" })
+	mp.quoteBar = u:Row(mp.askPanel, { gap = "xs" })
+	mp.askPanel.body:Add(mp.quoteBar, { height = 20 })
+	mp.quoteText = u:Text(mp.quoteBar, { style = "cell", wrap = false })
+	mp.quoteBar:Add(mp.quoteText, { width = "fill", align = "center" })
+	mp.quoteCancel = u:Button(mp.quoteBar, {
+		text = "Cancel", variant = "quiet", height = 18,
+		onClick = function() GM.AH.CancelMarketQuote(M.quote) end,
+	})
+	mp.quoteBar:Add(mp.quoteCancel, { width = "auto", align = "center" })
+	mp.quoteConfirm = u:Button(mp.quoteBar, {
+		text = "Confirm", variant = "accent", height = 18,
+		onClick = function()
+			if not mp:IsVisible() or not M.quote then return end
+			if GM.AH.Execute({ kind = "confirm", quote = M.quote }) then
+				GM.View.Refresh("planner")
+				MU.Refresh()
+			end
+		end,
+	})
+	mp.quoteBar:Add(mp.quoteConfirm, { width = "auto", align = "center" })
+	mp.quoteBar:SetVisible(false)
 	mp.askList = u:List(mp.askPanel, {
 		rowHeight = ASK_ROW_H,
 		makeRow = function(row)
@@ -910,6 +971,13 @@ function MU.Build(f, ahui)
 			GM.Panel(act, "contHigh")
 			act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "accent")
 			act.text:SetPoint("CENTER")
+			act:SetScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:SetText(GM.L("Buy this lot"))
+				GameTooltip:AddLine(GM.L("Shift-click: buy out every lot up to this price"), 1, 1, 1)
+				GameTooltip:Show()
+			end)
+			act:SetScript("OnLeave", function() GameTooltip:Hide() end)
 			row.act = act
 			GM.ui:HoverTint(rf, { a = 0.07 })
 		end,
@@ -1004,7 +1072,7 @@ end
 
 -- market-page live refresh when the shared book/intel changes
 GM.AH.bookSubs[#GM.AH.bookSubs + 1] = function()
-	if mp and mp:IsShown() then MU.Refresh() end
+	MU.Refresh()
 end
 
 -- plan state changes paint the market plan pane too (same pattern

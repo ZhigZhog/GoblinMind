@@ -157,6 +157,7 @@ local HEAD_COLS = {
 	mailing      = { "ITEM", "TO" },
 	destroying   = { "ITEM", "VALUE" },
 	reset        = { "ITEM", "PRICE" },
+	ladder       = { "QTY", "UNIT PRICE" },
 }
 
 local function Build()
@@ -578,7 +579,8 @@ function PQ.Show()
 		and (PQ.itemID or PQ.plan)
 		and (not PQ.plan or not PQ.plan.mode
 			or PQ.plan.mode == "postscan" or PQ.plan.mode == "cancelscan"
-			or PQ.plan.mode == "shopscan" or PQ.plan.mode == "reset") then
+			or PQ.plan.mode == "shopscan" or PQ.plan.mode == "reset"
+			or PQ.plan.mode == "ladder") then
 		local oid = PQ.plan and PQ.plan.itemID or PQ.itemID
 		GM.AHUI.OpenMarket(oid, nil,
 			(oid == PQ.itemID and PQ.itemKey)
@@ -930,6 +932,21 @@ function PQ.Rescan()
 		GM.Reset.Rescan(PQ.plan, function() GM.View.Refresh("ah") end)
 		return
 	end
+	-- a buyout ladder re-reads its item and re-emits what is still
+	-- listed under its ceiling
+	if PQ.plan and PQ.plan.mode == "ladder" and GM.Ladder
+		and (not PQ.itemFresh or PQ.itemID == PQ.plan.itemID) then
+		if not GM.AH.open then
+			ui.summary:SetText(GM.CC("warn") .. "auction house is not open|r")
+			return
+		end
+		local ok, err = GM.Ladder.Rescan(PQ.plan, function(_, why)
+			if why then ui.summary:SetText(GM.CC("warn") .. why .. "|r") end
+		end)
+		ui.summary:SetText(ok and (GM.CC("textDim") .. "scanning…|r")
+			or (GM.CC("warn") .. err .. "|r"))
+		return
+	end
 	-- a retargeted item outranks the armed plan's mode — shift+click
 	-- says "look at THIS", so RESCAN re-solves it instead of firing
 	-- the shop/post scan the still-armed plan came from
@@ -990,7 +1007,8 @@ end
 
 function PQ.Solve(asks, workID)
 	workID = workID or PQ.itemID
-	GM.AH.pendingConfirm = nil -- a rescan invalidates any staged quote
+	local pc = GM.AH.pendingConfirm
+	if pc and not pc.marketAsk and not pc.sent then GM.AH.pendingConfirm = nil end
 	-- cheapest = raw book minimum (display); postRef = first ask that
 	-- isn't ours and isn't bait-flagged — repricing off a drag lot
 	-- gifts the manipulator an underpriced stack
@@ -1217,6 +1235,14 @@ local function CheckVendorBuy(buy, expired)
 	PQ.Refresh()
 end
 
+local function ExternalQuoteText(pc)
+	local name = GM.ItemName(pc.itemID) or ("item " .. pc.itemID)
+	return (pc.sent and "Purchase pending for "
+		or pc.quote and "Quote ready for " or "Requesting quote for ") .. name
+		.. (pc.sent and "" or pc.marketAsk and " — resolve it in the Ask Book"
+			or " — resolve it in the AH window")
+end
+
 function PQ.ExecuteNext()
 	if CurrentVendorBuy() then return end
 	-- a staged commodity buy: this click is the ConfirmCommoditiesPurchase
@@ -1226,7 +1252,7 @@ function PQ.ExecuteNext()
 		-- one quote has one owner: only the step that staged it may
 		-- confirm. A quote staged from the AH window for a different
 		-- item must not be spent under this plan's context
-		if cur and cur.itemID == pc.itemID then
+		if not pc.marketAsk and cur and cur.itemID == pc.itemID then
 			if GM.AH.Execute({ kind = "confirm" }) then
 				PQ.submitFlash = GetTime()
 				if cur.itemID then
@@ -1254,8 +1280,7 @@ function PQ.ExecuteNext()
 				end
 			end
 		else
-			ui.summary:SetText(GM.CC("warn")
-				.. "a quote is staged for another item — resolve it in the AH window|r")
+			ui.summary:SetText(GM.CC("warn") .. ExternalQuoteText(pc) .. "|r")
 		end
 		PQ.Refresh()
 		return
@@ -1476,7 +1501,8 @@ end
 -- Skips the current step — always advances, never rewrites the plan.
 -- A staged commodity purchase is dropped (the quote expires server-side).
 function PQ.SkipStep()
-	GM.AH.pendingConfirm = nil
+	local pc = GM.AH.pendingConfirm
+	if pc and not pc.marketAsk and not pc.sent then GM.AH.pendingConfirm = nil end
 	PQ.budgetConfirm = nil
 	PQ.budgetWarn = nil
 	local plan = PQ.plan
@@ -1504,6 +1530,8 @@ function PQ.SkipStep()
 			end
 		end
 		plan.ev = floor(revenue - plan.spend - (plan.deposit or 0))
+	elseif step and step.kind == "buy" and step.ladder and GM.Ladder then
+		GM.Ladder.OnSkip(plan, PQ.stepIndex)
 	elseif step and step.kind == "buy" and step.reset then
 		-- a declined reset batch takes its collect + relist with it —
 		-- the relist would post stock that was never bought
@@ -1800,6 +1828,7 @@ end
 function PQ.Refresh(vm)
 	PQ._refreshes = (PQ._refreshes or 0) + 1
 	Build()
+	if GM.View.Refresh then GM.View.Refresh("market") end
 	vm = vm or Data()
 	-- the WRIT action rides only captures that came from another
 	-- player's chat link — id-match on the current target plus a
@@ -2007,7 +2036,7 @@ function PQ.Refresh(vm)
 			-- shows what the click will actually pay
 			local pc = vm.pendingConfirm
 			local shownUnit = step.unit
-			if pc and pc.quote and active
+			if pc and not pc.marketAsk and pc.quote and active
 				and step.itemID == pc.itemID and step.qty == pc.qty then
 				shownUnit = pc.quote / (step.qty or 1)
 			end
@@ -2051,6 +2080,12 @@ function PQ.Refresh(vm)
 				(PQ.plan.itemCount or 0) == 1 and "" or "s"))
 			ui.summary2:SetText(format("spend %s · worth %s",
 				GM.Money(PQ.plan.spend or 0), GM.Money(PQ.plan.ev or 0)))
+		elseif PQ.plan.mode == "ladder" then
+			ui.sumEdge:SetColorTexture(GM.RGB("pos"))
+			ui.summary:SetText(format("BUYOUT LADDER · %d units at or under %s",
+				PQ.plan.qty or 0, GM.Money(PQ.plan.maxUnit or 0)))
+			ui.summary2:SetText(format("spend %s · one click per buy",
+				GM.Money(PQ.plan.spend or 0)))
 		elseif PQ.plan.mode == "craft" then
 			ui.sumEdge:SetColorTexture(GM.RGB("accent"))
 			-- name the products, not just the step count
@@ -2095,20 +2130,21 @@ function PQ.Refresh(vm)
 		ui.exec:Show()
 		local pcPending = vm.pendingConfirm
 		local pcMatch = pcPending and curStep
-			and curStep.itemID == pcPending.itemID
+			and not pcPending.marketAsk and curStep.itemID == pcPending.itemID
+		local pcReady = pcMatch and pcPending.quote and not pcPending.sent
 		local badPlan = Verdicted(PQ.plan) and not vm.lossConfirm
 			and vm.verdict == "bad"
-		if PQ.budgetWarn then
+		if pcReady then
+			ui.exec.text:SetText("CONFIRM " .. GM.Money(pcPending.quote))
+		elseif pcPending then
+			ui.exec.text:SetText(pcPending.sent and "PURCHASE PENDING"
+				or pcPending.marketAsk and "QUOTE · ASK BOOK"
+				or pcMatch and "REQUESTING QUOTE…" or "QUOTE · OTHER ITEM")
+		elseif PQ.budgetWarn then
 			ui.exec.text:SetText("OVER BUDGET −" ..
 				GM.Money(PQ.budgetWarn) .. " · CONFIRM")
 		elseif badPlan then
 			ui.exec.text:SetText("EXPECTED LOSS · CONFIRM")
-		elseif pcMatch then
-			ui.exec.text:SetText(pcPending.quote
-				and ("CONFIRM " .. GM.Money(pcPending.quote))
-				or "CONFIRM PURCHASE")
-		elseif pcPending then
-			ui.exec.text:SetText("QUOTE · OTHER ITEM")
 		else
 			local kind = curStep and curStep.kind
 			-- craft step with a closed line → the secure OPEN overlay
@@ -2156,21 +2192,18 @@ function PQ.Refresh(vm)
 			or curStep.kind == "fetch"
 			or curStep.kind == "move" or curStep.kind == "mail"
 			or curStep.kind == "mailcollect")
-		-- a live quote serializes AH mutations: only its own confirm or
-		-- non-transactional steps may run until it resolves
-		local canExec = pcMatch
-			or moveKind
-			or (vendKind and merchantOpen)
-			or (not pcPending and PQ.stepIndex <= #PQ.plan.steps and vm.ahOpen)
+		-- ExecuteNext handles the staged quote before any plan step.
+		local canExec = pcReady
+			or (not pcPending and (moveKind or (vendKind and merchantOpen)
+				or (PQ.stepIndex <= #PQ.plan.steps and vm.ahOpen)))
 		local vendorWaiting = CurrentVendorBuy() ~= nil
 		if vendorWaiting then canExec = false end
 		ui.exec:SetEnabled(canExec)
 		-- honest disabled state: muted fill + label; blocker on line 1
 		GM.Panel(ui.exec, canExec and "accent" or "contHigh")
 		ui.exec.text:SetTextColor(GM.RGB(canExec and "contLowest" or "textDim"))
-		if pcPending and not pcMatch and not moveKind then
-			ui.summary:SetText(GM.CC("warn")
-				.. "a quote is staged for another item — resolve it in the AH window|r")
+		if pcPending and not pcMatch then
+			ui.summary:SetText(GM.CC("warn") .. ExternalQuoteText(pcPending) .. "|r")
 		elseif vendKind and not merchantOpen then
 			ui.summary:SetText(GM.CC("warn")
 				.. "open a merchant to execute|r")

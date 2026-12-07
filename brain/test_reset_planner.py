@@ -20,6 +20,8 @@ GM.Cmd = function(name, fn) COMMANDS[name] = fn end
 GM.L = function(s) return s end
 GM.View.Register = noop
 GM.Time.Now = time
+GM.Time.Since = function(t) return time() - t end
+GM.Scope = function() return "Normal-Alliance" end
 GM.ItemName = function(id) return "Item " .. id end
 GM.ItemLink = function(id) return "item:" .. id end
 GM.Money = function(c) return tostring(c) end
@@ -27,6 +29,7 @@ ITEM_DB[123] = { name = "Frostweave", stack = 10 }
 ITEM_DB[456] = { name = "Sword", stack = 1 }
 ENTRY, VEL, SOLD, OPS = {}, {}, 0, {}
 GM.ItemEntry = function(id) return ENTRY[id] end
+GM.EmittedItems = function() return ENTRY end
 GM.Price = function(src, id) if src == "dbregionsalerate" then return VEL[id] end end
 GM.Model = { Pref = function(k) return GoblinMindSettings[k] end,
 	SetPref = function(k, v) GoblinMindSettings[k] = v end }
@@ -111,6 +114,18 @@ ENTRY[456] = { reset = { a = 1000 }, veln = 14 } VEL[456] = 20
 check("unstackable gear is out of scope", why(456), "unstackable")
 ENTRY[id].reset = nil
 check("no in-house anchor, no reset", why(), "no anchor")
+
+ENTRY[id].reset = { below = 300, ev = 50, maxN = 10 }
+R.OnLadder(id, ladder(), time())
+check("legacy signal records no anchor", R.rejects[id], "no anchor")
+R.OnLadder(456, ladder(), time())
+check("signaled noncommodity records unstackable", R.rejects[456], "unstackable")
+ENTRY[id].reset.a = 200
+R.OnLadder(id, ladder(), time())
+check("signaled ladder above anchor records no bargain", R.rejects[id], "nothing under the anchor")
+ENTRY[id].reset = {}
+R.OnLadder(id, ladder(), time())
+check("empty reset table clears the previous rejection", R.rejects[id], nil)
 
 -- the reserve lives in the queue: a plan that leaves unclicked strands nothing
 reset()
@@ -279,6 +294,100 @@ PQ.Dequeue("exec")
 SOLD = 20
 R.SyncAll()
 check("all units sold ends tracking", GoblinMindHistory.resets[id], nil)
+
+reset()
+local scope, bookT = GM.Scope(), time()
+local book = { [id] = { mb = 300 } }
+GM.AH.bookT = bookT
+GM.db.books = { [scope] = { t = bookT, items = book } }
+local rows = ladder()
+for _, row in ipairs(rows) do row.id = id end
+local function saved()
+	local byScope = GoblinMindHistory.resetOpps
+	return byScope and byScope[scope] and byScope[scope][id]
+end
+GM.AH.bookSubs[1](rows, book)
+check("book opportunity saved with ladder timestamp", saved() and saved().t == bookT, true)
+R.opps = {}
+fire_event("PLAYER_LOGIN")
+check("login restores qualified opportunity for the current fresh book",
+	R.opps[id] and R.opps[id].qty, 20)
+check("queuing a reset removes its stored opportunity", R.Emit(id) ~= nil and saved() == nil, true)
+
+reset()
+PQ.plan = nil
+GM.AH.bookSubs[1](rows, book)
+R.opps = {}
+GoblinMindSettings.minProfitMargin = 3
+fire_event("PLAYER_LOGIN")
+check("login rejects a saved opportunity below the new margin floor", R.opps[id] == nil, true)
+
+reset()
+GM.AH.bookSubs[1](rows, book)
+R.opps = {}
+fire_event("PLAYER_LOGIN")
+GoblinMindSettings.minProfitMargin = 3
+R.opps[124] = { itemID = 124, margin = 1, profit = 1000 }
+R.opps[125] = { itemID = 125, margin = 2, profit = 500 }
+R.opps[126] = { itemID = 126, margin = 3, profit = 100 }
+local visible = R.Data().opps
+check("raised margin keeps the only eligible reset above the three-row cutoff",
+	visible[1].itemID .. ":" .. #visible, "126:1")
+local marginPlan, marginErr = R.Emit(id)
+check("sweep rechecks margin raised after restore",
+	marginPlan and "queued" or marginErr, "under margin floor")
+
+reset()
+GM.AH.bookSubs[1](rows, book)
+R.opps = {}
+GM.db.books[scope].t = bookT + 1
+fire_event("PLAYER_LOGIN")
+check("login discards opportunity from a different book snapshot",
+	R.opps[id] == nil and saved() == nil, true)
+GM.db.books[scope].t, GM.AH.bookT = bookT, bookT
+GM.AH.bookSubs[1](rows, book)
+R.opps = {}
+local now = _NOW.t
+_NOW.t = bookT + 901
+fire_event("PLAYER_LOGIN")
+check("login prunes opportunity past the book ask horizon",
+	R.opps[id] == nil and saved() == nil, true)
+_NOW.t = now
+
+GM.AH.bookSubs[1](rows, book)
+R.opps = {}
+fire_event("PLAYER_LOGIN")
+check("fresh restored book opportunity is visible", #R.Data().opps, 1)
+_NOW.t = bookT + 901
+check("restored opportunity leaves the view when its book expires", #R.Data().opps, 0)
+local stalePlan, staleErr = R.Emit(id)
+check("restored opportunity cannot queue after its book expires",
+	stalePlan and "queued" or staleErr, "reset ladder expired — scan again")
+_NOW.t = now
+GoblinMindHistory.resets = {}
+
+GM.AH.bookSubs[1](rows, book)
+GM.Intel.AnalyzeItem(id, ladder(), bookT)
+check("targeted ladder remains session-local even with the same timestamp",
+	R.opps[id] ~= nil and saved() == nil, true)
+PQ.plan = nil
+'''
+
+PAYLOAD_SCENARIO = r'''
+local function warned()
+	_PRINTS = {}
+	fire_event("PLAYER_LOGIN")
+	for _, line in ipairs(_PRINTS) do
+		if line:find("reset data is out of date", 1, true) then return true end
+	end
+	return false
+end
+ENTRY = { [123] = { reset = { below = 300, ev = 50, maxN = 10 } } }
+check("login warns about an all-legacy reset payload", warned(), true)
+ENTRY[456] = { reset = { a = 500, as = "hist" } }
+check("login does not warn about a payload with an in-house reset signal", warned(), false)
+ENTRY = { [123] = { mb = 300 } }
+check("login does not warn about a payload with no reset signals", warned(), false)
 '''
 
 VIEW_SCENARIO = r'''
@@ -296,6 +405,11 @@ GM.AH.open = false
 COMMANDS.reset()
 check("reset still warns when the AH session is closed",
 	_PRINTS[#_PRINTS]:find("open the auction house", 1, true) ~= nil, true)
+R.rejects = { [123] = "no anchor", [456] = "no anchor" }
+if COMMANDS["reset dump"] then COMMANDS["reset dump"]() end
+check("reset dump reports the reason and count without opening the AH",
+	_PRINTS[#_PRINTS]:find("no anchor", 1, true) ~= nil
+		and _PRINTS[#_PRINTS]:find("(2)", 1, true) ~= nil, true)
 GM.AH.open = open
 
 -- Run the registered AH preparation through the real registry, but
@@ -412,6 +526,7 @@ def run(label, runtime, ref):
         load(module)
     lua.globals().check = check
     lua.execute(SCENARIO)
+    lua.execute(PAYLOAD_SCENARIO)
     lua.execute("GM.Widgets = { Btn = function(...) return RESET_TEST_BTN(...) end }")
     for module in ("ViewMgr.lua", "AHUI.lua", "ResetUI.lua"):
         load(module)

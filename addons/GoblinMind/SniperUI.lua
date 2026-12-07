@@ -3,6 +3,7 @@ local _, GM = ...
 -- coin-colored short money — the shared formatter
 local SM = GM.MoneyShort
 local W = GM.Widgets
+local L = GM.L or function(s) return s end
 
 local function TlStr(s)
 	if not s or s <= 0 then return "—" end
@@ -45,7 +46,7 @@ local function Build()
 	ui = { scroll = 0, filters = GM.Sniper.filters }
 	local f = GM.Widgets.Window({
 		name = "GoblinMindSniper", title = "SNIPER",
-		w = 680, h = 400, x = 120,
+		w = 760, h = 400, x = 120,
 	})
 	ui.frame = f
 
@@ -115,11 +116,11 @@ local function Build()
 
 	-- column header
 	local hdr = CreateFrame("Frame", nil, f)
-	hdr:SetSize(656, 16)
+	hdr:SetSize(736, 16)
 	for _, h in ipairs({
-		{ "ITEM", 8 }, { "QTY", 252 }, { "BID", 296 },
-		{ "UNIT", 364 }, { "TIME", 432 }, { "CAP", 474 },
-		{ "%MKT", 540 },
+		{ "ITEM", 8 }, { "QTY", 220 }, { "BID", 260 },
+		{ L("BUYOUT / EA"), 399 }, { "TIME", 543 }, { "CAP", 591 },
+		{ "%MKT", 657 },
 	}) do
 		local fs = GM.MakeFontString(hdr, GM.FONT_BOLD, 9, "secondary")
 		fs:SetPoint("LEFT", h[2], 0)
@@ -141,33 +142,25 @@ local function Build()
 	ui.rows = {}
 	for i = 1, VISIBLE do
 		local row = W.ColumnRow(host, {
-			h = ROW_H - 2, w = 648, icon = 18, nameW = 214,
+			h = ROW_H - 2, w = 728, icon = 18, nameW = 186,
 			cols = {
-				{ key = "qty", x = 252, w = 38 },
-				{ key = "bid", x = 296, w = 64, maxLines = 1 },
-				{ key = "unit", x = 364, w = 64, color = "accent",
+				{ key = "qty", x = 220, w = 36 },
+				{ key = "bid", x = 260, w = 62, maxLines = 1 },
+				{ key = "unit", x = 399, w = 62, color = "accent",
 					maxLines = 1 },
-				{ key = "tl", x = 432, w = 36, size = 9,
+				{ key = "tl", x = 543, w = 42, size = 9,
 					color = "textDim", maxLines = 1 },
-				{ key = "cap", x = 474, w = 60, size = 9,
+				{ key = "cap", x = 591, w = 60, size = 9,
 					color = "textDim", maxLines = 1 },
-				{ key = "pct", x = 540, w = 44, font = GM.FONT_BOLD,
+				{ key = "pct", x = 657, w = 44, font = GM.FONT_BOLD,
 					color = "pos", maxLines = 1 },
-				-- flow state marker (… · CONFIRM · BUY/BID)
-				{ key = "state", right = true, x = -22, size = 8,
-					font = GM.FONT_BOLD, color = "accent" },
 			},
 		})
 		row:SetPoint("TOPLEFT", 0, -((i - 1) * ROW_H))
-		row:SetZebra(i)
-		-- the +1c bid gesture lives on the bid cell: PlaceBid is a
-		-- protected call and a double-click's timer defer isn't a
-		-- hardware event, so the upgrade moved off the row click
-		local bidBtn = CreateFrame("Button", nil, row)
-		bidBtn:SetPoint("LEFT", 296, 0)
-		bidBtn:SetSize(64, ROW_H - 2)
-		W.HoverTint(bidBtn) -- the only visible affordance the cell has
-		row.bidBtn = bidBtn
+		row.bidBtn = Btn(row, 64, "Bid +1c")
+		row.bidBtn:SetPoint("LEFT", 325, 0)
+		row.buyBtn = Btn(row, 68, "Buy")
+		row.buyBtn:SetPoint("LEFT", 465, 0)
 		-- dismiss: drop the hit without buying
 		local x = W.XBtn(row)
 		x:SetPoint("RIGHT", -3, 0)
@@ -180,8 +173,7 @@ local function Build()
 
 	ui.foot = GM.MakeFontString(f, GM.FONT, 9, "textDim")
 	ui.foot:SetPoint("BOTTOMLEFT", 14, 10)
-	ui.foot:SetText("click = buy flow · BID cell = bid +1c · "
-		.. "shift-click = plan · x dismisses · deepest discount sorts first")
+	ui.foot:SetText(L("Click a row to select · Buy or Bid +1c checks the listing first · Shift-click = plan · × dismisses"))
 
 	-- ============ layout wiring ============
 	-- toolbar row over the column header over the fill-size feed;
@@ -201,9 +193,9 @@ local function Build()
 	BarBtn(ui.gold, 56) BarBtn(ui.bid, 52) BarBtn(ui.soon, 52)
 	ui.status = u:Text(bar, { style = "caption", wrap = false })
 	bar:Add(ui.status, { width = "fill", align = "center" })
-	root:Add(u:Adopt(hdr, { width = 656, height = 16 }),
+	root:Add(u:Adopt(hdr, { width = 736, height = 16 }),
 		{ height = 16 })
-	root:Add(u:Adopt(host, { width = 656, height = VISIBLE * ROW_H + 4 }),
+	root:Add(u:Adopt(host, { width = 736, height = VISIBLE * ROW_H + 4 }),
 		{ width = "fill", height = "fill" })
 end
 
@@ -270,9 +262,14 @@ function SU.Refresh()
 	-- one bad hit must never kill the feed — paint each row in a
 	-- pcall (the same rule the hit eval uses: a field the client
 	-- can't resolve must hide its row, not every row after it)
-	local function PaintRow(row, h, groupSize)
+	local function PaintRow(row, h, groupSize, i)
 		row:Show()
-			row:SetItem({ itemID = h.itemID, name = h.name })
+		if ui.selected == h then
+			row.bg:SetColorTexture(GM.RGB("contHighest"))
+		else
+			row:SetZebra(i)
+		end
+			row:SetItem({ itemID = h.itemID, name = h.name, link = h.link })
 			local flags = GM.Intel and GM.Intel.FlagsFor(h)
 			local nm = GM.Ctx(h).name
 				or (type(h.name) == "string" and h.name ~= ""
@@ -291,12 +288,12 @@ function SU.Refresh()
 			-- one arg — SetTextColor throws and kills the repaint
 			if qr then row.name:SetTextColor(qr, qg, qb)
 			else row.name:SetTextColor(GM.RGB("text")) end
-			row.qty:SetText("×" .. (h.qty or 1))
 			-- live ask data wins once armed; snapshot fields otherwise
 			local live = h.live or {}
+			row.qty:SetText("×" .. (live.id and live.qty or h.qty or 1))
 			row.bid:SetText(live.bid and SM(live.bid)
 				or h.bid and h.bid > 0 and SM(h.bid) or "—")
-			row.unit:SetText(SM(h.unit or 0))
+			row.unit:SetText(SM(live.unit or h.unit or 0))
 			-- exact live seconds when armed, else our tracked estimate
 			-- (~ = guessed expiry, refines on bucket crossings).
 			-- live.tl must be > 0 — a 0 is truthy in Lua but means
@@ -310,19 +307,36 @@ function SU.Refresh()
 			row.pct:SetText(h.pct and format("%.0f%%", h.pct) or "—")
 			row.pct:SetTextColor(GM.RGB(
 				h.pct and h.pct <= 50 and "pos" or "text"))
-			row.state:SetText(h.state == "scanning" and "…"
-				or h.state == "staged" and "CONFIRM"
-				or h.state == "ready" and (h.wantBid and "BID" or "BUY")
-				or "")
-			row.state:SetTextColor(GM.RGB(h.state == "staged" and "warn"
-				or h.state == "ready" and "accent" or "textDim"))
+			local scanning = h.state == "scanning"
+			local staged = h.state == "staged"
+			row.bidBtn.text:SetText(scanning and h.wantBid and L("Checking…") or L("Bid +1c"))
+			row.buyBtn.text:SetText(staged and L("Confirm")
+				or scanning and not h.wantBid and L("Checking…")
+				or h.state == "ready" and L("Buy now") or L("Buy"))
+			local canBid = open and not staged
+				and not (scanning and h.wantBid)
+				and not (h.state == "ready" and not live.id)
+			local canBuy = open and not scanning
+			row.bidBtn:SetEnabled(canBid)
+			row.bidBtn:SetAlpha(canBid and 1 or 0.55)
+			row.buyBtn:SetEnabled(canBuy)
+			row.buyBtn:SetAlpha(canBuy and 1 or 0.55)
 			local hit = h
 			row.x:SetScript("OnClick", function()
 				hit.done = true
 				SU.Refresh()
 			end)
+			local function RowItem() return row.ctx or row.id end
+			W.ModifiedClick(row.bidBtn, RowItem)
+			W.ModifiedClick(row.buyBtn, RowItem)
 			row.bidBtn:SetScript("OnClick", function()
+				if IsModifiedClick() then return end
 				GM.Shopping.BidHit(hit)
+				SU.Refresh()
+			end)
+			row.buyBtn:SetScript("OnClick", function()
+				if IsModifiedClick() then return end
+				GM.Shopping.BuyHit(hit)
 				SU.Refresh()
 			end)
 			row:SetScript("OnClick", function(_, btn)
@@ -332,11 +346,9 @@ function SU.Refresh()
 				end
 				-- modified click = Blizzard's item action — the
 				-- widget's hook already ran it on mousedown; just
-				-- keep it out of the buy path
+				-- keep it out of row selection
 				if IsModifiedClick() then return end
-				-- no defer — this click IS the hardware event the
-				-- protected buy call needs
-				GM.Shopping.BuyHit(hit)
+				ui.selected = hit
 				SU.Refresh()
 			end)
 	end
@@ -345,7 +357,7 @@ function SU.Refresh()
 		local row, group = ui.rows[i], groups[i + ui.scroll]
 		if group then
 			-- a row that throws hides itself — the feed survives
-			if not pcall(PaintRow, row, group.hit, group.count) then row:Hide() end
+			if not pcall(PaintRow, row, group.hit, group.count, i) then row:Hide() end
 		else
 			row:Hide()
 		end

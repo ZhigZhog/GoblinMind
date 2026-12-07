@@ -138,7 +138,7 @@ local function Tasks()
 			text = format("%d profitable recipe%s craftable", crafts,
 				crafts == 1 and "" or "s"),
 			key = "pos",
-			go = "MARKET",
+			go = "SHOPPING",
 			fn = function()
 				GM.View.Show("market")
 				GM.Shopping.SetMode("craft")

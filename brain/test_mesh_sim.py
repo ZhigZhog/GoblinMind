@@ -3,7 +3,7 @@
 and the chat channel so the REAL code gets exercised end to end:
 
   - addon files (Orders.lua, Mesh.lua) run unmodified in a lupa
-    LuaJIT runtime per client against sim/wow_stub.lua (WoW API
+    runtime per client against sim/wow_stub.lua (WoW API
     shim: wire capture, GM.After scheduler, SV serialization)
   - goblin_server.py runs in-process on an ephemeral port
   - each client owns an api_state/api_book/feeds - its own install
@@ -16,6 +16,7 @@ and the chat channel so the REAL code gets exercised end to end:
     client's real CHAT_MSG_ADDON handler
 
     python brain/test_mesh_sim.py    # exits nonzero on failure
+    Set GOBLIN_SIM_LUA to lua51 or luajit21 to select a runtime.
 """
 import json
 import os
@@ -26,11 +27,14 @@ import threading
 import time
 import urllib.request
 from http.server import ThreadingHTTPServer
+from importlib import import_module
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import goblin_brain as gb
 import goblin_server as gs
-from lupa import LuaRuntime
+LUA = import_module('lupa' + {
+    'lua51': '.lua51', 'luajit21': '.luajit21', '': '',
+}[os.environ.get('GOBLIN_SIM_LUA', '')])
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 ADDON = os.path.normpath(os.path.join(ROOT, '..', 'addons', 'GoblinMind'))
@@ -90,25 +94,21 @@ class Client:
             json.dump(feeds, fh)
         self.registered = False
         # lua side
-        self.lua = LuaRuntime(unpack_returned_tuples=True)
+        self.lua = LUA.LuaRuntime(unpack_returned_tuples=True)
         self.lua.execute(open(STUB, encoding='utf-8').read())
         self.g = self.lua.globals()
         self.g._NAME = name
         self.g._NOW.t = int(time.time())
         for fn in ('Mesh.lua', 'Orders.lua', 'Writs.lua'):
-            src = open(os.path.join(ADDON, fn), encoding='utf-8').read()
-            res = self.g.load(src, '@' + fn)
-            if isinstance(res, tuple):
-                fn_l, err = res
-                if fn_l is None:
-                    raise RuntimeError('compile failed: %s — %s'
-                                       % (fn, err))
-            else:
-                fn_l = res
-            fn_l('GoblinMind', self.g.GM)
+            self.load_addon(fn)
         for iid, nm in (items or {}).items():
             self.g.ITEM_DB[iid] = self.lua.table_from(
                 {'name': nm, 'link': nm})
+
+    def load_addon(self, fn):
+        with open(os.path.join(ADDON, fn), encoding='utf-8') as fh:
+            self.lua.execute(fh.read(), 'GoblinMind', self.g.GM,
+                             name='@' + fn)
 
     # -- access helpers --
     def OR(self):
@@ -1145,7 +1145,7 @@ def s27_offer_pull(w):
     x.fire_login(); w.watcher(x); x.reload()
     x.advance(40); r1.advance(40); r2.advance(40); w.pump()
     before = len(w.wire_log)
-    x.OR().RefreshBoard('gob'); w.pump(16)
+    x.OR().RefreshBoard('gob'); w.pump(24)
     seg = w.wire_log[before:]
     qs = [m for m in seg if m['kind'] == 'Q']
     fs = [m for m in seg if m['kind'] == 'F']
@@ -1499,6 +1499,11 @@ def s34_writ_relay(w):
           int(wop.quiet) == 1 and int(wop.lost) == 0
           and int(wop.nOpen) == 0,
           (int(wop.quiet), int(wop.lost), int(wop.nOpen)))
+    report = next(l for l in x.Mesh().ProbeLines().values()
+                  if l.startswith('relay trips:'))
+    check('probe explains writ op success is not acknowledged',
+          'writ ops 0/1 · 1 no error by TTL (no success reply on the relay)'
+          in report, report)
 
 
 def s35_roster_stream(w):
@@ -1563,6 +1568,13 @@ def s36_meshprobe(w):
           (rt, tally(probe(r).tx, 'T')))
     check('probe T rx counts peer beacons',
           tally(probe(x).rx, 'T')[0] >= rt, tally(probe(x).rx, 'T'))
+    # Login already ran through the sim. Load the slash registry and the
+    # real node/presence handlers for the remaining wire traffic.
+    scope = x.g.GM.Scope
+    x.lua.execute('SlashCmdList = {}')
+    for fn in ('Core.lua', 'Tradeskill.lua', 'Gather.lua'):
+        x.load_addon(fn)
+    x.g.GM.Scope = scope
     # market bus: M beacon batch + presence + node trickle records
     r.Mesh().Send('M', r.lua.table_from(['2589:100:5', '2590:200:7']))
     r.Mesh().Send('L', r.lua.table_from(['1429;100;200']))
@@ -1576,6 +1588,11 @@ def s36_meshprobe(w):
           tally(probe(x).rx, 'L'))
     check('probe G trickle records heard',
           tally(probe(x).rx, 'G') == (1, 2), tally(probe(x).rx, 'G'))
+    gather = x.g.GM.Gather
+    check('probe G records merged by the real gather handler',
+          gather.sharedRx == 2 and len(gather.NodeList(1429)) >= 1)
+    check('probe L heartbeat accepted by the real presence handler',
+          gather.presRx == 1 and gather.PeerCount() == 1)
     # snapshot round trip: Q ask -> F/P -> N/W/Z stream end
     x.OR().RefreshBoard('gob'); w.pump(16)
     snap = probe(x).trips.snap
@@ -1630,14 +1647,33 @@ def s36_meshprobe(w):
     check('probe unconfirmed op trip lost at TTL',
           int(op.lost) == 1 and int(op.nOpen) == 0,
           (int(op.ok), int(op.fail), int(op.lost), int(op.nOpen)))
-    lines = list(x.Mesh().ProbeLines().values())
+    x.g.GM.log = x.lua.table()
+    x.g.SlashCmdList.GOBLINMIND('meshprobe')
+    lines = list(x.g.GM.log.values())
+    print('  /goblin meshprobe:')
+    for line in lines:
+        print('    ' + line)
     check('probe report renders',
           len(lines) >= 6 and lines[0].startswith('meshprobe')
           and any('creds 1/1' in l for l in lines), lines)
-    x.Mesh().ProbeReset()
+    check('probe reports actual node merges and accepted heartbeats',
+          'node trickle: G tx 0 (0) · rx 1 (2) · 2 merged' in lines
+          and any(l.startswith('presence: L tx 0 · rx 1 · heartbeats accepted 1')
+                  for l in lines), lines)
+    x.g.SlashCmdList.GOBLINMIND('meshprobe reset')
+    check('probe reset acknowledges the slash command',
+          x.g.GM.log[len(lines) + 1] == 'meshprobe: counters reset')
     check('probe reset zeroes counters',
           tally(probe(x).rx, 'T') == (0, 0)
           and probe(x).trips.reg is None)
+    x.g.GM.log = x.lua.table()
+    x.g.SlashCmdList.GOBLINMIND('meshprobe')
+    lines = list(x.g.GM.log.values())
+    check('probe reset clears the reported gather deltas',
+          any(l == 'node trickle: G tx 0 (0) · rx 0 (0) · 0 merged'
+              for l in lines)
+          and any(l.startswith('presence: L tx 0 · rx 0 · heartbeats accepted 0')
+                  for l in lines), lines)
 
 
 SCENARIOS = [
@@ -1681,6 +1717,7 @@ SCENARIOS = [
 
 
 def main():
+    print(LUA.LuaRuntime().lua_implementation, flush=True)
     for name, fn in SCENARIOS:
         print('- ' + name)
         try:

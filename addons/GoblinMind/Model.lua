@@ -85,6 +85,10 @@ function M.Mine()
 		and GM.Inventory.MineRows() or {}
 end
 
+function M.OwnedAt()
+	return GM.Inventory and GM.Inventory.OwnedAt and GM.Inventory.OwnedAt()
+end
+
 function M.Bids()
 	return GM.Inventory and GM.Inventory.BidRows
 		and GM.Inventory.BidRows() or {}

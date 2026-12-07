@@ -502,6 +502,47 @@ VERBS.cancel = {
 	end,
 }
 
+-- poster re-terms a live order (v2 edits): the overlay takes the
+-- new terms at once; held units and their frozen prices stay
+VERBS.edit = {
+	letter = "E",
+	ev = function(f)
+		return { oid = f.oid, qtyTotal = f.qtyTotal,
+			pricePerUnit = f.pricePerUnit }
+	end,
+	wire = function(ev, rid, board)
+		return table.concat({ "E", board, ev.oid, ev.qtyTotal or "",
+			ev.pricePerUnit or "", time() }, ";")
+	end,
+	parse = function(f)
+		local ev = { oid = f[3], qtyTotal = tonumber(f[4]),
+			pricePerUnit = tonumber(f[5]), t = tonumber(f[6]) }
+		if ev.oid and (ev.qtyTotal or ev.pricePerUnit) then return ev end
+	end,
+	replay = function(f)
+		return { oid = f.oid, qtyTotal = f.qtyTotal,
+			pricePerUnit = f.pricePerUnit }
+	end,
+	apply = function(ev, view, byId)
+		local o = byId[ev.oid]
+		if not (o and o.state == "open") then return end
+		o._pendOp = "edit"
+		if ev.qtyTotal then
+			o.remaining = math.max(0, (o.remaining or 0)
+				+ ev.qtyTotal - (o.qtyTotal or 0))
+			o.qtyTotal = ev.qtyTotal
+		end
+		o.pricePerUnit = ev.pricePerUnit or o.pricePerUnit
+	end,
+	confirm = function(ev, byId)
+		local o = ev.oid and byId[ev.oid]
+		if not o or o.state ~= "open" then return true end
+		return (not ev.qtyTotal or o.qtyTotal == ev.qtyTotal)
+			and (not ev.pricePerUnit
+				or o.pricePerUnit == ev.pricePerUnit)
+	end,
+}
+
 VERBS.release = {
 	letter = "L",
 	-- the stage body stays cid-only (that's the server route); the
@@ -937,6 +978,24 @@ function OR.Reject(board, oid, cid, mailFrom)
 	})
 end
 
+-- poster edit of a live order's price/qty (nil = keep). The
+-- reserve resizes to the new terms; `backed` re-checks the purse
+-- against the growth only.
+function OR.Edit(o, qty, ppu)
+	local was = OR.OrderReserve(o)
+	local now = OR.OrderReserve(o, qty, ppu)
+	local rid = OR.Op("edit", o.board, {
+		oid = o.id, qtyTotal = qty, pricePerUnit = ppu,
+		backed = OR.PurseCovers(math.max(0, now - was)),
+	})
+	if rid then
+		for _, r in pairs(OR.Reserves()) do
+			if r.orderID == o.id then r.gold = now end
+		end
+	end
+	return rid
+end
+
 function OR.Cancel(board, oid, units)
 	return OR.Op("cancel", board, { oid = oid, units = units })
 end
@@ -957,6 +1016,22 @@ end
 function OR.MatsRecv(board, cid, oid)
 	return OR.Op("mrecv", board, { cid = cid },
 		{ oid = oid, cid = cid })
+end
+
+-- board→plan deep link: queue the craft plan that fills `units`
+-- of an order's item. nil when none of my learned recipes makes it.
+function OR.FillRecipe(itemID)
+	local C = GM.Crafting
+	if C and C.RecipeForItem then return C.RecipeForItem(itemID) end
+end
+
+function OR.PlanFill(itemID, units)
+	local recipeID, r = OR.FillRecipe(itemID)
+	if not recipeID then return nil end
+	-- Queue counts casts; a multi-output recipe needs fewer of them
+	GM.Crafting.Queue(recipeID, math.ceil(math.max(1, units or 1)
+		/ ((r and r.numMade) or 1)))
+	return recipeID
 end
 
 function OR.Deny(board, oid, cid)
@@ -1038,7 +1113,7 @@ end
 -- ';' is illegal in char names, board scopes, and rids.
 function OR.MeshEvent(rec)
 	local f = {}
-	for x in rec:gmatch("[^;]*") do f[#f + 1] = x end
+	for x in (rec .. ";"):gmatch("(.-);") do f[#f + 1] = x end
 	local def = LETTER[f[1]]
 	local ev = def and def.parse and def.parse(f)
 	if ev then
@@ -1151,6 +1226,7 @@ local RELAY_KEYS = {
 	fill = { "oid", "units", "commit", "mailFrom" },
 	reject = { "oid", "commit", "mailFrom" },
 	cancel = { "oid", "units" },
+	edit = { "oid", "qtyTotal", "pricePerUnit", "backed" },
 	accept = { "oid", "commit", "matsFp" },
 	mrecv = { "cid" },
 	deny = { "oid", "commit" },
@@ -1250,8 +1326,10 @@ function OR.RelayCreds(board)
 	return (r and r.k) and r or nil
 end
 
-function OR.RelayCredsSet(board, iid, uuid, rtoken)
-	if not (board and rtoken and rtoken ~= "-") then return end
+function OR.RelayCredsSet(board, iid, uuid, rtoken, sender)
+	local reg = OR.relay.reg[board]
+	if not (reg and sender and reg.peer == sender
+			and rtoken and rtoken ~= "" and rtoken ~= "-") then return end
 	GM.db.relay = GM.db.relay or {}
 	GM.db.relay[board] = { i = iid, u = uuid, k = rtoken }
 	OR.relay.reg[board] = nil
@@ -1304,6 +1382,8 @@ end
 function OR.RelayWhisper(board, rec)
 	local peer = OR.RelayServing(board)
 	if peer and GM.Mesh and GM.Mesh.Whisper then
+		local reg = OR.relay.reg[board]
+		if reg and reg.record == rec then reg.peer = peer end
 		GM.Mesh.Whisper(peer, "R", rec)
 		return true
 	end
@@ -1316,14 +1396,14 @@ end
 
 function OR.RelayRegister(board)
 	if OR.relay.reg[board] then return end
-	OR.relay.reg[board] = true
-	if GM.Mesh and GM.Mesh.TripOpen then
-		GM.Mesh.TripOpen("reg", board)
-	end
 	-- register is a pseudo-verb: no creds exist yet — the Y reply
 	-- IS the creds
 	local rec = table.concat({ board, OR.MyUUID() or "?", "-",
 		"-", "register", CharName() }, ";")
+	OR.relay.reg[board] = { record = rec }
+	if GM.Mesh and GM.Mesh.TripOpen then
+		GM.Mesh.TripOpen("reg", board)
+	end
 	OR.RelayWhisper(board, rec)
 end
 
@@ -1510,6 +1590,8 @@ function OR.StreamBoard(board, gen)
 				c.crafterUUID or "-",
 				math.floor(c.expires or 0),
 				c.state or "active", c.accepted and 1 or 0,
+				-- 'p'-tagged: older rows put stats in this slot
+				c.unitPrice and ("p" .. c.unitPrice) or "p-",
 				statCSV(c.crafterStats) }, ";")
 		end
 	end
@@ -1662,6 +1744,7 @@ function OR.RelayIngest(kind, f, sender)
 			rb.orders[#rb.orders + 1] = o
 		end
 		o.commits = o.commits or {}
+		local tagged = (f[12] or ""):match("^p(.*)$")
 		local c = {
 			id = f[4], units = tonumber(f[5]),
 			unitsFilled = tonumber(f[6]),
@@ -1669,7 +1752,8 @@ function OR.RelayIngest(kind, f, sender)
 			crafterUUID = f[8] ~= "-" and f[8] or nil,
 			expires = tonumber(f[9]), state = f[10],
 			accepted = f[11] == "1",
-			crafterStats = unstatCSV(f[12]),
+			unitPrice = tonumber(tagged),
+			crafterStats = unstatCSV(tagged and f[13] or f[12]),
 		}
 		for i, x in ipairs(o.commits) do
 			if x.id == c.id then o.commits[i] = c return end
@@ -2010,7 +2094,7 @@ end
 -- single entry point for whisper-delivered records
 function OR.MeshWhisper(kind, body, sender)
 	local f = {}
-	for s in (body or ""):gmatch("[^;]*") do f[#f + 1] = s end
+	for s in ((body or "") .. ";"):gmatch("(.-);") do f[#f + 1] = s end
 	if kind == "R" then
 		OR.RelayStage(sender, f)
 	elseif kind == "Q" then
@@ -2018,7 +2102,7 @@ function OR.MeshWhisper(kind, body, sender)
 	elseif kind == "W" or kind == "w" or kind == "Z" then
 		OR.RelayIngest(kind, f, sender)
 	elseif kind == "Y" then
-		OR.RelayCredsSet(f[1], tonumber(f[2]), f[3], f[4])
+		OR.RelayCredsSet(f[1], tonumber(f[2]), f[3], f[4], sender)
 	elseif kind == "X" then
 		GM.db.relayErr = GM.db.relayErr or {}
 		GM.db.relayErr[f[1]] = tonumber(f[2]) or 0
@@ -2053,6 +2137,11 @@ function OR.RelayStart()
 	for k, v in pairs(GM.db.rboards or {}) do
 		if (v.t or 0) == 0 and not next(v.orders or {}) then
 			GM.db.rboards[k] = nil
+		end
+	end
+	for board, pending in pairs(GM.db.relayPend or {}) do
+		if #pending > 0 and not OR.RelayCreds(board) then
+			OR.RelayRegister(board)
 		end
 	end
 	-- solo REFRESH, reload #2: the staged 'br-' request flushed on
@@ -2141,6 +2230,24 @@ function OR.Underfunded()
 	return (OR.Purse() - OR.ReserveTotal()) < 0
 end
 
+-- what an order still owes: the unclaimed pool at the order's
+-- price + each active claim's unfilled units at its frozen price
+-- (edits re-price only the pool). qty/ppu override the order's
+-- terms to price a pending edit.
+function OR.OrderReserve(o, qty, ppu)
+	ppu = ppu or o.pricePerUnit or 0
+	local held, owed = 0, 0
+	for _, c in ipairs(o.commits or {}) do
+		if c.state == "active" then
+			local u = (c.units or 0) - (c.unitsFilled or 0)
+			held = held + u
+			owed = owed + u * (c.unitPrice or ppu)
+		end
+	end
+	local pool = (qty or o.qtyTotal or 0) - (o.qtyFilled or 0) - held
+	return math.max(0, pool) * ppu + owed
+end
+
 function OR.ReserveAdd(rid, gold, board)
 	OR.Reserves()[rid] = { gold = gold, board = board }
 end
@@ -2187,9 +2294,7 @@ function OR.ReserveSync()
 		if r.orderID and not o then
 			res[rid] = nil                       -- gone -> release
 		elseif o then
-			local unspent = (o.qtyTotal - (o.qtyFilled or 0))
-				* (o.pricePerUnit or 0)
-			r.gold = unspent                     -- fills shrink it
+			r.gold = OR.OrderReserve(o)          -- fills shrink it
 		end
 	end
 end
