@@ -132,8 +132,7 @@ local function Build()
 
 	ui.status = GM.MakeFontString(f, GM.FONT, 10, "textDim")
 
-	local header = CreateFrame("Frame", nil, f)
-	GM.Panel(header, "contHigh")
+	local header = GM.Widgets.Panel(f, { fill = "contHigh" })
 	ui.hdrFs = {}
 	for _, h in ipairs({
 		{ "ITEM", "LEFT", 8 }, { "QTY", "LEFT", 182 }, { "UNIT", "LEFT", 240 },
@@ -145,8 +144,7 @@ local function Build()
 		ui.hdrFs[#ui.hdrFs + 1] = fs
 	end
 
-	ui.list = CreateFrame("Frame", nil, f)
-	GM.Panel(ui.list, "contLowest")
+	ui.list = GM.Widgets.Panel(f, { fill = "contLowest" })
 	ui.rows = {}
 	for i = 1, ROWS do ui.rows[i] = BuildRow(ui.list, i) end
 	-- the fill slot can run shorter than the row pool — clip the

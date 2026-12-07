@@ -98,8 +98,7 @@ local function Build()
 	-- read-only log — no row action buttons; posted auctions on top,
 	-- our bids underneath (776 wide, 6 rows per pane)
 	local PANE_H = 22 + MINE_VISIBLE * ROW_H + 8
-	local fp = CreateFrame("Frame", nil, f)
-	GM.Panel(fp, "contLowest")
+	local fp = W.Panel(f, { fill = "contLowest" })
 	-- rows are mouse-enabled Buttons that blanket the pane — wheel
 	-- events land on THEM, not the pane, so the row pool forwards
 	-- the same handler or rows 7+ stay unreachable
@@ -167,8 +166,7 @@ local function Build()
 	ui.fEmpty = GM.MakeFontString(fp, GM.FONT, 10, "textDim")
 	ui.fEmpty:SetPoint("CENTER", 0, -10)
 
-	local bp = CreateFrame("Frame", nil, f)
-	GM.Panel(bp, "contLowest")
+	local bp = W.Panel(f, { fill = "contLowest" })
 	-- same blanket-row problem as the posted pane — shared handler,
 	-- rows forward it below
 	local function BidWheel(_, d)

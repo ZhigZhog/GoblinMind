@@ -507,9 +507,8 @@ function WU.Build(f)
 	-- SEND. The offer's own mats term rides along — the listing is
 	-- take-it-or-leave-it, not a negotiation form. Anchored under
 	-- the clicked row.
-	local pop = CreateFrame("Frame", nil, sp)
+	local pop = GM.Widgets.Panel(sp, { fill = "contHigh" })
 	pop:SetSize(300, 66)
-	GM.Panel(pop, "contHigh")
 	pop:SetFrameLevel(sp:GetFrameLevel() + 10)
 	ui.reqPop = pop
 	pop.title = GM.MakeFontString(pop, GM.FONT_BOLD, 9, "secondary")

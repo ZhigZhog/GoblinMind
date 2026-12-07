@@ -321,8 +321,7 @@ local function Build()
 	end)
 
 	-- left pane: results (SHOP) or owned auctions (MINE)
-	local lp = CreateFrame("Frame", nil, f)
-	GM.Panel(lp, "contLowest")
+	local lp = W.Panel(f, { fill = "contLowest" })
 	ui.lp = lp
 	ui.lHead = GM.MakeFontString(lp, GM.FONT_BOLD, 9, "secondary")
 	ui.lHead:SetPoint("TOPLEFT", 8, -6)
@@ -419,8 +418,7 @@ local function Build()
 	ui.lEmpty:SetPoint("CENTER", 0, -10)
 
 	-- right pane: per-listing asks for the selected SHOP row
-	local rp = CreateFrame("Frame", nil, f)
-	GM.Panel(rp, "contLowest")
+	local rp = W.Panel(f, { fill = "contLowest" })
 	ui.rHead = GM.MakeFontString(rp, GM.FONT_BOLD, 9, "secondary")
 	ui.rHead:SetPoint("TOPLEFT", 8, -6)
 	-- "LISTINGS — <long item name>" must clip before the scroll
@@ -499,8 +497,7 @@ local function Build()
 	-- BIDS (auctions we're in) underneath. MINE_VISIBLE rows each.
 	local MINE_VISIBLE = 6
 	local MINE_PANE_H = 22 + MINE_VISIBLE * ROW_H + 8
-	local fp = CreateFrame("Frame", nil, f)
-	GM.Panel(fp, "contLowest")
+	local fp = W.Panel(f, { fill = "contLowest" })
 	fp:EnableMouseWheel(true)
 	fp:SetScript("OnMouseWheel", function(_, d)
 		ui.scroll = math.max(0, ui.scroll - d * 3)
@@ -571,8 +568,7 @@ local function Build()
 
 	-- bottom half: auctions we've bid on — our bid, current bid,
 	-- buyout, time left, and winning/outbid status; REBID = +1c
-	local bp = CreateFrame("Frame", nil, f)
-	GM.Panel(bp, "contLowest")
+	local bp = W.Panel(f, { fill = "contLowest" })
 	bp:EnableMouseWheel(true)
 	bp:SetScript("OnMouseWheel", function(_, d)
 		ui.bidScroll = math.max(0, (ui.bidScroll or 0) - d * 3)
@@ -724,10 +720,9 @@ local function Build()
 	-- updated, so the applied value was invisible). Frame level is
 	-- bumped hard: siblings created later draw over a child popover,
 	-- which was rendering the list with no backing panel
-	local db = CreateFrame("Frame", nil, fb)
+	local db = W.Panel(fb, { fill = "contHigh", border = "outlineVar" })
 	db:SetFrameStrata("DIALOG")
 	db:SetFrameLevel(fb:GetFrameLevel() + 10)
-	GM.Panel(db, "contHigh", "outlineVar")
 	db:Hide()
 	ui.dropBox = db
 	local dbT = GM.MakeFontString(db, GM.FONT_BOLD, 9, "accent")

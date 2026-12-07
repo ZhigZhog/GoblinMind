@@ -103,8 +103,7 @@ end
 function RU.Build(parent)
 	if ui then return ui.frame end
 	ui = {}
-	local f = CreateFrame("Frame", nil, parent)
-	GM.Panel(f, "contLowest")
+	local f = W.Panel(parent, { fill = "contLowest" })
 	f:SetHeight(SUMMARY_H)
 	ui.frame = f
 	ui.summary = GM.MakeFontString(f, GM.FONT, 10, "textDim")

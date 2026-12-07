@@ -166,8 +166,7 @@ local function Build()
 	ui.tabs = CreateFrame("Frame", nil, f)
 	ui.tabBtns = {}
 
-	ui.lp = CreateFrame("Frame", nil, f)
-	GM.Panel(ui.lp, "contLowest")
+	ui.lp = W.Panel(f, { fill = "contLowest" })
 	local lh = GM.MakeFontString(ui.lp, GM.FONT_BOLD, 9, "secondary")
 	lh:SetPoint("TOPLEFT", 8, -6)
 	lh:SetText("BAGS → deposit")
@@ -183,8 +182,7 @@ local function Build()
 	ui.lrows = {}
 	for i = 1, VISIBLE do ui.lrows[i] = MakeRow(ui.lp, i, "→") end
 
-	ui.rp = CreateFrame("Frame", nil, f)
-	GM.Panel(ui.rp, "contLowest")
+	ui.rp = W.Panel(f, { fill = "contLowest" })
 	ui.rHead = GM.MakeFontString(ui.rp, GM.FONT_BOLD, 9, "secondary")
 	ui.rHead:SetPoint("TOPLEFT", 8, -6)
 	ui.rp.count = GM.MakeFontString(ui.rp, GM.FONT, 9, "textDim")

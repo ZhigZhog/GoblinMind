@@ -459,9 +459,8 @@ local function Build()
 	}, ui.SetTab)
 
 	-- reload-required banner: appears when a flagged option changes
-	local bar = CreateFrame("Frame", nil, f)
+	local bar = W.Panel(f, { fill = "contHigh" })
 	bar:SetSize(600, 24)
-	GM.Panel(bar, "contHigh")
 	local barEdge = bar:CreateTexture(nil, "ARTWORK")
 	barEdge:SetPoint("TOPLEFT")
 	barEdge:SetPoint("BOTTOMLEFT")

@@ -233,8 +233,7 @@ local function Build()
 	ui.icon, ui.iconBtn = ui.item.icon, ui.item.iconBtn
 
 	-- Trend chart region
-	ui.chart = CreateFrame("Frame", nil, frame)
-	GM.Panel(ui.chart, "contLowest")
+	ui.chart = GM.Widgets.Panel(frame, { fill = "contLowest" })
 	if GM.ChromePanel then GM.ChromePanel(ui.chart) end
 	ui.chart.title = GM.MakeFontString(ui.chart, GM.FONT_MED, 10, "primary")
 	ui.chart.title:SetPoint("TOPLEFT", 8, -5)
@@ -256,9 +255,8 @@ local function Build()
 		"Derived at reference price — not realized sales")
 
 	-- Steps header
-	ui.header = CreateFrame("Frame", nil, frame)
+	ui.header = GM.Widgets.Panel(frame, { fill = "contHigh" })
 	local header = ui.header
-	GM.Panel(header, "contHigh")
 	if GM.ChromePanel then GM.ChromePanel(header, { l = 6, t = 6, r = 6, b = 6 }) end
 	ui.headerCols = {}
 	for _, h in ipairs({ { "#", "LEFT", 10 }, { "ACTION", "LEFT", 34 }, { "QTY", "LEFT", 140 }, { "UNIT PRICE", "RIGHT", -10 } }) do
@@ -269,8 +267,7 @@ local function Build()
 	end
 
 	-- Step rows
-	ui.list = CreateFrame("Frame", nil, frame)
-	GM.Panel(ui.list, "contLowest")
+	ui.list = GM.Widgets.Panel(frame, { fill = "contLowest" })
 	if GM.ChromePanel then GM.ChromePanel(ui.list) end
 	ui.list:EnableMouseWheel(true)
 	ui.list:SetScript("OnMouseWheel", function(_, d)
@@ -284,9 +281,8 @@ local function Build()
 	for i = 1, ROWS do ui.rows[i] = BuildRow(ui.list, i) end
 
 	-- ===== right column: grouped stats, full height =====
-	ui.stats = CreateFrame("Frame", nil, frame)
+	ui.stats = GM.Widgets.Panel(frame, { fill = "contLow" })
 	local stats = ui.stats
-	GM.Panel(stats, "contLow")
 	if GM.ChromePanel then GM.ChromePanel(stats) end
 	local stTitle = GM.MakeFontString(stats, GM.FONT_MED, 10, "primary")
 	stTitle:SetPoint("TOPLEFT", 8, -6)
@@ -294,8 +290,7 @@ local function Build()
 	BuildStats(stats)
 
 	-- Summary strip: verdict-colored left edge + wrapped text
-	ui.sumBar = CreateFrame("Frame", nil, frame)
-	GM.Panel(ui.sumBar, "contLowest")
+	ui.sumBar = GM.Widgets.Panel(frame, { fill = "contLowest" })
 	if GM.ChromePanel then GM.ChromePanel(ui.sumBar, { l = 6, t = 6, r = 6, b = 6 }) end
 	ui.sumEdge = ui.sumBar:CreateTexture(nil, "ARTWORK")
 	ui.sumEdge:SetPoint("TOPLEFT")
@@ -418,9 +413,8 @@ local function Build()
 	-- captured from another player's chat link — a GMW1 mail request
 	-- to that poster. Fielded by hand on purpose: barks have no
 	-- protocol, so the user confirms every field before it mails
-	local pop = CreateFrame("Frame", nil, frame)
+	local pop = GM.Widgets.Panel(frame, { fill = "contHigh" })
 	pop:SetSize(400, 96)
-	GM.Panel(pop, "contHigh")
 	pop:SetFrameLevel(frame:GetFrameLevel() + 60)
 	pop.title = GM.MakeFontString(pop, GM.FONT_BOLD, 9, "secondary")
 	pop.title:SetPoint("TOPLEFT", 8, -5)

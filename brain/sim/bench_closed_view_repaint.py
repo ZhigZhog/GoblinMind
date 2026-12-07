@@ -88,7 +88,7 @@ GM.Widgets = {
     Btn = function(_, _, text, click) return button(nil, text, nil, click) end,
     Button = function(parent, opts)
         local b = CreateFrame("Button", nil, parent)
-        if opts.fill then GM.Panel(b, opts.fill) end
+        if opts.fill and GM.Panel then GM.Panel(b, opts.fill) end
         b.text = b:CreateFontString()
         b.text:SetText(opts.label)
         b:SetScript("OnClick", opts.onClick)
@@ -96,9 +96,15 @@ GM.Widgets = {
         b.SetControlSelected = noop
         return b
     end,
+    Panel = function(parent, opts)
+        local frame = CreateFrame("Frame", nil, parent)
+        if GM.Panel then GM.Panel(frame, opts.fill, opts.border) end
+        return frame
+    end,
+    Edit = function(parent) return CreateFrame("EditBox", nil, parent) end,
     EditBox = CreateFrame, TitledPanel = panel, ColPanel = panel, ActionBtn = button,
     Segment = button, PaintSeg = noop, AcctAdd = CreateFrame, AcctRow = CreateFrame,
-    Tip = noop, Zebra = noop, HoverTint = noop, ModifiedClick = noop,
+    Tip = noop, ItemTooltip = noop, Zebra = noop, HoverTint = noop, ModifiedClick = noop,
     ScrollText = function(label, off, rows, total)
         label:SetText(format("%d-%d/%d", off + 1, min(off + rows, total), total))
     end,

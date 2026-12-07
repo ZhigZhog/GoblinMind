@@ -540,10 +540,9 @@ local function BuildUI()
 
 	-- detail pane: the selected recipe — Blizzard's right pane
 	-- equivalent (output, reagents with have/need, craft actions)
-	local det = CreateFrame("Frame", nil, qP)
+	local det = W.Panel(qP, { fill = "contLow" })
 	det:SetPoint("TOPLEFT", 8, -32 - QUEUE_DETAIL_ROWS * (ROW_H + 2))
 	det:SetSize(qw + 8, 192)
-	GM.Panel(det, "contLow")
 	ui.det = det
 	ui.detIcon = det:CreateTexture(nil, "ARTWORK")
 	ui.detIcon:SetSize(22, 22)

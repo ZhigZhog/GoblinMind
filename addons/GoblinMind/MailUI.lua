@@ -441,10 +441,9 @@ local function Build()
 
 	-- compose strip (send page only): subject + multiline body sit
 	-- above the list; Refresh slides the header/host down to make room
-	local comp = CreateFrame("Frame", nil, f)
+	local comp = W.Panel(f, { fill = "contLowest", border = "outlineVar" })
 	comp:SetSize(536, 112)
 	comp:SetPoint("TOPLEFT", 12, -60)
-	GM.Panel(comp, "contLowest", "outlineVar")
 	ui.subject = EditBox(comp, 524, SUBJ_HINT)
 	ui.subject:SetPoint("TOPLEFT", 6, -6)
 	ui.subject:SetTextInsets(8, 8, 0, 0)
@@ -467,10 +466,9 @@ local function Build()
 	-- per order; COMPOSE writes the letter, sets the COD, and pulls
 	-- the goods into the send slots. SEND + the take-hook close the
 	-- loop (wship on send, wrecv when the buyer loots it)
-	local wp = CreateFrame("Frame", nil, f)
+	local wp = W.Panel(f, { fill = "contHigh" })
 	wp:SetSize(240, 396)
 	wp:SetPoint("TOPLEFT", f, "TOPRIGHT", 4, 0)
-	GM.Panel(wp, "contHigh")
 	wp.title = GM.MakeFontString(wp, GM.FONT_BOLD, 9, "secondary")
 	wp.title:SetPoint("TOPLEFT", 8, -6)
 	wp.title:SetText("DELIVER — open writs")
