@@ -30,7 +30,11 @@ def artifact(weights, metrics, trained_t=None):
 def write(art, path):
     """Atomic write; float NaN/inf are rejected (the watcher's json
     parse must never see a non-standard token)."""
-    tmp = os.fspath(path) + '.tmp'
+    path = os.fspath(path)
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as fh:
         json.dump(art, fh, indent=1, allow_nan=False)
         fh.write('\n')

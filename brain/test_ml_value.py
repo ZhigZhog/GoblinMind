@@ -129,7 +129,7 @@ class ValueBacktestTests(unittest.TestCase):
     def test_passed_gate_exports_the_frozen_model(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            out = root / 'ml_models.json'
+            out = root / 'nested' / 'models' / 'ml_models.json'
             (root / 'book_history.json').touch()
             metrics = {'accepted': True}
             with patch.object(backtest, 'run',

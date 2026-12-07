@@ -381,7 +381,8 @@ def load_ml_models():
     except (OSError, ValueError) as e:
         LOG.warning('ml_models.json unreadable (%s) — heuristics only', e)
     else:
-        if not isinstance(raw, dict) or raw.get('model_v') != ML_MODEL_V:
+        if (not isinstance(raw, dict) or type(raw.get('model_v')) is not int
+                or raw['model_v'] != ML_MODEL_V):
             LOG.warning('ml_models.json model_v %r is not %d — refused, '
                         'heuristics only',
                         raw.get('model_v') if isinstance(raw, dict) else raw,
@@ -4348,7 +4349,12 @@ def _run_ml_train(argv):
     except ImportError as e:
         sys.exit('ml-train needs the brain/ml/ package and numpy '
                  '(dev tree only): %s' % e)
-    train.main(argv)
+    try:
+        train.main(argv)
+    except ModuleNotFoundError as exc:
+        if exc.name not in ('numpy', 'torch'):
+            raise
+        sys.exit(f'ml-train requires {exc.name}; install it in the training environment')
 
 
 def main():
@@ -4357,7 +4363,8 @@ def main():
         argv = _bare_watch_args()
     if argv[0] == 'ml-train':
         return _run_ml_train(argv[1:])
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(
+        epilog='Additional command: ml-train (see ml-train --help).')
     ap.add_argument('cmd', choices=sorted(COMMANDS))
     ap.add_argument('appdata', nargs='?',
                     help='feed name from feeds.json, an AppData.lua '

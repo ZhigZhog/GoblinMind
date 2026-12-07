@@ -117,7 +117,7 @@ selected only with sufficient training coverage. Exported features:
 
 def run(data_dir, model, device, report_path):
     inputs = dataset.load_inputs(data_dir)
-    scope = dataset.pick_scope(inputs)
+    scope = dataset.pick_scope({'hist': inputs['hist']})
     train, test, cut, end = split(list(examples(inputs, scope)))
     if not train or not test:
         raise ValueError('value training requires labeled observations on both '

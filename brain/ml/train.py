@@ -138,7 +138,7 @@ def main(argv=None):
     try:
         run(a.data, a.out, a.dry_run, a.device, a.model, a.k,
             report_path=a.report)
-    except (ValueError, ImportError, OSError) as e:
+    except (ValueError, OSError) as e:
         ap.exit(1, f'{e}\n')
 
 

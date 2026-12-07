@@ -7,6 +7,7 @@ import argparse
 from pathlib import Path
 from statistics import median
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter, sleep
 from types import ModuleType, SimpleNamespace
@@ -14,6 +15,7 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'brain'))
 BRAIN = 'brain/goblin_brain.py'
 NOW = 1796000000
 ITEMS = 12_000
@@ -27,11 +29,14 @@ def load_brain(source):
 
 
 def emit(gb, paths, book):
-    def start_write_timer():
-        # Last metadata lookup in cmd_book, immediately before writing.
+    entry = '_encode_db' if hasattr(gb, '_encode_db') else 'write_db'
+    encode = getattr(gb, entry)
+
+    def start_write_timer(*args):
         nonlocal start
-        start = perf_counter()
-        return {}
+        if start is None:
+            start = perf_counter()
+        return encode(*args)
 
     start = None
     with patch.multiple(
@@ -42,9 +47,10 @@ def emit(gb, paths, book):
             delta_stats=lambda *_: {}, load_filed=dict, _load_api_state=dict,
             _backend_emit=dict, api_boards=dict, api_rosters=dict, api_writs=dict,
             _api_emit=dict, _brain_emit=dict, load_vendor_buy=lambda _: {},
-            load_recipe_sources=dict, load_drop_sources=start_write_timer,
+            load_recipe_sources=dict, load_drop_sources=dict,
+            load_ml_models=lambda: None,
             load_sale_events=lambda *_: {}, tier_book_hist=lambda *_: None,
-            create=True):
+            create=True, **{entry: start_write_timer}):
         gb.cmd_book('GoblinMind.lua', list(map(str, paths)), sources=[])
         elapsed = (perf_counter() - start) * 1000
     return elapsed, [path.read_bytes() for path in paths]
