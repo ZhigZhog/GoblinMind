@@ -29,6 +29,7 @@ local create = CreateFrame
 function CreateFrame(_, _, parent)
     local frame = create()
     frame.parent = parent
+    frame.Hide = widget.Hide
     return setmetatable(frame, { __index = widget })
 end
 function widget:CreateTexture() return CreateFrame(nil, nil, self) end
