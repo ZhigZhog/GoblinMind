@@ -261,7 +261,7 @@ local function Build()
 	-- toolbar: search + page toggles + scan shortcuts — positions are
 	-- owned by the layout row wired up at the end of Build
 	ui.search = EditBox(f, 150, "search…")
-	ui.search:SetScript("OnEnterPressed", function(self)
+	GM.Widgets.BindCommit(ui.search, function(self)
 		self:ClearFocus()
 		ui.scroll = 0
 		DoSearch()
@@ -852,7 +852,7 @@ local function Build()
 	end
 	for _, eb in ipairs({ ui.minIlvl, ui.maxIlvl, ui.minC.g,
 		ui.minC.s, ui.minC.c, ui.maxC.g, ui.maxC.s, ui.maxC.c }) do
-		eb:SetScript("OnEnterPressed", function(self)
+		GM.Widgets.BindCommit(eb, function(self)
 			self:ClearFocus()
 			ApplyTextFilters()
 		end)
@@ -905,7 +905,7 @@ local function Build()
 	end)
 	nb.ok:SetSize(40, 16)
 	nb.ok:SetPoint("LEFT", nb.eb, "RIGHT", 6, 0)
-	nb.eb:SetScript("OnEnterPressed", function()
+	GM.Widgets.BindCommit(nb.eb, function()
 		nb.ok:GetScript("OnClick")(nb.ok)
 		nb.eb:ClearFocus()
 	end)

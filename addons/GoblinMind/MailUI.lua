@@ -452,7 +452,7 @@ local function Build()
 	ui.body:SetMultiLine(true)
 	ui.body:SetTextInsets(8, 8, 6, 6)
 	-- multiline Enter is a newline, not "accept"
-	ui.body:SetScript("OnEnterPressed", function() end)
+	GM.Widgets.BindCommit(ui.body, function() end)
 	ui.body:SetMaxLetters(500)
 	ui.compose = comp
 	comp:Hide()

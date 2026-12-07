@@ -1437,6 +1437,7 @@ loaded_map, selected_map = lua.execute('''
     local function widget() return CreateFrame("Frame") end
     local window = widget()
     GM.Widgets = {
+        BindCommit = function(edit, fn) edit:SetScript("OnEnterPressed", fn) end,
         Window = function() return window end,
         RowButton = function()
             local b = widget()

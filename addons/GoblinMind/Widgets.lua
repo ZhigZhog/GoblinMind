@@ -276,6 +276,10 @@ function W.Btn(parent, w, label, fn, opts)
 		textWidth = w - 8, wrap = false })
 end
 
+function W.BindCommit(edit, commit)
+	edit:SetScript("OnEnterPressed", commit)
+end
+
 function W.Edit(parent, opts)
 	local eb = CreateFrame("EditBox", nil, parent, opts.template)
 	local h = opts.h or 18
@@ -367,7 +371,7 @@ function W.Edit(parent, opts)
 		if opts.onEscape then opts.onEscape() end
 	end)
 	if focusTint or opts.clearOnEnter or opts.onCommit then
-		eb:SetScript("OnEnterPressed", function(self)
+		W.BindCommit(eb, function(self)
 			if opts.trackDirty then self.dirty = nil self:ClearFocus() end
 			if opts.onCommit then opts.onCommit(self) else self:ClearFocus() end
 		end)

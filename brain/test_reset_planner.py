@@ -543,6 +543,7 @@ def run(label, runtime, ref):
     lua.execute(SCENARIO)
     lua.execute(PAYLOAD_SCENARIO)
     lua.execute("""GM.Widgets = {
+        BindCommit = function(edit, fn) edit:SetScript("OnEnterPressed", fn) end,
         Btn = function(...) return RESET_TEST_BTN(...) end,
         Button = function(...) return RESET_TEST_BTN(...) end,
         Panel = function(...) return CreateFrame("Frame", nil, ...) end,

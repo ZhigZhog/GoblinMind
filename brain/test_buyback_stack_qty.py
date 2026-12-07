@@ -32,6 +32,7 @@ end
 
 local pickPage
 GM.Widgets = {
+	BindCommit = function(edit, fn) edit:SetScript("OnEnterPressed", fn) end,
 	RowButton = function(parent)
 		local row = CreateFrame("Button", nil, parent)
 		row.bg = row:CreateTexture()

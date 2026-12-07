@@ -123,6 +123,16 @@ check("Canonical plain edits retain custom ink and commit on Enter",
         return value == "42" and edit._scripts.OnEditFocusGained == nil
             and edit.color[1] == r and edit.color[2] == g and edit.color[3] == b
     end)())
+check("edit commit binding dispatches the latest callback with its input",
+    W.BindCommit ~= nil and (function()
+        local edit = W.EditBox(UIParent, 70)
+        local text
+        edit:SetText("updated")
+        W.BindCommit(edit, function() error("stale callback") end)
+        W.BindCommit(edit, function(self) text = self:GetText() end)
+        edit._scripts.OnEnterPressed(edit)
+        return text == "updated"
+    end)())
 check("planner and managed progress bars share fill behavior without changing endpoints",
     W.Progress ~= nil and (function()
         local bar = W.Progress(UIParent, { height = 2 })

@@ -377,7 +377,7 @@ local function Build()
 		qb:SetPoint("RIGHT", -4, 0)
 		if qb.SetNumeric then qb:SetNumeric(true) end
 		qb:Hide()
-		qb:SetScript("OnEnterPressed", function(eb)
+		GM.Widgets.BindCommit(qb, function(eb)
 			local n = math.floor(tonumber(eb:GetText()) or 0)
 			local idx = eb.buyIdx
 			eb:ClearFocus()

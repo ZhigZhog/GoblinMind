@@ -992,7 +992,7 @@ local function Toggle()
 		tlbl:SetText("target:")
 		ui.target = W.EditBox(ui, 190, "item name, link or id...")
 		ui.target:SetPoint("TOPLEFT", 56, y - 26)
-		ui.target:SetScript("OnEnterPressed", function(s)
+		GM.Widgets.BindCommit(ui.target, function(s)
 			local id = ResolveTarget(s:GetText())
 			if id then
 				SetTarget(id)

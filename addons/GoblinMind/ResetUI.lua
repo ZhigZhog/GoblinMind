@@ -90,7 +90,7 @@ local function PrefBox(parent, right, y, label, key, scale, lo)
 	local fs = GM.MakeFontString(parent, GM.FONT, 9, "textDim")
 	fs:SetPoint("RIGHT", eb, "LEFT", -6, 0)
 	fs:SetText(label)
-	eb:SetScript("OnEnterPressed", function(self)
+	GM.Widgets.BindCommit(eb, function(self)
 		local v = tonumber(self:GetText())
 		if v then GM.Model.SetPref(key, math.max(lo, v / scale)) end
 		self:ClearFocus()

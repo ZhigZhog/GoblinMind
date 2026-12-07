@@ -80,6 +80,7 @@ local function panel()
     return frame, title
 end
 GM.Widgets = {
+    BindCommit = function(edit, fn) edit:SetScript("OnEnterPressed", fn) end,
     Window = function(opts)
         local frame, title = panel()
         frame:Hide()

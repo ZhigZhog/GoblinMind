@@ -272,7 +272,7 @@ local function BuildUI()
 	local renEb = W.DirtyEditBox(fldP, 150, nil, OU.Refresh)
 	renEb:SetPoint("BOTTOMLEFT", 8, 8)
 	ui.renEb = renEb
-	renEb:SetScript("OnEnterPressed", function(self)
+	GM.Widgets.BindCommit(renEb, function(self)
 		local new = strtrim(self:GetText() or "")
 		local ok, err = GM.Groups.RenameOp(SelType(), SelName(), new)
 		if ok then ui.selName = new end
@@ -465,7 +465,7 @@ local function BuildFieldRow(fldP, fd, idx)
 	end
 	if row.eb then
 		row.eb.field = fd
-		row.eb:SetScript("OnEnterPressed", function(self) CommitText(self) end)
+		GM.Widgets.BindCommit(row.eb, function(self) CommitText(self) end)
 	end
 	return row
 end

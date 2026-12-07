@@ -84,7 +84,7 @@ local function CatPrompt(title, cb)
 			p:Hide()
 		end
 		ok:SetAction(function() finish(p.eb:GetText()) end)
-		p.eb:SetScript("OnEnterPressed", function() ok:Click() end)
+		GM.Widgets.BindCommit(p.eb, function() ok:Click() end)
 		-- existing categories — dropdown rows under the input
 		p.catBtns = {}
 		for i = 1, 8 do
