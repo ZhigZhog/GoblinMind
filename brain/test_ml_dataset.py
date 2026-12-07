@@ -142,10 +142,21 @@ class TieredRetentionTests(unittest.TestCase):
                               [self.NOW - 60, 90, 1, 1]]}}
         daily = {}
         self.assertEqual(gb.roll_book_hist(hist, daily, self.NOW), (3, 1, 0))
-        self.assertEqual(hist[REALM]['7'], [[self.NOW - 60, 90, 1, 1]])
         date = gb.time.strftime('%Y-%m-%d', gb.time.gmtime(old))
         self.assertEqual(daily[REALM]['7'], [[date, 200, 5, 3, 3]])
         self.assertEqual(gb.roll_book_hist(hist, daily, self.NOW), (0, 0, 0))
+        self.assertEqual(gb.cull_book_hist(hist, self.NOW), 3)
+        self.assertEqual(hist[REALM]['7'], [[self.NOW - 60, 90, 1, 1]])
+
+    def test_failed_daily_save_keeps_full_resolution(self):
+        old = 1980 * DAY
+        recs = [[old + 10, 100, 4, 1], [self.NOW - 60, 90, 1, 1]]
+        for saved, left in ((False, recs), (True, recs[1:])):
+            hist = {REALM: {'7': list(recs)}}
+            with patch.multiple(gb, load_book_daily=lambda _: {},
+                                save_book_daily=lambda _: saved):
+                gb.tier_book_hist(hist, self.NOW)
+            self.assertEqual(hist[REALM]['7'], left)
 
     def test_partial_day_at_cutoff_stays_full_resolution(self):
         cut_day = (self.NOW - gb.HIST_KEEP) // DAY * DAY

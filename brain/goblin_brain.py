@@ -963,16 +963,17 @@ def save_book_daily(daily):
     tmp = HIST_DAILY_PATH + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as fh:
         json.dump(daily, fh)
-    _atomic_replace(tmp, HIST_DAILY_PATH)
+    return _atomic_replace(tmp, HIST_DAILY_PATH)
 
 
 def roll_book_hist(hist, daily, now):
-    """Tiered retention, in place. Full-resolution records stay until
-    their whole UTC day is older than HIST_KEEP, then collapse into one
-    daily row [date, mb_med, sup_med, n_max, samples]; daily rows drop
-    past HIST_DAILY_KEEP. A day already rolled is never rolled again,
-    so a re-run cannot double-count. Returns (records rolled, daily
-    rows written, daily rows culled)."""
+    """Tiered retention into `daily`, in place. Full-resolution records
+    whose whole UTC day is older than HIST_KEEP collapse into one daily
+    row [date, mb_med, sup_med, n_max, samples]; daily rows drop past
+    HIST_DAILY_KEEP. A day already rolled is never rolled again, so a
+    re-run cannot double-count. `hist` is only read — cull_book_hist
+    drops the rolled records once the daily tier is saved. Returns
+    (records rolled, daily rows written, daily rows culled)."""
     cutoff = now - HIST_KEEP
     oldest = time.strftime('%Y-%m-%d',
                            time.gmtime(max(0, now - HIST_DAILY_KEEP)))
@@ -980,30 +981,25 @@ def roll_book_hist(hist, daily, now):
     for scope, items in hist.items():
         tier = daily.setdefault(scope, {})
         for iid, recs in items.items():
-            keep, days = [], {}
+            days = {}
             for r in recs:
-                if not r or not r[0]:
-                    continue
-                if (r[0] // 86400 + 1) * 86400 <= cutoff:
+                if r and r[0] and (r[0] // 86400 + 1) * 86400 <= cutoff:
                     days.setdefault(r[0] // 86400, []).append(r)
-                else:
-                    keep.append(r)
             if not days:
                 continue
             rows = tier.setdefault(iid, [])
             have = {row[0] for row in rows}
             for day, rs in sorted(days.items()):
-                rolled += len(rs)
                 date = time.strftime('%Y-%m-%d', time.gmtime(day * 86400))
                 if date in have or date < oldest:
                     continue
+                rolled += len(rs)
                 col = [[r[k] for r in rs if len(r) > k and r[k] is not None]
                        for k in (1, 2, 3)]
                 rows.append([date, _median(col[0]), _median(col[1]),
                              max(col[2], default=None), len(rs)])
                 written += 1
             rows.sort(key=lambda row: row[0])
-            items[iid] = keep
     for scope, items in daily.items():
         for iid in list(items):
             rows = [row for row in items[iid] if row and row[0] >= oldest]
@@ -1013,6 +1009,35 @@ def roll_book_hist(hist, daily, now):
             else:
                 del items[iid]
     return rolled, written, culled
+
+
+def cull_book_hist(hist, now):
+    """Drop full-resolution records whose whole UTC day is older than
+    HIST_KEEP. Returns the number dropped."""
+    cutoff = now - HIST_KEEP
+    dropped = 0
+    for items in hist.values():
+        for iid, recs in items.items():
+            keep = [r for r in recs if r and r[0]
+                    and (r[0] // 86400 + 1) * 86400 > cutoff]
+            dropped += len(recs) - len(keep)
+            items[iid] = keep
+    return dropped
+
+
+def tier_book_hist(hist, now):
+    """Roll old records into book_daily.json, then cull them from
+    `hist` — only once the daily tier is on disk, so a dropped write
+    loses nothing (the next pass rolls them again)."""
+    daily = load_book_daily(hist)
+    rolled, written, culled = roll_book_hist(hist, daily, now)
+    if (written or culled) and not save_book_daily(daily):
+        return
+    if rolled or culled:
+        LOG.info('book history: %d records rolled into %d daily rows, '
+                 '%d daily rows past %dd dropped', rolled, written, culled,
+                 HIST_DAILY_KEEP // 86400)
+    cull_book_hist(hist, now)
 
 
 SALES_PATH = os.path.join(os.path.dirname(
@@ -2538,13 +2563,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                     rec.append([snap_t, e.get('mb'), e.get('sup'),
                                 e.get('n')])
     if not for_release:
-        daily = load_book_daily(hist)
-        rolled, written, culled = roll_book_hist(hist, daily, int(now))
-        if rolled or culled:
-            LOG.info('book history: %d records rolled into %d daily '
-                     'rows, %d daily rows past %dd dropped', rolled,
-                     written, culled, HIST_DAILY_KEEP // 86400)
-            save_book_daily(daily)
+        tier_book_hist(hist, int(now))
         save_book_hist(hist)
 
     def _norm(s):
