@@ -2358,16 +2358,19 @@ def _delta_record(books):
         _api_put(st, 'lots', 'lotsT')
 
 
-def delta_stats(scope, sales=None):
+def delta_stats(scope, sales=None, scopes=()):
     """7d sale-derived stats per item: vel (units/day, market-wide),
     rsale (median disappeared unit price), rsalep (permille — lots
     disappeared / lots previously listed), veln (event count — the
     confidence signal: vel=5000 on veln=1 is one bulk lot, on veln=40
     it's a real market). `sales` = a loaded sale-event store (one
-    load serves every scope of an emit)."""
+    load serves every scope of an emit); `scopes` = every scope the
+    caller knows, so an alias that is ambiguous among them stays its
+    own scope instead of borrowing the one realm that has sales."""
     if sales is None:
         sales = load_sale_events([scope])
-    events = sales.get(canon_scopes(set(sales) | {scope})[scope]) or {}
+    canon = canon_scopes(set(sales) | set(scopes) | {scope})
+    events = sales.get(canon[scope]) or {}
     now = time.time()
     out = {}
     for iid_s, ev in events.items():
@@ -2642,7 +2645,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             for iid, e in (b.get('items') or {}).items():
                 latest[_iid_key(iid)] = e
         items = {}
-        dstats = delta_stats(scope, sales)
+        dstats = delta_stats(scope, sales, hist_scope)
         for iid, e in latest.items():
             samples = [(r[0], r[1])
                        for r in hist.get(hist_scope[scope], {}).get(str(iid), [])

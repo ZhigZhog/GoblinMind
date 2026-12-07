@@ -96,7 +96,7 @@ class BookEmitResetTests(unittest.TestCase):
             HIST_DAILY_PATH=str(self.root / 'daily.json'),
             FILED_PATH=str(self.root / 'filed.json'),
             read_chunks=lambda path: {},
-            delta_stats=lambda scope, sales=None: {ITEM: {'vel': 20, 'veln': 14}})
+            delta_stats=lambda scope, sales=None, scopes=(): {ITEM: {'vel': 20, 'veln': 14}})
         fixtures.start()
         self.addCleanup(fixtures.stop)
 

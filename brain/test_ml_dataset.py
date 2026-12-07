@@ -92,6 +92,13 @@ class SaleEventStoreTests(unittest.TestCase):
         self.assertIsNone(self.state['sales'])
         self.assertFalse((self.dir / 'sale_events.json.tmp').exists())
 
+    def test_ambiguous_alias_reads_no_other_realms_sales(self):
+        sales = {'A-Alliance': {'7': [
+            [int(gb.time.time()) - 60, 4, 50, 1, 3, 's']]}}
+        self.assertEqual(gb.delta_stats(
+            '-Alliance', sales, {'A-Alliance', 'B-Alliance'}), {})
+        self.assertIn(7, gb.delta_stats('-Alliance', sales, {'A-Alliance'}))
+
     def test_failed_save_keeps_the_lot_checkpoint(self):
         now = int(gb.time.time())
         gb.delta_record({REALM: {'lotsT': now - 600,
