@@ -184,6 +184,162 @@ class LedgerSellTests(unittest.TestCase):
                          [('Zhig', 5498, 1795211866, 2, 218),
                           ('Zhig', 3864, 1795211925, 1, 1220)])
 
+from ml import dataset as ds  # noqa: E402
+from ml import features as F  # noqa: E402
+
+DAY = 86400
+D0 = 20000 * DAY  # a UTC midnight
+
+
+def _inputs(**kw):
+    base = {'hist': {}, 'daily': {}, 'sales': {}, 'sells': {},
+            'priors': {}, 'vendor_buy': {}, 'vendor_inf': set(),
+            'drops': {}}
+    base.update(kw)
+    return base
+
+
+def _col(row, name):
+    return row[F.FEATURE_NAMES.index(name)]
+
+
+def _tgt(row, name):
+    return row[F.TARGET_NAMES.index(name)]
+
+
+class DatasetJoinTests(unittest.TestCase):
+    def build(self):
+        hist = {REALM: {'5498': [
+            [D0 + 3600, 200, 10, 2], [D0 + 7200, 220, 12, 3],
+            [D0 + DAY + 3600, 240, 8, 2], [D0 + 2 * DAY + 60, 250, 7, 2]]}}
+        daily = {REALM: {'5498': [['1970-01-01', 1, 1, 1, 1]]}}
+        sales = {REALM: {'5498': [
+            [D0 + 5000, 3, 205, 1, 2, 's'],
+            [D0 + 6000, 9, 999, 1, 2, 'i'],
+            [D0 + DAY + 100, 2, 230, 1, 2, 's'],
+            [D0 + 5 * DAY, 1, 260, 1, 1, 's']]}}
+        sells = {5498: [(D0 + DAY + 500, 2, 225)]}
+        priors = {REALM: {5498: {'hist': 300, 'rmkt': 280}}}
+        return ds.build(_inputs(
+            hist=hist, daily=daily, sales=sales, sells=sells,
+            priors=priors, vendor_buy={'5498': 25},
+            vendor_inf={5498}, drops={'5498': [{'chance': 2.5}]}), k=3)
+
+    def test_rows_join_book_sales_ledger_statics_and_priors(self):
+        out = self.build()
+        self.assertEqual([k[1:] for k in out['keys']],
+                         [[5498, 0], [5498, 20000], [5498, 20001],
+                          [5498, 20002]])
+        x, y = out['X'][1], out['Y'][1]
+        self.assertEqual(len(x), len(F.FEATURE_NAMES))
+        self.assertEqual(_col(x, 'mb_med_1d'), 210)
+        self.assertEqual(_col(x, 'mb_last'), 220)
+        self.assertEqual(_col(x, 'n_mean_1d'), 2.5)
+        self.assertEqual(_col(x, 'sale_units_1d'), 3)  # 'i' excluded
+        self.assertEqual(_col(x, 'sale_inconclusive_7d'), 1)
+        self.assertEqual(_col(x, 'vendor_buy'), 25)
+        self.assertEqual(_col(x, 'vendor_inf'), 1)
+        self.assertEqual(_col(x, 'drop_chance_max'), 2.5)
+        self.assertEqual(_col(x, 'tsm_hist'), 300)
+        self.assertEqual(_tgt(y, 'next_mb'), 240)
+        self.assertEqual(_tgt(y, 'units_next_k'), 2)
+        self.assertEqual(_tgt(y, 'own_sale_price_next_k'), 225)
+
+    def test_windows_are_trailing_and_labels_stop_at_coverage(self):
+        out = self.build()
+        x2 = out['X'][2]
+        self.assertEqual(_col(x2, 'snaps_1d'), 1)
+        self.assertEqual(_col(x2, 'snaps_3d'), 3)
+        self.assertEqual(_col(x2, 'sale_units_7d'), 5)
+        self.assertEqual(_col(x2, 'own_sold_units_7d'), 2)
+        last = out['Y'][3]
+        self.assertTrue(last[0] != last[0])  # no later snapshot: NaN
+        self.assertTrue(last[1] != last[1])  # past sale coverage: NaN
+
+    def test_variant_keys_resolve_to_base_item(self):
+        out = ds.build(_inputs(
+            hist={REALM: {'v10072:14326:51': [[D0 + 60, 5, 1, 1]]}},
+            vendor_buy={'10072': 7}))
+        self.assertEqual(out['meta']['items'], ['v10072:14326:51'])
+        self.assertEqual(out['keys'], [[0, 10072, 20000]])
+        self.assertEqual(_col(out['X'][0], 'vendor_buy'), 7)
+
+    def test_write_emits_arrays_and_manifest(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest('numpy not installed')
+        with tempfile.TemporaryDirectory() as td:
+            meta = ds.write(self.build(), td)
+            self.assertEqual(meta['shapes']['X'], [4, len(F.FEATURE_NAMES)])
+            self.assertEqual(np.load(os.path.join(td, 'Y.npy')).shape,
+                             (4, len(F.TARGET_NAMES)))
+            with open(os.path.join(td, 'features.json')) as fh:
+                self.assertEqual([f['name'] for f in json.load(fh)['features']],
+                                 F.FEATURE_NAMES)
+
+
+BUNDLE = os.environ.get('GOBLIN_ML_DATA')
+
+
+@unittest.skipUnless(BUNDLE and os.path.isdir(BUNDLE),
+                     'set GOBLIN_ML_DATA to the local training bundle')
+class BundleSliceTests(unittest.TestCase):
+    """The join, scope fold and tiered cull on a 25-item slice of the
+    real bundle, written to a temp dir (never into the repo)."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(BUNDLE, 'book_history.json')) as fh:
+            hist = json.load(fh)
+        with open(os.path.join(BUNDLE, 'api_state.json')) as fh:
+            sales = json.load(fh).get('sales') or {}
+        pool = sorted(((len(v), k) for s in hist.values()
+                       for k, v in s.items() if v), reverse=True)
+        cls.items = sorted({k for _, k in pool[:25]})
+        cls.hist = {s: {k: v[k] for k in cls.items if k in v}
+                    for s, v in hist.items()}
+        cls.sales = {s: {k: v[k] for k in cls.items if k in v}
+                     for s, v in sales.items()}
+        cls.td = tempfile.TemporaryDirectory()
+        for name, obj in (('book_history.json', cls.hist),
+                          ('sale_events.json', cls.sales)):
+            with open(os.path.join(cls.td.name, name), 'w') as fh:
+                json.dump(obj, fh)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.td.cleanup()
+
+    def test_slice_folds_into_one_scope_without_loss(self):
+        raw = sum(len(v) for s in self.hist.values() for v in s.values())
+        inputs = ds.load_inputs(self.td.name)
+        self.assertEqual(list(inputs['hist']), [REALM])
+        self.assertEqual(sum(len(v) for v in inputs['hist'][REALM].values()),
+                         raw)
+
+    def test_slice_join_matches_raw_counts(self):
+        out = ds.build(ds.load_inputs(self.td.name))
+        hist = ds.load_inputs(self.td.name)['hist'][REALM]
+        days = {(k, r[0] // DAY) for k, v in hist.items() for r in v}
+        self.assertEqual(len(out['X']), len(days))
+        self.assertEqual(sorted(out['meta']['items']), self.items)
+        for x in out['X']:
+            self.assertEqual(len(x), len(F.FEATURE_NAMES))
+            self.assertGreater(_col(x, 'mb_last'), 0)
+
+    def test_slice_tiered_cull_is_lossless_and_idempotent(self):
+        hist = ds.load_inputs(self.td.name)['hist']
+        now = max(r[0] for v in hist[REALM].values() for r in v) + 20 * DAY
+        before = sum(len(v) for v in hist[REALM].values())
+        daily = {}
+        rolled, written, _ = gb.roll_book_hist(hist, daily, now)
+        self.assertEqual(rolled, before)
+        self.assertEqual(sum(r[4] for v in daily[REALM].values() for r in v),
+                         before)
+        again = gb.roll_book_hist(hist, daily, now)
+        self.assertEqual(again[:2], (0, 0))
+
 
 if __name__ == '__main__':
     unittest.main()
