@@ -832,12 +832,60 @@ def load_sv_tables(path, names):
     return {}
 
 
-def load_book_hist():
+def canon_scopes(scopes):
+    """{scope: canonical scope}. On Forever GetNormalizedRealmName can
+    answer "", so GM.Scope() writes '-Alliance' while the realm's own
+    'CAMWOWUS1Realm5PvE-Alliance' goes quiet. An empty-realm scope maps
+    to the one named scope sharing its faction; with none, or several
+    (ambiguous), it stays its own scope."""
+    named = {}
+    for s in scopes:
+        realm, sep, faction = s.rpartition('-')
+        if sep and realm:
+            named.setdefault(faction, set()).add(s)
+    out = {}
+    for s in scopes:
+        realm, sep, faction = s.rpartition('-')
+        same = named.get(faction, ())
+        out[s] = next(iter(same)) if sep and not realm and len(same) == 1 else s
+    return out
+
+
+def fold_scopes(by_scope, scopes=()):
+    """Fold alias scopes of a {scope: {iid: [[key, ...], ...]}} table
+    into their canonical scope (canon_scopes over its keys plus
+    `scopes`). Series merge by their first field (ts or date), so a
+    re-fold never double-counts. Returns the number of rows moved."""
+    canon = canon_scopes(set(by_scope) | set(scopes))
+    moved = 0
+    for alias, target in canon.items():
+        if alias == target or alias not in by_scope:
+            continue
+        dst = by_scope.setdefault(target, {})
+        for iid, rows in by_scope.pop(alias).items():
+            have = {r[0]: r for r in dst.get(iid) or () if r}
+            for r in rows or ():
+                if r and r[0] not in have:
+                    have[r[0]] = r
+                    moved += 1
+            dst[iid] = sorted(have.values(), key=lambda r: r[0])
+    return moved
+
+
+def load_book_hist(scopes=()):
     try:
         with open(HIST_PATH, encoding='utf-8') as fh:
-            return json.load(fh)
+            hist = json.load(fh)
     except (OSError, ValueError):
         return {}
+    # migrate pre-scope history into 'default'
+    if hist and not any(isinstance(v, dict) for v in hist.values()):
+        hist = {'default': hist}
+    moved = fold_scopes(hist, scopes)
+    if moved:
+        LOG.info('book history: folded %d records into canonical scopes',
+                 moved)
+    return hist
 
 
 def save_book_hist(hist):
@@ -2281,12 +2329,12 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                       if any(b.get('lots') for b in bs)})
     now = time.time()
 
-    hist = load_book_hist()  # {scope: {iid: [[ts,mb,sup,n],...]}}
-    # migrate pre-scope history into 'default'
-    if hist and not any(isinstance(v, dict) for v in hist.values()):
-        hist = {'default': hist}
+    # {scope: {iid: [[ts,mb,sup,n],...]}} keyed by canonical scope —
+    # every book scope aliasing the same realm writes one series
+    hist = load_book_hist(books_by_scope)
+    hist_scope = canon_scopes(set(hist) | set(books_by_scope))
     for scope, books in books_by_scope.items():
-        sh = hist.setdefault(scope, {})
+        sh = hist.setdefault(hist_scope[scope], {})
         for b in books:
             snap_t = int(b.get('t') or now)
             for iid, e in (b.get('items') or {}).items():
@@ -2384,7 +2432,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         dstats = delta_stats(scope)
         for iid, e in latest.items():
             samples = [(r[0], r[1])
-                       for r in hist.get(scope, {}).get(str(iid), [])
+                       for r in hist.get(hist_scope[scope], {}).get(str(iid), [])
                        if len(r) > 1 and r[0] and r[1]]
             p = _market_value(samples, now)
             # our own TSM-analog fields — no fallback: recent = the
