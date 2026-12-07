@@ -467,8 +467,7 @@ local function Build()
 	wp.title:SetText("DELIVER — open writs")
 	wp.rows = {}
 	for i = 1, 10 do
-		local r = CreateFrame("Frame", nil, wp)
-		r:SetSize(224, 32)
+		local r = W.Row(wp, { w = 224, h = 32 })
 		r:SetPoint("TOPLEFT", 8, -22 - (i - 1) * 34)
 		r.l1 = GM.MakeFontString(r, GM.FONT, 9, "text")
 		r.l1:SetPoint("TOPLEFT", 0, 0)

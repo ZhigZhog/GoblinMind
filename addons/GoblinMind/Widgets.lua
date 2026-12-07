@@ -2619,14 +2619,19 @@ end
 -- Same item contract as W.ItemRow: SetItem(id|{id,name}), hover
 -- tooltip, modified clicks. opts.onClick = plain left click
 -- (modified clicks are consumed by the chain).
+function W.Row(parent, opts)
+	local row = CreateFrame("Frame", nil, parent)
+	if opts.w then row:SetSize(opts.w, opts.h) else row:SetHeight(opts.h) end
+	if opts.fill then GM.Panel(row, opts.fill, opts.border) end
+	return row
+end
+
 function W.TextRow(parent, opts)
 	local row
 	if opts.interactive then
 		row = W.RowButton(parent, opts)
 	else
-		row = CreateFrame("Frame", nil, parent)
-		if opts.w then row:SetSize(opts.w, opts.h) else row:SetHeight(opts.h) end
-		if opts.fill then GM.Panel(row, opts.fill, opts.border) end
+		row = W.Row(parent, opts)
 	end
 	for _, col in ipairs(opts.cols) do
 		local fs = GM.MakeFontString(row, col.font or GM.FONT, col.size or 10, col.color or "text")

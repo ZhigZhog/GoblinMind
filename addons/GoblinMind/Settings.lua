@@ -703,8 +703,7 @@ local function Build()
 	-- pooled list rows — name · expression · DEL, sorted
 	ui.srcRows = {}
 	for i = 1, 5 do
-		local row = CreateFrame("Frame", nil, src)
-		row:SetSize(576, 18)
+		local row = W.Row(src, { w = 576, h = 18 })
 		row:SetPoint("TOPLEFT", 12, -52 - (i - 1) * 18)
 		row.n = GM.MakeFontString(row, GM.FONT_MED, 10, "accent")
 		row.n:SetPoint("LEFT")
@@ -992,8 +991,7 @@ local function Build()
 	ui.tkSlot:SetPoint("TOPLEFT", 12, -168)
 	ui.tkItemRows = {}
 	for i = 1, 24 do
-		local r = CreateFrame("Frame", nil, tk)
-		r:SetSize(576, 20)
+		local r = W.Row(tk, { w = 576, h = 20 })
 		r:SetPoint("TOPLEFT", 12, -198 - (i - 1) * 20)
 		W.Zebra(r, i)
 		r.icon = r:CreateTexture(nil, "ARTWORK")

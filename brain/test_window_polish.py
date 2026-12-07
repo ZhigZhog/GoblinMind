@@ -76,6 +76,26 @@ def window_runtime(runtime, ref=None):
 
 SCENARIO = r"""
 local W = GM.Widgets
+check("Modal owns dialog geometry and escape registration",
+    W.Modal ~= nil and (function()
+        local d = W.Modal({ name = "WidgetTestModal", w = 81, h = 54, y = 40, escape = true })
+        return d:GetWidth() == 81 and d:GetHeight() == 54 and d.points[1].y == 40
+            and not d:IsShown() and UISpecialFrames[#UISpecialFrames] == "WidgetTestModal"
+    end)())
+check("Native check dispatch observes the checkbox state",
+    W.CheckButton ~= nil and (function()
+        local value
+        local b = W.CheckButton(UIParent, { w = 18, h = 18, label = "COD",
+            onClick = function(self) value = self:GetChecked() end })
+        b.GetChecked = function() return true end
+        b._scripts.OnClick(b)
+        return b:GetWidth() == 18 and b.text:GetText() == "COD" and value == true
+    end)())
+check("Passive row shells retain their requested dimensions",
+    W.Row ~= nil and (function()
+        local row = W.Row(UIParent, { w = 684, h = 15 })
+        return row:GetWidth() == 684 and row:GetHeight() == 15 and not row._scripts.OnClick
+    end)())
 check("GoblinUI popups and hover tint delegate to canonical widget behavior",
     W.OverlayMenu ~= nil and (function()
         local anchor = CreateFrame("Frame", nil, UIParent)

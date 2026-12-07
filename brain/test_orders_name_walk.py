@@ -58,6 +58,7 @@ end
 GM.MakeFontString = function() return CreateFrame("FontString") end
 GM.Widgets = {
     BindCommit = function(edit, fn) edit:SetScript("OnEnterPressed", fn) end,
+    Row = function(parent) return CreateFrame("Frame", nil, parent) end,
     TextRow = function(parent, opts)
         local row = CreateFrame("Button", nil, parent)
         for _, col in ipairs(opts.cols) do row[col.key] = GM.MakeFontString() end

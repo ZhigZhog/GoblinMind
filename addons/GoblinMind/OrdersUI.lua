@@ -247,8 +247,7 @@ local function Build()
 	-- headers+items; cbg/ctxt/cacc/cdeny/cforce/cmats for sub-rows)
 	ui.rows = {}
 	for i = 1, ROWS do
-		local r = CreateFrame("Frame", nil, list)
-		r:SetSize(684, 15)
+		local r = GM.Widgets.Row(list, { w = 684, h = 15 })
 		r.cbg = r:CreateTexture(nil, "BACKGROUND")
 		r.cbg:SetAllPoints()
 		r.cbg:SetColorTexture(GM.RGB("contLow"))
@@ -302,8 +301,7 @@ local function Build()
 	-- batch row), consuming 46px of flow height.
 	ui.det = {}
 	for i = 1, DET_MAX do
-		local r = CreateFrame("Frame", nil, list)
-		r:SetSize(684, DET_H)
+		local r = GM.Widgets.Row(list, { w = 684, h = DET_H })
 		r.bg = r:CreateTexture(nil, "BACKGROUND")
 		r.bg:SetAllPoints()
 		r.bg:SetColorTexture(GM.RGB("contLowest"))
