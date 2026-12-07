@@ -25,7 +25,9 @@ local widgetMethods = {
 }
 local createFrame = CreateFrame
 function CreateFrame(...)
-	return setmetatable(createFrame(...), { __index = widgetMethods })
+	local frame = createFrame(...)
+	frame.Hide = widgetMethods.Hide
+	return setmetatable(frame, { __index = widgetMethods })
 end
 
 local rows = {}
