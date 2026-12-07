@@ -2251,6 +2251,28 @@ function W.Window(o)
 	return f, title, close, header
 end
 
+function W.Modal(opts)
+	local f = CreateFrame("Frame", opts.name, UIParent)
+	f:SetSize(opts.w, opts.h)
+	f:SetPoint("CENTER", 0, opts.y or 0)
+	f:SetFrameStrata("FULLSCREEN_DIALOG")
+	f:SetToplevel(true)
+	f:EnableMouse(true)
+	if opts.movable then
+		f:SetMovable(true)
+		f:RegisterForDrag("LeftButton")
+		f:SetScript("OnDragStart", f.StartMoving)
+		f:SetScript("OnDragStop", f.StopMovingOrSizing)
+	end
+	if opts.clamp then f:SetClampedToScreen(true) end
+	f._windowFill, f._windowBorder = "contLow", opts.border or "outlineVar"
+	GM.Panel(f, f._windowFill, f._windowBorder)
+	if opts.escape then tinsert(UISpecialFrames, opts.name) end
+	f:Hide()
+	W.FadeOnShow(f)
+	return f
+end
+
 -- Blizzard-style coin input: three digit boxes with persistent
 -- g/s/c unit labels — the canonical way to enter coin values, one
 -- implementation for every field (writ price, mail money, AH price

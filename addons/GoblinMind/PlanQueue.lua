@@ -1036,19 +1036,8 @@ end
 -- One confirm per item per plan — HOLD leaves the step armed.
 local function BuildProtDialog()
 	if protD then return protD end
-	local d = CreateFrame("Frame", "GoblinMindProtectDialog", UIParent)
-	d:SetSize(360, 170)
-	d:SetPoint("CENTER")
-	d:SetFrameStrata("FULLSCREEN_DIALOG")
-	d:SetToplevel(true)
-	d:EnableMouse(true)
-	d:SetMovable(true)
-	d:RegisterForDrag("LeftButton")
-	d:SetScript("OnDragStart", function(self) self:StartMoving() end)
-	d:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-	d:SetClampedToScreen(true)
-	GM.Panel(d, "contLow", "outlineVar")
-	table.insert(UISpecialFrames, "GoblinMindProtectDialog")
+	local d = GM.Widgets.Modal({ name = "GoblinMindProtectDialog",
+		w = 360, h = 170, movable = true, clamp = true, escape = true })
 	d.title = GM.MakeFontString(d, GM.FONT_MED, 11, "warn")
 	d.title:SetPoint("TOPLEFT", 14, -12)
 	d.title:SetText("PROTECTED ITEM")
@@ -1072,9 +1061,8 @@ local function BuildProtDialog()
 		end
 	end)
 	d.act:SetPoint("BOTTOMRIGHT", -14, 12)
-	local hold = GM.Widgets.Btn(d, 70, "HOLD", function() d:Hide() end)
+	local hold = GM.Widgets.Btn(d, 70, "HOLD", function() GM.Widgets.CloseWindow(d) end)
 	hold:SetPoint("RIGHT", d.act, "LEFT", -8, 0)
-	d:Hide()
 	protD = d
 	return d
 end

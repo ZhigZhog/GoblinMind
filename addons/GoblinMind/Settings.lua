@@ -258,18 +258,8 @@ end
 local profD
 local function BuildProfDialog()
 	if profD then return end
-	local d = CreateFrame("Frame", "GoblinMindProfileDialog", UIParent)
-	d:SetSize(480, 330)
-	d:SetPoint("CENTER", 0, 40)
-	d:SetFrameStrata("FULLSCREEN_DIALOG")
-	d:SetToplevel(true)
-	d:SetMovable(true)
-	d:EnableMouse(true)
-	d:RegisterForDrag("LeftButton")
-	d:SetScript("OnDragStart", d.StartMoving)
-	d:SetScript("OnDragStop", d.StopMovingOrSizing)
-	GM.Panel(d, "contLow", "outlineVar")
-	tinsert(UISpecialFrames, "GoblinMindProfileDialog")
+	local d = W.Modal({ name = "GoblinMindProfileDialog",
+		w = 480, h = 330, y = 40, movable = true, escape = true })
 	profD = d
 
 	d.title = GM.MakeFontString(d, GM.FONT_BOLD, 13, "accent")
