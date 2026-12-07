@@ -63,5 +63,58 @@ class ScopeMigrationTests(unittest.TestCase):
         self.assertEqual(hist, {REALM: {'7': [[100, 5, 1, 1]]}})
 
 
+class SaleEventStoreTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.state = {}
+        fixtures = patch.multiple(
+            gb, SALES_PATH=str(self.dir / 'sale_events.json'),
+            _load_api_state=lambda: json.loads(json.dumps(self.state)),
+            _save_api_state=self.state.update)
+        fixtures.start()
+        self.addCleanup(fixtures.stop)
+
+    def stored(self):
+        return json.loads((self.dir / 'sale_events.json').read_text())
+
+    def test_seeds_from_api_state_then_clears_it(self):
+        legacy = [[100, 4, 50, 1, 3, 's']]
+        self.state['sales'] = {'S-Alliance': {'7': legacy}}
+        self.assertEqual(gb.load_sale_events(),
+                         {'S-Alliance': {'7': legacy}})
+        now = int(gb.time.time())
+        gb.delta_record({'S-Alliance': {'lotsT': now,
+                                        'lots': {'7:4:50:3': 1}}})
+        self.assertEqual(self.stored()['S-Alliance']['7'], [])
+        self.assertIsNone(self.state['sales'])
+        self.assertFalse((self.dir / 'sale_events.json.tmp').exists())
+
+    def test_events_fold_dedup_on_full_signature(self):
+        ev = {'-Alliance': {'7': [[100, 4, 50, 1, 3, 's'],
+                                  [100, 2, 60, 1, 3, 'i']]},
+              REALM: {'7': [[100, 4, 50, 1, 3, 's']]}}
+        (self.dir / 'sale_events.json').write_text(json.dumps(ev))
+        got = gb.load_sale_events()
+        self.assertEqual(set(got), {REALM})
+        self.assertEqual(len(got[REALM]['7']), 2)
+
+    def test_aliases_share_one_lot_snapshot(self):
+        now = int(gb.time.time())
+        gb.delta_record({REALM: {'lotsT': now - 600,
+                                 'lots': {'7:4:50:3': 2}}})
+        # the same market seen through the empty-realm alias: one lot
+        # sold, recorded once; a replay through the named scope is stale
+        later = {'lotsT': now, 'lots': {'7:4:50:3': 1}}
+        gb.delta_record({'-Alliance': later})
+        gb.delta_record({REALM: dict(later)})
+        events = self.stored()[REALM]['7']
+        self.assertEqual([e[1:3] for e in events], [[4, 50]])
+        self.assertEqual(set(self.state['lots']), {REALM})
+        self.assertEqual(
+            gb.delta_stats('-Alliance', self.stored())[7]['veln'], 1)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -851,11 +851,11 @@ def canon_scopes(scopes):
     return out
 
 
-def fold_scopes(by_scope, scopes=()):
-    """Fold alias scopes of a {scope: {iid: [[key, ...], ...]}} table
+def fold_scopes(by_scope, scopes=(), key=lambda r: r[0]):
+    """Fold alias scopes of a {scope: {iid: [[ts, ...], ...]}} table
     into their canonical scope (canon_scopes over its keys plus
-    `scopes`). Series merge by their first field (ts or date), so a
-    re-fold never double-counts. Returns the number of rows moved."""
+    `scopes`). Rows dedupe on `key` (default the ts / date field), so
+    a re-fold never double-counts. Returns the number of rows moved."""
     canon = canon_scopes(set(by_scope) | set(scopes))
     moved = 0
     for alias, target in canon.items():
@@ -863,10 +863,10 @@ def fold_scopes(by_scope, scopes=()):
             continue
         dst = by_scope.setdefault(target, {})
         for iid, rows in by_scope.pop(alias).items():
-            have = {r[0]: r for r in dst.get(iid) or () if r}
+            have = {key(r): r for r in dst.get(iid) or () if r}
             for r in rows or ():
-                if r and r[0] not in have:
-                    have[r[0]] = r
+                if r and key(r) not in have:
+                    have[key(r)] = r
                     moved += 1
             dst[iid] = sorted(have.values(), key=lambda r: r[0])
     return moved
@@ -886,6 +886,40 @@ def load_book_hist(scopes=()):
         LOG.info('book history: folded %d records into canonical scopes',
                  moved)
     return hist
+
+
+SALES_PATH = os.path.join(os.path.dirname(
+    os.path.abspath(__file__)), 'sale_events.json')
+# delta_record runs on both the emit thread and the backend pull —
+# serialize the sale store's load-modify-save
+_SALES_LOCK = threading.RLock()
+
+
+def _sale_key(e):
+    return tuple(e[:4])
+
+
+def load_sale_events(scopes=()):
+    """{scope: {iid: [[t, units, unit_price, lots_gone, prev_lots,
+    cls], ...]}} — the durable sale-event store (see delta_record).
+    Seeds from api_state's legacy 'sales' key until the first save.
+    Alias scopes fold into their canonical scope like book history."""
+    try:
+        with open(SALES_PATH, encoding='utf-8') as fh:
+            events = json.load(fh)
+    except FileNotFoundError:
+        events = _load_api_state().get('sales') or {}
+    except (OSError, ValueError):
+        events = {}
+    fold_scopes(events, scopes, key=_sale_key)
+    return events
+
+
+def save_sale_events(events):
+    tmp = SALES_PATH + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as fh:
+        json.dump(events, fh)
+    return _atomic_replace(tmp, SALES_PATH)
 
 
 def save_book_hist(hist):
@@ -1982,7 +2016,11 @@ def _match_relists(gone_items, app_items):
 
 def delta_record(books):
     """books = {scope: book}. Diffs each book's `lots` against the last
-    snapshot for that scope and appends sale events to api_state.json.
+    snapshot for that scope's market and appends sale events to
+    sale_events.json. Scopes are canonical (canon_scopes): aliases of
+    one realm share one lot snapshot and one event series, and only
+    the freshest alias book per realm diffs — two observers of one AH
+    must not each record the same disappearance.
     Events: [t, units, unit_price, lots_gone, prev_item_lots, cls] where
     cls: 's' confident sale, 'i' inconclusive (expiry/cancel fit too),
     'u' no tl data (legacy 3-field fps — counted like 's').
@@ -1995,12 +2033,32 @@ def delta_record(books):
     cross-seller collision (A's lot sells while B reposts the same
     shape) suppresses too — undercounting beats the 218k-gold fake
     sale a bulk cancel used to record."""
+    with _SALES_LOCK:
+        _delta_record(books)
+
+
+def _delta_record(books):
     st = _load_api_state()
     prev = st.get('lots') or {}
     prev_t = st.get('lotsT') or {}
-    sales = st.get('sales') or {}
-    now = int(time.time())
+    sales = load_sale_events(set(books) | set(prev))
+    canon = canon_scopes(set(books) | set(prev) | set(sales))
+    for alias, target in canon.items():
+        if alias != target and alias in prev:
+            lots, t = prev.pop(alias), prev_t.pop(alias, 0) or 0
+            if target not in prev or t > (prev_t.get(target) or 0):
+                prev[target], prev_t[target] = lots, t
+    fresh = {}
     for scope, b in books.items():
+        if not b:
+            continue
+        c = canon[scope]
+        bt = b.get('lotsT') or b.get('t') or 0
+        if c not in fresh or bt > (fresh[c].get('lotsT')
+                                   or fresh[c].get('t') or 0):
+            fresh[c] = b
+    now = int(time.time())
+    for scope, b in fresh.items():
         new_lots = b.get('lots')
         if not new_lots:
             continue
@@ -2139,18 +2197,23 @@ def delta_record(books):
         prev_t[scope] = book_t
     st['lots'] = prev
     st['lotsT'] = prev_t
-    st['sales'] = sales
-    _api_put(st, 'lots', 'lotsT', 'sales')
+    if save_sale_events(sales) and st.get('sales') is not None:
+        st['sales'] = None  # promoted — api_state stops carrying it
+        _api_put(st, 'lots', 'lotsT', 'sales')
+    else:
+        _api_put(st, 'lots', 'lotsT')
 
 
-def delta_stats(scope):
+def delta_stats(scope, sales=None):
     """7d sale-derived stats per item: vel (units/day, market-wide),
     rsale (median disappeared unit price), rsalep (permille — lots
     disappeared / lots previously listed), veln (event count — the
     confidence signal: vel=5000 on veln=1 is one bulk lot, on veln=40
-    it's a real market)."""
-    st = _load_api_state()
-    events = (st.get('sales') or {}).get(scope) or {}
+    it's a real market). `sales` = a loaded sale-event store (one
+    load serves every scope of an emit)."""
+    if sales is None:
+        sales = load_sale_events([scope])
+    events = sales.get(canon_scopes(set(sales) | {scope})[scope]) or {}
     now = time.time()
     out = {}
     for iid_s, ev in events.items():
@@ -2295,27 +2358,27 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                                       'sup': e.get('sup') or 0, 'n': 1}},
             'remote': True})
     if mesh_ev and not for_release:
-        st = _load_api_state()
-        sales = st.get('sales') or {}
-        added = 0
-        for e in mesh_ev:
-            s, iid = e.get('s'), e.get('i')
-            if not s or not iid:
-                continue
-            sig = (e.get('t') or 0, e.get('u') or 0,
-                   e.get('p') or 0, e.get('l') or 1)
-            lst = sales.setdefault(str(s), {}).setdefault(
-                str(_iid_key(iid)), [])
-            if any((x[0], x[1], x[2], x[3]) == sig for x in lst):
-                continue
-            lst.append([int(e.get('t') or time.time()),
-                        e.get('u') or 0, e.get('p') or 0,
-                        e.get('l') or 1, 0, e.get('c') or 'u'])
-            added += 1
-        if added:
-            st['sales'] = sales
-            _api_put(st, 'sales')
-            LOG.info('mesh: %d wire events folded into sales', added)
+        with _SALES_LOCK:
+            mesh_scopes = {str(e.get('s')) for e in mesh_ev if e.get('s')}
+            sales = load_sale_events(mesh_scopes)
+            canon = canon_scopes(set(sales) | mesh_scopes)
+            added = 0
+            for e in mesh_ev:
+                s, iid = e.get('s'), e.get('i')
+                if not s or not iid:
+                    continue
+                sig = (e.get('t') or 0, e.get('u') or 0,
+                       e.get('p') or 0, e.get('l') or 1)
+                lst = sales.setdefault(canon[str(s)], {}).setdefault(
+                    str(_iid_key(iid)), [])
+                if any(_sale_key(x) == sig for x in lst):
+                    continue
+                lst.append([int(e.get('t') or time.time()),
+                            e.get('u') or 0, e.get('p') or 0,
+                            e.get('l') or 1, 0, e.get('c') or 'u'])
+                added += 1
+            if added and save_sale_events(sales):
+                LOG.info('mesh: %d wire events folded into sales', added)
     if not for_release:
         # push each scope's newest local book upstream — remote-flagged
         # (pulled) entries skip themselves inside
@@ -2332,6 +2395,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     # {scope: {iid: [[ts,mb,sup,n],...]}} keyed by canonical scope —
     # every book scope aliasing the same realm writes one series
     hist = load_book_hist(books_by_scope)
+    sales = load_sale_events(books_by_scope)
     hist_scope = canon_scopes(set(hist) | set(books_by_scope))
     for scope, books in books_by_scope.items():
         sh = hist.setdefault(hist_scope[scope], {})
@@ -2429,7 +2493,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             for iid, e in (b.get('items') or {}).items():
                 latest[_iid_key(iid)] = e
         items = {}
-        dstats = delta_stats(scope)
+        dstats = delta_stats(scope, sales)
         for iid, e in latest.items():
             samples = [(r[0], r[1])
                        for r in hist.get(hist_scope[scope], {}).get(str(iid), [])

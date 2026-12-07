@@ -46,6 +46,7 @@ class DropUploadTests(unittest.TestCase):
             API_STATE_PATH=str(self.root / 'state.json'),
             API_BOOK_PATH=str(self.book),
             HIST_PATH=str(self.root / 'history.json'),
+            SALES_PATH=str(self.root / 'sales.json'),
             FILED_PATH=str(self.root / 'filed.json'))
         fixtures.start()
         self.addCleanup(fixtures.stop)
