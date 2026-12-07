@@ -43,13 +43,11 @@ function ctxMT:List(parent, opts)
 		node:SetOffset(node._offset - d * rowH * 3)
 	end)
 
-	local function makeRow(i)
-		local r = CreateFrame("Button", nil, child)
-		r:SetHeight(rowH)
-		r:RegisterForClicks("LeftButtonUp")
+	local function makeRow()
+		local r = self.widgets.RowButton(child, { h = rowH, clicks = { "LeftButtonUp" } })
 		local row = { frame = r, item = nil, index = 0, extra = {} }
 		if opts.makeRow then opts.makeRow(row, self) end
-		r:SetScript("OnClick", function()
+		r:SetAction(function()
 			if opts.onRowClick and row.item then
 				opts.onRowClick(row.item, row)
 			end
@@ -72,7 +70,7 @@ function ctxMT:List(parent, opts)
 		local first = math.floor(self._offset / rowH) + 1
 		local visN = math.ceil(h / rowH) + 1
 		while #self._pool < visN do
-			self._pool[#self._pool + 1] = makeRow(#self._pool + 1)
+			self._pool[#self._pool + 1] = makeRow()
 		end
 		for i, row in ipairs(self._pool) do
 			local idx = first + i - 1

@@ -569,7 +569,9 @@ function CreateFrame(kind, ...)
     end
     return frame
 end
-local list = GM.ui:List(UIParent, { rowHeight = 10, bindRow = function() end })
+local picked
+local list = GM.ui:List(UIParent, { rowHeight = 10, bindRow = function() end,
+    onRowClick = function(item) picked = item end })
 local items = {}
 for id = 1, 20 do items[id] = id end
 list.frame:SetSize(100, 30)
@@ -592,6 +594,14 @@ list.frame:SetHeight(50)
 list:onArrange(100, 50)
 check("GoblinUI List reclamps when the viewport grows", list._sf.nativeScroll == 150
     and list._pool[1].item == 16 and list._pool[5].item == 20)
+check("GoblinUI List uses the widget action for its currently bound item",
+    list._pool[1].frame.SetAction ~= nil and (function()
+        list._pool[1].frame:Click()
+        local first = picked
+        list:SetItems({42})
+        list._pool[1].frame:Click()
+        return first == 16 and picked == 42
+    end)())
 """
 
 
