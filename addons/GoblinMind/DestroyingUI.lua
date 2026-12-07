@@ -89,23 +89,19 @@ local function Build()
 		row:SetPoint("TOPLEFT", 0, -((i - 1) * ROW_H))
 		row:SetZebra(i)
 		-- armed destroy: click → ? → click sells one stack
-		local act = CreateFrame("Button", nil, row)
-		act:SetSize(52, 16)
+		local act = W.Button(row, { w = 52, h = 16,
+			size = 8, textColor = "warn", fill = "contHigh",
+			tip = function(act)
+				return act.deRow and {
+					"disenchant EV beats vendor + market",
+					"cast Disenchant yourself — the cast is protected",
+				} or {
+					"sell one stack to the open merchant",
+					"click to arm, click again to sell",
+				}
+			end })
 		act:SetPoint("RIGHT", -4, 0)
-		GM.Panel(act, "contHigh")
-		act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "warn")
-		act.text:SetPoint("CENTER")
 		act.text:SetText("DESTROY")
-		act:SetScript("OnEnter", function(act)
-			GM.Widgets.HintShow(act, act.deRow and {
-				"disenchant EV beats vendor + market",
-				"cast Disenchant yourself — the cast is protected",
-			} or {
-				"sell one stack to the open merchant",
-				"click to arm, click again to sell",
-			})
-		end)
-		act:SetScript("OnLeave", GM.Widgets.HintHide)
 		row.act = act
 		ui.rows[i] = row
 	end
@@ -205,7 +201,7 @@ function DU.Refresh(vm)
 			if r.action == "de" then
 				row.act.text:SetText("DE")
 				row.act.text:SetTextColor(GM.RGB("accent"))
-				row.act:SetScript("OnClick", function()
+				row.act:SetAction(function()
 					-- the cast is protected — point at the item and
 					-- leave the button press to the player
 					GM.TargetItem(id)
@@ -216,7 +212,7 @@ function DU.Refresh(vm)
 			else
 				row.act.text:SetText("SELL")
 				row.act.text:SetTextColor(GM.RGB("warn"))
-				row.act:SetScript("OnClick", function(act)
+				row.act:SetAction(function(act)
 				if not act.armed then
 					local st = GM.Banking.FindStack(id)
 					act.armed = true
@@ -234,7 +230,7 @@ function DU.Refresh(vm)
 				DU.Refresh()
 			end)
 			end
-			row:SetScript("OnClick", function()
+			row:SetAction(function()
 				if not r.id then return end
 				-- the widget's modified-click hook already ran the
 				-- default chain on mousedown — just gate the

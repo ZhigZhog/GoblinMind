@@ -46,6 +46,7 @@ end
 local function widget()
 	return setmetatable({
 		SetScript = function(self, event, handler) self[event] = handler end,
+		SetAction = function(self, handler) self:SetScript("OnClick", handler) end,
 	}, { __index = function() return function() end end })
 end
 

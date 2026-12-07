@@ -17,11 +17,10 @@ local BUY_HINT = "one protected call per click · items = PlaceBid · commoditie
 -- ============ window ============
 
 local function BuildRow(parent, i)
-	local row = CreateFrame("Frame", nil, parent)
-	row:SetHeight(24)
+	local row = GM.Widgets.Row(parent, { h = 24, fill = i % 2 == 0 and "contLow" or "contLowest",
+		border = "contLowest" })
 	row:SetPoint("TOPLEFT", 4, -4 - (i - 1) * 24)
 	row:SetPoint("TOPRIGHT", -4, -4 - (i - 1) * 24)
-	GM.Panel(row, i % 2 == 0 and "contLow" or "contLowest", "contLowest")
 	row.icon = row:CreateTexture(nil, "ARTWORK")
 	row.icon:SetSize(18, 18)
 	row.icon:SetPoint("LEFT", 4, 0)
@@ -48,15 +47,6 @@ local function BuildRow(parent, i)
 	row.seller:SetWidth(190)
 	row.seller:SetJustifyH("LEFT")
 	row.seller:SetWordWrap(false)
-	row.buy = CreateFrame("Button", nil, row)
-	row.buy:SetSize(60, 18)
-	row.buy:SetPoint("RIGHT", -6, 0)
-	GM.Panel(row.buy, "contHigh")
-	row.buy.text = GM.MakeFontString(row.buy, GM.FONT_MED, 9, "textDim")
-	row.buy.text:SetAllPoints()
-	row.buy:SetScript("OnClick", function() S.BuyRow(row) end)
-	row.buy:SetScript("OnEnter", function() GM.Panel(row.buy, "contHighest") end)
-	row.buy:SetScript("OnLeave", function() GM.Panel(row.buy, "contHigh") end)
 	-- row hover → native item tooltip + our price context; the buy
 	-- button forwards it too so coverage is seamless
 	row:EnableMouse(true)
@@ -98,8 +88,10 @@ local function BuildRow(parent, i)
 	local function HideTip()
 		if GameTooltip then GameTooltip:Hide() end
 	end
-	row:SetScript("OnEnter", ShowTip)
-	row:SetScript("OnLeave", HideTip)
+	GM.Widgets.Tooltip(row, {
+		show = ShowTip,
+		hide = HideTip,
+	})
 	-- header rows collapse/expand their group on click; child rows
 	-- keep mouse free for the buy button and tooltip only
 	row:SetScript("OnMouseUp", function()
@@ -113,14 +105,10 @@ local function BuildRow(parent, i)
 			S.Refresh()
 		end
 	end)
-	row.buy:SetScript("OnEnter", function()
-		GM.Panel(row.buy, "contHighest")
-		ShowTip()
-	end)
-	row.buy:SetScript("OnLeave", function()
-		GM.Panel(row.buy, "contHigh")
-		HideTip()
-	end)
+	row.buy = GM.Widgets.Button(row, { w = 60, h = 18, font = GM.FONT_MED,
+		fill = "contHigh", hoverFill = "contHighest", fillLabel = true,
+		onClick = function() S.BuyRow(row) end, onEnter = ShowTip, onLeave = HideTip })
+	row.buy:SetPoint("RIGHT", -6, 0)
 	return row
 end
 
@@ -141,12 +129,12 @@ local function Build()
 		GM.View.Toggle("sniper")
 	end)
 	W.Tip(snipeBtn, "Open the Sniper deal panel.")
-	ui.action = W.Btn(f, 80, "SCAN", function() S.Action() end)
+	ui.action = W.Btn(f, 80, "SCAN", function() S.Action() end,
+		{ disabledAlpha = 0.55, disabledColor = "textDim", textColor = "text" })
 
 	ui.status = GM.MakeFontString(f, GM.FONT, 10, "textDim")
 
-	local header = CreateFrame("Frame", nil, f)
-	GM.Panel(header, "contHigh")
+	local header = GM.Widgets.Panel(f, { fill = "contHigh" })
 	ui.hdrFs = {}
 	for _, h in ipairs({
 		{ "ITEM", "LEFT", 8 }, { "QTY", "LEFT", 182 }, { "UNIT", "LEFT", 240 },
@@ -158,8 +146,7 @@ local function Build()
 		ui.hdrFs[#ui.hdrFs + 1] = fs
 	end
 
-	ui.list = CreateFrame("Frame", nil, f)
-	GM.Panel(ui.list, "contLowest")
+	ui.list = GM.Widgets.Panel(f, { fill = "contLowest" })
 	ui.rows = {}
 	for i = 1, ROWS do ui.rows[i] = BuildRow(ui.list, i) end
 	-- the fill slot can run shorter than the row pool — clip the
@@ -589,9 +576,7 @@ function S.Refresh(vm)
 	local shop = ui.mode == "shop"
 	ui.action:SetShown(shop)
 	local target, reason = ScanTarget()
-	ui.action:SetEnabled(target ~= nil)
-	ui.action:SetAlpha(target and 1 or 0.55)
-	ui.action.text:SetTextColor(GM.RGB(target and "text" or "textDim"))
+	ui.action:SetControlEnabled(target ~= nil)
 	local blocked = shop and reason
 	ui.scanHint:SetText(blocked or BUY_HINT)
 	ui.scanHint:SetJustifyH(blocked and "RIGHT" or "LEFT")
@@ -637,7 +622,7 @@ function S.Refresh(vm)
 			row.buy:Show()
 			row.buy.text:SetText(r.suggest and r.suggest > 0
 				and ("QUEUE ×" .. r.suggest) or "QUEUE")
-			row.buy:SetEnabled(true)
+			row.buy:SetControlEnabled(true)
 		elseif e.header then
 			local g = e.g
 			row:Show()
@@ -675,7 +660,7 @@ function S.Refresh(vm)
 			row.seller:SetText(d.own and (GM.CC("accent") .. "OWN|r") or (d.seller or "—"))
 			row.buy.text:SetText(pc and not pc.marketAsk
 				and pc.itemID == d.itemID and "CONFIRM" or "BUY")
-			row.buy:SetEnabled(GM.AH.open and not d.own and not (pc and pc.marketAsk))
+			row.buy:SetControlEnabled(GM.AH.open and not d.own and not (pc and pc.marketAsk))
 		end
 	end
 end

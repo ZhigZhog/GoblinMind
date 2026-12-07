@@ -18,10 +18,6 @@ local EXPR_SOURCES = { "dbmarket", "vendorsell", "crafting", "matprice",
 
 local ROW_H = 18
 
-local function EditBox(parent, w, h)
-	return W.DirtyEditBox(parent, w, h, OU.Refresh)
-end
-
 local Segment = W.Segment
 local PaintSeg = W.PaintSeg
 
@@ -116,107 +112,18 @@ end
 
 -- ============ menus ============
 
--- generic dropdown: rows of {label, checked, cb}; anchored under btn
-local function PopupMenu(btn, entries)
-	if ui.menu and ui.menu:IsShown() and ui.menu.btn == btn then
-		ui.menu:Hide() ui.catcher:Hide() return
-	end
-	local m = ui.menu
-	if not m then
-		local catcher = CreateFrame("Button", nil, ui.frame)
-		catcher:SetAllPoints(UIParent)
-		catcher:SetFrameLevel(ui.frame:GetFrameLevel() + 19)
-		catcher:SetScript("OnClick", function()
-			ui.menu:Hide() catcher:Hide()
-		end)
-		m = CreateFrame("Frame", nil, ui.frame)
-		m:SetFrameLevel(ui.frame:GetFrameLevel() + 20)
-		GM.Panel(m, "contLow", "outline")
-		ui.menu, ui.catcher = m, catcher
-	end
-	m.btns = m.btns or {}
-	local w = 220
-	-- unbounded lists blow off the screen (a 194-group import); cap
-	-- the window and mousewheel-page through the rest
-	local MAX_ROWS = 14
-	local vis = math.min(#entries, MAX_ROWS)
-	m.off = 0
-	local function Paint()
-		for _, b in ipairs(m.btns) do b:Hide() end
-		for i = 1, vis do
-			local e = entries[m.off + i]
-			if not e then break end
-			local b = m.btns[i]
-			if not b then
-				b = CreateFrame("Button", nil, m)
-				b:SetHeight(18)
-				b.text = GM.MakeFontString(b, GM.FONT, 10, "text")
-				b.text:SetPoint("LEFT", 6, 0)
-				b.text:SetWidth(w - 12)
-				b.text:SetWordWrap(false)
-				-- RIGHT justify: long paths clip the shared PREFIX
-				-- and keep the leaf that tells them apart
-				b.text:SetJustifyH("RIGHT")
-				local hov = b:CreateTexture(nil, "ARTWORK")
-				hov:SetAllPoints()
-				hov:SetColorTexture(GM.RGB("contHigh"))
-				hov:Hide()
-				b:SetScript("OnEnter", function() hov:Show() end)
-				b:SetScript("OnLeave", function() hov:Hide() end)
-				m.btns[i] = b
-			end
-			b:SetWidth(w)
-			b:SetPoint("TOPLEFT", 2, -2 - (i - 1) * 18)
-			b.text:SetText(e.label)
-			b.text:SetTextColor(GM.RGB(e.checked and "accent" or "text"))
-			b:SetScript("OnClick", function()
-				ui.menu:Hide() ui.catcher:Hide()
-				e.cb()
-			end)
-			b:Show()
-		end
-	end
-	m:EnableMouseWheel(true)
-	m:SetScript("OnMouseWheel", function(_, d)
-		m.off = math.min(math.max(0, #entries - vis),
-			math.max(0, m.off - d))
-		Paint()
-	end)
-	Paint()
-	m:SetSize(w + 4, 4 + vis * 18)
-	m:ClearAllPoints()
-	m:SetPoint("TOPRIGHT", btn, "BOTTOMRIGHT", 0, -2)
-	m.btn = btn
-	m:Show()
-	ui.catcher:Show()
-end
-
 -- ============ window ============
 
 local WIN_W, WIN_H = 860, 560
 local TYPE_ROWS, OP_ROWS = 9, 18
 
-local function Panel(parent, x, w, title)
-	return W.ColPanel(parent, x, w, title, -34)
-end
-
 local function ListRow(parent, w, textW)
-	local r = CreateFrame("Button", nil, parent)
-	r:SetSize(w, ROW_H)
-	GM.Panel(r, "contLowest")
-	W.HoverTint(r)
-	r.text = GM.MakeFontString(r, GM.FONT, 10, "text")
-	r.text:SetPoint("LEFT", 6, 0)
-	r.text:SetJustifyH("LEFT")
-	r.sub = GM.MakeFontString(r, GM.FONT_MED, 8, "textDim")
-	r.sub:SetPoint("RIGHT", -6, 0)
-	r.sub:SetWidth(70)
-	r.sub:SetJustifyH("RIGHT")
-	r.sub:SetWordWrap(false)
-	r.text:SetWidth(textW or (w - 10))
-	r.text:SetJustifyH("LEFT")
-	r.text:SetWordWrap(false)
-	return r
+	return W.TextRow(parent, { interactive = true, w = w, h = ROW_H,
+		fill = "contLowest", highlight = true, cols = {
+			{ key = "text", left = 6, w = textW or (w - 10), align = "LEFT" },
+			{ key = "sub", right = -6, w = 70, align = "RIGHT",
+				font = GM.FONT_MED, size = 8, color = "textDim" },
+		} })
 end
 
 local function BuildUI()
@@ -229,14 +136,14 @@ local function BuildUI()
 	ui.frame = f
 
 	-- left: op types
-	local typeP = Panel(f, 10, 140, "TYPE")
+	local typeP = W.ColPanel(f, 10, 140, "TYPE", -34)
 	ui.typeRows = {}
 	for i, ot in ipairs(GM.Groups.OP_TYPES) do
 		local r = ListRow(typeP, 124)
 		r:SetPoint("TOPLEFT", 8, -24 - (i - 1) * (ROW_H + 2))
 		r.text:SetText(ot)
 		r.key = ot
-		r:SetScript("OnClick", function()
+		r:SetAction(function()
 			ui.selType = ot
 			ui.selName = nil
 			OU.Refresh()
@@ -247,12 +154,12 @@ local function BuildUI()
 	-- middle: named ops of the selected type. Row 1 is a pinned
 	-- pseudo-entry that swaps the fields pane to the per-group
 	-- override editor (the merged GROUPS-tab ops surface)
-	local opP = Panel(f, 156, 200, "OPERATIONS")
+	local opP = W.ColPanel(f, 156, 200, "OPERATIONS", -34)
 	ui.opPanel = opP
 	ui.groupRow = ListRow(opP, 184, 104)
 	ui.groupRow:SetPoint("TOPLEFT", 8, -24)
 	ui.groupRow.text:SetText("‹group overrides›")
-	ui.groupRow:SetScript("OnClick", function()
+	ui.groupRow:SetAction(function()
 		ui.groupMode = true
 		ui.selGroup = ui.selGroup or "Base Group"
 		OU.Refresh()
@@ -265,19 +172,12 @@ local function BuildUI()
 		ui.opRows[i] = r
 	end
 
-	local newEb = EditBox(opP, 130)
+	local newEb = W.Edit(opP, { w = 130, h = 20, mode = "mark",
+		raw = true, hint = NEWOP_LBL, focusPlaceholder = true, onEscape = OU.Refresh })
 	newEb:SetPoint("BOTTOMLEFT", 8, 8)
-	newEb:SetText(NEWOP_LBL)
-	newEb:SetTextColor(GM.RGB("textDim"))
-	newEb:SetScript("OnEditFocusGained", function()
-		if newEb:GetText() == NEWOP_LBL then
-			newEb:SetText("")
-			newEb:SetTextColor(GM.RGB("text"))
-		end
-	end)
 	local newBtn = Btn(opP, "+", 24)
 	newBtn:SetPoint("LEFT", newEb, "RIGHT", 4, 0)
-	newBtn:SetScript("OnClick", function()
+	newBtn:SetAction(function()
 		local name = newEb:GetText()
 		if name == NEWOP_LBL then name = "" end
 		local ok, err = GM.Groups.CreateOp(SelType(), name)
@@ -295,7 +195,7 @@ local function BuildUI()
 	end)
 
 	-- right: fields for the selected op
-	local fldP = Panel(f, 362, WIN_W - 372, "FIELDS")
+	local fldP = W.ColPanel(f, 362, WIN_W - 372, "FIELDS", -34)
 	ui.fldPanel = fldP
 	ui.fldHeader = GM.MakeFontString(fldP, GM.FONT_BOLD, 10, "accent")
 	ui.fldHeader:SetPoint("TOPLEFT", 8, -20)
@@ -312,7 +212,7 @@ local function BuildUI()
 	local assignBtn = Btn(fldP, "ASSIGN", 54, 16)
 	assignBtn:SetPoint("TOPRIGHT", -8, -20)
 	assignBtn.text:SetFont(GM.FONT_BOLD, 9, "")
-	assignBtn:SetScript("OnClick", function(self)
+	assignBtn:SetAction(function(self)
 		if not CurOp() then return end
 		local entries = {}
 		for _, g in ipairs(GM.Groups.List()) do
@@ -328,7 +228,8 @@ local function BuildUI()
 				end,
 			}
 		end
-		PopupMenu(self, entries)
+		W.PopupMenu(self, entries, { host = ui.frame, w = 220, level = 20,
+			fixedRight = true, justify = "RIGHT", raw = true })
 	end)
 	Tip(assignBtn, function()
 		return { "Assign to groups",
@@ -341,7 +242,7 @@ local function BuildUI()
 	ui.grpBtn = Btn(fldP, "GROUP ▾", 76, 16)
 	ui.grpBtn:SetPoint("TOPRIGHT", -8, -20)
 	ui.grpBtn.text:SetFont(GM.FONT_BOLD, 9, "")
-	ui.grpBtn:SetScript("OnClick", function(self)
+	ui.grpBtn:SetAction(function(self)
 		local entries = {}
 		for _, g in ipairs(GM.Groups.List()) do
 			local path = g.path
@@ -351,7 +252,8 @@ local function BuildUI()
 				cb = function() ui.selGroup = path OU.Refresh() end,
 			}
 		end
-		PopupMenu(self, entries)
+		W.PopupMenu(self, entries, { host = ui.frame, w = 220, level = 20,
+			fixedRight = true, justify = "RIGHT", raw = true })
 	end)
 	ui.grpBtn:Hide()
 
@@ -360,10 +262,10 @@ local function BuildUI()
 	ui.fieldHost = fldP
 
 	-- op actions: rename / duplicate / delete under the fields panel
-	local renEb = EditBox(fldP, 150)
+	local renEb = W.DirtyEditBox(fldP, 150, nil, OU.Refresh)
 	renEb:SetPoint("BOTTOMLEFT", 8, 8)
 	ui.renEb = renEb
-	renEb:SetScript("OnEnterPressed", function(self)
+	GM.Widgets.BindCommit(renEb, function(self)
 		local new = strtrim(self:GetText() or "")
 		local ok, err = GM.Groups.RenameOp(SelType(), SelName(), new)
 		if ok then ui.selName = new end
@@ -373,7 +275,7 @@ local function BuildUI()
 	end)
 	local dupBtn = Btn(fldP, "DUP", 44)
 	dupBtn:SetPoint("LEFT", renEb, "RIGHT", 6, 0)
-	dupBtn:SetScript("OnClick", function()
+	dupBtn:SetAction(function()
 		local ok, new = GM.Groups.DuplicateOp(SelType(), SelName())
 		if ok then ui.selName = new end
 		OU.Refresh()
@@ -383,7 +285,7 @@ local function BuildUI()
 	local delBtn = Btn(fldP, "DEL", 44)
 	delBtn:SetPoint("LEFT", dupBtn, "RIGHT", 6, 0)
 	delBtn.text:SetTextColor(GM.RGB("err"))
-	delBtn:SetScript("OnClick", function(self)
+	delBtn:SetAction(function(self)
 		if not self.armed then
 			self.armed = true
 			self.text:SetText("?")
@@ -445,8 +347,7 @@ local function BuildFieldRow(fldP, fd, idx)
 	row.lab:SetText(fd[1])
 	row.lab:SetJustifyH("LEFT")
 	if fd[6] and fd[6].tip then
-		local lb = CreateFrame("Button", nil, host)
-		lb:SetSize(LABEL_W, ROW_H)
+		local lb = W.RowButton(host, { w = LABEL_W, h = ROW_H })
 		lb:SetPoint("TOPLEFT", 0, 0)
 		Tip(lb, function() return { fd[1], fd[6].tip } end)
 	end
@@ -454,14 +355,11 @@ local function BuildFieldRow(fldP, fd, idx)
 	-- I/O chip rides the value column's left edge — group mode only:
 	-- O = local override (click clears back to inherited), I = the
 	-- resolved value comes from the cascade (tooltip names the source)
-	row.io = CreateFrame("Button", nil, host)
-	row.io:SetSize(16, ROW_H)
+	row.io = W.Button(host, { w = 16, h = ROW_H,
+		size = 9, textColor = "textDim", fill = "contLowest", border = "outlineVar" })
 	row.io:SetPoint("TOPLEFT", VAL_X - 18, 0)
-	GM.Panel(row.io, "contLowest", "outlineVar")
-	row.io.text = GM.MakeFontString(row.io, GM.FONT_BOLD, 9, "textDim")
-	row.io.text:SetPoint("CENTER")
 	row.io:Hide()
-	row.io:SetScript("OnClick", function()
+	row.io:SetAction(function()
 		if not (ui.groupMode and ui.selGroup) then return end
 		if GM.Groups.OpRawLocal(ui.selGroup, fd[2], fd[3]) == nil then return end
 		GM.Groups.OpSetLocal(ui.selGroup, fd[2], fd[3], nil)
@@ -486,8 +384,8 @@ local function BuildFieldRow(fldP, fd, idx)
 	if w == "bool" then
 		row.on  = Segment(host, "On", 68);  row.on:SetPoint("TOPLEFT", VAL_X, 0)
 		row.off = Segment(host, "Off", 68); row.off:SetPoint("TOPLEFT", VAL_X + 70, 0)
-		row.on:SetScript("OnClick", function() CommitDiscrete(fd, true) end)
-		row.off:SetScript("OnClick", function() CommitDiscrete(fd, false) end)
+		row.on:SetAction(function() CommitDiscrete(fd, true) end)
+		row.off:SetAction(function() CommitDiscrete(fd, false) end)
 	elseif w == "seg" then
 		row.segs = {}
 		local widths = #fd[6].opts == 3 and { 45, 45, 46 } or { 68, 68 }
@@ -495,7 +393,7 @@ local function BuildFieldRow(fldP, fd, idx)
 		for i, opt in ipairs(fd[6].opts) do
 			local b = Segment(host, opt[1], widths[i])
 			b:SetPoint("TOPLEFT", x, 0)
-			b:SetScript("OnClick", function() CommitDiscrete(fd, opt[2]) end)
+			b:SetAction(function() CommitDiscrete(fd, opt[2]) end)
 			b.optValue = opt[2]
 			row.segs[i] = b
 			x = x + widths[i] + 2
@@ -503,27 +401,27 @@ local function BuildFieldRow(fldP, fd, idx)
 	elseif w == "stepper" then
 		row.minus = Segment(host, "-", 18); row.minus:SetPoint("TOPLEFT", VAL_X, 0)
 		row.plus  = Segment(host, "+", 18); row.plus:SetPoint("TOPLEFT", VAL_X + VAL_W - 18, 0)
-		row.eb = EditBox(host, VAL_W - 40, ROW_H)
+		row.eb = W.DirtyEditBox(host, VAL_W - 40, ROW_H, OU.Refresh)
 		row.eb:SetPoint("TOPLEFT", VAL_X + 20, 0)
-		row.minus:SetScript("OnClick", function()
+		row.minus:SetAction(function()
 			local cur = tonumber(row.eb:GetText()) or 0
 			CommitDiscrete(fd, math.max((fd[6] and fd[6].min) or 0, cur - 1))
 		end)
-		row.plus:SetScript("OnClick", function()
+		row.plus:SetAction(function()
 			local cur = tonumber(row.eb:GetText()) or 0
 			CommitDiscrete(fd, cur + 1)
 		end)
 	elseif w == "num" then
-		row.eb = EditBox(host, VAL_W, ROW_H)
+		row.eb = W.DirtyEditBox(host, VAL_W, ROW_H, OU.Refresh)
 		row.eb:SetPoint("TOPLEFT", VAL_X, 0)
 	elseif w == "expr" then
-		row.eb = EditBox(host, VAL_W - 22, ROW_H)
+		row.eb = W.DirtyEditBox(host, VAL_W - 22, ROW_H, OU.Refresh)
 		row.eb:SetPoint("TOPLEFT", VAL_X, 0)
 		-- glyph, not a letter: "v" hits LT()'s unregistered-key
 		-- diagnostic; the triangle reads as a dropdown chevron
 		row.aux = Segment(host, "▼", 18)
 		row.aux:SetPoint("TOPLEFT", VAL_X + VAL_W - 20, 0)
-		row.aux:SetScript("OnClick", function(self)
+		row.aux:SetAction(function(self)
 			local entries = {}
 			for _, src in ipairs(EXPR_SOURCES) do
 				entries[#entries + 1] = { label = "100% " .. src, cb = function()
@@ -533,18 +431,19 @@ local function BuildFieldRow(fldP, fd, idx)
 					row.eb:SetFocus()
 				end }
 			end
-			PopupMenu(self, entries)
+			W.PopupMenu(self, entries, { host = ui.frame, w = 220, level = 20,
+				fixedRight = true, justify = "RIGHT", raw = true })
 		end)
 		Tip(row.aux, function()
 			return { "Insert a price source",
 				"Replaces the draft — press Enter to save" }
 		end)
 	elseif w == "recip" then
-		row.eb = EditBox(host, VAL_W - 22, ROW_H)
+		row.eb = W.DirtyEditBox(host, VAL_W - 22, ROW_H, OU.Refresh)
 		row.eb:SetPoint("TOPLEFT", VAL_X, 0)
 		row.aux = Segment(host, "T", 18)
 		row.aux:SetPoint("TOPLEFT", VAL_X + VAL_W - 20, 0)
-		row.aux:SetScript("OnClick", function()
+		row.aux:SetAction(function()
 			if not (UnitIsPlayer("target") and UnitName("target")) then return end
 			local name, realm = UnitName("target")
 			row.eb:SetText((realm and #realm > 0) and (name .. "-" .. realm) or name)
@@ -559,7 +458,7 @@ local function BuildFieldRow(fldP, fd, idx)
 	end
 	if row.eb then
 		row.eb.field = fd
-		row.eb:SetScript("OnEnterPressed", function(self) CommitText(self) end)
+		GM.Widgets.BindCommit(row.eb, function(self) CommitText(self) end)
 	end
 	return row
 end
@@ -725,7 +624,7 @@ function OU.Refresh(vm)
 				and (o.users .. (o.users == 1 and " grp" or " grps")) or "")
 				.. (vm.prot[o.name] and " ·" or ""))
 			local name = o.name
-			r:SetScript("OnClick", function()
+			r:SetAction(function()
 				ui.selName = name
 				ui.groupMode = nil -- picking a named op leaves group mode
 				OU.Refresh()

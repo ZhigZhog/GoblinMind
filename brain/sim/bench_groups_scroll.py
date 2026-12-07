@@ -35,6 +35,7 @@ function widget:GetFrameLevel() return 1 end
 function widget:SetText(text) self.textValue = text end
 function widget:GetText() return self.textValue or "" end
 function widget:SetScript(event, fn) self.scripts[event] = fn end
+function widget:SetAction(fn) self:SetScript("OnClick", fn) end
 function widget:SetShown(shown) self.shown = shown end
 function widget:Show() self.shown = true end
 function widget:Hide() self.shown = false end
@@ -48,11 +49,26 @@ function CreateFrame(_, _, parent)
 end
 
 GM.Widgets = {
-    Window = Widget, XBtn = Widget, Tip = noop, HoverTint = noop,
+    Panel = function(parent) return CreateFrame("Frame", nil, parent) end,
+    RowButton = function(parent) return CreateFrame("Button", nil, parent) end,
+    Button = function(parent)
+        local b = CreateFrame("Button", nil, parent)
+        b.text = Widget()
+        b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+        b.SetControlSelected = noop
+        return b
+    end,
+    Window = Widget, XBtn = Widget, Tip = noop, Tooltip = noop, HoverTint = noop,
     ActionBtn = function()
         local b = Widget()
         b.text = Widget()
         return b
+    end,
+    Edit = function(parent, opts)
+        local box = Widget()
+        parent.editBox = box
+        box:SetScript("OnTextChanged", opts.onChange)
+        return box
     end,
     DirtyEditBox = function(parent)
         local box = Widget()

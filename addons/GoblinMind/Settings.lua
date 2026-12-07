@@ -81,91 +81,10 @@ function S.Relayout()
 	ui.barLeaf:SetVisible(S.needReload and true or false)
 end
 
-local function Panel(f, x, y, w, h, title)
-	local p = W.TitledPanel(f, title)
-	p:SetSize(w, h)
-	return p
-end
-
 local EditBox = W.EditBox
 
--- On/Off pair of segment buttons; get()→bool, set(b)
-local function BoolSeg(parent, get, set)
-	local holder = CreateFrame("Frame", nil, parent)
-	holder:SetSize(76, 18)
-	local on = CreateFrame("Button", nil, holder)
-	on:SetSize(38, 18)
-	on:SetPoint("LEFT")
-	GM.Panel(on, "contHigh")
-	on.text = GM.MakeFontString(on, GM.FONT_MED, 9, "textDim")
-	on.text:SetPoint("CENTER")
-	on.text:SetText("On")
-	local off = CreateFrame("Button", nil, holder)
-	off:SetSize(38, 18)
-	off:SetPoint("LEFT", on, "RIGHT", 1, 0)
-	GM.Panel(off, "contHigh")
-	off.text = GM.MakeFontString(off, GM.FONT_MED, 9, "textDim")
-	off.text:SetPoint("CENTER")
-	off.text:SetText("Off")
-	local function paint()
-		local v = get()
-		on.text:SetTextColor(GM.RGB(v and "accent" or "textDim"))
-		off.text:SetTextColor(GM.RGB(not v and "accent" or "textDim"))
-	end
-	on:SetScript("OnClick", function() set(true) paint() S.Refresh() end)
-	off:SetScript("OnClick", function() set(false) paint() S.Refresh() end)
-	holder.paint = paint
-	paint()
-	return holder
-end
-
--- single button cycling a domain; get()→value
-local function CycleBtn(parent, w, get, set, domain, disp)
-	local b = CreateFrame("Button", nil, parent)
-	b:SetSize(w or 76, 18)
-	GM.Panel(b, "contHigh")
-	b.text = GM.MakeFontString(b, GM.FONT_MED, 9, "textDim")
-	b.text:SetPoint("CENTER")
-	local function paint()
-		local v = get()
-		b.text:SetText(disp and disp[v] or tostring(v))
-		b.text:SetTextColor(GM.RGB("text"))
-	end
-	b:SetScript("OnClick", function()
-		local cur = get()
-		for i, v in ipairs(domain) do
-			if v == cur then
-				set(domain[i % #domain + 1])
-				paint()
-				S.Refresh()
-				return
-			end
-		end
-		set(domain[1])
-		paint()
-		S.Refresh()
-	end)
-	b.paint = paint
-	paint()
-	return b
-end
-
-local function Row(parent, label, y)
-	local fs = GM.MakeFontString(parent, GM.FONT, 10, "text")
-	fs:SetPoint("TOPLEFT", 12, -y)
-	fs:SetWidth(200)
-	fs:SetJustifyH("LEFT")
-	fs:SetText(label)
-	return fs
-end
-
-local function RowAt(parent, label, x, y)
-	local fs = GM.MakeFontString(parent, GM.FONT, 10, "text")
-	fs:SetPoint("TOPLEFT", x, -y)
-	fs:SetWidth(170)
-	fs:SetJustifyH("LEFT")
-	fs:SetText(label)
-	return fs
+local function Refresh()
+	S.Refresh()
 end
 
 -- ============ profile codec ============
@@ -339,36 +258,18 @@ end
 local profD
 local function BuildProfDialog()
 	if profD then return end
-	local d = CreateFrame("Frame", "GoblinMindProfileDialog", UIParent)
-	d:SetSize(480, 330)
-	d:SetPoint("CENTER", 0, 40)
-	d:SetFrameStrata("FULLSCREEN_DIALOG")
-	d:SetToplevel(true)
-	d:SetMovable(true)
-	d:EnableMouse(true)
-	d:RegisterForDrag("LeftButton")
-	d:SetScript("OnDragStart", d.StartMoving)
-	d:SetScript("OnDragStop", d.StopMovingOrSizing)
-	GM.Panel(d, "contLow", "outlineVar")
-	tinsert(UISpecialFrames, "GoblinMindProfileDialog")
+	local d = W.Modal({ name = "GoblinMindProfileDialog",
+		w = 480, h = 330, y = 40, movable = true, escape = true })
 	profD = d
 
 	d.title = GM.MakeFontString(d, GM.FONT_BOLD, 13, "accent")
 	d.title:SetPoint("TOPLEFT", 12, -10)
 
-	local eb = CreateFrame("EditBox", nil, d)
+	local eb = W.Edit(d, { w = 456, h = 230, multiline = true, maxLetters = 0,
+		rightInset = 6, verticalInset = 6, background = "contLowest",
+		noFocusTint = true, nativeText = true, keepFocusOnEscape = true,
+		onEscape = function() d:Hide() end })
 	eb:SetPoint("TOPLEFT", 12, -34)
-	eb:SetSize(456, 230)
-	eb:SetAutoFocus(false)
-	eb:SetMultiLine(true)
-	eb:SetMaxLetters(0)
-	eb:SetFont(GM.FONT, 10, "")
-	eb:SetTextColor(GM.RGB("text"))
-	eb:SetTextInsets(6, 6, 6, 6)
-	local bg = eb:CreateTexture(nil, "BACKGROUND")
-	bg:SetAllPoints()
-	bg:SetColorTexture(GM.RGB("contLowest"))
-	eb:SetScript("OnEscapePressed", function() d:Hide() end)
 	d.eb = eb
 
 	d.msg = GM.MakeFontString(d, GM.FONT, 9, "textDim")
@@ -376,14 +277,11 @@ local function BuildProfDialog()
 	d.msg:SetWidth(456)
 	d.msg:SetJustifyH("LEFT")
 
-	local ok = CreateFrame("Button", nil, d)
-	ok:SetSize(110, 22)
+	local ok = W.Button(d, { w = 110, h = 22,
+		size = 10, textColor = "contLowest", fill = "accent" })
 	ok:SetPoint("BOTTOMRIGHT", -12, 10)
-	GM.Panel(ok, "accent")
-	ok.text = GM.MakeFontString(ok, GM.FONT_BOLD, 10, "contLowest")
-	ok.text:SetPoint("CENTER")
 	d.ok = ok
-	ok:SetScript("OnClick", function()
+	ok:SetAction(function()
 		if d.mode == "export" then
 			d.eb:HighlightText()
 			d.eb:SetFocus()
@@ -398,14 +296,11 @@ local function BuildProfDialog()
 		end
 	end)
 
-	local cancel = CreateFrame("Button", nil, d)
-	cancel:SetSize(80, 22)
+	local cancel = W.Button(d, { w = 80, h = 22,
+		size = 10, textColor = "text", fill = "contHigh" })
 	cancel:SetPoint("BOTTOMRIGHT", ok, "BOTTOMLEFT", -8, 0)
-	GM.Panel(cancel, "contHigh")
-	cancel.text = GM.MakeFontString(cancel, GM.FONT_BOLD, 10, "text")
-	cancel.text:SetPoint("CENTER")
 	cancel.text:SetText("CANCEL")
-	cancel:SetScript("OnClick", function() d:Hide() end)
+	cancel:SetAction(function() d:Hide() end)
 end
 
 ShowProfDialog = function(mode)
@@ -525,11 +420,10 @@ local function Build()
 	-- leaf in the host's column root; a tab switch toggles leaf
 	-- visibility — the same mechanism the reload banner uses, so the
 	-- layout reflows itself
-	local rail = CreateFrame("Frame", nil, f)
+	local rail = W.Panel(f, { fill = "contLowest" })
 	rail:SetPoint("TOPLEFT", 10, -34)
 	rail:SetPoint("BOTTOMLEFT", 10, 10)
 	rail:SetWidth(112)
-	GM.Panel(rail, "contLowest")
 	local host = CreateFrame("Frame", nil, f)
 	host:SetPoint("TOPLEFT", 130, -34)
 	host:SetPoint("BOTTOMRIGHT", -10, 10)
@@ -554,9 +448,8 @@ local function Build()
 	}, ui.SetTab)
 
 	-- reload-required banner: appears when a flagged option changes
-	local bar = CreateFrame("Frame", nil, f)
+	local bar = W.Panel(f, { fill = "contHigh" })
 	bar:SetSize(600, 24)
-	GM.Panel(bar, "contHigh")
 	local barEdge = bar:CreateTexture(nil, "ARTWORK")
 	barEdge:SetPoint("TOPLEFT")
 	barEdge:SetPoint("BOTTOMLEFT")
@@ -565,120 +458,117 @@ local function Build()
 	local barText = GM.MakeFontString(bar, GM.FONT, 10, "warn")
 	barText:SetPoint("LEFT", 12, 0)
 	barText:SetText("changes need a UI reload to fully apply")
-	local rl = CreateFrame("Button", nil, bar)
-	rl:SetSize(92, 18)
+	local rl = W.Button(bar, { w = 92, h = 18,
+		size = 10, textColor = "contLowest", fill = "accent" })
 	rl:SetPoint("RIGHT", -4, 0)
-	GM.Panel(rl, "accent")
-	rl.text = GM.MakeFontString(rl, GM.FONT_BOLD, 10, "contLowest")
-	rl.text:SetPoint("CENTER")
 	rl.text:SetText("RELOAD UI")
-	rl:SetScript("OnClick", function() GM.ReloadUI() end)
+	rl:SetAction(function() GM.ReloadUI() end)
 	bar:Hide()
 	ui.reloadBar = bar
 	if S.needReload then bar:Show() end
 
 	-- ===== GENERAL =====
-	local gen = Panel(f, 10, -34, 600, 232, "GENERAL")
+	local gen = W.Panel(f, { w = 600, h = 232, title = "GENERAL" })
 	ui.gen = gen
-	Row(gen, "Risk budget (% of gold)", 26)
+	W.FieldLabel(gen, "Risk budget (% of gold)", nil, 26)
 	ui.risk = EditBox(gen, 72)
 	ui.risk:SetPoint("TOPLEFT", 240, -22)
-	ui.risk:SetScript("OnEnterPressed", function(self)
+	GM.Widgets.BindCommit(ui.risk, function(self)
 		local v = tonumber(self:GetText())
 		if v then GM.Model.SetPref("riskBudget", max(0, min(1, v / 100))) end
 		self:ClearFocus()
 		S.Refresh()
 	end)
-	Row(gen, "Min profit margin (%)", 50)
+	W.FieldLabel(gen, "Min profit margin (%)", nil, 50)
 	ui.margin = EditBox(gen, 72)
 	ui.margin:SetPoint("TOPLEFT", 240, -46)
-	ui.margin:SetScript("OnEnterPressed", function(self)
+	GM.Widgets.BindCommit(ui.margin, function(self)
 		local v = tonumber(self:GetText())
 		if v then GM.Model.SetPref("minProfitMargin", max(0, v / 100)) end
 		self:ClearFocus()
 		S.Refresh()
 	end)
-	Row(gen, "Max days to clear", 74)
+	W.FieldLabel(gen, "Max days to clear", nil, 74)
 	ui.days = EditBox(gen, 72)
 	ui.days:SetPoint("TOPLEFT", 240, -70)
-	ui.days:SetScript("OnEnterPressed", function(self)
+	GM.Widgets.BindCommit(ui.days, function(self)
 		local v = tonumber(self:GetText())
 		if v then GM.Model.SetPref("maxDaysToClear", max(1, floor(v))) end
 		self:ClearFocus()
 		S.Refresh()
 	end)
-	Row(gen, "Data stale after (sec)", 98)
+	W.FieldLabel(gen, "Data stale after (sec)", nil, 98)
 	ui.age = EditBox(gen, 72)
 	ui.age:SetPoint("TOPLEFT", 240, -94)
-	ui.age:SetScript("OnEnterPressed", function(self)
+	GM.Widgets.BindCommit(ui.age, function(self)
 		local v = tonumber(self:GetText())
 		if v then GM.Model.SetPref("dataMaxAge", max(60, floor(v))) end
 		self:ClearFocus()
 		S.Refresh()
 	end)
-	Row(gen, "Yell memory (min)", 122)
+	W.FieldLabel(gen, "Yell memory (min)", nil, 122)
 	ui.yellTTL = EditBox(gen, 72)
 	ui.yellTTL:SetPoint("TOPLEFT", 240, -118)
-	ui.yellTTL:SetScript("OnEnterPressed", function(self)
+	GM.Widgets.BindCommit(ui.yellTTL, function(self)
 		local v = tonumber(self:GetText())
 		if v then GM.Model.SetPref("yellTTL", max(1, floor(v))) end
 		self:ClearFocus()
 		S.Refresh()
 	end)
 
-	RowAt(gen, "Minimap button", 320, 26)
-	ui.mmHide = BoolSeg(gen,
+	W.FieldLabel(gen, "Minimap button", 320, 26, 170)
+	ui.mmHide = W.BoolSegments(gen, Refresh,
 		function() return not GM.Model.Pref("minimapHide") end,
 		function(v)
 			GM.Model.SetPref("minimapHide", not v)
 			if GM.minimapBtn then GM.minimapBtn:SetShown(v) end
 		end)
 	ui.mmHide:SetPoint("TOPLEFT", 500, -24)
-	RowAt(gen, "Show beside tooltip", 320, 50)
-	ui.embed = BoolSeg(gen,
+	W.FieldLabel(gen, "Show beside tooltip", 320, 50, 170)
+	ui.embed = W.BoolSegments(gen, Refresh,
 		-- the stored flag is INVERTED (embeddedTooltip=true embeds
 		-- into the native tip); the checkbox reads as "side panel"
 		function() return not (GM.Model.Pref("tooltip") or {}).embeddedTooltip end,
 		function(v) GM.Tooltip.SetOption("embeddedTooltip", nil, not v) end)
 	ui.embed:SetPoint("TOPLEFT", 500, -48)
-	RowAt(gen, "Show on modifier", 320, 74)
-	ui.mod = CycleBtn(gen, 76,
+	W.FieldLabel(gen, "Show on modifier", 320, 74, 170)
+	ui.mod = W.CycleButton(gen, Refresh, 76,
 		function() return (GM.Model.Pref("tooltip") or {}).tooltipShowModifier or "none" end,
 		function(v) GM.Tooltip.SetOption("tooltipShowModifier", nil, v) end,
 		{ "none", "alt", "ctrl" },
 		{ none = "always", alt = "hold Alt", ctrl = "hold Ctrl" })
 	ui.mod:SetPoint("TOPLEFT", 500, -72)
-	RowAt(gen, "Price format", 320, 98)
-	ui.fmt = CycleBtn(gen, 76,
+	W.FieldLabel(gen, "Price format", 320, 98, 170)
+	ui.fmt = W.CycleButton(gen, Refresh, 76,
 		function() return (GM.Model.Pref("tooltip") or {}).tooltipPriceFormat or "text" end,
 		function(v) GM.Tooltip.SetOption("tooltipPriceFormat", nil, v) end,
 		{ "text", "icon" }, { text = "text", icon = "coin icons" })
 	ui.fmt:SetPoint("TOPLEFT", 500, -96)
 
-	RowAt(gen, "Trade-yell listener", 320, 120)
-	ui.yellListen = BoolSeg(gen,
+	W.FieldLabel(gen, "Trade-yell listener", 320, 120, 170)
+	ui.yellListen = W.BoolSegments(gen, Refresh,
 		-- default ON; off stores explicit false, on clears the key
 		function() return GM.Model.Pref("yellListen") ~= false end,
 		function(v) GM.Model.SetPref("yellListen", v and nil or false) end)
 	ui.yellListen:SetPoint("TOPLEFT", 500, -118)
-	Row(gen, "Auto-scan while AH open", 146)
-	ui.autoscan = BoolSeg(gen,
+	W.FieldLabel(gen, "Auto-scan while AH open", nil, 146)
+	ui.autoscan = W.BoolSegments(gen, Refresh,
 		function() return GM.AH.AutoScanOn() end,
 		function(v) GM.AH.SetAutoScan(v) end)
 	ui.autoscan:SetPoint("TOPLEFT", 240, -144)
-	Row(gen, "Market item autoscan", 170)
-	ui.mktScan = BoolSeg(gen,
+	W.FieldLabel(gen, "Market item autoscan", nil, 170)
+	ui.mktScan = W.BoolSegments(gen, Refresh,
 		function() return GM.Model.Pref("mktAutoscan") and true or false end,
 		function(v) GM.Model.SetPref("mktAutoscan", v and true or nil) end)
 	ui.mktScan:SetPoint("TOPLEFT", 240, -168)
-	Row(gen, "Hide unlearned recipes", 194)
-	ui.hideUnl = BoolSeg(gen,
+	W.FieldLabel(gen, "Hide unlearned recipes", nil, 194)
+	ui.hideUnl = W.BoolSegments(gen, Refresh,
 		function() return GM.Model.Pref("hideUnlearned") and true or false end,
 		function(v) GM.Model.SetPref("hideUnlearned", v and true or nil) end)
 	ui.hideUnl:SetPoint("TOPLEFT", 240, -192)
 
-	RowAt(gen, "Task list window", 320, 146)
-	ui.taskList = BoolSeg(gen,
+	W.FieldLabel(gen, "Task list window", 320, 146, 170)
+	ui.taskList = W.BoolSegments(gen, Refresh,
 		function() return GM.View.IsShown("tasks") and true or false end,
 		function(v)
 			if v ~= (GM.View.IsShown("tasks") and true or false) then
@@ -686,24 +576,24 @@ local function Build()
 			end
 		end)
 	ui.taskList:SetPoint("TOPLEFT", 500, -144)
-	RowAt(gen, "First-run guide", 320, 170)
+	W.FieldLabel(gen, "First-run guide", 320, 170, 170)
 	ui.replay = W.ActionBtn(gen, "replay", 76, 18)
 	ui.replay:SetPoint("TOPLEFT", 500, -168)
-	ui.replay:SetScript("OnClick", function()
+	ui.replay:SetAction(function()
 		GM.Model.SetPref("obDone", nil)
 		GM.Model.SetPref("obDismissed", nil)
 		if GM.Onboard and GM.Onboard.MaybeShow then GM.Onboard.MaybeShow() end
 	end)
 
 	-- ===== TOOLTIP LINES =====
-	local tt = Panel(f, 10, -192, 600, 256, "TOOLTIP LINES")
+	local tt = W.Panel(f, { w = 600, h = 256, title = "TOOLTIP LINES" })
 	ui.ttPanel = tt
 	-- preset sits with the grid it presets; display is derived —
 	-- any hand-toggled row reads "Custom"
 	local dl = GM.MakeFontString(tt, GM.FONT, 9, "textDim")
 	dl:SetPoint("TOPRIGHT", -96, -4)
 	dl:SetText("Tooltip detail")
-	ui.detail = CycleBtn(tt, 84,
+	ui.detail = W.CycleButton(tt, Refresh, 84,
 		function() return GM.Tooltip.CurrentPreset() end,
 		function(v) GM.Tooltip.ApplyPreset(v) end,
 		{ "simple", "trader", "everything" },
@@ -735,43 +625,34 @@ local function Build()
 	ui.ttHost = ui.ttInner
 
 	-- ===== PROFILE =====
-	local prof = Panel(f, 10, -456, 600, 118, "PROFILE · EXPORT / IMPORT")
-	local expBtn = CreateFrame("Button", nil, prof)
-	expBtn:SetSize(90, 22)
+	local prof = W.Panel(f, { w = 600, h = 118, title = "PROFILE · EXPORT / IMPORT" })
+	local expBtn = W.Button(prof, { w = 90, h = 22,
+		size = 10, textColor = "contLowest", fill = "accent" })
 	expBtn:SetPoint("TOPLEFT", 12, -24)
-	GM.Panel(expBtn, "accent")
-	expBtn.text = GM.MakeFontString(expBtn, GM.FONT_BOLD, 10, "contLowest")
-	expBtn.text:SetPoint("CENTER")
 	expBtn.text:SetText("EXPORT")
-	expBtn:SetScript("OnClick", function()
+	expBtn:SetAction(function()
 		ShowProfDialog("export")
 	end)
-	local impBtn = CreateFrame("Button", nil, prof)
-	impBtn:SetSize(90, 22)
+	local impBtn = W.Button(prof, { w = 90, h = 22,
+		size = 10, textColor = "text", fill = "contHigh" })
 	impBtn:SetPoint("TOPLEFT", expBtn, "BOTTOMLEFT", 0, -8)
-	GM.Panel(impBtn, "contHigh")
-	impBtn.text = GM.MakeFontString(impBtn, GM.FONT_BOLD, 10, "text")
-	impBtn.text:SetPoint("CENTER")
 	impBtn.text:SetText("IMPORT")
 	ui.profMsg = GM.MakeFontString(prof, GM.FONT, 9, "textDim")
 	ui.profMsg:SetPoint("TOPLEFT", impBtn, "TOPRIGHT", 10, -6)
 	ui.profMsg:SetWidth(180)
 	ui.profMsg:SetJustifyH("LEFT")
-	impBtn:SetScript("OnClick", function()
+	impBtn:SetAction(function()
 		ShowProfDialog("import")
 	end)
 	local hint = GM.MakeFontString(prof, GM.FONT, 9, "secondary")
 	hint:SetPoint("BOTTOMLEFT", 12, 6)
 	hint:SetText("export → opens the string · import → paste in the dialog")
 
-	local bug = CreateFrame("Button", nil, prof)
-	bug:SetSize(110, 22)
+	local bug = W.Button(prof, { w = 110, h = 22,
+		size = 10, textColor = "accent", fill = "contHigh" })
 	bug:SetPoint("BOTTOMRIGHT", -12, 6)
-	GM.Panel(bug, "contHigh")
-	bug.text = GM.MakeFontString(bug, GM.FONT_BOLD, 10, "accent")
-	bug.text:SetPoint("CENTER")
 	bug.text:SetText("BUG REPORT")
-	bug:SetScript("OnClick", function()
+	bug:SetAction(function()
 		if GM.BugReport then GM.BugReport.Show() end
 	end)
 
@@ -779,17 +660,14 @@ local function Build()
 	-- GUI for what used to be slash-only (/goblin price set/unset):
 	-- name + expression rows into GoblinMindPrices.customSources,
 	-- validated through the real parser on add
-	local src = Panel(f, 10, -580, 600, 148, "CUSTOM PRICE SOURCES")
+	local src = W.Panel(f, { w = 600, h = 148, title = "CUSTOM PRICE SOURCES" })
 	ui.srcName = EditBox(src, 110)
 	ui.srcName:SetPoint("TOPLEFT", 12, -26)
 	ui.srcExpr = EditBox(src, 300)
 	ui.srcExpr:SetPoint("TOPLEFT", ui.srcName, "TOPRIGHT", 6, 0)
-	local addBtn = CreateFrame("Button", nil, src)
-	addBtn:SetSize(46, 20)
+	local addBtn = W.Button(src, { w = 46, h = 20,
+		size = 9, textColor = "accent", fill = "contHigh" })
 	addBtn:SetPoint("TOPLEFT", ui.srcExpr, "TOPRIGHT", 6, 0)
-	GM.Panel(addBtn, "contHigh")
-	addBtn.text = GM.MakeFontString(addBtn, GM.FONT_BOLD, 9, "accent")
-	addBtn.text:SetPoint("CENTER")
 	addBtn.text:SetText("ADD")
 	ui.srcMsg = GM.MakeFontString(src, GM.FONT, 9, "textDim")
 	ui.srcMsg:SetPoint("LEFT", addBtn, "RIGHT", 8, 0)
@@ -820,13 +698,12 @@ local function Build()
 		ui.srcMsg:SetText(GM.CC("pos") .. "saved|r")
 		S.Refresh()
 	end
-	addBtn:SetScript("OnClick", AddSource)
-	ui.srcExpr:SetScript("OnEnterPressed", AddSource)
+	addBtn:SetAction(AddSource)
+	GM.Widgets.BindCommit(ui.srcExpr, AddSource)
 	-- pooled list rows — name · expression · DEL, sorted
 	ui.srcRows = {}
 	for i = 1, 5 do
-		local row = CreateFrame("Frame", nil, src)
-		row:SetSize(576, 18)
+		local row = W.Row(src, { w = 576, h = 18 })
 		row:SetPoint("TOPLEFT", 12, -52 - (i - 1) * 18)
 		row.n = GM.MakeFontString(row, GM.FONT_MED, 10, "accent")
 		row.n:SetPoint("LEFT")
@@ -837,12 +714,9 @@ local function Build()
 		row.e:SetWidth(398)
 		row.e:SetJustifyH("LEFT")
 		row.e:SetWordWrap(false)
-		local del = CreateFrame("Button", nil, row)
-		del:SetSize(30, 14)
+		local del = W.Button(row, { w = 30, h = 14,
+			size = 8, textColor = "err", fill = "contHigh" })
 		del:SetPoint("RIGHT")
-		GM.Panel(del, "contHigh")
-		del.text = GM.MakeFontString(del, GM.FONT_BOLD, 8, "err")
-		del.text:SetPoint("CENTER")
 		del.text:SetText("DEL")
 		row.del = del
 		ui.srcRows[i] = row
@@ -856,14 +730,14 @@ local function Build()
 	-- the same layer toggles the gather window's MINIMAP: dropdown
 	-- owns; both write GoblinMindGather.mm through
 	-- GatherMinimap.Set so they can't disagree
-	local gt = Panel(f, 10, -734, 600, 96, "GATHERING · MINIMAP LAYERS")
+	local gt = W.Panel(f, { w = 600, h = 96, title = "GATHERING · MINIMAP LAYERS" })
 	ui.mmLayers = {}
 	if GM.GatherMinimap then
 		for i, k in ipairs(GM.GatherMinimap.Layers()) do
 			local col, r = (i - 1) % 4, floor((i - 1) / 4)
-			RowAt(gt, GM.GatherMinimap.LABEL[k] or k,
-				12 + col * 148, 26 + r * 24)
-			local seg = BoolSeg(gt,
+			W.FieldLabel(gt, GM.GatherMinimap.LABEL[k] or k,
+				12 + col * 148, 26 + r * 24, 170)
+			local seg = W.BoolSegments(gt, Refresh,
 				function() return GM.GatherMinimap.Enabled(k) end,
 				function(v) GM.GatherMinimap.Set(k, v) end)
 			seg:SetPoint("TOPLEFT", 12 + col * 148 + 64, -24 - r * 24)
@@ -874,14 +748,14 @@ local function Build()
 	-- floating node HUD: on/off, yard range, its own opacity
 	-- channel — GatherHUD owns the keys (same mm surface as the
 	-- overlay alpha* channels)
-	local hp = Panel(f, 10, -818, 600, 100, "GATHERING · NODE HUD")
+	local hp = W.Panel(f, { w = 600, h = 100, title = "GATHERING · NODE HUD" })
 	if GM.GatherHUD then
 		local H = GM.GatherHUD
-		RowAt(hp, "SHOW", 12, 26)
-		ui.hudOn = BoolSeg(hp, H.Enabled, H.SetEnabled)
+		W.FieldLabel(hp, "SHOW", 12, 26, 170)
+		ui.hudOn = W.BoolSegments(hp, Refresh, H.Enabled, H.SetEnabled)
 		ui.hudOn:SetPoint("TOPLEFT", 116, -24)
 		local function hudSegs(label, y, steps, fmt, get, set)
-			RowAt(hp, label, 12, y)
+			W.FieldLabel(hp, label, 12, y, 170)
 			local segs = {}
 			local function paint()
 				local cur = get()
@@ -892,7 +766,7 @@ local function Build()
 			for i, v in ipairs(steps) do
 				local seg = W.Segment(hp, fmt(v), 52, 18)
 				seg:SetPoint("TOPLEFT", 116 + (i - 1) * 56, -(y - 2))
-				seg:SetScript("OnClick", function() set(v) paint() end)
+				seg:SetAction(function() set(v) paint() end)
 				segs[i] = seg
 			end
 			paint()
@@ -917,14 +791,14 @@ local function Build()
 	-- colors. Same mm table the layer toggles write — colors flow
 	-- through G.KindCol so rows, labels, discs, and blobs all
 	-- honor a pick
-	local ov = Panel(f, 10, -818, 600, 142, "GATHERING · MAP OVERLAY")
+	local ov = W.Panel(f, { w = 600, h = 142, title = "GATHERING · MAP OVERLAY" })
 	if GM.GatherMinimap and GM.Gather then
 		-- three opacity channels: zone blobs/borders, farm icons
 		-- + labels, node spawn clusters — settings persist
 		-- separately
 		local steps = { 0.25, 0.5, 0.75, 1 }
 		local function segRow(label, y, get, set)
-			RowAt(ov, label, 12, y)
+			W.FieldLabel(ov, label, 12, y, 170)
 			local segs = {}
 			local function paint()
 				local cur = get()
@@ -938,7 +812,7 @@ local function Build()
 					format("%d%%", s * 100), 52, 18)
 				seg:SetPoint("TOPLEFT",
 					116 + (i - 1) * 56, -(y - 2))
-				seg:SetScript("OnClick", function()
+				seg:SetAction(function()
 					set(s) paint()
 				end)
 				segs[i] = seg
@@ -956,7 +830,7 @@ local function Build()
 			GM.GatherMinimap.AlphaIcon,
 			GM.GatherMinimap.SetAlphaIcon)
 
-		RowAt(ov, "FILL COLORS", 12, 104)
+		W.FieldLabel(ov, "FILL COLORS", 12, 104, 170)
 		ui.ovSwatch = {}
 		-- click = pick; right-click = back to the builtin color.
 		-- Swatch list = the kind registry — new kinds appear
@@ -1002,13 +876,10 @@ local function Build()
 		local pitch = #kinds > 6 and floor(470 / #kinds) or 82
 		for i, k in ipairs(kinds) do
 			local x = 116 + (i - 1) * pitch
-			local sw = CreateFrame("Button", nil, ov)
-			sw:SetSize(16, 16)
+			local sw = W.RowButton(ov, { w = 16, h = 16, fill = "contHigh",
+				clicks = { "LeftButtonUp", "RightButtonUp" } })
 			sw:SetPoint("TOPLEFT", x, -102)
-			GM.Panel(sw, "contHigh")
-			sw:RegisterForClicks("LeftButtonUp",
-				"RightButtonUp")
-			sw:SetScript("OnClick", function(_, btn)
+			sw:SetAction(function(_, btn)
 				if btn == "RightButton" then
 					GM.GatherMinimap.SetColor(k)
 					paintSwatch(k)
@@ -1035,60 +906,60 @@ local function Build()
 	-- row list the onboarding wizard shows). Panel itself only
 	-- reports what detection sees; the window does the work
 	-- ===== TICKER =====
-	local tk = Panel(f, 10, -966, 600, 680, "TICKER TAPE")
+	local tk = W.Panel(f, { w = 600, h = 680, title = "TICKER TAPE" })
 	local function tkStore() return GM.Ticker.Opts() end
-	Row(tk, "Width (px — blank = auto)", 22)
+	W.FieldLabel(tk, "Width (px — blank = auto)", nil, 22)
 	ui.tkW = EditBox(tk, 72)
 	ui.tkW:SetPoint("TOPLEFT", 240, -20)
-	ui.tkW:SetScript("OnEnterPressed", function(self)
+	GM.Widgets.BindCommit(ui.tkW, function(self)
 		local v = tonumber(self:GetText())
 		GM.Ticker.SetDims(v or 0, nil)
 		self:ClearFocus()
 		S.Refresh()
 	end)
-	Row(tk, "Height (px)", 46)
+	W.FieldLabel(tk, "Height (px)", nil, 46)
 	ui.tkH = EditBox(tk, 72)
 	ui.tkH:SetPoint("TOPLEFT", 240, -44)
-	ui.tkH:SetScript("OnEnterPressed", function(self)
+	GM.Widgets.BindCommit(ui.tkH, function(self)
 		local v = tonumber(self:GetText())
 		GM.Ticker.SetDims(nil, v or 0)
 		self:ClearFocus()
 		S.Refresh()
 	end)
-	Row(tk, "Font size (px)", 70)
+	W.FieldLabel(tk, "Font size (px)", nil, 70)
 	ui.tkF = EditBox(tk, 72)
 	ui.tkF:SetPoint("TOPLEFT", 240, -68)
-	ui.tkF:SetScript("OnEnterPressed", function(self)
+	GM.Widgets.BindCommit(ui.tkF, function(self)
 		local v = tonumber(self:GetText())
 		GM.Ticker.SetFontSize(v or 0)
 		self:ClearFocus()
 		S.Refresh()
 	end)
-	RowAt(tk, "Locked (no drag)", 320, 22)
-	ui.tkLock = BoolSeg(tk,
+	W.FieldLabel(tk, "Locked (no drag)", 320, 22, 170)
+	ui.tkLock = W.BoolSegments(tk, Refresh,
 		function() return tkStore().locked end,
 		function(v) tkStore().locked = v end)
 	ui.tkLock:SetPoint("TOPLEFT", 500, -20)
-	RowAt(tk, "Click-through", 320, 46)
-	ui.tkClick = BoolSeg(tk,
+	W.FieldLabel(tk, "Click-through", 320, 46, 170)
+	ui.tkClick = W.BoolSegments(tk, Refresh,
 		function() return tkStore().click end,
 		function(v)
 			tkStore().click = v
 			GM.Ticker.Apply()
 		end)
 	ui.tkClick:SetPoint("TOPLEFT", 500, -44)
-	RowAt(tk, "Show ticker", 320, 70)
-	ui.tkOn = BoolSeg(tk,
+	W.FieldLabel(tk, "Show ticker", 320, 70, 170)
+	ui.tkOn = W.BoolSegments(tk, Refresh,
 		function() return tkStore().on and true or false end,
 		function(v)
 			tkStore().on = v
 			GM.Ticker.Apply()
 		end)
 	ui.tkOn:SetPoint("TOPLEFT", 500, -68)
-	Row(tk, "Dim idle %", 94)
+	W.FieldLabel(tk, "Dim idle %", nil, 94)
 	ui.tkDimA = EditBox(tk, 60)
 	ui.tkDimA:SetPoint("TOPLEFT", 240, -92)
-	ui.tkDimA:SetScript("OnEnterPressed", function(self)
+	GM.Widgets.BindCommit(ui.tkDimA, function(self)
 		local v = tonumber(self:GetText())
 		if v then
 			tkStore().alpha = max(0, min(100, floor(v)))
@@ -1097,10 +968,10 @@ local function Build()
 		self:ClearFocus()
 		S.Refresh()
 	end)
-	Row(tk, "Dim hover %", 118)
+	W.FieldLabel(tk, "Dim hover %", nil, 118)
 	ui.tkDimH = EditBox(tk, 60)
 	ui.tkDimH:SetPoint("TOPLEFT", 240, -116)
-	ui.tkDimH:SetScript("OnEnterPressed", function(self)
+	GM.Widgets.BindCommit(ui.tkDimH, function(self)
 		local v = tonumber(self:GetText())
 		if v then
 			tkStore().hover = max(0, min(100, floor(v)))
@@ -1120,8 +991,7 @@ local function Build()
 	ui.tkSlot:SetPoint("TOPLEFT", 12, -168)
 	ui.tkItemRows = {}
 	for i = 1, 24 do
-		local r = CreateFrame("Frame", nil, tk)
-		r:SetSize(576, 20)
+		local r = W.Row(tk, { w = 576, h = 20 })
 		r:SetPoint("TOPLEFT", 12, -198 - (i - 1) * 20)
 		W.Zebra(r, i)
 		r.icon = r:CreateTexture(nil, "ARTWORK")
@@ -1133,7 +1003,7 @@ local function Build()
 		r.name:SetJustifyH("LEFT")
 		local x = W.XBtn(r, 14)
 		x:SetPoint("RIGHT", -4, 0)
-		x:SetScript("OnClick", function()
+		x:SetAction(function()
 			if r.id then GM.Ticker.Del(r.id) end
 			S.Refresh()
 		end)
@@ -1149,7 +1019,7 @@ local function Build()
 	local cks = GM.Budget and GM.Budget.CharsOrdered
 		and GM.Budget.CharsOrdered() or {}
 	local cpH = 30 + math.max(1, #cks) * 22
-	local cp = Panel(f, 10, -1060, 600, cpH, "CHARACTERS · LEDGER")
+	local cp = W.Panel(f, { w = 600, h = cpH, title = "CHARACTERS · LEDGER" })
 	local function paintCharRow(r)
 		r.name:SetText(GM.Budget.Crest(r.ck)
 			.. GM.Budget.CharCC(r.ck)
@@ -1159,7 +1029,7 @@ local function Build()
 		local cr, cg, cb = GM.Budget.CharRGB(r.ck)
 		r.sw._gmBg:SetColorTexture(cr, cg, cb)
 		local cls = GM.Budget.CharColorMode(r.ck) ~= "custom"
-		r.chk._gmTick:SetShown(cls)
+		r.chk:SetChecked(cls)
 		r.sw:SetAlpha(cls and 0.45 or 1)
 	end
 	local function pickCharColor(r)
@@ -1198,12 +1068,10 @@ local function Build()
 		r.name:SetWidth(220)
 		r.name:SetJustifyH("LEFT")
 		r.name:SetWordWrap(false)
-		r.sw = CreateFrame("Button", nil, cp)
-		r.sw:SetSize(16, 16)
+		r.sw = W.RowButton(cp, { w = 16, h = 16, fill = "contHigh",
+			clicks = { "LeftButtonUp", "RightButtonUp" } })
 		r.sw:SetPoint("TOPLEFT", 244, -22 - (i - 1) * 22)
-		GM.Panel(r.sw, "contHigh")
-		r.sw:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-		r.sw:SetScript("OnClick", function(_, btn)
+		r.sw:SetAction(function(_, btn)
 			if btn == "RightButton" then
 				GM.Budget.SetCharColor(r.ck)
 				paintCharRow(r)
@@ -1221,19 +1089,13 @@ local function Build()
 		-- class-default checkbox: checked = Blizzard class color
 		-- wins over the box; unchecking pins the current color as
 		-- custom so the box becomes editable in place
-		r.chk = CreateFrame("Button", nil, cp)
-		r.chk:SetSize(12, 12)
+		r.chk = W.TickButton(cp, 12)
 		r.chk:SetPoint("LEFT", r.sw, "RIGHT", 8, 0)
-		GM.Panel(r.chk, "contHigh")
-		r.chk._gmTick = r.chk:CreateTexture(nil, "OVERLAY")
-		r.chk._gmTick:SetSize(6, 6)
-		r.chk._gmTick:SetPoint("CENTER")
-		r.chk._gmTick:SetColorTexture(GM.RGB("accent"))
 		r.chkLab = GM.MakeFontString(cp, GM.FONT, 9, "textDim")
 		r.chkLab:SetPoint("LEFT", r.chk, "RIGHT", 5, 0)
 		r.chkLab:SetJustifyH("LEFT")
 		r.chkLab:SetText("class default")
-		r.chk:SetScript("OnClick", function()
+		r.chk:SetAction(function()
 			if GM.Budget.CharColorMode(r.ck) == "custom" then
 				GM.Budget.SetCharColor(r.ck)
 			else
@@ -1250,19 +1112,11 @@ local function Build()
 	end
 	ui.paintCharRow = paintCharRow
 
-	local imp = Panel(f, 10, -1060, 600, 60,
-		"IMPORT FROM OTHER ADDONS")
-	ui.impScan = CreateFrame("Button", nil, imp)
-	ui.impScan:SetSize(110, 22)
+	local imp = W.Panel(f, { w = 600, h = 60, title = "IMPORT FROM OTHER ADDONS" })
+	ui.impScan = W.Button(imp, { w = 110, h = 22, size = 10, fill = "accent",
+		textColor = "contLowest", label = "OPEN IMPORTER", raw = true,
+		onClick = function() if GM.Import then GM.Import.Show() end end })
 	ui.impScan:SetPoint("TOPLEFT", 12, -24)
-	GM.Panel(ui.impScan, "accent")
-	ui.impScan.text = GM.MakeFontString(ui.impScan, GM.FONT_BOLD,
-		10, "contLowest")
-	ui.impScan.text:SetPoint("CENTER")
-	ui.impScan.text:SetText("OPEN IMPORTER")
-	ui.impScan:SetScript("OnClick", function()
-		if GM.Import then GM.Import.Show() end
-	end)
 	ui.impCount = GM.MakeFontString(imp, GM.FONT, 9, "textDim")
 	ui.impCount:SetPoint("TOPLEFT", ui.impScan, "TOPRIGHT", 10, -6)
 	ui.impCount:SetWidth(300)
@@ -1341,21 +1195,16 @@ local function BuildTooltipRows()
 			fs:SetText(Label(d))
 			-- invisible hover surface over the label — the ONLY place
 			-- the entry's gloss can live (F10): GameTooltip on hover
-			local hov = CreateFrame("Button", nil, ui.ttHost)
+			local hov = W.RowButton(ui.ttHost, { w = 468, h = rowH,
+				onEnter = function(self)
+					if d.gloss then W.HintShow(self, { Label(d), d.gloss }) end
+				end, onLeave = W.HintHide })
 			hov:SetPoint("TOPLEFT", 20, y + 4)
-			hov:SetSize(468, rowH)
-			hov.d = d
-			hov:SetScript("OnEnter", function(self)
-				local dd = self.d
-				if not dd.gloss then return end
-				GM.Widgets.HintShow(self, { Label(dd), dd.gloss })
-			end)
-			hov:SetScript("OnLeave", GM.Widgets.HintHide)
 			local ctl
 			if d.kind == "bool" then
-				ctl = BoolSeg(ui.ttHost, d.get, d.set)
+				ctl = W.BoolSegments(ui.ttHost, Refresh, d.get, d.set)
 			else
-				ctl = CycleBtn(ui.ttHost, 84, d.get, d.set,
+				ctl = W.CycleButton(ui.ttHost, Refresh, 84, d.get, d.set,
 					d.domain, ENUM_DISP)
 			end
 			ctl:SetPoint("TOPLEFT", 496, y)
@@ -1467,7 +1316,7 @@ function S.Refresh(vm)
 				row.n:SetText(n)
 				row.e:SetText(cs[n])
 				local key = n
-				row.del:SetScript("OnClick", function()
+				row.del:SetAction(function()
 					GoblinMindPrices.customSources[key] = nil
 					S.Refresh()
 				end)

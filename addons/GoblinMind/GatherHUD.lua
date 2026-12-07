@@ -290,11 +290,9 @@ local function RowClick(row, btn)
 end
 
 local function MakeRow(i, parent)
-	local row = CreateFrame("Button", nil, parent)
-	row:SetSize(W_HUD - 8, ROW_H - 2)
+	local row = GM.Widgets.RowButton(parent, { w = W_HUD - 8, h = ROW_H - 2,
+		clicks = { "LeftButtonUp", "RightButtonUp" }, onClick = RowClick })
 	row:SetPoint("TOPLEFT", 4, -16 - (i - 1) * ROW_H)
-	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-	row:SetScript("OnClick", RowClick)
 	local bg = row:CreateTexture(nil, "BACKGROUND")
 	bg:SetAllPoints()
 	bg:SetColorTexture(1, 0.82, 0.25, 0.18)

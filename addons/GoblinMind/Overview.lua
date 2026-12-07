@@ -23,13 +23,6 @@ local PAGES = {
 	{ "ACCOUNTS", "accounts" },
 }
 
-local function Panel(f, x, y, w, h, title)
-	local p, t = W.TitledPanel(f, title)
-	p:SetSize(w, h)
-	p:SetPoint("TOPLEFT", x, y)
-	return p, t
-end
-
 -- rotated-texture line segment (chart series / pie spokes) —
 -- key = theme color name or an {r,g,b} triple (per-char wealth
 -- series ride the char's own color, not the theme accent)
@@ -102,9 +95,7 @@ local function MakeTable(parent, cols, onClick)
 		t.paint()
 	end)
 	for i = 1, ROWS do
-		local row = CreateFrame("Button", nil, body)
-		W.HoverTint(row)
-		row:SetHeight(22)
+		local row = W.RowButton(body, { h = 22, highlight = true })
 		row:SetPoint("TOPLEFT", 0, -(i - 1) * 23)
 		row:SetPoint("TOPRIGHT", 0, -(i - 1) * 23)
 		row.icon = row:CreateTexture(nil, "ARTWORK")
@@ -120,22 +111,24 @@ local function MakeTable(parent, cols, onClick)
 			fs:SetWordWrap(false)
 			row.cells[j] = fs
 		end
-		row:SetScript("OnEnter", function()
-			if row.id then
-				if GameTooltip.SetItemByID then
-					GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-					GameTooltip:SetItemByID(row.id)
-					GameTooltip:Show()
-				else
-					GM.Widgets.HintShow(row,
-						{ row.cells[1]:GetText() or "" })
+		GM.Widgets.Tooltip(row, {
+			show = function()
+				if row.id then
+					if GameTooltip.SetItemByID then
+						GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+						GameTooltip:SetItemByID(row.id)
+						GameTooltip:Show()
+					else
+						GM.Widgets.HintShow(row,
+							{ row.cells[1]:GetText() or "" })
+					end
 				end
-			end
-		end)
-		row:SetScript("OnLeave", function()
-			GameTooltip:Hide() GM.Widgets.HintHide()
-		end)
-		row:SetScript("OnClick", function()
+			end,
+			hide = function()
+				GameTooltip:Hide() GM.Widgets.HintHide()
+			end,
+		})
+		row:SetAction(function()
 			if IsModifiedClick() then
 				if row.id then GM.Ops.Click(row.id) end
 			elseif row.id and onClick then
@@ -993,14 +986,11 @@ local function Build()
 	-- char switcher: cycles the char whose tx stream drives the views.
 	-- Shows the name part only — full Name-Realm-Region keys are
 	-- long enough to blow past the button edge
-	local char = CreateFrame("Button", nil, f)
-	char:SetSize(150, 16)
+	local char = W.Button(f, { w = 150, h = 16,
+		font = GM.FONT_MED, size = 9, textColor = "secondary", fill = "contMedium" })
 	char:SetPoint("TOPRIGHT", close, "TOPLEFT", -8, -1)
-	GM.Panel(char, "contMedium")
-	char.text = GM.MakeFontString(char, GM.FONT_MED, 9, "secondary")
-	char.text:SetPoint("CENTER")
 	char.text:SetWidth(140)
-	char:SetScript("OnClick", function()
+	char:SetAction(function()
 		local chars = GM.Ledger.Chars()
 		if #chars < 2 then return end
 		for i, ck in ipairs(chars) do
@@ -1015,20 +1005,17 @@ local function Build()
 	ui.charBtn = char
 
 	-- ===== left nav =====
-	local nav = Panel(f, 10, -34, 110, 516, "PAGES")
+	local nav = W.TitledPanel(f, "PAGES", 10, -34, 110, 516)
 	ui.navBtns = {}
 	for i, p in ipairs(PAGES) do
-		local b = CreateFrame("Button", nil, nav)
-		b:SetSize(96, 20)
-		b:SetPoint("TOPLEFT", 7, -22 - (i - 1) * 24)
-		b.text = GM.MakeFontString(b, GM.FONT_BOLD, 10, "textDim")
-		b.text:SetPoint("LEFT", 8, 0)
-		b.text:SetText(p[1])
 		local key = p[2]
-		b:SetScript("OnClick", function()
-			ui.page = key
-			OV.Refresh()
-		end)
+		local b = W.Button(nav, { w = 96, h = 20, size = 10,
+			textPoint = { "LEFT", 8, 0 }, selectedColor = "accent",
+			label = p[1], raw = true, onClick = function()
+				ui.page = key
+				OV.Refresh()
+			end })
+		b:SetPoint("TOPLEFT", 7, -22 - (i - 1) * 24)
 		ui.navBtns[i] = { btn = b, key = key }
 	end
 
@@ -1053,7 +1040,7 @@ local function Build()
 	end
 
 	-- ---- page: activity ----
-	local actP = Panel(host, 0, 0, 724, 516, "ACTIVITY LOG")
+	local actP = W.TitledPanel(host, "ACTIVITY LOG", 0, 0, 724, 516)
 	actP:EnableMouseWheel(true)
 	actP:SetScript("OnMouseWheel", function(_, d)
 		ui.scroll = math.max(0, ui.scroll - d * 3)
@@ -1071,7 +1058,7 @@ local function Build()
 	end
 
 	-- ---- page: inventory ----
-	local invP = Panel(host, 0, 0, 724, 516, "INVENTORY — STOCK BY VALUE")
+	local invP = W.TitledPanel(host, "INVENTORY — STOCK BY VALUE", 0, 0, 724, 516)
 	ui.pageInventory = invP
 	ui.tInventory = MakeTable(invP, {
 		{ "ITEM", 24, 240 }, { "BAGS+BANK", 270, 70 },
@@ -1079,7 +1066,7 @@ local function Build()
 	}, function(id) OV.ShowItem(id) end)
 
 	-- ---- page: sales ----
-	local salP = Panel(host, 0, 0, 724, 516, "REVENUE — SALES")
+	local salP = W.TitledPanel(host, "REVENUE — SALES", 0, 0, 724, 516)
 	ui.pageSales = salP
 	ui.tSales = MakeTable(salP, {
 		{ "ITEM", 24, 240 }, { "SOLD", 270, 70 },
@@ -1087,7 +1074,7 @@ local function Build()
 	}, function(id) OV.ShowItem(id) end)
 
 	-- ---- page: resale ----
-	local resP = Panel(host, 0, 0, 724, 516, "REVENUE — RESALE (BUY→SELL MARGIN)")
+	local resP = W.TitledPanel(host, "REVENUE — RESALE (BUY→SELL MARGIN)", 0, 0, 724, 516)
 	ui.pageResale = resP
 	ui.tResale = MakeTable(resP, {
 		{ "ITEM", 24, 220 }, { "SOLD", 250, 60 },
@@ -1096,7 +1083,7 @@ local function Build()
 	}, function(id) OV.ShowItem(id) end)
 
 	-- ---- page: expenses ----
-	local expP = Panel(host, 0, 0, 724, 516, "EXPENSES — PURCHASES")
+	local expP = W.TitledPanel(host, "EXPENSES — PURCHASES", 0, 0, 724, 516)
 	ui.pageExpenses = expP
 	ui.tExpenses = MakeTable(expP, {
 		{ "ITEM", 24, 240 }, { "BOUGHT", 270, 80 },
@@ -1104,7 +1091,7 @@ local function Build()
 	}, function(id) OV.ShowItem(id) end)
 
 	-- ---- page: failed ----
-	local failP = Panel(host, 0, 0, 724, 516, "FAILED AUCTIONS")
+	local failP = W.TitledPanel(host, "FAILED AUCTIONS", 0, 0, 724, 516)
 	ui.pageFailed = failP
 	ui.tFailed = MakeTable(failP, {
 		{ "ITEM", 24, 240 }, { "EXPIRED", 280, 80 },
@@ -1112,9 +1099,9 @@ local function Build()
 	}, function(id) OV.ShowItem(id) end)
 
 	-- ---- page: accounts (wealth + function controls) ----
-	local acctP = Panel(host, 0, 0, 724, 516, "ACCOUNTS")
+	local acctP = W.TitledPanel(host, "ACCOUNTS", 0, 0, 724, 516)
 	ui.pageAccounts = acctP
-	local chart = Panel(acctP, 6, -20, 712, 212, "WEALTH")
+	local chart = W.TitledPanel(acctP, "WEALTH", 6, -20, 712, 212)
 	if chart.SetClipsChildren then chart:SetClipsChildren(true) end
 	ui.chart = chart
 	ui.chartMsg = GM.MakeFontString(chart, GM.FONT, 10, "textDim")
@@ -1150,7 +1137,7 @@ local function Build()
 	for i, lab in ipairs(wins) do
 		local seg = W.Segment(chart, lab, 34, 16)
 		seg:SetPoint("TOPRIGHT", -10 - (#wins - i) * 38, -20)
-		seg:SetScript("OnClick", function()
+		seg:SetAction(function()
 			ui.chartWin = lab
 			for j, s in ipairs(ui.winSegs) do
 				W.PaintSeg(s, wins[j] == lab)
@@ -1160,8 +1147,7 @@ local function Build()
 		ui.winSegs[i] = seg
 		W.PaintSeg(seg, lab == "ALL")
 	end
-	local accts, acctT = Panel(acctP, 6, -240, 712, 270,
-		"ACCOUNTS · FUNCTION")
+	local accts, acctT = W.TitledPanel(acctP, "ACCOUNTS · FUNCTION", 6, -240, 712, 270)
 	ui.acctTitle = acctT
 	-- view toggle: budget accounts vs the double-entry journal —
 	-- one panel, same char filter; journal rows carry each tx's
@@ -1176,7 +1162,7 @@ local function Build()
 		-- the first account row's in/out column
 		seg:SetPoint("TOPRIGHT", -10 - (#avs - i) * 76, -4)
 		local idx = i
-		seg:SetScript("OnClick", function()
+		seg:SetAction(function()
 			ui.acctView = idx == 2 and "journal" or "accounts"
 			for j, s in ipairs(ui.acctSegs) do
 				W.PaintSeg(s, j == idx)
@@ -1264,27 +1250,17 @@ local function Build()
 		.. "right column: 7-day in/out")
 
 	-- ---- page: item detail (drill-in) ----
-	local itP = Panel(host, 0, 0, 724, 516, "ITEM")
+	local itP = W.TitledPanel(host, "ITEM", 0, 0, 724, 516)
 	ui.pageItem = itP
 	itP.icon = itP:CreateTexture(nil, "ARTWORK")
 	itP.icon:SetSize(32, 32)
 	itP.icon:SetPoint("TOPLEFT", 12, -26)
 	-- icon cover: hover = item tooltip, modified click = Blizzard's
 	-- item action (ctrl+click dress-up, shift+click chat link)
-	itP.iconBtn = CreateFrame("Button", nil, itP)
+	itP.iconBtn = W.RowButton(itP, {})
 	itP.iconBtn:SetAllPoints(itP.icon)
-	itP.iconBtn:SetScript("OnEnter", function(self)
-		if not ui.itemID then return end
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		if GameTooltip.SetItemByID then
-			GameTooltip:SetItemByID(ui.itemID)
-		else
-			GameTooltip:SetHyperlink("item:" .. ui.itemID)
-		end
-		GameTooltip:Show()
-	end)
-	itP.iconBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	itP.iconBtn:SetScript("OnClick", function()
+	W.ItemTooltip(itP.iconBtn, function() return ui.itemID end)
+	itP.iconBtn:SetAction(function()
 		if IsModifiedClick() and ui.itemID then
 			GM.Ops.Click(ui.itemID)
 		end
@@ -1299,25 +1275,19 @@ local function Build()
 	itP.mkt:SetWidth(560)
 	itP.mkt:SetJustifyH("LEFT")
 	itP.mkt:SetWordWrap(false)
-	itP.back = CreateFrame("Button", nil, itP)
-	itP.back:SetSize(56, 18)
+	itP.back = W.Button(itP, { w = 56, h = 18,
+		font = GM.FONT_MED, size = 9, textColor = "textDim", fill = "contHigh" })
 	itP.back:SetPoint("TOPRIGHT", -10, -22)
-	GM.Panel(itP.back, "contHigh")
-	itP.back.text = GM.MakeFontString(itP.back, GM.FONT_MED, 9, "textDim")
-	itP.back.text:SetPoint("CENTER")
 	itP.back.text:SetText("« BACK")
-	itP.back:SetScript("OnClick", function()
+	itP.back:SetAction(function()
 		ui.page = ui.prevPage or "activity"
 		OV.Refresh()
 	end)
-	itP.target = CreateFrame("Button", nil, itP)
-	itP.target:SetSize(70, 18)
+	itP.target = W.Button(itP, { w = 70, h = 18,
+		font = GM.FONT_MED, size = 9, textColor = "textDim", fill = "contHigh" })
 	itP.target:SetPoint("RIGHT", itP.back, "LEFT", -6, 0)
-	GM.Panel(itP.target, "contHigh")
-	itP.target.text = GM.MakeFontString(itP.target, GM.FONT_MED, 9, "textDim")
-	itP.target.text:SetPoint("CENTER")
 	itP.target.text:SetText("TARGET")
-	itP.target:SetScript("OnClick", function()
+	itP.target:SetAction(function()
 		if ui.itemID then
 			GM.PlanQueue.SetItem(ui.itemID)
 			GM.PlanQueue.Show()
@@ -1451,8 +1421,7 @@ function OV.Refresh(vm)
 	ui.charBtn.text:SetText(
 		(vm.char or "?"):match("^[^-]+") or vm.char or "?")
 	for _, nb in ipairs(ui.navBtns) do
-		nb.btn.text:SetTextColor(GM.RGB(
-			nb.key == ui.page and "accent" or "textDim"))
+		nb.btn:SetControlSelected(nb.key == ui.page)
 	end
 	ui.pageActivity:SetShown(ui.page == "activity")
 	ui.pageInventory:SetShown(ui.page == "inventory")

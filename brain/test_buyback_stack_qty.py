@@ -32,6 +32,20 @@ end
 
 local pickPage
 GM.Widgets = {
+	Tooltip = function() end,
+	BindCommit = function(edit, fn) edit:SetScript("OnEnterPressed", fn) end,
+	RowButton = function(parent)
+		local row = CreateFrame("Button", nil, parent)
+		row.bg = row:CreateTexture()
+		row.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+		return row
+	end,
+	Button = function(parent)
+		local b = CreateFrame("Button", nil, parent)
+		b.text = CreateFrame()
+		b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+		return b
+	end,
 	Window = CreateFrame, EditBox = CreateFrame,
 	Btn = function()
 		local b = CreateFrame("Button")

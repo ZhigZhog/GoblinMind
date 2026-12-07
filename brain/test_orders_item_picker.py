@@ -63,6 +63,20 @@ end
 function IsModifiedClick() return modified end
 GM = {
     Widgets = {
+        BindCommit = function(edit, fn) edit:SetScript("OnEnterPressed", fn) end,
+        Row = function(parent) return CreateFrame("Frame", nil, parent) end,
+        TextRow = function(parent, opts)
+            local row = CreateFrame("Button", nil, parent)
+            for _, col in ipairs(opts.cols) do row[col.key] = widget() end
+            row.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+            return row
+        end,
+        Button = function(parent)
+            local b = CreateFrame("Button", nil, parent)
+            b.text = widget()
+            b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+            return b
+        end,
         Window = widget, GoldEdit = widget, PageTabs = function() return {set = noop} end,
         TitledPanel = function(_, text, _, _, _, h)
             local w = widget()
@@ -72,15 +86,20 @@ GM = {
         end,
         ActionBtn = function(_, text)
             local w = widget()
+            w.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
             w.text = widget()
             w.text:SetText(text)
             if text == "FIND ITEM" then mode = w end
             if text == "« ITEMS" then back = w end
             return w
         end,
-        HintEdit = function(_, _, hint)
+        HintEdit = function(_, _, hint, onChange)
             local w = widget()
             w.hint = widget()
+            w:SetScript("OnTextChanged", function(self)
+                self.hint:SetShown(self:GetText() == "")
+                if onChange then onChange(self) end
+            end)
             if hint == "filter by name or item id" then query = w end
             return w
         end,

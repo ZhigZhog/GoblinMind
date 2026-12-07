@@ -182,8 +182,7 @@ function TU.Refresh(vm)
 	for i, task in ipairs(tasks) do
 		local row = ui.rows[i]
 		if not row then
-			row = CreateFrame("Frame", nil, ui.body)
-			row:SetSize(300, 22)
+			row = W.Row(ui.body, { w = 300, h = 22 })
 			row.txt = GM.MakeFontString(row, GM.FONT, 11, "text")
 			row.txt:SetPoint("LEFT", 8, 0)
 			row.txt:SetWidth(210)
@@ -197,7 +196,7 @@ function TU.Refresh(vm)
 		row.txt:SetText(GM.CC(task.key or "text") .. task.text .. "|r")
 		if task.go then
 			row.go.text:SetText(task.go)
-			row.go:SetScript("OnClick", task.fn)
+			row.go:SetAction(task.fn)
 			row.go:Show()
 			row.txt:SetWidth(210)
 		else
@@ -212,8 +211,7 @@ function TU.Refresh(vm)
 	if #tasks == 0 then
 		local row = ui.rows[1]
 		if not row then
-			row = CreateFrame("Frame", nil, ui.body)
-			row:SetSize(300, 22)
+			row = W.Row(ui.body, { w = 300, h = 22 })
 			row.txt = GM.MakeFontString(row, GM.FONT, 11, "textDim")
 			row.txt:SetPoint("LEFT", 8, 0)
 			row.go = Btn(row, 76, "", function() end)

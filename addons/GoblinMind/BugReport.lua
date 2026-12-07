@@ -70,19 +70,8 @@ local Btn = W and W.Btn
 
 local function Build()
 	if ui then return end
-	local f = CreateFrame("Frame", "GoblinMindBugFrame", UIParent)
-	f:SetSize(640, 420)
-	f:SetPoint("CENTER")
-	f:SetFrameStrata("HIGH")
-	f:SetToplevel(true)
-	f:SetMovable(true)
-	f:EnableMouse(true)
-	f:RegisterForDrag("LeftButton")
-	f:SetScript("OnDragStart", f.StartMoving)
-	f:SetScript("OnDragStop", f.StopMovingOrSizing)
-	f:Hide()
-	GM.Panel(f, "contLow")
-	tinsert(UISpecialFrames, "GoblinMindBugFrame")
+	local f = W.Window({ name = "GoblinMindBugFrame", w = 640, h = 420,
+		noChrome = true, clamp = false, raise = false })
 	ui = f
 
 	local title = GM.MakeFontString(f, GM.FONT_BOLD, 13, "accent")
@@ -91,7 +80,7 @@ local function Build()
 
 	local close = W.XBtn(f, 16)
 	close:SetPoint("TOPRIGHT", -6, -6)
-	close:SetScript("OnClick", function() f:Hide() end)
+	close:SetAction(function() W.CloseWindow(f) end)
 
 	local hint = GM.MakeFontString(f, GM.FONT, 9, "textDim")
 	hint:SetPoint("TOPLEFT", 12, -30)
@@ -99,8 +88,7 @@ local function Build()
 		.. "attach the screenshot there too")
 
 	-- scrollable multiline editbox carrying the diagnostics block
-	local scroll, eb = W.ScrollEdit(f, 500)
-	eb:SetScript("OnEscapePressed", function() f:Hide() end)
+	local scroll, eb = W.ScrollEdit(f, 500, function() W.CloseWindow(f) end)
 	ui.eb = eb
 
 	local copy = Btn(f, 90, "SELECT ALL", function()
@@ -158,17 +146,9 @@ local function Build()
 	-- browser from Lua, so copy-out is the reliable path; LaunchURL
 	-- gets a shot first in case Forever honors it (protected on most
 	-- clients → issecurefunction gate, same as Screenshot)
-	local urlBox = CreateFrame("EditBox", nil, f)
-	urlBox:SetSize(196, 18)
-	urlBox:SetAutoFocus(false)
-	urlBox:SetFont(GM.FONT, 9, "")
-	urlBox:SetTextColor(GM.RGB("textDim"))
-	urlBox:SetTextInsets(6, 4, 0, 0)
-	urlBox:SetText(ISSUES_URL)
+	local urlBox = W.Edit(f, { w = 196, size = 9, textColor = "textDim",
+		text = ISSUES_URL, noFocusTint = true, clearOnEnter = true })
 	urlBox:SetCursorPosition(0)
-	GM.Panel(urlBox, "contLowest")
-	urlBox:SetScript("OnEscapePressed", function() urlBox:ClearFocus() end)
-	urlBox:SetScript("OnEnterPressed", function() urlBox:ClearFocus() end)
 	local issues = Btn(f, 82, "ISSUES ↗", function()
 		if type(LaunchURL) == "function" and issecurefunction
 			and not issecurefunction(LaunchURL) then

@@ -101,18 +101,17 @@ function DB.AddTabs(frame, titleFs, currentKey)
 		local pad = mode >= 2 and 6 or 10
 		local anchor = titleFs
 		for _, t in ipairs(TABS) do
-			local b = CreateFrame("Button", nil, frame)
+			local cur = t.key == currentKey
+			local b = W.Button(frame, { size = 9, textColor = "textDim",
+				hoverColor = "text", selectedColor = "accent", raw = true,
+				label = mode >= 1 and t.short or t.label })
+			b:SetControlSelected(cur)
 			if anchor == titleFs then
 				b:SetPoint("LEFT", titleFs, "LEFT", titleW + 8, 0)
 			else
 				b:SetPoint("LEFT", anchor, "RIGHT", gap, 0)
 			end
 			b:SetHeight(14)
-			local cur = t.key == currentKey
-			b.text = GM.MakeFontString(b, GM.FONT_BOLD, 9,
-				cur and "accent" or "textDim")
-			b.text:SetPoint("CENTER")
-			b.text:SetText(mode >= 1 and t.short or t.label)
 			-- auto-width from the label — fixed px widths clip the
 			-- longer tab names into their neighbours
 			b:SetWidth((b.text.GetStringWidth
@@ -127,13 +126,7 @@ function DB.AddTabs(frame, titleFs, currentKey)
 				b.line:SetColorTexture(GM.RGB("accent"))
 			end
 			local key = t.key
-			b:SetScript("OnClick", function() DB.Switch(key) end)
-			b:SetScript("OnEnter", function()
-				if not cur then b.text:SetTextColor(GM.RGB("text")) end
-			end)
-			b:SetScript("OnLeave", function()
-				b.text:SetTextColor(GM.RGB(cur and "accent" or "textDim"))
-			end)
+			b:SetAction(function() DB.Switch(key) end)
 			W.Tip(b, { t.label, t.hint })
 			anchor = b
 			frame._gmTabs[#frame._gmTabs + 1] = b
@@ -161,13 +154,6 @@ function DB.AddTabs(frame, titleFs, currentKey)
 end
 
 -- ============ home view ============
-
-local function Panel(f, point, w, h, title)
-	local p = W.TitledPanel(f, title)
-	p:SetSize(w, h)
-	p:SetPoint(unpack(point))
-	return p
-end
 
 local function TaskLines()
 	local out = {}
@@ -228,7 +214,7 @@ function DB.MountHome(host)
 	if w <= 0 then w = 680 end
 	local half = (w - 10) / 2
 
-	local tasks = Panel(host, { "TOPLEFT", 0, 0 }, half, 170, "TASKS")
+	local tasks = W.TitledPanel(host, "TASKS", 0, 0, half, 170)
 	local taskRows = {}
 	for i = 1, 6 do
 		local fs = GM.MakeFontString(tasks, GM.FONT, 10, "text")
@@ -239,7 +225,7 @@ function DB.MountHome(host)
 		taskRows[i] = fs
 	end
 
-	local acct = Panel(host, { "TOPLEFT", half + 10, 0 }, half, 170, "ACCOUNT")
+	local acct = W.TitledPanel(host, "ACCOUNT", half + 10, 0, half, 170)
 	local gold = GM.MakeFontString(acct, GM.FONT_BOLD, 14, "accent")
 	gold:SetPoint("TOPLEFT", 10, -26)
 	local acctSub = GM.MakeFontString(acct, GM.FONT, 9, "secondary")
@@ -259,23 +245,13 @@ function DB.MountHome(host)
 	acctSub2:SetWordWrap(false)
 
 	-- BUDGETS: envelope accounts — name · kind · alloc · left · reset/del
-	local bud = Panel(host, { "TOPLEFT", 0, -178 }, w, 162, "BUDGETS")
-	local toLedger = CreateFrame("Button", nil, bud)
-	toLedger:SetSize(60, 14)
+	local bud = W.TitledPanel(host, "BUDGETS", 0, -178, w, 162)
+	local toLedger = W.Button(bud, { w = 60, h = 14,
+		size = 9, textColor = "textDim", hoverColor = "accent",
+		label = "LEDGER →", raw = true,
+		onClick = function() GM.View.Show("overview") end })
 	toLedger:SetPoint("TOPRIGHT", -6, -5)
 	acctSub3:SetWordWrap(false)
-	toLedger.text = GM.MakeFontString(toLedger, GM.FONT_BOLD, 9, "textDim")
-	toLedger.text:SetPoint("CENTER")
-	toLedger.text:SetText("LEDGER →")
-	toLedger:SetScript("OnClick", function()
-		GM.View.Show("overview")
-	end)
-	toLedger:SetScript("OnEnter", function()
-		toLedger.text:SetTextColor(GM.RGB("accent"))
-	end)
-	toLedger:SetScript("OnLeave", function()
-		toLedger.text:SetTextColor(GM.RGB("textDim"))
-	end)
 	-- account rows share the overview's control set — W.AcctRow +
 	-- W.AcctAdd keep kind/group/reset/delete identical on both windows
 	local Wd = GM.Widgets
@@ -289,7 +265,7 @@ function DB.MountHome(host)
 	local addRow = Wd.AcctAdd(bud)
 	addRow:SetPoint("BOTTOMLEFT", 12, 8)
 
-	local recent = Panel(host, { "TOPLEFT", 0, -348 }, w, 118, "RECENT LEDGER")
+	local recent = W.TitledPanel(host, "RECENT LEDGER", 0, -348, w, 118)
 	local recentRows = {}
 	for i = 1, 5 do
 		local fs = GM.MakeFontString(recent, GM.FONT, 10, "textDim")

@@ -35,8 +35,8 @@ setmetatable(getmetatable(make("Frame")).__index,
     end})
 local hintEdit = GM.Widgets.HintEdit
 local claimBox
-GM.Widgets.HintEdit = function(parent, w, hint)
-    local e = hintEdit(parent, w, hint)
+GM.Widgets.HintEdit = function(parent, w, hint, onChange)
+    local e = hintEdit(parent, w, hint, onChange)
     if hint == "units" and not claimBox then claimBox = e end
     return e
 end
