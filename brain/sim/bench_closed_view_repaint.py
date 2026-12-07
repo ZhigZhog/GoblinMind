@@ -26,10 +26,13 @@ for _, name in ipairs({
     "SetTexture", "SetWidth", "SetWordWrap", "SetClipsChildren", "SetSpacing",
 }) do widget[name] = noop end
 local create = CreateFrame
-function CreateFrame(_, _, parent)
+function CreateFrame(kind, _, parent)
     local frame = create()
     frame.parent = parent
     frame.Hide = widget.Hide
+    if kind == "ScrollFrame" then
+        function frame:SetScrollChild(child) self.scrollChild = child end
+    end
     return setmetatable(frame, { __index = widget })
 end
 function widget:CreateTexture() return CreateFrame(nil, nil, self) end
@@ -72,7 +75,7 @@ local function button(_, text, _, click)
 end
 local function panel()
     local frame, title = CreateFrame(), CreateFrame()
-    frame.title, frame.count = title, CreateFrame()
+    frame.title, frame.titleFs, frame.count = title, title, CreateFrame()
     return frame, title
 end
 GM.Widgets = {
