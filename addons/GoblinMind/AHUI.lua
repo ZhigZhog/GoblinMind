@@ -362,7 +362,8 @@ local function Build()
 	ui.saveBtn:SetSize(46, 14)
 	ui.saveBtn:SetPoint("TOPRIGHT", -6, -4)
 	-- GROUPS scopes POST/CANCEL/SHOPPING scans — checkbox multi-
-	-- select persisted in GM.db.scanGroups; empty = unscoped
+	-- select persisted in GM.db.scanGroups; empty = POST/CANCEL
+	-- unscoped, SHOPPING SCAN refuses to run
 	ui.grpBtn = Btn(lp, 64, "GROUPS", function()
 		ui.browseBox:Hide()
 		ui.filterBox:Hide()
@@ -376,7 +377,9 @@ local function Build()
 		return { "Scan groups",
 			"Check groups to scope POST, CANCEL, and",
 			"SHOPPING scans to their items (subgroups",
-			"included). Nothing checked = scan everything." }
+			"included). With nothing checked, POST and",
+			"CANCEL scan everything; SHOPPING SCAN",
+			"needs at least one checked group." }
 	end)
 	lp:EnableMouseWheel(true)
 	lp:SetScript("OnMouseWheel", function(_, d)
@@ -1235,7 +1238,8 @@ function BuildSavedBox()
 end
 
 -- group scope for POST/CANCEL/SHOPPING scans — checkbox rows per
--- group persisted in GM.db.scanGroups; empty = scans stay unscoped
+-- group persisted in GM.db.scanGroups; empty = POST/CANCEL stay
+-- unscoped, SHOPPING SCAN refuses to run
 function BuildGroupsBox()
 	if not ui.groupsBox then
 		local gb = CreateFrame("Frame", nil, ui.frame)
