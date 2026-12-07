@@ -36,6 +36,10 @@ function GM.Solver.Plan(asks, p50, p90, gold, vel, opts)
 	if opts.minP then postTarget = math.max(postTarget, opts.minP) end
 	if opts.maxP then postTarget = math.min(postTarget, opts.maxP) end
 	local resale       = floor(postTarget * (1 - ahCut))
+	local buyResale    = resale
+	if opts.forecast and opts.forecast > 0 then
+		buyResale = math.min(resale, floor(opts.forecast * (1 - ahCut)))
+	end
 	local guard        = opts.normal and postTarget
 		or (p90 and math.min(p50, p90) or p50)
 	-- drag-lot live: undercut the honest ask, period. Posting inside
@@ -68,7 +72,7 @@ function GM.Solver.Plan(asks, p50, p90, gold, vel, opts)
 		end
 		if take <= 0 then break end
 		local lotCost = ask.unit * take
-		local margin = (resale - ask.unit) / ask.unit
+		local margin = (buyResale - ask.unit) / ask.unit
 		if margin < minMargin then break end
 		if spend + lotCost > gold * riskBudget then break end
 		tinsert(steps, {
@@ -118,9 +122,9 @@ function GM.Solver.Plan(asks, p50, p90, gold, vel, opts)
 				or "no asks listed and nothing in bags to post"
 		end
 		local first = asks[1]
-		if (resale - first.unit) / first.unit < minMargin then
+		if (buyResale - first.unit) / first.unit < minMargin then
 			return nil, format("no buy path — cheapest %s > ceiling %s",
-				GM.Money(first.unit), GM.Money(floor(resale / (1 + minMargin))))
+				GM.Money(first.unit), GM.Money(floor(buyResale / (1 + minMargin))))
 		end
 		return nil, format("no buy path — risk budget can't cover cheapest lot (%s)",
 			GM.Money(first.unit * first.qty))

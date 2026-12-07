@@ -955,9 +955,10 @@ function PQ.Rescan()
 		local name = GetInfo and GetInfo(workID)
 		GM.Auctioning.StopScan()
 		PQ.ScanStart()
+		local itemKey = workID == PQ.itemID and PQ.itemKey or nil
 		GM.AH.ScanItem(workID, name, function(asks)
-			PQ.Solve(asks, workID)
-		end, workID == PQ.itemID and PQ.itemKey or nil)
+			PQ.Solve(asks, workID, itemKey)
+		end, itemKey)
 		return
 	end
 	-- craft plans re-emit, not re-solve: fresh inventory + prices
@@ -997,15 +998,27 @@ function PQ.Rescan()
 	-- onScanDone slot mid-flight anyway)
 	GM.Auctioning.StopScan()
 	PQ.ScanStart() -- no stale steps armed while the query is out
-	GM.AH.ScanItem(workID, name, function(asks)
-		PQ.Solve(asks, workID)
-	end, (workID == PQ.itemID and PQ.itemKey)
+	local itemKey = (workID == PQ.itemID and PQ.itemKey)
 		or (PQ.plan and PQ.plan.itemID == workID and PQ.plan.itemKey)
-		or nil)
+		or nil
+	GM.AH.ScanItem(workID, name, function(asks)
+		PQ.Solve(asks, workID, itemKey)
+	end, itemKey)
 	ui.summary:SetText(GM.CC("textDim") .. "scanning…|r")
 end
 
-function PQ.Solve(asks, workID)
+local function BuyForecast(itemID, itemKey)
+	local realms = GoblinMindDB and GoblinMindDB.realms
+	local scope = realms and realms[GM.Scope()]
+	local model = scope and scope.forecast
+	if not (model and model.version == 1 and scope.items) then return end
+	local row = scope.items[GM.AH.BookKey(itemID, itemKey)]
+	if row and row.f and row.ft and GM.Time.Now() < row.ft then
+		return row.f
+	end
+end
+
+function PQ.Solve(asks, workID, itemKey)
 	workID = workID or PQ.itemID
 	local pc = GM.AH.pendingConfirm
 	if pc and not pc.marketAsk and not pc.sent then GM.AH.pendingConfirm = nil end
@@ -1070,6 +1083,7 @@ function PQ.Solve(asks, workID)
 		undercut = tonumber(ev("undercut")),
 		ownAsks = ownAsks,
 		cancelUndercut = aOps.cancelUndercut,
+		forecast = BuyForecast(workID, itemKey),
 	})
 	if plan then
 		plan.undercut = ev("undercut") or 0
