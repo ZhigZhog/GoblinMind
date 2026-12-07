@@ -167,7 +167,7 @@ local function Build()
 		pollT = pollT + e
 		if pollT >= 1 then pollT = 0; TU.Refresh() end
 	end)
-	f:SetScript("OnShow", function() TU.Refresh() end)
+	f:HookScript("OnShow", function() TU.Refresh() end)
 end
 
 function TU.Refresh(vm)

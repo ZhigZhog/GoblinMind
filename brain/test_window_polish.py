@@ -72,7 +72,8 @@ def window_runtime(runtime, ref=None, standalone=False):
     if standalone:
         return lua
     for module in ("Theme", "Time", "GoblinUIHost", "ViewMgr", "Model", "Widgets",
-                   "Dashboard", "ResetUI", "AHUI", "Shopping", "MyAuctions", "WritsUI"):
+                   "Dashboard", "ResetUI", "AHUI", "Shopping", "MyAuctions", "WritsUI",
+                   "TaskListUI"):
         load(f"addons/GoblinMind/{module}.lua", "GoblinMind", lua.globals().GM)
     return lua
 
@@ -451,6 +452,29 @@ if W.Anim then
     assert(not animated:IsShown() and animated._closeSurface:IsShown())
     advance(0.2)
     assert(not animated._closeSurface:IsShown())
+end
+
+do
+    local tasks = GM.TaskListUI
+    local refresh = tasks.Refresh
+    tasks.Refresh = function() refresh({}) end
+    tasks.Show()
+    local frame = GoblinMindTaskList
+    local start = frame.alpha or 1
+    _NOW.t = _NOW.t + 0.05
+    flush_ui()
+    local mid = frame.alpha or 1
+    _NOW.t = _NOW.t + 0.10
+    flush_ui()
+    local finish = frame.alpha or 1
+    tasks.Hide()
+    frame:SetHeight(120)
+    frame:Show()
+    check("Tasks opening fade and OnShow repaint coexist",
+        start < mid and mid < finish and finish == 1
+        and frame:GetHeight() == 64 and (frame.alpha or 1) == start)
+    tasks.Hide()
+    tasks.Refresh = refresh
 end
 
 local hits = 0
