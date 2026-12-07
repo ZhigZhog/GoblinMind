@@ -253,7 +253,7 @@ class DatasetJoinTests(unittest.TestCase):
         priors = {REALM: {5498: {'hist': 300, 'rmkt': 280}}}
         return ds.build(_inputs(
             hist=hist, daily=daily, sales=sales, sells=sells,
-            priors=priors, vendor_buy={'5498': 25},
+            priors=priors, priors_t={REALM: D0}, vendor_buy={'5498': 25},
             vendor_inf={5498}, drops={'5498': [{'chance': 2.5}]}), k=3)
 
     def test_rows_join_book_sales_ledger_statics_and_priors(self):
@@ -286,6 +286,12 @@ class DatasetJoinTests(unittest.TestCase):
         last = out['Y'][3]
         self.assertTrue(last[0] != last[0])  # no later snapshot: NaN
         self.assertTrue(last[1] != last[1])  # past sale coverage: NaN
+
+    def test_priors_only_reach_rows_after_they_were_computed(self):
+        out = self.build()
+        self.assertTrue(math.isnan(_col(out['X'][0], 'tsm_hist')))
+        self.assertEqual(_col(out['X'][1], 'tsm_hist'), 300)
+        self.assertEqual(out['meta']['priors_asof'], D0)
 
     def test_rows_before_sale_coverage_have_no_sale_signal(self):
         out = self.build()

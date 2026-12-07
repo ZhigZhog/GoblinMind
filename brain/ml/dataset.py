@@ -76,12 +76,17 @@ def load_inputs(data_dir, priors_path=None):
         priors_path = own if os.path.exists(own) else DATA_LUA
     db = (gb.load_sv_tables(priors_path, ['GoblinMindDB'])
           .get('GoblinMindDB') or {}) if os.path.exists(priors_path) else {}
-    priors = {gb.canon_scopes(set(scopes) | {s})[s]: (r or {}).get('items') or {}
+    realms = {gb.canon_scopes(set(scopes) | {s})[s]: r or {}
               for s, r in (db.get('realms') or {}).items()}
+    priors = {s: r.get('items') or {} for s, r in realms.items()}
+    # when each scope's priors were computed — rows older than that
+    # would read the future through them
+    priors_t = {s: r.get('dataAge') or r.get('generated') or db.get('dataAge')
+                for s, r in realms.items()}
 
     return {
         'hist': hist, 'daily': daily, 'sales': sales, 'sells': sells,
-        'priors': priors,
+        'priors': priors, 'priors_t': priors_t,
         'vendor_buy': _json(os.path.join(BRAIN, 'vendor_buy.json'), {}),
         'vendor_inf': set(_json(os.path.join(BRAIN, 'vendor_inf.json'), [])),
         'drops': _json(os.path.join(BRAIN, 'drop_sources.json'), {}),
@@ -146,6 +151,7 @@ def build(inputs, scope=None, k=3, items=None):
     daily = inputs['daily'].get(scope) or {}
     sales = inputs['sales'].get(scope) or {}
     priors = inputs['priors'].get(scope) or {}
+    priors_t = (inputs.get('priors_t') or {}).get(scope)
     sale_ts = [e[0] for ev in sales.values() for e in ev if e]
     sale_end = max(sale_ts, default=0)
     # sale events start at the delta engine's first retained day — book
@@ -181,7 +187,9 @@ def build(inputs, scope=None, k=3, items=None):
             1.0 if bid in inputs['vendor_inf'] else 0.0,
             float(len(drops)),
             max((_num(d.get('chance')) for d in drops), default=NAN),
-        ] + [_num(prior.get(f)) for f in PRIOR_FIELDS]
+        ]
+        prior_vals = [_num(prior.get(f)) for f in PRIOR_FIELDS]
+        unknown_priors = [NAN] * len(PRIOR_FIELDS)
 
         for day in sorted({t // DAY for t in ts}):
             end = (day + 1) * DAY
@@ -211,6 +219,8 @@ def build(inputs, scope=None, k=3, items=None):
                     if end > cov0 else [NAN] * 5)
             row += [float(sum(s[1] for s in o7)), _med(s[2] for s in o7)]
             row += statics
+            row += (prior_vals if priors_t is not None and priors_t <= end
+                    else unknown_priors)
             row.append(float(time.gmtime(day * DAY).tm_wday))
 
             nxt = next((_field(r, 1) for r in recs[hi:] if _field(r, 1)), None)
@@ -232,6 +242,7 @@ def build(inputs, scope=None, k=3, items=None):
         'dataset_v': DATASET_V, 'scope': scope, 'k': k,
         'rows': len(X), 'items': item_keys,
         'days': [min(days), max(days)] if days else [],
+        'priors_asof': priors_t,
         'sale_coverage_start': min(sale_ts, default=0),
         'sale_coverage_end': sale_end,
         'features': F.manifest_entries(F.FEATURES),
