@@ -478,7 +478,9 @@ local function Build()
 	-- parity: enter N, buy through the ask levels → quote → CONFIRM)
 	ui.qtyLbl = GM.MakeFontString(rp, GM.FONT_BOLD, 9, "secondary")
 	ui.qtyLbl:SetText("QTY")
-	ui.qty = EditBox(rp, 40, "qty")
+	ui.qty = EditBox(rp, 40, "qty", function()
+		if ui.frame:IsShown() then AU.Refresh() end
+	end)
 	ui.qty:SetPoint("TOPRIGHT", -84, -4)
 	-- label hugs the box — fixed TOPRIGHT offsets stranded it when
 	-- the pane filled wider
@@ -486,9 +488,6 @@ local function Build()
 	-- no SetNumeric — it strips the "qty" hint on this client and the
 	-- empty dark box was invisible. tonumber() validates on use.
 	GM.Panel(ui.qty, "contMedium")
-	ui.qty:SetScript("OnTextChanged", function()
-		if ui.frame:IsShown() then AU.Refresh() end
-	end)
 	ui.buyN = Btn(rp, 76, "BUY", function() AU.BuyN() end)
 	ui.buyN:SetPoint("TOPRIGHT", -8, -4)
 	ui.buyN.text:SetTextColor(GM.RGB("accent"))

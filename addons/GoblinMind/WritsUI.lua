@@ -395,13 +395,11 @@ function WU.Build(f)
 		ui.modeBtns[m[1]] = b
 	end
 
-	ui.search = MkEdit(sp, 190, "name, crafter or prof…")
-	ui.search:SetPoint("TOPLEFT", 8, -16)
-	ui.search:SetScript("OnTextChanged", function(s)
-		s.hint:SetShown(s:GetText() == "")
+	ui.search = MkEdit(sp, 190, "name, crafter or prof…", function()
 		ui.scroll = 0
 		WU.Paint("shops")
 	end)
+	ui.search:SetPoint("TOPLEFT", 8, -16)
 
 	-- request feedback line (mode switch clears it)
 	ui.shopMsg = GM.MakeFontString(sp, GM.FONT, 9, "textDim")

@@ -64,6 +64,12 @@ GM.Widgets = {
         b.text = Widget()
         return b
     end,
+    Edit = function(parent, opts)
+        local box = Widget()
+        parent.editBox = box
+        box:SetScript("OnTextChanged", opts.onChange)
+        return box
+    end,
     DirtyEditBox = function(parent)
         local box = Widget()
         parent.editBox = box

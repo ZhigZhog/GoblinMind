@@ -325,19 +325,8 @@ local function Build()
 	local pathLab = GM.MakeFontString(p4, GM.FONT, 9, "textDim")
 	pathLab:SetPoint("TOPLEFT", cBody, "BOTTOMLEFT", 0, -8)
 	pathLab:SetText("FOLDER (click the box, ctrl+a, ctrl+c)")
-	local pathEb = W.EditBox(p4, 432)
+	local pathEb = W.Edit(p4, { w = 432, readOnlyText = function() return ui.pathText or "" end })
 	pathEb:SetPoint("TOPLEFT", pathLab, "BOTTOMLEFT", -2, -4)
-	pathEb:SetAutoFocus(false)
-	pathEb:SetScript("OnEditFocusGained", function(eb)
-		eb:HighlightText()
-	end)
-	pathEb:SetScript("OnTextChanged", function(eb, user)
-		-- read-only: restore the real path if the player types
-		if user then eb:SetText(ui.pathText or "") eb:HighlightText() end
-	end)
-	pathEb:SetScript("OnEscapePressed", function(eb)
-		eb:ClearFocus()
-	end)
 	ui.pathEb = pathEb
 
 	local cBack = Btn(p4, 90, "< BACK", function() SetPage("import") end)

@@ -222,7 +222,7 @@ def make_filter_env(runtime, ref):
             return b
         end
         local editBox = GM.Widgets.EditBox
-        GM.Widgets.EditBox = function(parent, width, hint)
+        GM.Widgets.EditBox = function(parent, width, hint, onChange)
             local field = editBox()
             local setText = field.SetText
             function field:SetText(text)
@@ -230,6 +230,7 @@ def make_filter_env(runtime, ref):
                 if self._scripts.OnTextChanged then self._scripts.OnTextChanged(self) end
             end
             field:SetText(hint)
+            field:SetScript("OnTextChanged", onChange)
             if hint == "filter recipes…" then search = field end
             return field
         end

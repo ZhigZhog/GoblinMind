@@ -99,8 +99,7 @@ local function Build()
 		.. "attach the screenshot there too")
 
 	-- scrollable multiline editbox carrying the diagnostics block
-	local scroll, eb = W.ScrollEdit(f, 500)
-	eb:SetScript("OnEscapePressed", function() f:Hide() end)
+	local scroll, eb = W.ScrollEdit(f, 500, function() f:Hide() end)
 	ui.eb = eb
 
 	local copy = Btn(f, 90, "SELECT ALL", function()

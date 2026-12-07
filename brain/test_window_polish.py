@@ -133,6 +133,38 @@ check("edit commit binding dispatches the latest callback with its input",
         edit._scripts.OnEnterPressed(edit)
         return text == "updated"
     end)())
+check("search callbacks see hint state already repainted by the widget",
+    W.Edit ~= nil and (function()
+        local hintHidden
+        local edit = W.HintEdit(UIParent, 70, "filter", function(self)
+            hintHidden = not self.hint:IsShown()
+        end)
+        edit:SetText("query")
+        edit._scripts.OnTextChanged(edit, true)
+        return hintHidden == true
+    end)())
+check("marked placeholder clears on focus without repainting a search mark",
+    W.Edit ~= nil and (function()
+        local edit = W.Edit(UIParent, { w = 70, mode = "mark", hint = "name",
+            focusPlaceholder = true, markOnChange = false })
+        local before = edit.mark.color
+        if edit:GetText() ~= "name" then return false end
+        edit._scripts.OnEditFocusGained(edit)
+        edit._scripts.OnTextChanged(edit, true)
+        return edit:GetText() == "" and edit.dirty and edit.mark.color == before
+    end)())
+check("selectable read-only edit restores changed text only for user edits",
+    W.Edit ~= nil and (function()
+        local highlighted = 0
+        local edit = W.Edit(UIParent, { w = 70, readOnlyText = function() return "path" end })
+        edit.HighlightText = function() highlighted = highlighted + 1 end
+        edit._scripts.OnEditFocusGained(edit)
+        edit:SetText("programmatic")
+        edit._scripts.OnTextChanged(edit, false)
+        if edit:GetText() ~= "programmatic" then return false end
+        edit._scripts.OnTextChanged(edit, true)
+        return edit:GetText() == "path" and highlighted == 2
+    end)())
 check("planner and managed progress bars share fill behavior without changing endpoints",
     W.Progress ~= nil and (function()
         local bar = W.Progress(UIParent, { height = 2 })

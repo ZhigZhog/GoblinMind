@@ -186,12 +186,11 @@ local function BuildUI()
 	end)
 
 	-- toolbar: name filter + recipe toggles
-	ui.search = EditBox(f, 150, SEARCH_HINT)
-	ui.search:SetPoint("TOPLEFT", 12, -32)
-	ui.search:SetScript("OnTextChanged", function()
+	ui.search = EditBox(f, 150, SEARCH_HINT, function()
 		ui.recOff = 0
 		CU.Refresh()
 	end)
+	ui.search:SetPoint("TOPLEFT", 12, -32)
 	ui.filters = {}
 	local function FilterToggle(text, w, key, anchor, exclusive)
 		local b = Btn(f, text, w, 16)

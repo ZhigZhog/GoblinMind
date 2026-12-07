@@ -84,9 +84,13 @@ GM.Widgets = {
         if label == "FIND ITEM" then mode = button end
         return button
     end,
-    HintEdit = function(_, _, hint)
+    HintEdit = function(_, _, hint, onChange)
         local edit = CreateFrame("EditBox")
         edit.hint = GM.MakeFontString()
+        edit:SetScript("OnTextChanged", function(self)
+            self.hint:SetShown(self:GetText() == "")
+            if onChange then onChange(self) end
+        end)
         if hint == "filter by name or item id" then query = edit end
         return edit
     end,

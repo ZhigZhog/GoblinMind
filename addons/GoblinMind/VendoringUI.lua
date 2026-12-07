@@ -256,12 +256,11 @@ local function Build()
 
 	-- filter row: name search (all pages) + FLIPS-ONLY (BUY) +
 	-- collapse/expand-all for the class tree
-	ui.search = EditBox(f, 130, "filter…")
-	ui.search:SetPoint("TOPLEFT", 12, -56)
-	ui.search:SetScript("OnTextChanged", function()
+	ui.search = EditBox(f, 130, "filter…", function()
 		ui.scroll = 0
 		VU.Refresh()
 	end)
+	ui.search:SetPoint("TOPLEFT", 12, -56)
 	ui.flipsBtn = Btn(f, 76, "FLIPS ONLY", function()
 		ui.flipsOnly = not ui.flipsOnly or nil
 		ui.flipsBtn.text:SetTextColor(GM.RGB(ui.flipsOnly and "accent"
@@ -384,7 +383,6 @@ local function Build()
 			if idx and n > 0 then GM.MerchantBuy(idx, n) end
 			VU.Refresh()
 		end)
-		qb:SetScript("OnEscapePressed", function(eb) eb:ClearFocus() end)
 		qb:HookScript("OnEditFocusLost", function(eb)
 			eb:Hide()
 			row.act:Show()

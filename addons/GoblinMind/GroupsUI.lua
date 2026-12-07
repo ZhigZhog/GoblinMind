@@ -194,16 +194,9 @@ local function BuildUI()
 		end)
 		ui.treeRows[i] = row
 	end
-	ui.newBox = W.DirtyEditBox(treeP, 172, nil, GU.Refresh)
+	ui.newBox = W.Edit(treeP, { w = 172, h = 20, mode = "mark",
+		raw = true, hint = NEWG_LBL, focusPlaceholder = true, onEscape = GU.Refresh })
 	ui.newBox:SetPoint("BOTTOMLEFT", 6, 52)
-	ui.newBox:SetText(NEWG_LBL)
-	ui.newBox:SetTextColor(GM.RGB("textDim"))
-	ui.newBox:SetScript("OnEditFocusGained", function(self)
-		if self:GetText() == NEWG_LBL then
-			self:SetText("")
-			self:SetTextColor(GM.RGB("text"))
-		end
-	end)
 	local addG = Btn(treeP, "+", 18, 18)
 	addG:SetPoint("BOTTOMLEFT", 6, 30)
 	addG:SetAction(function()
@@ -297,18 +290,18 @@ local function BuildUI()
 	-- shown/ungrouped stats live on the bottom hint line — a title
 	-- string here collides with both
 	catT:SetText("")
-	ui.search = W.DirtyEditBox(catP, 200, nil, GU.Refresh)
+	ui.search = W.Edit(catP, { w = 200, h = 20, mode = "mark",
+		onEscape = GU.Refresh, markOnChange = false,
+		onChange = function(_, user)
+			if user then
+				ui.catDirty = true
+				ui.catOff = 0
+				GM.Time.Debounce("gu-catq", 0.15,
+					function() GU.RefreshCatalogue() end)
+			end
+		end })
 	ui.search:SetPoint("TOPLEFT", 8, -2)
 	ui.search:SetHeight(16)
-	ui.search:SetScript("OnTextChanged", function(self, user)
-		if user then
-			self.dirty = true
-			ui.catDirty = true
-			ui.catOff = 0
-			GM.Time.Debounce("gu-catq", 0.15,
-				function() GU.RefreshCatalogue() end)
-		end
-	end)
 	ui.catHint = GM.MakeFontString(catP, GM.FONT, 8, "secondary")
 	ui.catHint:SetPoint("BOTTOMLEFT", 8, 4)
 	ui.catHint:SetText("click adds to selected group")

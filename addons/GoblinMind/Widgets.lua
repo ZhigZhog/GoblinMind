@@ -325,33 +325,40 @@ function W.Edit(parent, opts)
 			self.dirty = nil
 			SyncHint(self)
 		end
-	elseif mode ~= "mark" and (not opts.nativeText or opts.text ~= nil) then
+	elseif opts.focusPlaceholder or (mode ~= "mark" and (not opts.nativeText or opts.text ~= nil)) then
 		eb:SetText(opts.text or hint or "")
 		eb:SetTextColor(GM.RGB(hint and "textDim" or textColor))
 	end
-	if mode == "mark" or mode == "overlay" or opts.onChange then
+	if mode == "mark" or mode == "overlay" or opts.onChange or opts.readOnlyText then
 		eb:SetScript("OnTextChanged", function(self, user)
 			if mode == "overlay" then
 				SyncHint(self)
 				if opts.trackDirty and user then self.dirty = true end
 			elseif mode == "mark" and user then
 				self.dirty = true
-				W.SetMark(self, "dirty")
+				if opts.markOnChange ~= false then W.SetMark(self, "dirty") end
+			end
+			if opts.readOnlyText and user then
+				self:SetText(opts.readOnlyText())
+				self:HighlightText()
 			end
 			if opts.onChange then opts.onChange(self, user) end
 		end)
 	end
 	local focusTint = not opts.noFocusTint and mode ~= "overlay" and mode ~= "mark"
-	if focusTint or opts.hideHintOnFocus or opts.onFocus then
+	if focusTint or opts.hideHintOnFocus or opts.focusPlaceholder or opts.onFocus or opts.readOnlyText then
 		eb:SetScript("OnEditFocusGained", function(self)
 			if opts.hideHintOnFocus then SyncHint(self) end
-			if focusTint then
+			if focusTint or opts.focusPlaceholder then
 				if hint and self:GetText() == hint then
 					self:SetText("")
 					self:SetTextColor(GM.RGB("text"))
 				end
-				if self._gmBg then self._gmBg:SetColorTexture(GM.RGB("contMedium")) end
+				if focusTint and not opts.readOnlyText and self._gmBg then
+					self._gmBg:SetColorTexture(GM.RGB("contMedium"))
+				end
 			end
+			if opts.readOnlyText then self:HighlightText() end
 			if opts.onFocus then opts.onFocus(self) end
 		end)
 	end
@@ -379,12 +386,12 @@ function W.Edit(parent, opts)
 	return eb
 end
 
-function W.EditBox(parent, w, hint)
-	return W.Edit(parent, { w = w, hint = hint })
+function W.EditBox(parent, w, hint, onChange)
+	return W.Edit(parent, { w = w, hint = hint, onChange = onChange })
 end
 
-function W.HintEdit(parent, w, hint)
-	return W.Edit(parent, { w = w, hint = hint, mode = "overlay" })
+function W.HintEdit(parent, w, hint, onChange)
+	return W.Edit(parent, { w = w, hint = hint, mode = "overlay", onChange = onChange })
 end
 
 -- canonical display for money input: "10g", "5s", "1g 2s 30c"
@@ -744,8 +751,6 @@ end
 -- marked editbox: 2px edge mark goes accent when the user edits
 -- (eb.dirty set), Escape drops dirty + clears focus. onEscape fires
 -- after ClearFocus — pass the module's Refresh so the row repaints.
--- Was an identical pair in GroupsUI/OpsUI (GroupsUI layers its own
--- OnEditFocusGained capture on top via SetScript).
 function W.DirtyEditBox(parent, w, h, onEscape)
 	return W.Edit(parent, { w = w, h = h or 20, mode = "mark", onEscape = onEscape })
 end
@@ -758,9 +763,8 @@ function W.SetMark(eb, state)
 			or state == "dirty" and "accent" or "outlineVar"))
 end
 
--- scrollable multiline editbox — returns (scroll, eb). Callers
--- keep their own esc/enter handling and geometry
-function W.ScrollEdit(parent, w)
+-- scrollable multiline editbox — returns (scroll, eb)
+function W.ScrollEdit(parent, w, onEscape)
 	local scroll = CreateFrame("ScrollFrame", nil, parent,
 		"UIPanelScrollFrameTemplate")
 	GM.Panel(scroll, "contLowest")
@@ -770,6 +774,7 @@ function W.ScrollEdit(parent, w)
 	eb:SetFont(GM.FONT, 10, "")
 	eb:SetTextColor(GM.RGB("text"))
 	eb:SetWidth(w or 500)
+	if onEscape then eb:SetScript("OnEscapePressed", onEscape) end
 	scroll:SetScrollChild(eb)
 	return scroll, eb
 end

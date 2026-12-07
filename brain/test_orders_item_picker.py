@@ -92,9 +92,13 @@ GM = {
             if text == "« ITEMS" then back = w end
             return w
         end,
-        HintEdit = function(_, _, hint)
+        HintEdit = function(_, _, hint, onChange)
             local w = widget()
             w.hint = widget()
+            w:SetScript("OnTextChanged", function(self)
+                self.hint:SetShown(self:GetText() == "")
+                if onChange then onChange(self) end
+            end)
             if hint == "filter by name or item id" then query = w end
             return w
         end,

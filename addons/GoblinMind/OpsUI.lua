@@ -172,16 +172,9 @@ local function BuildUI()
 		ui.opRows[i] = r
 	end
 
-	local newEb = W.DirtyEditBox(opP, 130, nil, OU.Refresh)
+	local newEb = W.Edit(opP, { w = 130, h = 20, mode = "mark",
+		raw = true, hint = NEWOP_LBL, focusPlaceholder = true, onEscape = OU.Refresh })
 	newEb:SetPoint("BOTTOMLEFT", 8, 8)
-	newEb:SetText(NEWOP_LBL)
-	newEb:SetTextColor(GM.RGB("textDim"))
-	newEb:SetScript("OnEditFocusGained", function()
-		if newEb:GetText() == NEWOP_LBL then
-			newEb:SetText("")
-			newEb:SetTextColor(GM.RGB("text"))
-		end
-	end)
 	local newBtn = Btn(opP, "+", 24)
 	newBtn:SetPoint("LEFT", newEb, "RIGHT", 4, 0)
 	newBtn:SetAction(function()
