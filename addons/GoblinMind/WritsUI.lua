@@ -823,9 +823,10 @@ local function ShopsPaint(vm)
 		for i = 1, #ui.sHeads do ui.sHeads[i]:Show() end
 	end
 
+	ui.scroll = math.min(ui.scroll, math.max(0, #rows - ROWS))
 	for i = 1, ROWS do
 		local r = ui.sRows[i]
-		local e = rows[i + (ui.scroll or 0)]
+		local e = rows[i + ui.scroll]
 		r._ent = e
 		if not e then
 			r:Hide()
@@ -1350,9 +1351,10 @@ local function WritsPaint(vm)
 	ui.wMsg:SetText(ui.wMsg:GetText() ~= "" and ui.wMsg:GetText()
 		or "expand a writ for meet/quote/cod fields · mail channel "
 			.. "requests are local-only (·mail)")
+	ui.wscroll = math.min(ui.wscroll, math.max(0, #disp - ROWS))
 	for i = 1, ROWS do
 		local r = ui.wRows[i]
-		local e = disp[i + (ui.wscroll or 0)]
+		local e = disp[i + ui.wscroll]
 		if not e then
 			r:Hide()
 		elseif e._detail then

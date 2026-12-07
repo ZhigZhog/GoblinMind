@@ -34,7 +34,7 @@ function widgets:Hide() self:SetShown(false) end
 function widgets:SetScript(event, fn) self[event] = fn end
 function widgets:SetSize(_, h) self.height = h end
 function widgets:GetHeight() return self.height end
-for _, method in ipairs({"SetPoint", "SetWidth", "SetWordWrap", "SetJustifyH",
+for _, method in ipairs({"SetPoint", "ClearAllPoints", "SetWidth", "SetWordWrap", "SetJustifyH",
         "SetClipsChildren", "EnableMouseWheel", "SetAllPoints", "SetColorTexture",
         "SetTextColor", "SetTexture"}) do
     widgets[method] = noop
@@ -49,7 +49,7 @@ for id = 1, 7441 do
 end
 names[7440], names[7441] = "Dust [Fine]", "Dust coarse"
 local list, mode, query, back, postSlot
-local rowButtons = {}
+local rowButtons, searchRows = {}, {}
 local plannerID, searchID, opsID
 local modified = false
 
@@ -105,7 +105,8 @@ GM = {
         Catalog = function() return catalogue end, Generated = function() return 1 end,
         ClearAcked = noop, ReserveSync = noop, Boards = empty, MyUUID = noop,
         InboxCODs = empty, ReserveTotal = zero, Underfunded = noop,
-        SearchItem = function(id) searchID = id end, SearchRows = empty,
+        SearchItem = function(id) searchID = id end,
+        SearchRows = function() return searchRows end,
     },
 }
 
@@ -133,6 +134,24 @@ function click_row(index, mod)
     return plannerID, postSlot.iconBtn.itemID, searchID, opsID
 end
 function back_to_picker() back:OnClick() end
+function set_search_results(n)
+    searchRows = {}
+    for i = 1, n do searchRows[i] = { board = "board " .. i } end
+    GM.OrdersUI.Refresh()
+end
+function result_snapshot()
+    local refresh = GM.OrdersUI.Refresh
+    local ui
+    for i = 1, math.huge do
+        local name, value = debug.getupvalue(refresh, i)
+        if name == "ui" then ui = value break end
+    end
+    local rows = {}
+    for _, row in ipairs(ui.rows) do
+        if row:IsShown() then rows[#rows + 1] = row.item:GetText() end
+    end
+    return rows
+end
 """
 
 
@@ -213,12 +232,18 @@ class OrdersItemPicker(unittest.TestCase):
                     env.set_query("   ")
                     title = "SEARCH — pick an item · 600 match" if search else "FIND ITEM — 7441 items"
                     self.assertEqual(snapshot(env)[0], title)
+                    env.scroll(100)
+                    self.assertEqual([r[0] for r in snapshot(env)[1]], [7440, 7441, *range(1, 20)])
                     env.scroll(-199)
-                    ids = range(596, 599 if search else 617)
+                    ids = range(578, 599) if search else range(596, 617)
                     self.assertEqual([r[0] for r in snapshot(env)[1]], list(ids))
                     env.scroll(-1)
-                    ids = [] if search else list(range(599, 620))
-                    self.assertEqual([r[0] for r in snapshot(env)[1]], ids)
+                    ids = range(578, 599) if search else range(599, 620)
+                    self.assertEqual([r[0] for r in snapshot(env)[1]], list(ids))
+                    env.scroll(-3000)
+                    last = 598 if search else 7439
+                    self.assertEqual([r[0] for r in snapshot(env)[1]],
+                                     list(range(last - 20, last + 1)))
                     print(f"  {name} {title}: ok", file=sys.stderr)
 
     def test_broad_query_counts_matches_but_keeps_row_cap(self):
@@ -229,10 +254,30 @@ class OrdersItemPicker(unittest.TestCase):
                     env.set_query("supply")
                     env.scroll(-199)
                     title, rows = snapshot(env)
-                    self.assertEqual([r[0] for r in rows], [598, 599, 600])
+                    self.assertEqual([r[0] for r in rows], list(range(580, 601)))
                     expected = "SEARCH — pick an item · 600 match" if search else "FIND ITEM — 7439 match"
                     self.assertEqual(title, expected)
                     print(f"  {name} {title}: ok", file=sys.stderr)
+
+    def test_search_results_reclamp_when_results_shrink(self):
+        for name, runtime in RUNTIMES:
+            with self.subTest(runtime=name):
+                env = open_picker(runtime, self.source, search=True)
+                env.set_query("dust")
+                env.click_row(2, False)
+                env.set_search_results(40)
+                env.scroll(100)
+                above = list(env.result_snapshot().values())
+                env.scroll(-100)
+                below = list(env.result_snapshot().values())
+                env.set_search_results(2)
+                shrunk = list(env.result_snapshot().values())
+                print(f"  {name} SEARCH results: {above[0]} → "
+                      f"{below[-1] if below else 'no rows'} → {len(shrunk)} rows after shrink",
+                      file=sys.stderr)
+                self.assertEqual(below, [f"[board {i}] Dust coarse" for i in range(20, 41)])
+                self.assertEqual(above, [f"[board {i}] Dust coarse" for i in range(1, 22)])
+                self.assertEqual(shrunk, ["[board 1] Dust coarse", "[board 2] Dust coarse"])
 
 
 if __name__ == "__main__":
