@@ -16,7 +16,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGER = ROOT / "scripts" / "package-release.py"
 DATA = "GoblinMind_Data/Data.lua"
-SCOPE = "Normal-Alliance"
+BOOK_SCOPE = "CAMWOWUS1Realm5PvE-Alliance"
+TSM_SCOPE = "Normal-Alliance"
 STALE = b"GoblinMindDB = {generated=1}\n"
 
 
@@ -37,6 +38,13 @@ class PackageReleaseTests(unittest.TestCase):
         self.data.write_bytes(STALE)
         (self.data.parent / "GoblinMind_Data.toc").write_text("Data.lua\n")
         self.archive = self.root / "dist" / "GoblinMind-test.zip"
+        self.wow = self.root / "wow"
+        self.sv = (self.wow / "WTF" / "Account" / "1" / "SavedVariables"
+                   / "GoblinMind.lua")
+        self.appdata = (self.wow / "Interface" / "AddOns"
+                        / "TradeSkillMaster_AppHelper" / "AppData.lua")
+        self.sv.parent.mkdir(parents=True)
+        self.appdata.parent.mkdir(parents=True)
 
     def package(self, *args):
         return subprocess.run(
@@ -44,22 +52,37 @@ class PackageReleaseTests(unittest.TestCase):
             capture_output=True, text=True, encoding="utf-8",
         )
 
-    def test_zip_contains_fresh_schema_valid_data(self):
-        started = int(time.time())
-        appdata = self.root / "AppData.lua"
-        appdata.write_text(
-            f'select(2, ...).LoadData("AUCTIONDB_NON_COMMODITY","{SCOPE}",'
-            f'[[return {{downloadTime={started},'
+    def write_appdata(self, timestamp):
+        self.appdata.write_text(
+            f'select(2, ...).LoadData("AUCTIONDB_NON_COMMODITY","{TSM_SCOPE}",'
+            f'[[return {{downloadTime={timestamp},'
             'fields={"itemString","marketValue","historical"},'
-            'data={{2008,9C,V8}}}]])\n',
+            'data={{2008,9C,V8},{2009,CG,J8}}}]])\n',
             encoding="utf-8",
         )
+
+    def write_book(self, timestamp):
+        self.sv.write_text(
+            'GoblinMindSettings = {books={'
+            f'["{BOOK_SCOPE}"]={{t={timestamp},items={{'
+            '[2008]={mb=350,mbx=360,sup=7,n=2},[2010]={mb=500}}}}}}\n',
+            encoding="utf-8",
+        )
+
+    def test_zip_contains_fresh_schema_valid_data(self):
+        started = int(time.time())
+        self.write_appdata(started - 60)
+        self.write_book(started)
         (self.brain / "feeds.json").write_text(json.dumps({
-            "forever": {"appdata": str(appdata), "realm": SCOPE,
+            "forever": {"appdata": str(self.appdata), "root": str(self.wow),
+                        "realm": TSM_SCOPE,
                         "out": [str(self.data)]},
         }))
         (self.brain / "filed_bugs.json").write_text(
             '{"local-report":"https://example.com/local-report"}')
+        api_state = self.brain / "api_state.json"
+        state = '{"backend":{"up":{"ok":false,"err":"local backend error"}}}'
+        api_state.write_text(state)
 
         result = self.package()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -72,32 +95,53 @@ class PackageReleaseTests(unittest.TestCase):
             self.assertIn("GoblinMind/brain/goblin_brain.py", archive.namelist())
             self.assertNotIn("GoblinMind/brain/feeds.json", archive.namelist())
         self.assertEqual(self.data.read_bytes(), STALE)
+        self.assertEqual(api_state.read_text(), state)
+        self.assertFalse((self.brain / "book_history.json").exists())
 
         runtime = os.environ.get("GOBLIN_SIM_LUA", "lua51")
         lua = importlib.import_module(f"lupa.{runtime}").LuaRuntime()
         lua.execute(payload)
         db = lua.globals().GoblinMindDB
-        self.assertEqual((db.version, db.source), (3, "tsm"))
+        self.assertEqual((db.version, db.source, db.feed), (3, "bookfeed", "forever"))
         self.assertGreaterEqual(db.generated, started)
         self.assertEqual(db.dataAge, started)
-        self.assertEqual(db["items"][2008].p, 300)
-        self.assertEqual(db.realms[SCOPE]["items"][2008].reset["a"], 1000)
-        self.assertIsNone(db.filedBugs[1])
+        self.assertEqual(db.realmAge, started - 60)
+        items = db.realms[BOOK_SCOPE]["items"]
+        self.assertEqual((items[2008].mbx, items[2008].p, items[2008].reset["a"]),
+                         (360, 350, 350))
+        self.assertEqual(items[2009].p, 400)
+        self.assertEqual(items[2010].p, 500)
+        self.assertEqual(db["items"][2010].p, 500)
+        for key in ("filedBugs", "backend", "api", "brain", "writs", "relayResults"):
+            self.assertIsNone(db[key], key)
         vendors = json.loads((self.brain / "vendor_inf.json").read_bytes())
         self.assertTrue(vendors)
         self.assertEqual(dict(db.vendorInf.items()), dict.fromkeys(vendors, 1))
-        print(f"{runtime}: ZIP contained fresh version={db.version} Data.lua "
-              f"(generated={db.generated}, vendorInf={len(vendors)} entries)")
+        print(f"{runtime}: ZIP contained fresh Data.lua (source={db.source}, "
+              f"generated={db.generated}, vendorInf={len(vendors)} entries)")
 
     def test_missing_or_empty_appdata_does_not_ship_stale_data(self):
-        appdata = self.root / "AppData.lua"
+        self.write_book(int(time.time()))
         for exists, error in ((False, "AppData.lua"), (True, "no auction items")):
             with self.subTest(exists=exists):
                 if exists:
-                    appdata.touch()
-                result = self.package(str(appdata))
+                    self.appdata.touch()
+                result = self.package(str(self.appdata))
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn(error, result.stderr)
+                self.assertFalse(self.archive.exists())
+                self.assertEqual(self.data.read_bytes(), STALE)
+
+    def test_missing_or_empty_savedvariables_does_not_ship_stale_data(self):
+        self.write_appdata(int(time.time()))
+        for exists in (False, True):
+            with self.subTest(exists=exists):
+                if exists:
+                    self.sv.touch()
+                result = self.package(str(self.appdata))
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("no auction items in the GoblinMind SavedVariables",
+                              result.stderr)
                 self.assertFalse(self.archive.exists())
                 self.assertEqual(self.data.read_bytes(), STALE)
 

@@ -463,7 +463,7 @@ def tsm_items(chunks, realm=None):
     return items_by_scope, data_age, realm_age, region_age
 
 
-def cmd_emit(path, out_path, realm=None, *, include_filed_bugs=True):
+def cmd_emit(path, out_path, realm=None):
     chunks = read_chunks(path)
     items_by_scope, data_age, realm_age, region_age = \
         tsm_items(chunks, realm)
@@ -481,8 +481,7 @@ def cmd_emit(path, out_path, realm=None, *, include_filed_bugs=True):
         'version': 3,
         'source': 'tsm',
         'filedBugs': [
-            {'id': rid, 'url': url} for rid, url in load_filed().items()
-        ] if include_filed_bugs else [],
+            {'id': rid, 'url': url} for rid, url in load_filed().items()],
         'generated': int(time.time()),
         'dataAge': data_age,      # newest downloadTime across all chunks
         'realmAge': realm_age,    # realm-scope chunks only (≈ TSM "Realm Data")
@@ -2166,12 +2165,14 @@ def _merge_drop_stats(snapshot, gms):
 
 
 def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
-             sources=None):
+             sources=None, for_release=False):
     """Emit GoblinMindDB from our own feeds. Merges every
     GoblinMind.lua on the account: newest book snapshot wins per
     item, all snapshots feed the history, ledger sells sum across
     characters, and drop counters sum across accounts per scope.
     Missing data stays nil — honest absence, never fabricated.
+    Release output requires both input feeds, keeps install state
+    private, and does not update caches or upload to the backend.
     Returns the emitted SV signature, or None when the clobber
     guard skips the emit."""
     if sources is None:
@@ -2222,6 +2223,8 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 (mesh_ev if key == 'ev' else mesh_mb).append(e)
                 if isinstance(e, dict):
                     mesh_seq = max(mesh_seq, e.get('q') or 0)
+    if for_release and not books_by_scope:
+        raise ValueError('no auction items in the GoblinMind SavedVariables book')
     # the API feed's stored snapshot rides in as another book per scope —
     # newest book wins per item in the merge below, so a fresh dump
     # beats a stale scan and vice versa
@@ -2241,7 +2244,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                                       'mbx': e.get('m'),
                                       'sup': e.get('sup') or 0, 'n': 1}},
             'remote': True})
-    if mesh_ev:
+    if mesh_ev and not for_release:
         st = _load_api_state()
         sales = st.get('sales') or {}
         added = 0
@@ -2263,16 +2266,17 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             st['sales'] = sales
             _api_put(st, 'sales')
             LOG.info('mesh: %d wire events folded into sales', added)
-    # push each scope's newest local book upstream — remote-flagged
-    # (pulled) entries skip themselves inside
-    backend_upload_books(books_by_scope, drops_by_scope,
-                         drop_acks_by_scope=drop_acks_by_scope)
-    # sale deltas: newest lots-carrying book per scope diffs against
-    # the previous snapshot (local scans and pulled books both count)
-    delta_record({s: max((b for b in bs if b.get('lots')),
-                         key=lambda x: x.get('t') or 0, default=None)
-                  for s, bs in books_by_scope.items()
-                  if any(b.get('lots') for b in bs)})
+    if not for_release:
+        # push each scope's newest local book upstream — remote-flagged
+        # (pulled) entries skip themselves inside
+        backend_upload_books(books_by_scope, drops_by_scope,
+                             drop_acks_by_scope=drop_acks_by_scope)
+        # sale deltas: newest lots-carrying book per scope diffs against
+        # the previous snapshot (local scans and pulled books both count)
+        delta_record({s: max((b for b in bs if b.get('lots')),
+                             key=lambda x: x.get('t') or 0, default=None)
+                      for s, bs in books_by_scope.items()
+                      if any(b.get('lots') for b in bs)})
     now = time.time()
 
     hist = load_book_hist()  # {scope: {iid: [[ts,mb,sup,n],...]}}
@@ -2293,7 +2297,8 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 sh[str(_iid_key(iid))] = [
                     r for r in rec
                     if r and r[0] and now - r[0] < HIST_KEEP]
-    save_book_hist(hist)
+    if not for_release:
+        save_book_hist(hist)
 
     def _norm(s):
         return re.sub(r'[^a-z0-9]', '', s.lower())
@@ -2338,6 +2343,8 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             and os.path.exists(sv_arg):
         tsm_by_scope, _, tsm_realm_age, tsm_region_age = \
             tsm_items(read_chunks(sv_arg), realm)
+    if for_release and not any(tsm_by_scope.values()):
+        raise ValueError(f'no auction items in {sv_arg}')
 
     # TSM scope names differ from the addon's GM.Scope() names —
     # TSM normalizes realms its own way ('Normal-Alliance' vs
@@ -2519,8 +2526,10 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     db = {
         'version': 3,
         'source': 'bookfeed',
-        'filedBugs': [{'id': rid, 'url': url}
-                      for rid, url in load_filed().items()],
+        **({} if for_release else {
+            'filedBugs': [{'id': rid, 'url': url}
+                          for rid, url in load_filed().items()],
+        }),
         'generated': int(now),
         # client computes time() - dataAge — must be the snapshot
         # TIMESTAMP (like the TSM emit's newest downloadTime), not
@@ -2531,30 +2540,32 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         'realmAge': tsm_realm_age or None,
         'regionAge': tsm_region_age or None,
         'feed': feed,
-        'meshAck': mesh_seq,
-        # Only subtract the active account's contribution; legacy
-        # per-install acks cannot be attributed to individual accounts.
-        'dropsAck': (_load_api_state().get('drops_acked_by_account') or {}),
-        # last-attempt backend health for /goblin status + config
-        # state for the in-game onboarding popup
-        'backend': _backend_emit(),
-        # pulled writ boards {name: {t, orders[]}} + this install's
-        # op outcomes keyed by staging rid — Orders.lua watches both
-        'boards': api_boards(),
-        'orderResults': _order_results_emit(),
-        # crafting writs v2: browsable shop rosters per board plus
-        # the private request inbox/outbox and op acks — Writs.lua
-        'rosters': api_rosters(),
-        'writs': api_writs(),
-        'writResults': _writ_results_emit(),
-        # relay-host results — staged relayOut envelopes we've
-        # POSTed; the addon whispers register creds (Y) and op
-        # failures (X) back to their requesters from this
-        'relayResults': _relay_results_emit(),
-        'api': _api_emit(),
-        # where the companion app lives — absolute paths so the
-        # wizard can show them in a copyable box
-        'brain': _brain_emit(),
+        **({} if for_release else {
+            'meshAck': mesh_seq,
+            # Only subtract the active account's contribution; legacy
+            # per-install acks cannot be attributed to individual accounts.
+            'dropsAck': (_load_api_state().get('drops_acked_by_account') or {}),
+            # last-attempt backend health for /goblin status + config
+            # state for the in-game onboarding popup
+            'backend': _backend_emit(),
+            # pulled writ boards {name: {t, orders[]}} + this install's
+            # op outcomes keyed by staging rid — Orders.lua watches both
+            'boards': api_boards(),
+            'orderResults': _order_results_emit(),
+            # crafting writs v2: browsable shop rosters per board plus
+            # the private request inbox/outbox and op acks — Writs.lua
+            'rosters': api_rosters(),
+            'writs': api_writs(),
+            'writResults': _writ_results_emit(),
+            # relay-host results — staged relayOut envelopes we've
+            # POSTed; the addon whispers register creds (Y) and op
+            # failures (X) back to their requesters from this
+            'relayResults': _relay_results_emit(),
+            'api': _api_emit(),
+            # where the companion app lives — absolute paths so the
+            # wizard can show them in a copyable box
+            'brain': _brain_emit(),
+        }),
         'realms': realms,
         'items': flat.get('items', {}),
         # vendorBuy is static data scraped from TSM's own addon files —

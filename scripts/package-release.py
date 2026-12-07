@@ -13,6 +13,7 @@ Canonical layout (must match scripts/sync-addons.bat):
 
 Usage: python scripts/package-release.py <version> [<feed-or-AppData.lua>]
        The source defaults to the "forever" feed in brain/feeds.json.
+       Both AppData.lua and the WoW install's SavedVariables book are required.
 """
 import argparse
 import os
@@ -38,16 +39,18 @@ def emit_release_data(source, destination):
 
     goblin_brain.setup_logging()
     try:
-        appdata, _, feed, _, realm = goblin_brain.resolve_feed(source, [])
+        appdata, _, feed, root, realm = goblin_brain.resolve_feed(source, [])
         if source == "forever" and feed is None:
             sys.exit('Data.lua generation needs a "forever" feed in brain/feeds.json '
                      'or an explicit AppData.lua path.')
-        count = goblin_brain.cmd_emit(appdata, destination, realm,
-                                      include_filed_bugs=False)
+        if not os.path.isfile(appdata):
+            sys.exit(f"Could not generate Data.lua: AppData.lua not found: {appdata}")
+        goblin_brain.cmd_book(appdata, [destination], root, feed, realm,
+                              for_release=True)
+        if not os.path.isfile(destination):
+            sys.exit("Could not generate Data.lua: book emit did not write an output")
     except (OSError, ValueError) as exc:
         sys.exit(f"Could not generate Data.lua: {exc}")
-    if not count:
-        sys.exit(f"Could not generate Data.lua: no auction items in {appdata}")
 
 
 def main():
