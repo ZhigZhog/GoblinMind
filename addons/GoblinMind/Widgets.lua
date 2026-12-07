@@ -23,6 +23,17 @@ end
 
 local HL_R, HL_G, HL_B = nil
 
+function W.ChartLabel(parent, art, x, y, text, color, size, justify)
+	local fs = GM.MakeFontString(parent, GM.FONT, size or 9, color or "textDim")
+	tinsert(art, fs)
+	fs:SetPoint(justify == "LEFT" and "BOTTOMLEFT"
+		or justify == "RIGHT" and "BOTTOMRIGHT" or "CENTER",
+		parent, "BOTTOMLEFT", x, y)
+	fs:SetJustifyH(justify or "CENTER")
+	fs:SetText(text)
+	return fs
+end
+
 local animations = setmetatable({}, { __mode = "k" })
 
 function W.CancelAnim(node, channel)

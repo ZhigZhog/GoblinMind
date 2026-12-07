@@ -76,6 +76,15 @@ def window_runtime(runtime, ref=None):
 
 SCENARIO = r"""
 local W = GM.Widgets
+check("Chart labels use the shared widget and retain their art anchors",
+    W.ChartLabel ~= nil and (function()
+        local art = {}
+        local label = W.ChartLabel(UIParent, art, 17, 29, "now", "textDim", 8, "RIGHT")
+        local point = label.points[1]
+        return art[1] == label and label:GetText() == "now" and label.justify == "RIGHT"
+            and point.point == "BOTTOMRIGHT" and point.rel == "BOTTOMLEFT"
+            and point.x == 17 and point.y == 29
+    end)())
 local calls = 0
 local button_factory = W.Button
 if button_factory then

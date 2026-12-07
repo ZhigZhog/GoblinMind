@@ -38,18 +38,6 @@ local function Segment(parent, x1, y1, x2, y2, key)
 	end
 end
 
--- justify anchors LEFT/RIGHT edges at x; default centers on x
-local function Label(parent, x, y, str, colorKey, size, justify)
-	local fs = GM.MakeFontString(parent, GM.FONT, size or 9, colorKey or "textDim")
-	tinsert(ui.art, fs)
-	fs:SetPoint(justify == "LEFT" and "BOTTOMLEFT"
-		or justify == "RIGHT" and "BOTTOMRIGHT" or "CENTER",
-		parent, "BOTTOMLEFT", x, y)
-	fs:SetJustifyH(justify or "CENTER")
-	fs:SetText(str)
-	return fs
-end
-
 local function BuildRow(parent, i)
 	local row = CreateFrame("Frame", nil, parent)
 	row:SetHeight(22)
@@ -1623,10 +1611,10 @@ local function DrawChart(entry, itemID)
 	local gR = ui.chart:GetWidth() - 6
 	local tagY = pts[#pts].py - 5
 	if math.abs(priceTop + 2 - tagY) >= 14 then
-		Label(ui.chart, gR, priceTop + 2, GM.Money(hi), "textDim", 10, "RIGHT")
+		GM.Widgets.ChartLabel(ui.chart, ui.art, gR, priceTop + 2, GM.Money(hi), "textDim", 10, "RIGHT")
 	end
 	if math.abs(priceBase - 6 - tagY) >= 14 then
-		Label(ui.chart, gR, priceBase - 6, GM.Money(lo), "textDim", 10, "RIGHT")
+		GM.Widgets.ChartLabel(ui.chart, ui.art, gR, priceBase - 6, GM.Money(lo), "textDim", 10, "RIGHT")
 	end
 
 	for i = 2, #pts do
@@ -1640,17 +1628,17 @@ local function DrawChart(entry, itemID)
 			-- the latest price anchors in the gutter at its own y —
 			-- never centered on the dot, never bleeding the plot
 			if hot then
-				Label(ui.chart, gR, tagY, GM.Money(p.v), "text", 11, "RIGHT")
+				GM.Widgets.ChartLabel(ui.chart, ui.art, gR, tagY, GM.Money(p.v), "text", 11, "RIGHT")
 			end
 		end
 	end
 	-- time axis markers at the plot's true edges; the left label names
 	-- the actual window, not a pretend week
 	if seriesMode then
-		Label(ui.chart, pad, 4,
+		GM.Widgets.ChartLabel(ui.chart, ui.art, pad, 4,
 			(fullWeek and "7d ago" or GM.FmtAge(window) .. " ago"),
 			"textDim", 10, "LEFT")
-		Label(ui.chart, pad + W, 4, "now", "textDim", 10, "RIGHT")
+		GM.Widgets.ChartLabel(ui.chart, ui.art, pad + W, 4, "now", "textDim", 10, "RIGHT")
 	end
 	-- derived metrics as labeled readouts — region turnover and DB
 	-- listed value are different units, not comparable bar heights
@@ -1663,7 +1651,7 @@ local function DrawChart(entry, itemID)
 			tinsert(reads, "DB listed " .. GM.Money(entry.sup * entry.p) .. "*")
 		end
 		if #reads > 0 then
-			Label(ui.chart, pad, (volBase + volTop) / 2 - 4,
+			GM.Widgets.ChartLabel(ui.chart, ui.art, pad, (volBase + volTop) / 2 - 4,
 				table.concat(reads, "  ·  "), "textDim", 9, "LEFT")
 		end
 		ui.chart.readsHover:EnableMouse(#reads > 0)

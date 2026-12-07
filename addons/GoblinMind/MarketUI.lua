@@ -53,16 +53,6 @@ local function Segment(parent, x1, y1, x2, y2, key, layer)
 		Dot(parent, x1 + dx * i / steps, y1 + dy * i / steps, 2, key or "accent", layer)
 	end
 end
-local function Label(parent, x, y, str, key, size, justify)
-	local fs = GM.MakeFontString(parent, GM.FONT, size or 9, key or "textDim")
-	tinsert(art, fs)
-	fs:SetPoint(justify == "LEFT" and "BOTTOMLEFT"
-		or justify == "RIGHT" and "BOTTOMRIGHT" or "CENTER",
-		parent, "BOTTOMLEFT", x, y)
-	fs:SetJustifyH(justify or "CENTER")
-	fs:SetText(str)
-	return fs
-end
 local function Bar(parent, x, y, w, h, key, alpha, layer)
 	local t = parent:CreateTexture(nil, layer or "BACKGROUND")
 	tinsert(art, t)
@@ -368,12 +358,12 @@ local function DrawPrice(vm)
 		end
 	end
 	for _, a in ipairs(axis) do
-		Label(ch, ch:GetWidth() - 4, a.y, a.str, a.key, a.size, "RIGHT")
+		W.ChartLabel(ch, art, ch:GetWidth() - 4, a.y, a.str, a.key, a.size, "RIGHT")
 	end
 	if seriesMode then
-		Label(ch, padX, 4, window >= WEEK and "7d ago"
+		W.ChartLabel(ch, art, padX, 4, window >= WEEK and "7d ago"
 			or GM.FmtAge(window) .. " ago", "textDim", 8, "LEFT")
-		Label(ch, padX + cw, 4, "now", "textDim", 8, "RIGHT")
+		W.ChartLabel(ch, art, padX + cw, 4, "now", "textDim", 8, "RIGHT")
 	end
 end
 
@@ -422,11 +412,11 @@ local function DrawDepth(vm)
 	if entry and entry.p and entry.p > pmin and entry.p < pmax then
 		local x = px(entry.p)
 		Bar(ch, x, base, 1, top - base, "secondary", 0.8, "ARTWORK")
-		Label(ch, x, top + 1, "mkt", "secondary", 8)
+		W.ChartLabel(ch, art, x, top + 1, "mkt", "secondary", 8)
 	end
-	Label(ch, padX, 2, GM.Money(pmin), "textDim", 8, "LEFT")
-	Label(ch, padX + cw, 2, GM.Money(pmax), "textDim", 8, "RIGHT")
-	Label(ch, padX + cw + 30, base + (top - base) / 2 - 4,
+	W.ChartLabel(ch, art, padX, 2, GM.Money(pmin), "textDim", 8, "LEFT")
+	W.ChartLabel(ch, art, padX + cw, 2, GM.Money(pmax), "textDim", 8, "RIGHT")
+	W.ChartLabel(ch, art, padX + cw + 30, base + (top - base) / 2 - 4,
 		format("%du", cmax), "textDim", 8, "RIGHT")
 end
 
