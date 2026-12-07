@@ -23,26 +23,96 @@ end
 
 local HL_R, HL_G, HL_B = nil
 
--- paneled action button: contHigh base, contHighest+text on hover
-function W.Btn(parent, w, label, fn)
-	local b = CreateFrame("Button", nil, parent)
-	b:SetSize(w, 20)
-	GM.Panel(b, "contHigh")
-	b.text = GM.MakeFontString(b, GM.FONT_BOLD, 9, "textDim")
+function W.Button(parent, opts)
+	local b = CreateFrame("Button", nil, parent, opts.template)
+	if opts.w then b:SetSize(opts.w, opts.h or 20) end
+	local color = opts.color or GM.RGB
+	local baseText = opts.textColor or "textDim"
+	local paintFill = opts.paintFill or GM.Panel
+	b.text = opts.makeLabel and opts.makeLabel(b)
+		or GM.MakeFontString(b, opts.font or GM.FONT_BOLD, opts.size or 9, baseText)
 	b.text:SetPoint("CENTER")
-	b.text:SetWidth(w - 8)
-	b.text:SetWordWrap(false)
-	b.text:SetText(LT(label))
-	b:SetScript("OnEnter", function()
-		if b._gmBg then b._gmBg:SetColorTexture(GM.RGB("contHighest")) end
-		b.text:SetTextColor(GM.RGB("text"))
+	if opts.textWidth then b.text:SetWidth(opts.textWidth) end
+	if opts.wrap == false then b.text:SetWordWrap(false) end
+	local action = opts.onClick
+	local label = opts.raw and opts.label or LT(opts.label)
+	if label ~= nil then b.text:SetText(label) end
+	local enabled, busy, selected, hovered, pressed = true
+	local busyText
+
+	local function Paint()
+		local fill, ink = opts.fill, baseText
+		if busy then
+			fill, ink = opts.busyFill or fill, opts.busyColor or ink
+		elseif not enabled then
+			fill, ink = opts.disabledFill or fill, opts.disabledColor or ink
+		elseif pressed and opts.pressFill then
+			fill, ink = opts.pressFill, opts.pressColor or ink
+		elseif selected then
+			fill, ink = opts.selectedFill or fill, opts.selectedColor or ink
+		elseif hovered then
+			fill, ink = opts.hoverFill or fill, opts.hoverColor or ink
+		end
+		if fill then paintFill(b, fill, opts.border) end
+		b.text:SetTextColor(color(ink))
+		if opts.disabledAlpha then b:SetAlpha((enabled and not busy) and 1 or opts.disabledAlpha) end
+	end
+
+	function b:SetControlText(value)
+		label = value
+		self.text:SetText((busy and busyText) or label or "")
+	end
+	function b:SetAction(fn) action = fn end
+	function b:SetControlEnabled(value)
+		enabled = not not value
+		pressed = nil
+		self:SetEnabled(enabled and not busy)
+		Paint()
+	end
+	function b:SetControlBusy(value, text)
+		busy, busyText = not not value, text
+		pressed = nil
+		self:SetEnabled(enabled and not busy)
+		if label ~= nil or busyText ~= nil then self:SetControlText(label) end
+		Paint()
+	end
+	function b:SetControlSelected(value)
+		selected = not not value
+		Paint()
+	end
+	b:SetScript("OnClick", function(self, ...)
+		if enabled and not busy and action then action(self, ...) end
 	end)
-	b:SetScript("OnLeave", function()
-		if b._gmBg then b._gmBg:SetColorTexture(GM.RGB("contHigh")) end
-		b.text:SetTextColor(GM.RGB("textDim"))
-	end)
-	b:SetScript("OnClick", fn)
+	if opts.hoverFill or opts.hoverColor or opts.onEnter or opts.onLeave or opts.pressFill then
+		b:SetScript("OnEnter", function(self)
+			hovered = true
+			if enabled and not busy and (not self.IsEnabled or self:IsEnabled()) then Paint() end
+			if opts.onEnter then opts.onEnter(self) end
+		end)
+		b:SetScript("OnLeave", function(self)
+			hovered, pressed = nil, nil
+			if enabled and not busy and (not self.IsEnabled or self:IsEnabled()) then Paint() end
+			if opts.onLeave then opts.onLeave(self) end
+		end)
+	end
+	if opts.pressFill then
+		b:SetScript("OnMouseDown", function(_, button)
+			if button == "LeftButton" and enabled and not busy then pressed = true Paint() end
+		end)
+		b:SetScript("OnMouseUp", function()
+			pressed = nil
+			Paint()
+		end)
+	end
+	if opts.tip then W.Tip(b, opts.tip) end
+	if opts.disabled then b:SetControlEnabled(false) else Paint() end
 	return b
+end
+
+function W.Btn(parent, w, label, fn)
+	return W.Button(parent, { w = w, label = label, onClick = fn,
+		fill = "contHigh", hoverFill = "contHighest", hoverColor = "text",
+		textWidth = w - 8, wrap = false })
 end
 
 -- editbox with hint placeholder, bordered
@@ -430,35 +500,18 @@ end
 -- OnClick; CraftingUI's secure OPEN overlay needs a bare button to
 -- cover. Was an identical Btn triple in CraftingUI/GroupsUI/OpsUI.
 function W.ActionBtn(parent, label, w, h, raw)
-	local b = CreateFrame("Button", nil, parent)
-	b:SetSize(w, h or 20)
-	GM.Panel(b, "contHigh")
-	b.text = GM.MakeFontString(b, GM.FONT_BOLD, 10, "accent")
-	b.text:SetPoint("CENTER")
-	b.text:SetWidth(w - 8)
-	b.text:SetWordWrap(false)
-	-- raw: dynamic data (board names) — LT on those logs
-	-- "unregistered L key" for every user-created value
-	b.text:SetText(raw and label or LT(label))
-	return b
+	return W.Button(parent, { w = w, h = h, label = label, raw = raw,
+		fill = "contHigh", size = 10, textColor = "accent",
+		textWidth = w - 8, wrap = false })
 end
 
 -- small text-× dismiss/remove button — textDim glyph that flashes
 -- err on hover (was four hand-rolled copies with only one having
 -- the hover; now they all do)
 function W.XBtn(parent, s)
-	local x = CreateFrame("Button", nil, parent)
-	x:SetSize(s or 14, s or 14)
-	x.text = GM.MakeFontString(x, GM.FONT_BOLD, (s or 14) - 4, "textDim")
-	x.text:SetPoint("CENTER")
-	x.text:SetText("x")
-	x:SetScript("OnEnter", function()
-		x.text:SetTextColor(GM.RGB("err"))
-	end)
-	x:SetScript("OnLeave", function()
-		x.text:SetTextColor(GM.RGB("textDim"))
-	end)
-	return x
+	s = s or 14
+	return W.Button(parent, { w = s, h = s, label = "x", raw = true,
+		size = s - 4, hoverColor = "err" })
 end
 
 -- status line setter — the ui.footer pattern in the takeover windows
@@ -528,20 +581,13 @@ end
 -- text segment button (toggle-strip member) + selected-state paint.
 -- Was an identical Segment/PaintSeg pair in GroupsUI/OpsUI.
 function W.Segment(parent, label, w, h)
-	local b = CreateFrame("Button", nil, parent)
-	b:SetSize(w, h or 18)
-	GM.Panel(b, "contLowest")
-	b.text = GM.MakeFontString(b, GM.FONT_BOLD, 9, "textDim")
-	b.text:SetPoint("CENTER")
-	b.text:SetWidth(w - 8)
-	b.text:SetWordWrap(false)
-	b.text:SetText(LT(label))
-	return b
+	return W.Button(parent, { w = w, h = h or 18, label = label,
+		fill = "contLowest", selectedFill = "contHighest",
+		selectedColor = "accent", textWidth = w - 8, wrap = false })
 end
 
 function W.PaintSeg(b, selected)
-	b._gmBg:SetColorTexture(GM.RGB(selected and "contHighest" or "contLowest"))
-	b.text:SetTextColor(GM.RGB(selected and "accent" or "textDim"))
+	b:SetControlSelected(selected)
 end
 
 -- scanline fill of a polygon: each horizontal band lays one pooled

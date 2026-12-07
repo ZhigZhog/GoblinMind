@@ -205,25 +205,12 @@ local function Build()
 	-- scan buttons ride the title strip — subtle button rects so they
 	-- read as actions, not navigation tabs
 	local function TitleBtn(label, w, onclick, tip)
-		local b = CreateFrame("Button", nil, frame)
-		b:SetSize(w, 22)
-		GM.Panel(b, "contHigh", "outlineVar")
-		b.text = GM.MakeFontString(b, GM.FONT_MED, 11, "text")
-		b.text:SetPoint("CENTER")
-	b.text:SetWordWrap(false)
-		b.text:SetText(label)
-		b:SetScript("OnClick", onclick)
-		b:SetScript("OnEnter", function()
-			GM.Panel(b, "contHighest", "outlineVar")
-			b.text:SetTextColor(GM.RGB("accent"))
-			if tip then GM.Widgets.HintShow(b, { tip }) end
-		end)
-		b:SetScript("OnLeave", function()
-			GM.Panel(b, "contHigh", "outlineVar")
-			b.text:SetTextColor(GM.RGB("text"))
-			GM.Widgets.HintHide()
-		end)
-		return b
+		return GM.Widgets.Button(frame, {
+			w = w, h = 22, label = label, raw = true, onClick = onclick,
+			font = GM.FONT_MED, size = 11, wrap = false, tip = tip,
+			fill = "contHigh", border = "outlineVar", textColor = "text",
+			hoverFill = "contHighest", hoverColor = "accent", busyColor = "textDim",
+		})
 	end
 	-- action buttons ride a dedicated strip under the title bar —
 	-- navigation lives in the shared tab strip; these are the
@@ -361,67 +348,32 @@ local function Build()
 	ui.prog:Hide()
 
 	-- buttons align under the left column (the plan table's edge)
-	ui.exec = CreateFrame("Button", nil, frame)
-	ui.exec:SetSize(190, 30)
-	GM.Panel(ui.exec, "accent")
-	ui.exec.text = GM.MakeFontString(ui.exec, GM.FONT_BOLD, 12, "contLowest")
-	ui.exec.text:SetPoint("CENTER")
-	ui.exec.text:SetWordWrap(false)
-	ui.exec.text:SetText("EXECUTE NEXT STEP")
-	ui.exec:SetScript("OnClick", function() PQ.ExecuteNext() end)
-	-- hover lightens only when the action is live — disabled stays muted
-	ui.exec:SetScript("OnEnter", function()
-		if ui.exec:IsEnabled() then GM.Panel(ui.exec, "contHighest") end
-	end)
-	ui.exec:SetScript("OnLeave", function()
-		GM.Panel(ui.exec, ui.exec:IsEnabled() and "accent" or "contHigh")
-	end)
-
-	ui.rescan = CreateFrame("Button", nil, frame)
-	ui.rescan:SetSize(104, 30)
-	GM.Panel(ui.rescan, "contHigh")
-	ui.rescan.text = GM.MakeFontString(ui.rescan, GM.FONT_MED, 11, "text")
-	ui.rescan.text:SetPoint("CENTER")
-	ui.rescan.text:SetWordWrap(false)
-	ui.rescan.text:SetText("RESCAN")
-	ui.rescan:SetScript("OnClick", function() PQ.Rescan() end)
-	ui.rescan:SetScript("OnEnter", function() GM.Panel(ui.rescan, "contHighest") end)
-	ui.rescan:SetScript("OnLeave", function() GM.Panel(ui.rescan, "contHigh") end)
-
-	ui.skip = CreateFrame("Button", nil, frame)
-	ui.skip:SetSize(80, 30)
-	GM.Panel(ui.skip, "contMedium")
-	ui.skip.text = GM.MakeFontString(ui.skip, GM.FONT_MED, 11, "textDim")
-	ui.skip.text:SetPoint("CENTER")
-	ui.skip.text:SetWordWrap(false)
-	ui.skip.text:SetText("SKIP")
-	ui.skip:SetScript("OnClick", function() PQ.SkipStep() end)
-	ui.skip:SetScript("OnEnter", function()
-		if ui.skip:IsEnabled() then GM.Panel(ui.skip, "contHigh") end
-	end)
-	ui.skip:SetScript("OnLeave", function()
-		GM.Panel(ui.skip, ui.skip:IsEnabled() and "contMedium" or "contLowest")
-	end)
-
-	ui.clear = CreateFrame("Button", nil, frame)
-	ui.clear:SetSize(64, 30)
-	GM.Panel(ui.clear, "contMedium")
-	ui.clear.text = GM.MakeFontString(ui.clear, GM.FONT_MED, 11, "textDim")
-	ui.clear.text:SetPoint("CENTER")
-	ui.clear.text:SetWordWrap(false)
-	ui.clear.text:SetText("CLEAR")
+	ui.exec = GM.Widgets.Button(frame, {
+		w = 190, h = 30, size = 12, wrap = false, raw = true, label = "EXECUTE NEXT STEP",
+		fill = "accent", textColor = "contLowest", hoverFill = "contHighest",
+		disabledFill = "contHigh", disabledColor = "textDim",
+		onClick = function() PQ.ExecuteNext() end,
+	})
+	ui.rescan = GM.Widgets.Button(frame, {
+		w = 104, h = 30, font = GM.FONT_MED, size = 11, wrap = false, raw = true, label = "RESCAN",
+		fill = "contHigh", textColor = "text", hoverFill = "contHighest", busyColor = "textDim",
+		onClick = function() PQ.Rescan() end,
+	})
+	ui.skip = GM.Widgets.Button(frame, {
+		w = 80, h = 30, font = GM.FONT_MED, size = 11, wrap = false, raw = true, label = "SKIP",
+		fill = "contMedium", hoverFill = "contHigh", disabledFill = "contLowest",
+		onClick = function() PQ.SkipStep() end,
+	})
 	-- manual CLEAR abandons the scan context too — 0-hit scan
 	-- finishes also call ClearPlan but keep scanMode for RESCAN
-	ui.clear:SetScript("OnClick", function()
-		PQ.scanMode = nil
-		PQ.ClearPlan()
-	end)
-	ui.clear:SetScript("OnEnter", function()
-		if ui.clear:IsEnabled() then GM.Panel(ui.clear, "contHigh") end
-	end)
-	ui.clear:SetScript("OnLeave", function()
-		GM.Panel(ui.clear, ui.clear:IsEnabled() and "contMedium" or "contLowest")
-	end)
+	ui.clear = GM.Widgets.Button(frame, {
+		w = 64, h = 30, font = GM.FONT_MED, size = 11, wrap = false, raw = true, label = "CLEAR",
+		fill = "contMedium", hoverFill = "contHigh", disabledFill = "contLowest",
+		onClick = function()
+			PQ.scanMode = nil
+			PQ.ClearPlan()
+		end,
+	})
 
 	-- home overlay: the dashboard lives INSIDE this window — covers
 	-- the whole content region when home mode is on
@@ -1897,19 +1849,14 @@ function PQ.Refresh(vm)
 
 	-- FULL SCAN locks while any book build (replicate or browse) is live
 	if ui.fullScan then
-		local busy = vm.ahBusy
-		ui.fullScan:SetEnabled(not busy)
-		ui.fullScan.text:SetTextColor(GM.RGB(busy and "textDim" or "text"))
+		ui.fullScan:SetControlBusy(vm.ahBusy)
 	end
 	-- RESCAN locks the same way — mid-scan the button reads the
 	-- in-flight state instead of promising a read that can't land
 	-- yet (the market page repaints on bookSubs while our solve is
 	-- still queued, which reads as "the market beat the planner")
 	if ui.rescan then
-		local busy = vm.ahBusy
-		ui.rescan:SetEnabled(not busy)
-		ui.rescan.text:SetText(busy and "SCANNING" or "RESCAN")
-		ui.rescan.text:SetTextColor(GM.RGB(busy and "textDim" or "text"))
+		ui.rescan:SetControlBusy(vm.ahBusy, "SCANNING")
 	end
 
 	-- header: icon, name, type/id, flow — the vm resolved the
@@ -2198,10 +2145,7 @@ function PQ.Refresh(vm)
 				or (PQ.stepIndex <= #PQ.plan.steps and vm.ahOpen)))
 		local vendorWaiting = CurrentVendorBuy() ~= nil
 		if vendorWaiting then canExec = false end
-		ui.exec:SetEnabled(canExec)
-		-- honest disabled state: muted fill + label; blocker on line 1
-		GM.Panel(ui.exec, canExec and "accent" or "contHigh")
-		ui.exec.text:SetTextColor(GM.RGB(canExec and "contLowest" or "textDim"))
+		ui.exec:SetControlEnabled(canExec)
 		if pcPending and not pcMatch then
 			ui.summary:SetText(GM.CC("warn") .. ExternalQuoteText(pcPending) .. "|r")
 		elseif vendKind and not merchantOpen then
@@ -2212,8 +2156,7 @@ function PQ.Refresh(vm)
 		end
 		ui.skip:Show()
 		local canSkip = vm.pendingConfirm ~= nil or PQ.stepIndex <= #PQ.plan.steps
-		ui.skip:SetEnabled(canSkip)
-		GM.Panel(ui.skip, canSkip and "contMedium" or "contLowest")
+		ui.skip:SetControlEnabled(canSkip)
 		ui.clear:Show()
 	else
 		ui.sumEdge:SetColorTexture(GM.RGB("outlineVar"))

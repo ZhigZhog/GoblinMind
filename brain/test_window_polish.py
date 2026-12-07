@@ -72,6 +72,43 @@ def window_runtime(runtime, ref=None):
 
 
 SCENARIO = r"""
+local W = GM.Widgets
+local hits = 0
+local button = W.Btn(UIParent, 72, "x", function() hits = hits + 1 end)
+button:Click()
+check("Legacy button stays native and dispatches in the click", button:GetWidth() == 72
+    and button:GetHeight() == 20 and button.text:GetText() == "x" and hits == 1)
+check("Widget owns the configurable button state", type(W.Button) == "function")
+if W.Button then
+    local b = W.Button(UIParent, {
+        w = 72, label = "x", fill = "contHigh", hoverFill = "contHighest",
+        pressFill = "contMedium", selectedColor = "accent",
+        disabledAlpha = 0.55, busyColor = "textDim",
+        onClick = function() hits = hits + 1 end,
+    })
+    local function fill(key)
+        local r, g, bl = GM.RGB(key)
+        return b._gmBg.color[1] == r and b._gmBg.color[2] == g
+            and b._gmBg.color[3] == bl
+    end
+    b._scripts.OnEnter(b)
+    assert(fill("contHighest"))
+    b._scripts.OnMouseDown(b, "LeftButton")
+    assert(fill("contMedium"))
+    b._scripts.OnMouseUp(b, "LeftButton")
+    assert(fill("contHighest"))
+    b:SetControlBusy(true, "y")
+    b._scripts.OnClick(b)
+    assert(hits == 1 and not b:IsEnabled() and b.text:GetText() == "y" and b.alpha == 0.55)
+    b:SetControlBusy(false)
+    assert(b:IsEnabled() and b.text:GetText() == "x" and b.alpha == 1)
+    b:SetControlSelected(true)
+    local r, g, bl = GM.RGB("accent")
+    assert(b.text.color[1] == r and b.text.color[2] == g and b.text.color[3] == bl)
+    b:Click()
+    assert(hits == 2)
+end
+
 local V = GM.View
 GM.AHUI.Show()
 flush_ui()
