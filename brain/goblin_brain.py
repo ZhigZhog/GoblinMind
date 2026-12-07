@@ -463,7 +463,7 @@ def tsm_items(chunks, realm=None):
     return items_by_scope, data_age, realm_age, region_age
 
 
-def cmd_emit(path, out_path, realm=None):
+def cmd_emit(path, out_path, realm=None, *, include_filed_bugs=True):
     chunks = read_chunks(path)
     items_by_scope, data_age, realm_age, region_age = \
         tsm_items(chunks, realm)
@@ -481,7 +481,8 @@ def cmd_emit(path, out_path, realm=None):
         'version': 3,
         'source': 'tsm',
         'filedBugs': [
-            {'id': rid, 'url': url} for rid, url in load_filed().items()],
+            {'id': rid, 'url': url} for rid, url in load_filed().items()
+        ] if include_filed_bugs else [],
         'generated': int(time.time()),
         'dataAge': data_age,      # newest downloadTime across all chunks
         'realmAge': realm_age,    # realm-scope chunks only (≈ TSM "Realm Data")
