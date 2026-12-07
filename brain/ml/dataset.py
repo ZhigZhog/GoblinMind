@@ -148,6 +148,9 @@ def build(inputs, scope=None, k=3, items=None):
     priors = inputs['priors'].get(scope) or {}
     sale_ts = [e[0] for ev in sales.values() for e in ev if e]
     sale_end = max(sale_ts, default=0)
+    # sale events start at the delta engine's first retained day — book
+    # rows before it have unobserved sales, not zero sales
+    cov0 = min(sale_ts, default=math.inf) // DAY * DAY
     iids = sorted({str(i) for i in set(hist) | set(daily)},
                   key=lambda i: (base_id(i), i))
     if items is not None:
@@ -200,11 +203,13 @@ def build(inputs, scope=None, k=3, items=None):
                       bisect.bisect_left(conf_ts, end)]
             o7 = own[bisect.bisect_left(own_ts, end - 7 * DAY):
                      bisect.bisect_left(own_ts, end)]
-            row += [float(sum(e[1] for e in c1)), float(sum(e[1] for e in c7)),
-                    float(len(c7)), _med(e[2] for e in c7),
-                    float(bisect.bisect_left(inc_ts, end)
-                          - bisect.bisect_left(inc_ts, end - 7 * DAY)),
-                    float(sum(s[1] for s in o7)), _med(s[2] for s in o7)]
+            row += ([float(sum(e[1] for e in c1)),
+                     float(sum(e[1] for e in c7)),
+                     float(len(c7)), _med(e[2] for e in c7),
+                     float(bisect.bisect_left(inc_ts, end)
+                           - bisect.bisect_left(inc_ts, end - 7 * DAY))]
+                    if end > cov0 else [NAN] * 5)
+            row += [float(sum(s[1] for s in o7)), _med(s[2] for s in o7)]
             row += statics
             row.append(float(time.gmtime(day * DAY).tm_wday))
 
@@ -216,7 +221,7 @@ def build(inputs, scope=None, k=3, items=None):
                        bisect.bisect_left(own_ts, horizon)]
             Y.append([_num(nxt),
                       float(sum(e[1] for e in fut))
-                      if horizon <= sale_end else NAN,
+                      if cov0 <= end and horizon <= sale_end else NAN,
                       _med(e[2] for e in fut),
                       _med(s[2] for s in ofut)])
             X.append(row)
@@ -227,6 +232,7 @@ def build(inputs, scope=None, k=3, items=None):
         'dataset_v': DATASET_V, 'scope': scope, 'k': k,
         'rows': len(X), 'items': item_keys,
         'days': [min(days), max(days)] if days else [],
+        'sale_coverage_start': min(sale_ts, default=0),
         'sale_coverage_end': sale_end,
         'features': F.manifest_entries(F.FEATURES),
         'targets': F.manifest_entries(F.TARGETS),

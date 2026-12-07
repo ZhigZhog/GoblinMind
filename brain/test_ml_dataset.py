@@ -280,6 +280,15 @@ class DatasetJoinTests(unittest.TestCase):
         self.assertTrue(last[0] != last[0])  # no later snapshot: NaN
         self.assertTrue(last[1] != last[1])  # past sale coverage: NaN
 
+    def test_rows_before_sale_coverage_have_no_sale_signal(self):
+        out = self.build()
+        x0, y0 = out['X'][0], out['Y'][0]  # the 1970 daily row
+        for name in ('sale_units_1d', 'sale_units_7d',
+                     'sale_inconclusive_7d'):
+            self.assertTrue(math.isnan(_col(x0, name)), name)
+        self.assertTrue(math.isnan(_tgt(y0, 'units_next_k')))
+        self.assertEqual(_tgt(out['Y'][1], 'units_next_k'), 2)
+
     def test_variant_keys_resolve_to_base_item(self):
         out = ds.build(_inputs(
             hist={REALM: {'v10072:14326:51': [[D0 + 60, 5, 1, 1]]}},
