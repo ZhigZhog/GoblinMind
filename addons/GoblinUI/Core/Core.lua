@@ -4,7 +4,7 @@
 -- No GoblinMind symbols; modules resolve the LibStub handle only.
 -- ================================================================
 
-local MAJOR, MINOR = "GoblinUI-1.0", 1
+local MAJOR, MINOR = "GoblinUI-1.0", 2
 local lib = LibStub:NewLibrary(MAJOR, MINOR)
 if not lib then return end -- same-or-newer copy already owns the handle
 
@@ -62,6 +62,7 @@ function lib:CreateContext(ownerId, options)
 		diagnostics = options.diagnostics and true or false,
 		fonts = options.fonts,
 		motion = options.motion and true or false,
+		widgets = internal.widgets,
 	}, ctxMT)
 	internal.contexts[ownerId] = ctx
 	return ctx

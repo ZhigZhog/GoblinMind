@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 
 from lupa import lua51, luajit21
+from sim.goblinui import load_goblinui
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -268,6 +269,7 @@ def preview(runtime, ref=None):
         return (ROOT / path).read_text(encoding="utf-8")
 
     lua.execute(source("brain/sim/wow_stub.lua"))
+    load_goblinui(lua, ref)
     lua.execute(FRAMES)
     for name in ("Widgets", "Crafting", "TradePlan", "CraftingUI"):
         lua.execute(source(f"addons/GoblinMind/{name}.lua"), "GoblinMind", lua.globals().GM)

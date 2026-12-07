@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 
 from lupa import lua51, luajit21
+from sim.goblinui import load_goblinui
 
 from test_money_input import WIDGET_STUB
 
@@ -116,6 +117,7 @@ def run(label, runtime, ref):
         lua.globals().reload = reload
         lua.execute(CHECK_RELOAD)
     lua.execute(WIDGET_STUB)
+    load_goblinui(lua, ref)
     load("Widgets")
     lua.execute(CHECK_WIDGET)
     print(f"  {checks - failures}/{checks} checks passed")
