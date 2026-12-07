@@ -2228,8 +2228,9 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     # the API feed's stored snapshot rides in as another book per scope —
     # newest book wins per item in the merge below, so a fresh dump
     # beats a stale scan and vice versa
-    for scope, b in api_books().items():
-        books_by_scope.setdefault(scope, []).append(b)
+    if not for_release:
+        for scope, b in api_books().items():
+            books_by_scope.setdefault(scope, []).append(b)
     # mesh beacons -> remote books (skip upload, ride merge+history);
     # mesh events -> sales with prev=0 so they never pad the rsalep
     # denominator. Dedupe by sig — the SV may be re-read before the

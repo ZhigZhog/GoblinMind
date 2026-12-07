@@ -83,6 +83,12 @@ class PackageReleaseTests(unittest.TestCase):
         api_state = self.brain / "api_state.json"
         state = '{"backend":{"up":{"ok":false,"err":"local backend error"}}}'
         api_state.write_text(state)
+        (self.brain / "api_book.json").write_text(json.dumps({"books": {
+            BOOK_SCOPE: {"t": started + 60, "items": {"2008": {"mb": 800}}},
+            "Unrelated-Horde": {"t": started, "items": {
+                str(i): {"mb": 900} for i in range(2020, 2024)
+            }},
+        }}))
 
         result = self.package()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -106,6 +112,7 @@ class PackageReleaseTests(unittest.TestCase):
         self.assertGreaterEqual(db.generated, started)
         self.assertEqual(db.dataAge, started)
         self.assertEqual(db.realmAge, started - 60)
+        self.assertIsNone(db.realms["Unrelated-Horde"])
         items = db.realms[BOOK_SCOPE]["items"]
         self.assertEqual((items[2008].mbx, items[2008].p, items[2008].reset["a"]),
                          (360, 350, 350))
