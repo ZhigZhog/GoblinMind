@@ -387,5 +387,50 @@ class TrainScaffoldTests(unittest.TestCase):
                              set(F.FEATURE_NAMES))
 
 
+class ModelArtifactTests(unittest.TestCase):
+    def load(self, body):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, 'ml_models.json')
+            with open(path, 'w', encoding='utf-8') as fh:
+                fh.write(body if isinstance(body, str) else json.dumps(body))
+            with patch.object(gb, 'ML_MODELS_PATH', path),                     patch.dict(gb._ML_CACHE, clear=True):
+                return gb.load_ml_models()
+
+    def test_shipped_stub_is_accepted(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               'ml_models.json'), encoding='utf-8') as fh:
+            stub = json.load(fh)
+        self.assertEqual(stub['model_v'], gb.ML_MODEL_V)
+        self.assertEqual(self.load(stub), stub)
+
+    def test_unknown_or_malformed_artifacts_are_refused(self):
+        good = {'model_v': gb.ML_MODEL_V, 'trained_t': 1, 'metrics': {},
+                'weights': {}}
+        with self.assertLogs(gb.LOG, 'WARNING'):
+            self.assertIsNone(self.load(dict(good, model_v=99)))
+        with self.assertLogs(gb.LOG, 'WARNING'):
+            self.assertIsNone(self.load({'model_v': gb.ML_MODEL_V}))
+        with self.assertLogs(gb.LOG, 'WARNING'):
+            self.assertIsNone(self.load('{not json'))
+        with self.assertLogs(gb.LOG, 'WARNING'):
+            self.assertIsNone(self.load([1]))
+
+    def test_missing_artifact_is_heuristics_only(self):
+        with patch.object(gb, 'ML_MODELS_PATH', os.path.join(
+                tempfile.gettempdir(), 'no-such-ml_models.json')):
+            self.assertIsNone(gb.load_ml_models())
+
+    def test_export_writes_the_contract_version(self):
+        from ml import export
+        art = export.artifact({'norm': {}}, {'rows': 0}, trained_t=5)
+        self.assertEqual(art, {'model_v': gb.ML_MODEL_V, 'trained_t': 5,
+                               'metrics': {'rows': 0},
+                               'weights': {'norm': {}}})
+        self.assertEqual(self.load(art), art)
+        with tempfile.TemporaryDirectory() as td,                 self.assertRaises(ValueError):
+            export.write(dict(art, metrics={'mae': float('nan')}),
+                         os.path.join(td, 'm.json'))
+
+
 if __name__ == '__main__':
     unittest.main()

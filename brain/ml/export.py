@@ -18,7 +18,7 @@ if BRAIN not in sys.path:
 
 import goblin_brain as gb  # noqa: E402
 
-MODEL_V = 1
+MODEL_V = gb.ML_MODEL_V
 
 
 def artifact(weights, metrics, trained_t=None):

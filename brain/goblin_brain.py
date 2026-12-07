@@ -271,6 +271,12 @@ DROP_SOURCES_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'drop_sources.json')
 VENDOR_INF_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'vendor_inf.json')
+ML_MODELS_PATH = os.path.join(os.path.dirname(
+    os.path.abspath(__file__)), 'ml_models.json')
+# the ml_models.json contract this brain reads (brain/ml/export.py
+# writes it); any other version is refused and the heuristics stand
+ML_MODEL_V = 1
+_ML_CACHE = {}
 
 
 def load_recipe_sources():
@@ -354,6 +360,39 @@ def load_vendor_buy(path):
     for iid, cost in re.findall(r'\["i:(\d+)"\]\s*=\s*(\d+)', m.group(1)):
         out[int(iid)] = int(cost)
     return out
+
+
+def load_ml_models():
+    """The trained-model artifact {model_v, trained_t, metrics, weights}
+    or None. None — missing, unreadable, malformed or an unknown model_v
+    — means every emit field keeps its heuristic value. Re-read only
+    when the file changes; a refusal logs once per file version."""
+    try:
+        st = os.stat(ML_MODELS_PATH)
+    except OSError:
+        return None
+    sig = (st.st_mtime_ns, st.st_size)
+    if _ML_CACHE.get('sig') == sig:
+        return _ML_CACHE['art']
+    art = None
+    try:
+        with open(ML_MODELS_PATH, encoding='utf-8') as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError) as e:
+        LOG.warning('ml_models.json unreadable (%s) — heuristics only', e)
+    else:
+        if not isinstance(raw, dict) or raw.get('model_v') != ML_MODEL_V:
+            LOG.warning('ml_models.json model_v %r is not %d — refused, '
+                        'heuristics only',
+                        raw.get('model_v') if isinstance(raw, dict) else raw,
+                        ML_MODEL_V)
+        elif not (isinstance(raw.get('weights'), dict)
+                  and isinstance(raw.get('metrics'), dict)):
+            LOG.warning('ml_models.json lacks weights/metrics — refused')
+        else:
+            art = raw
+    _ML_CACHE.update(sig=sig, art=art)
+    return art
 
 
 def load_vendor_inf():
@@ -2793,6 +2832,9 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         'fishPools': load_fish_pools(),
         'dropSources': load_drop_sources(),
     }
+    ml = load_ml_models()
+    LOG.debug('ml models: %s', 'v%d trained %s' % (
+        ml['model_v'], ml['trained_t']) if ml else 'none — heuristics')
     data = None
     for out in out_paths:
         if data is None:
