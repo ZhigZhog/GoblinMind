@@ -43,6 +43,21 @@ def make_env(runtime, ref, setup=""):
     """)
     lua.execute(WIDGETS)
     lua.execute("""
+        local createFrame = CreateFrame
+        function CreateFrame(kind, ...)
+            local frame = createFrame(kind, ...)
+            frame.Hide = nil
+            if kind == "ScrollFrame" then
+                function frame:SetScrollChild(child) self.scrollChild = child end
+            end
+            return frame
+        end
+        local colPanel = GM.Widgets.ColPanel
+        function GM.Widgets.ColPanel(...)
+            local panel, title = colPanel(...)
+            panel.titleFs = title
+            return panel, title
+        end
         _NAME = "Cook"
         _VIEWS = {}
         GM.FirstName = function(n) return n end
