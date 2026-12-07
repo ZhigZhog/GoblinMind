@@ -37,12 +37,14 @@ def emit(gb, paths, book):
     with patch.multiple(
             gb, time=SimpleNamespace(time=lambda: NOW, sleep=sleep),
             api_books=lambda: {'Bénch-Alliance': book},
-            backend_upload_books=lambda *_: None, delta_record=lambda *_: None,
-            load_book_hist=dict, save_book_hist=lambda *_: None,
-            delta_stats=lambda _: {}, load_filed=dict, _load_api_state=dict,
+            backend_upload_books=lambda *_, **__: None, delta_record=lambda *_, **__: None,
+            load_book_hist=lambda *_: {}, save_book_hist=lambda *_: None,
+            delta_stats=lambda *_: {}, load_filed=dict, _load_api_state=dict,
             _backend_emit=dict, api_boards=dict, api_rosters=dict, api_writs=dict,
             _api_emit=dict, _brain_emit=dict, load_vendor_buy=lambda _: {},
-            load_recipe_sources=dict, load_drop_sources=start_write_timer):
+            load_recipe_sources=dict, load_drop_sources=start_write_timer,
+            load_sale_events=lambda *_: {}, tier_book_hist=lambda *_: None,
+            create=True):
         gb.cmd_book('GoblinMind.lua', list(map(str, paths)), sources=[])
         elapsed = (perf_counter() - start) * 1000
     return elapsed, [path.read_bytes() for path in paths]

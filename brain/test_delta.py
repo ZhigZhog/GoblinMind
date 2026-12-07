@@ -35,6 +35,9 @@ def check(name, cond, detail=''):
 STATE = {}
 gb._load_api_state = lambda: dict(STATE)
 gb._save_api_state = lambda s: STATE.update(s)
+SALES = {}
+gb.load_sale_events = lambda scopes=(): SALES
+gb.save_sale_events = lambda ev: True
 
 NOW = int(time.time())
 SCOPE = 'TestScope-Alliance'
@@ -49,11 +52,12 @@ def run(b):
 
 
 def events(iid):
-    return (STATE.get('sales') or {}).get(SCOPE, {}).get(str(iid), [])
+    return SALES.get(SCOPE, {}).get(str(iid), [])
 
 
 def reset():
     STATE.clear()
+    SALES.clear()
 
 
 # --- scenario 1: restack relist is not a sale ---------------------

@@ -15,6 +15,8 @@ brain/watcher.lock
 brain/watcher.lock.guard
 brain/goblin_server.log
 brain/book_history.json
+brain/sale_events.json
+brain/book_daily.json
 # local machine state — feeds.example.json is the shipped template
 brain/feeds.json
 brain/filed_bugs.json

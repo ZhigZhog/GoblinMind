@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 256 256" role="img" aria-labelledby="icon-title icon-description">
+  <title id="icon-title">GoblinMind</title>
+  <desc id="icon-description">A green goblin with a gold brain circuit set in a gear and a coin earring.</desc>
+  <defs>
+    <radialGradient id="field" cx="43%" cy="28%" r="74%">
+      <stop stop-color="#28453d"/>
+      <stop offset="1" stop-color="#101b20"/>
+    </radialGradient>
+    <linearGradient id="brass" x2="1" y2="1">
+      <stop stop-color="#fff0a5"/>
+      <stop offset=".47" stop-color="#edb94e"/>
+      <stop offset="1" stop-color="#a75d26"/>
+    </linearGradient>
+    <linearGradient id="skin" x2=".48" y2="1">
+      <stop stop-color="#b8e574"/>
+      <stop offset=".52" stop-color="#75b657"/>
+      <stop offset="1" stop-color="#3c8150"/>
+    </linearGradient>
+    <radialGradient id="mind-well" cx="50%" cy="35%" r="70%">
+      <stop stop-color="#78612c"/>
+      <stop offset="1" stop-color="#242e26"/>
+    </radialGradient>
+  </defs>
+
+  <g id="badge">
+    <rect x="4" y="4" width="248" height="248" rx="39" fill="#10181b" stroke="#0b1317" stroke-width="6"/>
+    <rect x="8" y="8" width="240" height="240" rx="35" fill="url(#field)" stroke="url(#brass)" stroke-width="4"/>
+    <rect x="16" y="16" width="224" height="224" rx="28" fill="none" stroke="#76946a" stroke-opacity=".43" stroke-width="1.5"/>
+    <circle cx="128" cy="126" r="94" fill="none" stroke="#648778" stroke-opacity=".25" stroke-width="2"/>
+  </g>
+
+  <g id="ears" stroke-linejoin="round">
+    <path d="M91 123 26 98q-3 43 52 74m87-49 65-25q3 43-52 74" fill="url(#skin)" stroke="#142924" stroke-width="7"/>
+    <path d="M79 137 38 112q6 24 39 42m100-17 41-25q-6 24-39 42" fill="#36684a"/>
+    <path d="M32 105 77 124m102 0 45-19" fill="none" stroke="#d2ee8a" stroke-width="3" stroke-linecap="round"/>
+  </g>
+
+  <g id="goblin-face" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M87 100q9-16 41-17t41 17q18 13 15 40l-5 24 6 10-19 12-9 20-29 20-32-18-9-22-16-11 7-12-6-23q-3-27 15-40Z" fill="url(#skin)" stroke="#142924" stroke-width="7"/>
+    <path d="M85 158q8 11 30 8l-14 12 8 16 21 23-28-13-11-21-13-9Zm79 4 14-7-5 9 6 10-17 8-9 21-21 14 12-23 8-12Z" fill="#33774a"/>
+    <path d="M88 115q14-12 36-11m-30 57 10 2m49 1 11-4m-45 44 11 4 10-4" fill="none" stroke="#b7df78" stroke-width="2.5" opacity=".8"/>
+    <g id="eyes">
+      <path d="m83 128 36 11q-12 16-26 8-7-4-10-19Zm90 0-36 11q12 16 26 8 7-4 10-19Z" fill="#1b3127" stroke="#1b3127" stroke-width="6"/>
+      <path d="m89 132 24 8q-15 12-24-8Zm78 0-24 8q15 12 24-8Z" fill="#ffe57e"/>
+      <path d="m102 137 1 7m51-7-1 7" fill="none" stroke="#273829" stroke-width="4"/>
+      <path d="m83 124 32 9m58-9-32 9" fill="none" stroke="#e0f49a" stroke-width="4"/>
+    </g>
+    <path id="nose" d="m127 137-12 22 12 9 14-8-7-4" fill="#9ace65" stroke="#345b3e" stroke-width="4"/>
+    <g id="grin">
+      <path d="M102 177q24 12 53-4-8 19-24 22-17 1-29-18Z" fill="#202e26"/>
+      <path d="M111 184q-6-4-7-13 10 3 13 15Zm32 3q2-11 11-15 1 9-6 14Z" fill="#fff2bc"/>
+    </g>
+  </g>
+
+  <g id="mind-gear" stroke-linejoin="round">
+    <path d="M121 30h14l3 10 9 4 10-5 10 10-5 10 4 9 10 3v14l-10 3-4 9 5 10-10 10-10-5-9 4-3 10h-14l-3-10-9-4-10 5-10-10 5-10-4-9-10-3V71l10-3 4-9-5-10 10-10 10 5 9-4Z" fill="url(#brass)" stroke="#212b22" stroke-width="6"/>
+    <circle cx="128" cy="78" r="33" fill="url(#mind-well)" stroke="#764a26" stroke-width="4"/>
+    <path d="M105 98a30 30 0 0 0 50-5" fill="none" stroke="#f9dc81" stroke-opacity=".63" stroke-width="2"/>
+  </g>
+
+  <g id="brain-circuit" fill="none" stroke="#ffe68a" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M124 65c0-8-10-10-14-4-2 2-2 4-2 7-8 2-10 11-5 16-2 6 3 11 9 11 4 6 12 3 12-3Zm8 0c0-8 10-10 14-4 2 2 2 4 2 7 8 2 10 11 5 16 2 6-3 11-9 11-4 6-12 3-12-3Z"/>
+    <path d="M108 69h4l4 5v8m32-13h-4l-4 5v8" stroke-width="2.5"/>
+    <g fill="#fff1ab" stroke="none">
+      <circle cx="116" cy="82" r="2.7"/>
+      <circle cx="140" cy="82" r="2.7"/>
+    </g>
+  </g>
+
+  <g id="coin-earring">
+    <path d="m198 150 3 17" fill="none" stroke="#142924" stroke-width="8" stroke-linecap="round"/>
+    <path d="m198 150 3 17" fill="none" stroke="#f6ce63" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="203" cy="177" r="14" fill="url(#brass)" stroke="#182b25" stroke-width="4"/>
+    <circle cx="203" cy="177" r="9" fill="none" stroke="#ae672b" stroke-width="1.5"/>
+    <path d="m203 171 4 6-4 6-4-6Z" fill="#8c5428" stroke="#fce18a" stroke-width="1"/>
+  </g>
+</svg>

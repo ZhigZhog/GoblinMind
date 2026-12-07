@@ -271,6 +271,12 @@ DROP_SOURCES_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'drop_sources.json')
 VENDOR_INF_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'vendor_inf.json')
+ML_MODELS_PATH = os.path.join(os.path.dirname(
+    os.path.abspath(__file__)), 'ml_models.json')
+# the ml_models.json contract this brain reads (brain/ml/export.py
+# writes it); any other version is refused and the heuristics stand
+ML_MODEL_V = 1
+_ML_CACHE = {}
 
 
 def load_recipe_sources():
@@ -354,6 +360,39 @@ def load_vendor_buy(path):
     for iid, cost in re.findall(r'\["i:(\d+)"\]\s*=\s*(\d+)', m.group(1)):
         out[int(iid)] = int(cost)
     return out
+
+
+def load_ml_models():
+    """The trained-model artifact {model_v, trained_t, metrics, weights}
+    or None. None — missing, unreadable, malformed or an unknown model_v
+    — means every emit field keeps its heuristic value. Re-read only
+    when the file changes; a refusal logs once per file version."""
+    try:
+        st = os.stat(ML_MODELS_PATH)
+    except OSError:
+        return None
+    sig = (st.st_mtime_ns, st.st_size)
+    if _ML_CACHE.get('sig') == sig:
+        return _ML_CACHE['art']
+    art = None
+    try:
+        with open(ML_MODELS_PATH, encoding='utf-8') as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError) as e:
+        LOG.warning('ml_models.json unreadable (%s) — heuristics only', e)
+    else:
+        if not isinstance(raw, dict) or raw.get('model_v') != ML_MODEL_V:
+            LOG.warning('ml_models.json model_v %r is not %d — refused, '
+                        'heuristics only',
+                        raw.get('model_v') if isinstance(raw, dict) else raw,
+                        ML_MODEL_V)
+        elif not (isinstance(raw.get('weights'), dict)
+                  and isinstance(raw.get('metrics'), dict)):
+            LOG.warning('ml_models.json lacks weights/metrics — refused')
+        else:
+            art = raw
+    _ML_CACHE.update(sig=sig, art=art)
+    return art
 
 
 def load_vendor_inf():
@@ -698,7 +737,8 @@ def _db_splice(text, updates):
 
 HIST_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'book_history.json')
-HIST_KEEP = 14 * 86400   # days of book snapshots to retain
+HIST_KEEP = 14 * 86400   # full-resolution book snapshots
+HIST_DAILY_KEEP = 90 * 86400  # daily-median tier (book_daily.json)
 VEL_DAYS = 7             # ledger window for sales/day
 _LUA_NUMBER = re.compile(r'-?\d+\.?\d*([eE][+-]?\d+)?')
 _LUA_WORD = re.compile(r'[A-Za-z_]\w*')
@@ -832,12 +872,206 @@ def load_sv_tables(path, names):
     return {}
 
 
-def load_book_hist():
+def ledger_sells(bychar):
+    """Per-transaction sell truth from GoblinMindLedger.byChar — the
+    only "actually sold" labels. Ledger.lua writes one row per sale
+    ({t, ty='sell', i, q, u, x={auctionID}}, TX_CAP 5000 per char), so
+    the brain sees price, qty and time per sale, not just the itemStats
+    aggregates. Yields (char_key, itemID, ts, qty, unit_price)."""
+    for ck, char in bychar.items():
+        tx = (char or {}).get('transactions') or {}
+        for row in (tx.values() if isinstance(tx, dict) else tx):
+            if (isinstance(row, dict) and row.get('ty') == 'sell'
+                    and row.get('i')):
+                yield (ck, int(row['i']), int(row.get('t') or 0),
+                       int(row.get('q') or 1), row.get('u'))
+
+
+def canon_scopes(scopes):
+    """{scope: canonical scope}. On Forever GetNormalizedRealmName can
+    answer "", so GM.Scope() writes '-Alliance' while the realm's own
+    'CAMWOWUS1Realm5PvE-Alliance' goes quiet. An empty-realm scope maps
+    to the one named scope sharing its faction; with none, or several
+    (ambiguous), it stays its own scope."""
+    named = {}
+    for s in scopes:
+        realm, sep, faction = s.rpartition('-')
+        if sep and realm:
+            named.setdefault(faction, set()).add(s)
+    out = {}
+    for s in scopes:
+        realm, sep, faction = s.rpartition('-')
+        same = named.get(faction, ())
+        out[s] = next(iter(same)) if sep and not realm and len(same) == 1 else s
+    return out
+
+
+def fold_scopes(by_scope, scopes=(), key=lambda r: r[0]):
+    """Fold alias scopes of a {scope: {iid: [[ts, ...], ...]}} table
+    into their canonical scope (canon_scopes over its keys plus
+    `scopes`). Rows dedupe on `key` (default the ts / date field), so
+    a re-fold never double-counts. Returns the number of rows moved."""
+    canon = canon_scopes(set(by_scope) | set(scopes))
+    moved = 0
+    for alias, target in canon.items():
+        if alias == target or alias not in by_scope:
+            continue
+        dst = by_scope.setdefault(target, {})
+        for iid, rows in by_scope.pop(alias).items():
+            have = {key(r): r for r in dst.get(iid) or () if r}
+            for r in rows or ():
+                if r and key(r) not in have:
+                    have[key(r)] = r
+                    moved += 1
+            dst[iid] = sorted(have.values(), key=lambda r: r[0])
+    return moved
+
+
+def load_book_hist(scopes=()):
     try:
         with open(HIST_PATH, encoding='utf-8') as fh:
-            return json.load(fh)
+            hist = json.load(fh)
     except (OSError, ValueError):
         return {}
+    # migrate pre-scope history into 'default'
+    if hist and not any(isinstance(v, dict) for v in hist.values()):
+        hist = {'default': hist}
+    moved = fold_scopes(hist, scopes)
+    if moved:
+        LOG.info('book history: folded %d records into canonical scopes',
+                 moved)
+    return hist
+
+
+HIST_DAILY_PATH = os.path.join(os.path.dirname(
+    os.path.abspath(__file__)), 'book_daily.json')
+
+
+def load_book_daily(scopes=()):
+    """{scope: {iid: [[date, mb_med, sup_med, n_max, samples], ...]}} —
+    book history's 90d tier, one row per UTC day (date 'YYYY-MM-DD')."""
+    try:
+        with open(HIST_DAILY_PATH, encoding='utf-8') as fh:
+            daily = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    fold_scopes(daily, scopes)
+    return daily
+
+
+def save_book_daily(daily):
+    tmp = HIST_DAILY_PATH + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as fh:
+        json.dump(daily, fh)
+    return _atomic_replace(tmp, HIST_DAILY_PATH)
+
+
+def roll_book_hist(hist, daily, now):
+    """Tiered retention into `daily`, in place. Full-resolution records
+    whose whole UTC day is older than HIST_KEEP collapse into one daily
+    row [date, mb_med, sup_med, n_max, samples]; daily rows drop past
+    HIST_DAILY_KEEP. A day already rolled is never rolled again, so a
+    re-run cannot double-count. `hist` is only read — cull_book_hist
+    drops the rolled records once the daily tier is saved. Returns
+    (records rolled, daily rows written, daily rows culled)."""
+    cutoff = now - HIST_KEEP
+    oldest = time.strftime('%Y-%m-%d',
+                           time.gmtime(max(0, now - HIST_DAILY_KEEP)))
+    rolled = written = culled = 0
+    for scope, items in hist.items():
+        tier = daily.setdefault(scope, {})
+        for iid, recs in items.items():
+            days = {}
+            for r in recs:
+                if r and r[0] and (r[0] // 86400 + 1) * 86400 <= cutoff:
+                    days.setdefault(r[0] // 86400, []).append(r)
+            if not days:
+                continue
+            rows = tier.setdefault(iid, [])
+            have = {row[0] for row in rows}
+            for day, rs in sorted(days.items()):
+                date = time.strftime('%Y-%m-%d', time.gmtime(day * 86400))
+                if date in have or date < oldest:
+                    continue
+                rolled += len(rs)
+                col = [[r[k] for r in rs if len(r) > k and r[k] is not None]
+                       for k in (1, 2, 3)]
+                rows.append([date, _median(col[0]), _median(col[1]),
+                             max(col[2], default=None), len(rs)])
+                written += 1
+            rows.sort(key=lambda row: row[0])
+    for scope, items in daily.items():
+        for iid in list(items):
+            rows = [row for row in items[iid] if row and row[0] >= oldest]
+            culled += len(items[iid]) - len(rows)
+            if rows:
+                items[iid] = rows
+            else:
+                del items[iid]
+    return rolled, written, culled
+
+
+def cull_book_hist(hist, now):
+    """Drop full-resolution records whose whole UTC day is older than
+    HIST_KEEP. Returns the number dropped."""
+    cutoff = now - HIST_KEEP
+    dropped = 0
+    for items in hist.values():
+        for iid, recs in items.items():
+            keep = [r for r in recs if r and r[0]
+                    and (r[0] // 86400 + 1) * 86400 > cutoff]
+            dropped += len(recs) - len(keep)
+            items[iid] = keep
+    return dropped
+
+
+def tier_book_hist(hist, now):
+    """Roll old records into book_daily.json, then cull them from
+    `hist` — only once the daily tier is on disk, so a dropped write
+    loses nothing (the next pass rolls them again)."""
+    daily = load_book_daily(hist)
+    rolled, written, culled = roll_book_hist(hist, daily, now)
+    if (written or culled) and not save_book_daily(daily):
+        return
+    if rolled or culled:
+        LOG.info('book history: %d records rolled into %d daily rows, '
+                 '%d daily rows past %dd dropped', rolled, written, culled,
+                 HIST_DAILY_KEEP // 86400)
+    cull_book_hist(hist, now)
+
+
+SALES_PATH = os.path.join(os.path.dirname(
+    os.path.abspath(__file__)), 'sale_events.json')
+# delta_record runs on both the emit thread and the backend pull —
+# serialize the sale store's load-modify-save
+_SALES_LOCK = threading.RLock()
+
+
+def _sale_key(e):
+    return tuple(e[:4])
+
+
+def load_sale_events(scopes=()):
+    """{scope: {iid: [[t, units, unit_price, lots_gone, prev_lots,
+    cls], ...]}} — the durable sale-event store (see delta_record).
+    Seeds from api_state's legacy 'sales' key until the first save.
+    Alias scopes fold into their canonical scope like book history."""
+    try:
+        with open(SALES_PATH, encoding='utf-8') as fh:
+            events = json.load(fh)
+    except FileNotFoundError:
+        events = _load_api_state().get('sales') or {}
+    except (OSError, ValueError):
+        events = {}
+    fold_scopes(events, scopes, key=_sale_key)
+    return events
+
+
+def save_sale_events(events):
+    tmp = SALES_PATH + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as fh:
+        json.dump(events, fh)
+    return _atomic_replace(tmp, SALES_PATH)
 
 
 def save_book_hist(hist):
@@ -1934,7 +2168,11 @@ def _match_relists(gone_items, app_items):
 
 def delta_record(books):
     """books = {scope: book}. Diffs each book's `lots` against the last
-    snapshot for that scope and appends sale events to api_state.json.
+    snapshot for that scope's market and appends sale events to
+    sale_events.json. Scopes are canonical (canon_scopes): aliases of
+    one realm share one lot snapshot and one event series, and only
+    the freshest alias book per realm diffs — two observers of one AH
+    must not each record the same disappearance.
     Events: [t, units, unit_price, lots_gone, prev_item_lots, cls] where
     cls: 's' confident sale, 'i' inconclusive (expiry/cancel fit too),
     'u' no tl data (legacy 3-field fps — counted like 's').
@@ -1947,12 +2185,32 @@ def delta_record(books):
     cross-seller collision (A's lot sells while B reposts the same
     shape) suppresses too — undercounting beats the 218k-gold fake
     sale a bulk cancel used to record."""
+    with _SALES_LOCK:
+        _delta_record(books)
+
+
+def _delta_record(books):
     st = _load_api_state()
     prev = st.get('lots') or {}
     prev_t = st.get('lotsT') or {}
-    sales = st.get('sales') or {}
-    now = int(time.time())
+    sales = load_sale_events(set(books) | set(prev))
+    canon = canon_scopes(set(books) | set(prev) | set(sales))
+    for alias, target in canon.items():
+        if alias != target and alias in prev:
+            lots, t = prev.pop(alias), prev_t.pop(alias, 0) or 0
+            if target not in prev or t > (prev_t.get(target) or 0):
+                prev[target], prev_t[target] = lots, t
+    fresh = {}
     for scope, b in books.items():
+        if not b:
+            continue
+        c = canon[scope]
+        bt = b.get('lotsT') or b.get('t') or 0
+        if c not in fresh or bt > (fresh[c].get('lotsT')
+                                   or fresh[c].get('t') or 0):
+            fresh[c] = b
+    now = int(time.time())
+    for scope, b in fresh.items():
         new_lots = b.get('lots')
         if not new_lots:
             continue
@@ -2089,20 +2347,30 @@ def delta_record(books):
                 e for e in ev if now - e[0] < HIST_KEEP]
         prev[scope] = new_lots
         prev_t[scope] = book_t
+    if not save_sale_events(sales):
+        return  # lot checkpoint stays put — the next pass re-diffs it
     st['lots'] = prev
     st['lotsT'] = prev_t
-    st['sales'] = sales
-    _api_put(st, 'lots', 'lotsT', 'sales')
+    if st.get('sales') is not None:
+        st['sales'] = None  # promoted — api_state stops carrying it
+        _api_put(st, 'lots', 'lotsT', 'sales')
+    else:
+        _api_put(st, 'lots', 'lotsT')
 
 
-def delta_stats(scope):
+def delta_stats(scope, sales=None, scopes=()):
     """7d sale-derived stats per item: vel (units/day, market-wide),
     rsale (median disappeared unit price), rsalep (permille — lots
     disappeared / lots previously listed), veln (event count — the
     confidence signal: vel=5000 on veln=1 is one bulk lot, on veln=40
-    it's a real market)."""
-    st = _load_api_state()
-    events = (st.get('sales') or {}).get(scope) or {}
+    it's a real market). `sales` = a loaded sale-event store (one
+    load serves every scope of an emit); `scopes` = every scope the
+    caller knows, so an alias that is ambiguous among them stays its
+    own scope instead of borrowing the one realm that has sales."""
+    if sales is None:
+        sales = load_sale_events([scope])
+    canon = canon_scopes(set(sales) | set(scopes) | {scope})
+    events = sales.get(canon[scope]) or {}
     now = time.time()
     out = {}
     for iid_s, ev in events.items():
@@ -2247,27 +2515,27 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                                       'sup': e.get('sup') or 0, 'n': 1}},
             'remote': True})
     if mesh_ev and not for_release:
-        st = _load_api_state()
-        sales = st.get('sales') or {}
-        added = 0
-        for e in mesh_ev:
-            s, iid = e.get('s'), e.get('i')
-            if not s or not iid:
-                continue
-            sig = (e.get('t') or 0, e.get('u') or 0,
-                   e.get('p') or 0, e.get('l') or 1)
-            lst = sales.setdefault(str(s), {}).setdefault(
-                str(_iid_key(iid)), [])
-            if any((x[0], x[1], x[2], x[3]) == sig for x in lst):
-                continue
-            lst.append([int(e.get('t') or time.time()),
-                        e.get('u') or 0, e.get('p') or 0,
-                        e.get('l') or 1, 0, e.get('c') or 'u'])
-            added += 1
-        if added:
-            st['sales'] = sales
-            _api_put(st, 'sales')
-            LOG.info('mesh: %d wire events folded into sales', added)
+        with _SALES_LOCK:
+            mesh_scopes = {str(e.get('s')) for e in mesh_ev if e.get('s')}
+            sales = load_sale_events(mesh_scopes)
+            canon = canon_scopes(set(sales) | mesh_scopes)
+            added = 0
+            for e in mesh_ev:
+                s, iid = e.get('s'), e.get('i')
+                if not s or not iid:
+                    continue
+                sig = (e.get('t') or 0, e.get('u') or 0,
+                       e.get('p') or 0, e.get('l') or 1)
+                lst = sales.setdefault(canon[str(s)], {}).setdefault(
+                    str(_iid_key(iid)), [])
+                if any(_sale_key(x) == sig for x in lst):
+                    continue
+                lst.append([int(e.get('t') or time.time()),
+                            e.get('u') or 0, e.get('p') or 0,
+                            e.get('l') or 1, 0, e.get('c') or 'u'])
+                added += 1
+            if added and save_sale_events(sales):
+                LOG.info('mesh: %d wire events folded into sales', added)
     if not for_release:
         # push each scope's newest local book upstream — remote-flagged
         # (pulled) entries skip themselves inside
@@ -2281,12 +2549,15 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                       if any(b.get('lots') for b in bs)})
     now = time.time()
 
-    hist = load_book_hist()  # {scope: {iid: [[ts,mb,sup,n],...]}}
-    # migrate pre-scope history into 'default'
-    if hist and not any(isinstance(v, dict) for v in hist.values()):
-        hist = {'default': hist}
+    # {scope: {iid: [[ts,mb,sup,n],...]}} keyed by canonical scope —
+    # every book scope aliasing the same realm writes one series
+    hist = load_book_hist(books_by_scope)
+    # fold sales against the same scope set as history, so an alias
+    # whose named realm only history knows still finds its events
+    sales = load_sale_events(set(hist) | set(books_by_scope))
+    hist_scope = canon_scopes(set(hist) | set(books_by_scope))
     for scope, books in books_by_scope.items():
-        sh = hist.setdefault(scope, {})
+        sh = hist.setdefault(hist_scope[scope], {})
         for b in books:
             snap_t = int(b.get('t') or now)
             for iid, e in (b.get('items') or {}).items():
@@ -2296,10 +2567,8 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 if not any(r and r[0] == snap_t for r in rec):
                     rec.append([snap_t, e.get('mb'), e.get('sup'),
                                 e.get('n')])
-                sh[str(_iid_key(iid))] = [
-                    r for r in rec
-                    if r and r[0] and now - r[0] < HIST_KEEP]
     if not for_release:
+        tier_book_hist(hist, int(now))
         save_book_hist(hist)
 
     def _norm(s):
@@ -2308,19 +2577,16 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     # velocity per scope — a char's sells attribute to the scope whose
     # realm matches their char key ("Name-Realm" display form)
     vel = {}
-    for ck, char in ledger_bychar.items():
+    for ck, iid, t, qty, _unit in ledger_sells(ledger_bychar):
+        if now - t >= VEL_DAYS * 86400:
+            continue
         crealm = ck.rsplit('-', 1)[-1] if '-' in ck else ''
-        for tx in (char.get('transactions') or {}).values():
-            if (tx.get('ty') != 'sell'
-                    or now - (tx.get('t') or 0) >= VEL_DAYS * 86400):
-                continue
-            targets = [s for s in books_by_scope
-                       if _norm(s.rsplit('-', 1)[0])
-                       == _norm(crealm)] or list(books_by_scope)
-            for s in targets:
-                v = vel.setdefault(s, {})
-                iid = int(tx['i'])
-                v[iid] = v.get(iid, 0) + int(tx.get('q') or 1)
+        targets = [s for s in books_by_scope
+                   if _norm(s.rsplit('-', 1)[0])
+                   == _norm(crealm)] or list(books_by_scope)
+        for s in targets:
+            v = vel.setdefault(s, {})
+            v[iid] = v.get(iid, 0) + qty
 
     # clobber guard: a parse that found no books means the SV was
     # read mid-write, the addon migrated formats, or the player just
@@ -2381,11 +2647,12 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             for iid, e in (b.get('items') or {}).items():
                 latest[_iid_key(iid)] = e
         items = {}
-        dstats = delta_stats(scope)
+        dstats = delta_stats(scope, sales, hist_scope)
         for iid, e in latest.items():
             samples = [(r[0], r[1])
-                       for r in hist.get(scope, {}).get(str(iid), [])
-                       if len(r) > 1 and r[0] and r[1]]
+                       for r in hist.get(hist_scope[scope], {}).get(str(iid), [])
+                       if len(r) > 1 and r[0] and r[1]
+                       and now - r[0] < HIST_KEEP]
             p = _market_value(samples, now)
             # our own TSM-analog fields — no fallback: recent = the
             # same weighted model over the last 3d, hist = unweighted
@@ -2591,6 +2858,9 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         'fishPools': load_fish_pools(),
         'dropSources': load_drop_sources(),
     }
+    ml = load_ml_models()
+    LOG.debug('ml models: %s', 'v%d trained %s' % (
+        ml['model_v'], ml['trained_t']) if ml else 'none — heuristics')
     data = None
     for out in out_paths:
         if data is None:
@@ -4031,10 +4301,24 @@ FEED_CMDS = {'dump', 'watch', 'bugs', 'book', 'emit'}
 OUT_CMDS = {'watch', 'bugs', 'book', 'emit'}
 
 
+def _run_ml_train(argv):
+    # dev-machine training (brain/ml/, never shipped) — imported here
+    # only, so numpy/torch never load on the watcher path
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        from ml import train
+    except ImportError as e:
+        sys.exit('ml-train needs the brain/ml/ package and numpy '
+                 '(dev tree only): %s' % e)
+    train.main(argv)
+
+
 def main():
     argv = sys.argv[1:]
     if not argv:
         argv = _bare_watch_args()
+    if argv[0] == 'ml-train':
+        return _run_ml_train(argv[1:])
     ap = argparse.ArgumentParser()
     ap.add_argument('cmd', choices=sorted(COMMANDS))
     ap.add_argument('appdata', nargs='?',
