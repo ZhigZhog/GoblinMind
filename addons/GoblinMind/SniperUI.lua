@@ -157,9 +157,9 @@ local function Build()
 			},
 		})
 		row:SetPoint("TOPLEFT", 0, -((i - 1) * ROW_H))
-		row.bidBtn = Btn(row, 64, "Bid +1c")
+		row.bidBtn = Btn(row, 64, "Bid +1c", nil, { disabledAlpha = 0.55 })
 		row.bidBtn:SetPoint("LEFT", 325, 0)
-		row.buyBtn = Btn(row, 68, "Buy")
+		row.buyBtn = Btn(row, 68, "Buy", nil, { disabledAlpha = 0.55 })
 		row.buyBtn:SetPoint("LEFT", 465, 0)
 		-- dismiss: drop the hit without buying
 		local x = W.XBtn(row)
@@ -208,7 +208,7 @@ local PassFilters = GM.Sniper.PassFilters
 function SU.Refresh()
 	if not ui then return end
 	local open = AHOpen()
-	ui.snap:SetEnabled(open)
+	ui.snap:SetControlEnabled(open)
 	local autoLive = GM.Sniper.AutoRunning and GM.Sniper.AutoRunning()
 	ui.autoOn = ui.autoOn and autoLive
 	ui.auto.text:SetText((ui.autoOn or autoLive) and "AUTO ON" or "AUTO")
@@ -222,6 +222,7 @@ function SU.Refresh()
 	-- cheapest-first, so the first per itemID is the representative;
 	-- siblings count toward the ×N badge and resurface after it clears
 	local groups, seen, filtered = {}, {}, GM.Sniper.filtered or 0
+	local previous, current = ui.hitKeys or {}, {}
 	for _, h in ipairs(GM.Sniper.hits or {}) do
 		if not h.done then
 			if PassFilters(h) then
@@ -230,7 +231,9 @@ function SU.Refresh()
 				if group then
 					group.count = group.count + 1
 				else
-					group = { hit = h, count = 1 }
+					local key = h.key or h
+					group = { hit = h, count = 1, key = key, fresh = not previous[key] }
+					current[key] = true
 					seen[id] = group
 					groups[#groups + 1] = group
 				end
@@ -309,37 +312,35 @@ function SU.Refresh()
 				h.pct and h.pct <= 50 and "pos" or "text"))
 			local scanning = h.state == "scanning"
 			local staged = h.state == "staged"
-			row.bidBtn.text:SetText(scanning and h.wantBid and L("Checking…") or L("Bid +1c"))
-			row.buyBtn.text:SetText(staged and L("Confirm")
+			row.bidBtn:SetControlText(scanning and h.wantBid and L("Checking…") or L("Bid +1c"))
+			row.buyBtn:SetControlText(staged and L("Confirm")
 				or scanning and not h.wantBid and L("Checking…")
 				or h.state == "ready" and L("Buy now") or L("Buy"))
 			local canBid = open and not staged
 				and not (scanning and h.wantBid)
 				and not (h.state == "ready" and not live.id)
 			local canBuy = open and not scanning
-			row.bidBtn:SetEnabled(canBid)
-			row.bidBtn:SetAlpha(canBid and 1 or 0.55)
-			row.buyBtn:SetEnabled(canBuy)
-			row.buyBtn:SetAlpha(canBuy and 1 or 0.55)
+			row.bidBtn:SetControlEnabled(canBid)
+			row.buyBtn:SetControlEnabled(canBuy)
 			local hit = h
-			row.x:SetScript("OnClick", function()
+			row.x:SetAction(function()
 				hit.done = true
 				SU.Refresh()
 			end)
 			local function RowItem() return row.ctx or row.id end
 			W.ModifiedClick(row.bidBtn, RowItem)
 			W.ModifiedClick(row.buyBtn, RowItem)
-			row.bidBtn:SetScript("OnClick", function()
+			row.bidBtn:SetAction(function()
 				if IsModifiedClick() then return end
 				GM.Shopping.BidHit(hit)
 				SU.Refresh()
 			end)
-			row.buyBtn:SetScript("OnClick", function()
+			row.buyBtn:SetAction(function()
 				if IsModifiedClick() then return end
 				GM.Shopping.BuyHit(hit)
 				SU.Refresh()
 			end)
-			row:SetScript("OnClick", function(_, btn)
+			row:SetAction(function(_, btn)
 				if btn == "RightButton" then
 					if h.itemID then GM.TargetItem(h.itemID) end
 					return
@@ -357,11 +358,23 @@ function SU.Refresh()
 		local row, group = ui.rows[i], groups[i + ui.scroll]
 		if group then
 			-- a row that throws hides itself — the feed survives
-			if not pcall(PaintRow, row, group.hit, group.count, i) then row:Hide() end
+			if pcall(PaintRow, row, group.hit, group.count, i) then
+				if row.feedingKey ~= group.key then
+					W.NewAppearance(row, group.fresh and group.key or nil)
+					row.feedingKey = group.key
+				end
+			else
+				W.NewAppearance(row, nil)
+				row.feedingKey = nil
+				row:Hide()
+			end
 		else
+			W.NewAppearance(row, nil)
+			row.feedingKey = nil
 			row:Hide()
 		end
 	end
+	ui.hitKeys = current
 end
 
 -- ============ open/close ============

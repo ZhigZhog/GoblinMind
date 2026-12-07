@@ -37,14 +37,11 @@ local function Build()
 	ui.page = "posted"
 	ui.segs = {}
 	for i, p in ipairs({ { "POSTED", "posted" }, { "BAGS", "bags" } }) do
-		local b = CreateFrame("Button", nil, f)
-		b:SetSize(58, 16)
-		GM.Panel(b, "contLowest")
-		b.text = GM.MakeFontString(b, GM.FONT_BOLD, 9, "textDim")
-		b.text:SetPoint("CENTER")
-		b.text:SetText(p[1])
+		local b = W.Button(f, { w = 58, h = 16,
+			label = p[1], raw = true, fill = "contLowest",
+			selectedFill = "contHighest", selectedColor = "accent" })
 		b.key = p[2]
-		b:SetScript("OnClick", function()
+		b:SetAction(function()
 			ui.page = p[2]
 			ui.scroll, ui.bidScroll, ui.bagScroll = 0, 0, 0
 			MA.Refresh()
@@ -101,8 +98,7 @@ local function Build()
 	-- read-only log — no row action buttons; posted auctions on top,
 	-- our bids underneath (776 wide, 6 rows per pane)
 	local PANE_H = 22 + MINE_VISIBLE * ROW_H + 8
-	local fp = CreateFrame("Frame", nil, f)
-	GM.Panel(fp, "contLowest")
+	local fp = W.Panel(f, { fill = "contLowest" })
 	-- rows are mouse-enabled Buttons that blanket the pane — wheel
 	-- events land on THEM, not the pane, so the row pool forwards
 	-- the same handler or rows 7+ stay unreachable
@@ -126,15 +122,11 @@ local function Build()
 	ui.mCount:SetPoint("TOPRIGHT", -8, -7)
 	ui.mRows = {}
 	for i = 1, MINE_VISIBLE do
-		local row = CreateFrame("Button", nil, fp)
-		row:SetSize(760, ROW_H - 2)
+		local row = W.RowButton(fp, { w = 760, h = ROW_H - 2,
+			wheel = PostedWheel, stripe = i, highlight = true, itemField = "tipID" })
 		row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
 		-- rows blanket the pane — forward the wheel so scrolling
 		-- works over a row, not just the gutters
-		row:EnableMouseWheel(true)
-		row:SetScript("OnMouseWheel", PostedWheel)
-		W.Zebra(row, i)
-		W.HoverTint(row)
 		row.icon = row:CreateTexture(nil, "ARTWORK")
 		row.icon:SetSize(16, 16)
 		row.icon:SetPoint("LEFT", 4, 0)
@@ -169,21 +161,12 @@ local function Build()
 		row.stat:SetWordWrap(false)
 		row.time = GM.MakeFontString(row, GM.FONT, 9, "textDim")
 		row.time:SetPoint("LEFT", 640, 0)
-		row:SetScript("OnEnter", function(self)
-			if self.tipID then
-				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-				GameTooltip:SetItemByID(self.tipID)
-				GameTooltip:Show()
-			end
-		end)
-		row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		ui.mRows[i] = row
 	end
 	ui.fEmpty = GM.MakeFontString(fp, GM.FONT, 10, "textDim")
 	ui.fEmpty:SetPoint("CENTER", 0, -10)
 
-	local bp = CreateFrame("Frame", nil, f)
-	GM.Panel(bp, "contLowest")
+	local bp = W.Panel(f, { fill = "contLowest" })
 	-- same blanket-row problem as the posted pane — shared handler,
 	-- rows forward it below
 	local function BidWheel(_, d)
@@ -205,13 +188,9 @@ local function Build()
 	ui.bCount:SetPoint("TOPRIGHT", -8, -7)
 	ui.bRows = {}
 	for i = 1, MINE_VISIBLE do
-		local row = CreateFrame("Button", nil, bp)
-		row:SetSize(760, ROW_H - 2)
+		local row = W.RowButton(bp, { w = 760, h = ROW_H - 2,
+			wheel = BidWheel, stripe = i, highlight = true, itemField = "tipID" })
 		row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
-		row:EnableMouseWheel(true)
-		row:SetScript("OnMouseWheel", BidWheel)
-		W.Zebra(row, i)
-		W.HoverTint(row)
 		row.icon = row:CreateTexture(nil, "ARTWORK")
 		row.icon:SetSize(16, 16)
 		row.icon:SetPoint("LEFT", 4, 0)
@@ -235,22 +214,11 @@ local function Build()
 		row.stat:SetWidth(40)
 		row.stat:SetJustifyH("LEFT")
 		row.stat:SetWordWrap(false)
-		local act = CreateFrame("Button", nil, row)
-		act:SetSize(56, 16)
+		local act = W.Button(row, { w = 56, h = 16,
+			size = 8, textColor = "accent", fill = "contHigh" })
 		act:SetPoint("RIGHT", -4, 0)
-		GM.Panel(act, "contHigh")
-		act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "accent")
-		act.text:SetPoint("CENTER")
 		act.text:SetText("REBID")
 		row.act = act
-		row:SetScript("OnEnter", function(self)
-			if self.tipID then
-				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-				GameTooltip:SetItemByID(self.tipID)
-				GameTooltip:Show()
-			end
-		end)
-		row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		ui.bRows[i] = row
 	end
 	ui.bEmpty = GM.MakeFontString(bp, GM.FONT, 10, "textDim")
@@ -260,19 +228,12 @@ local function Build()
 	ui.excl = {}
 	ui.bagRows = {}
 	for i = 1, VISIBLE do
-		local row = CreateFrame("Button", nil, host)
-		row:SetSize(768, ROW_H - 2)
+		local row = W.RowButton(host, { w = 768, h = ROW_H - 2,
+			wheel = BagWheel, stripe = i, highlight = true })
 		row:SetPoint("TOPLEFT", 0, -((i - 1) * ROW_H))
-		row:EnableMouseWheel(true)
-		row:SetScript("OnMouseWheel", BagWheel)
-		W.Zebra(row, i)
-		W.HoverTint(row)
-		row.chk = CreateFrame("Button", nil, row)
-		row.chk:SetSize(14, 14)
+		row.chk = W.Button(row, { w = 14, h = 14,
+			size = 10, textColor = "accent", fill = "contLowest", border = "outlineVar" })
 		row.chk:SetPoint("LEFT", 4, 0)
-		GM.Panel(row.chk, "contLowest", "outlineVar")
-		row.chk.text = GM.MakeFontString(row.chk, GM.FONT_BOLD, 10, "accent")
-		row.chk.text:SetPoint("CENTER")
 		row.icon = row:CreateTexture(nil, "ARTWORK")
 		row.icon:SetSize(18, 18)
 		row.icon:SetPoint("LEFT", 24, 0)
@@ -430,9 +391,7 @@ function MA.Refresh(vm)
 	if not ui then return end
 	vm = vm or Data()
 	for _, b in ipairs(ui.segs) do
-		local sel = b.key == ui.page
-		b._gmBg:SetColorTexture(GM.RGB(sel and "contHighest" or "contLowest"))
-		b.text:SetTextColor(GM.RGB(sel and "accent" or "textDim"))
+		b:SetControlSelected(b.key == ui.page)
 	end
 	local posted = ui.page == "posted"
 	ui.freshness:SetText(vm.freshness)
@@ -500,7 +459,7 @@ function MA.RefreshPosted(vm)
 				and format("%dh%02dm", floor(tl / 3600), floor(tl % 3600 / 60))
 				or tl >= 60 and format("%dm", floor(tl / 60))
 				or "<1m") or "—")
-			row:SetScript("OnClick", function()
+			row:SetAction(function()
 				if not r.id then return end
 				if IsModifiedClick() then GM.Ops.Click(r)
 				else GM.TargetItem(r.id, r.link, r.key) end
@@ -545,7 +504,7 @@ function MA.RefreshPosted(vm)
 			-- AH is open (PlaceBid needs the session anyway)
 			if st == "outbid" and cur and GM.AH.open then
 				row.act:Show()
-				row.act:SetScript("OnClick", function()
+				row.act:SetAction(function()
 					GM.Ops.Bid(r.ctx or id,
 						{ aid = aid, qty = r.qty, total = cur + 1, buyout = r.buyout })
 					GM.Time.After(0.5, MA.Refresh)
@@ -553,7 +512,7 @@ function MA.RefreshPosted(vm)
 			else
 				row.act:Hide()
 			end
-			row:SetScript("OnClick", function()
+			row:SetAction(function()
 				if not r.id then return end
 				if IsModifiedClick() then GM.Ops.Click(r)
 				else GM.TargetItem(r.id, r.link, r.key) end
@@ -611,11 +570,11 @@ function MA.RefreshBags(vm)
 			row.verdict:SetTextColor(GM.RGB(vc))
 			row.chk.text:SetText(r.checked and "×" or "")
 			local id = r.id
-			row.chk:SetScript("OnClick", function()
+			row.chk:SetAction(function()
 				ui.excl[id] = not ui.excl[id] and true or nil
 				MA.Refresh()
 			end)
-			row:SetScript("OnClick", function()
+			row:SetAction(function()
 				if not r.id then return end
 				if IsModifiedClick() then GM.Ops.Click(r)
 				else GM.TargetItem(r.id, r.link, r.key) end

@@ -23,75 +23,385 @@ end
 
 local HL_R, HL_G, HL_B = nil
 
--- paneled action button: contHigh base, contHighest+text on hover
-function W.Btn(parent, w, label, fn)
-	local b = CreateFrame("Button", nil, parent)
-	b:SetSize(w, 20)
-	GM.Panel(b, "contHigh")
-	b.text = GM.MakeFontString(b, GM.FONT_BOLD, 9, "textDim")
-	b.text:SetPoint("CENTER")
-	b.text:SetWidth(w - 8)
-	b.text:SetWordWrap(false)
-	b.text:SetText(LT(label))
-	b:SetScript("OnEnter", function()
-		if b._gmBg then b._gmBg:SetColorTexture(GM.RGB("contHighest")) end
-		b.text:SetTextColor(GM.RGB("text"))
+function W.FieldLabel(parent, text, x, y, width)
+	local fs = GM.MakeFontString(parent, GM.FONT, 10, "text")
+	fs:SetPoint("TOPLEFT", x or 12, -y)
+	fs:SetWidth(width or 200)
+	fs:SetJustifyH("LEFT")
+	fs:SetText(text)
+	return fs
+end
+
+function W.ChartLabel(parent, art, x, y, text, color, size, justify)
+	local fs = GM.MakeFontString(parent, GM.FONT, size or 9, color or "textDim")
+	tinsert(art, fs)
+	fs:SetPoint(justify == "LEFT" and "BOTTOMLEFT"
+		or justify == "RIGHT" and "BOTTOMRIGHT" or "CENTER",
+		parent, "BOTTOMLEFT", x, y)
+	fs:SetJustifyH(justify or "CENTER")
+	fs:SetText(text)
+	return fs
+end
+
+local animations = setmetatable({}, { __mode = "k" })
+
+function W.CancelAnim(node, channel)
+	local active = animations[node]
+	channel = channel or "alpha"
+	local job = active and active[channel]
+	if not job then return end
+	active[channel] = nil
+	if job.cancel then job.cancel() end
+	if job.restore then pcall(job.restore) end
+end
+
+function W.Anim(node, opts)
+	local kind = opts.kind or "fade"
+	local channel = opts.channel or (kind == "slide" and "offset" or "alpha")
+	W.CancelAnim(node, channel)
+	local time = GM.Time
+	local draw = opts.draw or function(v) node:SetAlpha(v) end
+	local from, to = opts.from, opts.to
+	local duration = opts.duration or 0.12
+	local final = kind == "pulse" and from or to
+	local function Draw(v)
+		local ok, err = pcall(draw, v)
+		if not ok and GM.Print then pcall(GM.Print, err) end
+		return ok
+	end
+	if not (time and time.FrameJob) or duration <= 0 then
+		if Draw(final) and opts.onDone then pcall(opts.onDone) end
+		return
+	end
+	if not Draw(from) then return end
+	local active = animations[node] or {}
+	animations[node] = active
+	local job = { restore = function() draw(final) end }
+	active[channel] = job
+	local start = time.Monotonic()
+	job.cancel = time.FrameJob(function(now)
+		if active[channel] ~= job then return end
+		if node.IsVisible and not node:IsVisible() then
+			W.CancelAnim(node, channel)
+			if opts.onDone then opts.onDone() end
+			return
+		end
+		local p = math.min(1, math.max(0, (now - start) / duration))
+		local v = kind == "pulse" and (1 - math.abs(2 * p - 1)) or p
+		if not Draw(from + (to - from) * v) or p == 1 then
+			if active[channel] == job then
+				active[channel] = nil
+				if opts.onDone then opts.onDone() end
+			end
+			return
+		end
+		return active[channel] == job
 	end)
-	b:SetScript("OnLeave", function()
-		if b._gmBg then b._gmBg:SetColorTexture(GM.RGB("contHigh")) end
-		b.text:SetTextColor(GM.RGB("textDim"))
+end
+
+function W.Pulse(node)
+	W.Anim(node, { kind = "pulse", from = 1, to = 0.76, duration = 0.18 })
+end
+
+local function FadeIn(node)
+	W.Anim(node, { from = 0.86, to = 1, duration = 0.10 })
+end
+
+function W.FadeOnShow(node)
+	local time = GM.Time
+	if not (time and time.FrameJob and node.SetAlpha and node.HookScript) then return end
+	node:HookScript("OnShow", FadeIn)
+	node:HookScript("OnHide", function(self) W.CancelAnim(self) end)
+end
+
+-- Only the decorative surface lingers; the real controls and lifecycle
+-- (including protected-action and session hooks) disappear immediately.
+local function FadeSurface(node, fill, border)
+	if not (GM.Time and GM.Time.FrameJob and node.GetCenter and node:IsVisible()) then return end
+	local x, y = node:GetCenter()
+	local w, h = node:GetSize()
+	if not (x and y and w > 0 and h > 0) then return end
+	local surface = node._closeSurface
+	if not surface then
+		surface = CreateFrame("Frame", nil, UIParent)
+		surface:EnableMouse(false)
+		surface:SetFrameLevel(node:GetFrameLevel())
+		surface:SetFrameStrata(node:GetFrameStrata())
+		local paint = node._windowPaint or GM.Panel
+		paint(surface, fill, border)
+		node._closeSurface = surface
+		node:HookScript("OnShow", function()
+			W.CancelAnim(surface)
+			surface:Hide()
+		end)
+	end
+	surface:SetSize(w, h)
+	surface:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x, y)
+	surface:Show()
+	W.Anim(surface, { from = 0.30, to = 0, duration = 0.09,
+		onDone = function() surface:Hide() end })
+end
+
+function W.CloseWindow(node)
+	pcall(FadeSurface, node, node._windowFill, node._windowBorder)
+	node:Hide()
+end
+
+function W.SetPanelShown(node, shown)
+	if not shown then pcall(FadeSurface, node, node._panelFill, node._panelBorder) end
+	node:SetShown(not not shown)
+end
+
+function W.NewAppearance(node, key)
+	if node._appearanceKey == key then return end
+	node._appearanceKey = key
+	if key ~= nil then FadeIn(node) else W.CancelAnim(node) end
+end
+
+function W.Button(parent, opts)
+	local b = CreateFrame("Button", nil, parent, opts.template)
+	if opts.w then b:SetSize(opts.w, opts.h or 20) end
+	if not opts.w and opts.h then b:SetHeight(opts.h) end
+	local color = opts.color or GM.RGB
+	local baseText = opts.textColor or "textDim"
+	local paintFill = opts.paintFill or GM.Panel
+	local action = opts.onClick
+	local label = opts.raw and opts.label or LT(opts.label)
+	local text
+	if not opts.noLabel then
+		text = opts.makeLabel and opts.makeLabel(b)
+			or GM.MakeFontString(b, opts.font or GM.FONT_BOLD, opts.size or 9, baseText)
+		b.text = text
+		if opts.fillLabel then text:SetAllPoints()
+		elseif opts.textPoint then text:SetPoint(unpack(opts.textPoint))
+		else text:SetPoint("CENTER") end
+		if opts.textWidth then text:SetWidth(opts.textWidth) end
+		if opts.wrap == false then text:SetWordWrap(false) end
+		if label ~= nil then text:SetText(label) end
+	end
+	local enabled, busy, selected, hovered, pressed = true
+	local busyText
+
+	local function Paint()
+		local fill, ink = opts.fill, baseText
+		if busy and (enabled or not opts.disabledBeforeBusy) then
+			fill, ink = opts.busyFill or fill, opts.busyColor or ink
+		elseif not enabled then
+			fill, ink = opts.disabledFill or fill, opts.disabledColor or ink
+		elseif pressed and opts.pressFill then
+			fill, ink = opts.pressFill, opts.pressColor or ink
+		elseif selected and not (opts.hoverSelected and hovered) then
+			fill, ink = opts.selectedFill or fill, opts.selectedColor or ink
+		elseif hovered then
+			fill, ink = opts.hoverFill or fill, opts.hoverColor or ink
+		end
+		if fill then paintFill(b, fill, opts.border) end
+		if text then text:SetTextColor(color(ink)) end
+		if opts.disabledAlpha then b:SetAlpha((enabled and not busy) and 1 or opts.disabledAlpha) end
+	end
+
+	function b:SetControlText(value)
+		label = value
+		if text then text:SetText((busy and not opts.stickyBusyText and busyText) or label or "") end
+	end
+	function b:SetAction(fn) action = fn end
+	function b:SetControlTextColor(key) baseText = key Paint() end
+	function b:IsControlEnabled() return enabled end
+	function b:IsControlSelected() return not not selected end
+	function b:SetControlEnabled(value)
+		enabled = not not value
+		pressed = nil
+		if opts.resetHoverOnState then hovered = nil end
+		self:SetEnabled(enabled and not busy)
+		if opts.disableMouse then self:EnableMouse(enabled) end
+		Paint()
+	end
+	function b:SetControlBusy(value, text)
+		busy, busyText = not not value, text
+		pressed = nil
+		if opts.resetHoverOnState then hovered = nil end
+		self:SetEnabled(enabled and not busy)
+		if opts.stickyBusyText then
+			if text then self:SetControlText(text) end
+		elseif label ~= nil or busyText ~= nil then
+			self:SetControlText(label)
+		end
+		Paint()
+	end
+	function b:SetControlSelected(value)
+		selected = not not value
+		if opts.resetHoverOnState then hovered = nil end
+		Paint()
+	end
+	b:SetScript("OnClick", function(self, ...)
+		if enabled and not busy and action then
+			action(self, ...)
+			if opts.clickPulse then pcall(W.Pulse, self) end
+		end
 	end)
-	b:SetScript("OnClick", fn)
+	if opts.hoverFill or opts.hoverColor or opts.onEnter or opts.onLeave or opts.pressFill then
+		b:SetScript("OnEnter", function(self)
+			hovered = true
+			if enabled and not busy and (not self.IsEnabled or self:IsEnabled()) then Paint() end
+			if opts.onEnter then opts.onEnter(self) end
+		end)
+		b:SetScript("OnLeave", function(self)
+			hovered, pressed = nil, nil
+			if enabled and not busy and (not self.IsEnabled or self:IsEnabled()) then Paint() end
+			if opts.onLeave then opts.onLeave(self) end
+		end)
+	end
+	if opts.pressFill then
+		b:SetScript("OnMouseDown", function(_, button)
+			if button == "LeftButton" and enabled and not busy then pressed = true Paint() end
+		end)
+		b:SetScript("OnMouseUp", function()
+			pressed = nil
+			Paint()
+		end)
+	end
+	if opts.tip then W.Tip(b, opts.tip) end
+	if opts.disabled then b:SetControlEnabled(false) else Paint() end
 	return b
 end
 
--- editbox with hint placeholder, bordered
-function W.EditBox(parent, w, hint)
-	local eb = CreateFrame("EditBox", nil, parent)
-	eb:SetSize(w, 18)
+function W.CheckButton(parent, opts)
+	local b = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+	b:SetSize(opts.w, opts.h)
+	b.text = GM.MakeFontString(b, GM.FONT, 9, "textDim")
+	b.text:SetPoint("LEFT", b, "RIGHT", 0, 0)
+	b.text:SetText(opts.label)
+	if opts.onClick then b:HookScript("OnClick", opts.onClick) end
+	return b
+end
+
+if GM.ui then GM.ui.widgets = W end
+
+function W.Btn(parent, w, label, fn, opts)
+	opts = opts or {}
+	return W.Button(parent, { w = w, label = label, onClick = fn,
+		fill = "contHigh", hoverFill = "contHighest", hoverColor = "text",
+		disabledAlpha = opts.disabledAlpha, disabledColor = opts.disabledColor,
+		textColor = opts.textColor,
+		textWidth = w - 8, wrap = false })
+end
+
+function W.BindCommit(edit, commit)
+	edit:SetScript("OnEnterPressed", commit)
+end
+
+function W.Edit(parent, opts)
+	local eb = CreateFrame("EditBox", nil, parent, opts.template)
+	local h = opts.h or 18
+	if opts.w then eb:SetSize(opts.w, h) end
 	eb:SetAutoFocus(false)
-	eb:SetFont(GM.FONT, 10, "")
-	eb:SetTextColor(GM.RGB("text"))
-	eb:SetTextInsets(6, 4, 0, 0)
-	GM.Panel(eb, "contLowest")
-	local lh = LT(hint)
-	eb:SetText(lh or "")
-	eb:SetTextColor(GM.RGB(hint and "textDim" or "text"))
-	eb:SetScript("OnEditFocusGained", function()
-		if lh and eb:GetText() == lh then
-			eb:SetText("")
-			eb:SetTextColor(GM.RGB("text"))
+	eb:SetFont(opts.font or GM.FONT, opts.size or 10, "")
+	local textColor = opts.textColor or "text"
+	eb:SetTextColor((opts.color or GM.RGB)(textColor))
+	local mode = opts.mode
+	local hint = opts.raw and opts.hint or LT(opts.hint)
+	local inset = opts.inset or (mode == "mark" and 5 or mode == "overlay" and 4 or 6)
+	if not opts.nativeInsets then
+		eb:SetTextInsets(inset, opts.rightInset or 4, opts.verticalInset or 0, opts.verticalInset or 0)
+	end
+	if opts.multiline then eb:SetMultiLine(true) end
+	if opts.maxLetters then eb:SetMaxLetters(opts.maxLetters) end
+	if mode == "mark" then
+		local bg = eb:CreateTexture(nil, "BACKGROUND")
+		bg:SetAllPoints()
+		bg:SetColorTexture(GM.RGB("contLowest"))
+		local mark = eb:CreateTexture(nil, "ARTWORK")
+		mark:SetSize(2, h - 2)
+		mark:SetPoint("TOPLEFT", eb, "TOPLEFT", 0, -1)
+		mark:SetColorTexture(GM.RGB("outlineVar"))
+		eb.mark = mark
+	elseif opts.background then
+		local bg = eb:CreateTexture(nil, "BACKGROUND")
+		bg:SetAllPoints()
+		bg:SetColorTexture(GM.RGB(opts.background))
+	elseif not opts.noPanel then
+		GM.Panel(eb, opts.fill or "contLowest")
+	end
+	local function SyncHint(self)
+		self.hint:SetShown(self:GetText() == "" and (not opts.hideHintOnFocus or not self:HasFocus()))
+	end
+	if mode == "overlay" then
+		eb.hint = opts.makeHint and opts.makeHint(eb)
+			or GM.MakeFontString(eb, GM.FONT, 9, "textDim")
+		if not opts.makeHint then eb.hint:SetPoint("LEFT", inset, 0) end
+		eb.hint:SetText(hint)
+		function eb:SetControlText(text)
+			self:SetText(text or "")
+			self.dirty = nil
+			SyncHint(self)
 		end
-		-- focused fields read as active: brighten the fill
-		if eb._gmBg then eb._gmBg:SetColorTexture(GM.RGB("contMedium")) end
+	elseif opts.focusPlaceholder or (mode ~= "mark" and (not opts.nativeText or opts.text ~= nil)) then
+		eb:SetText(opts.text or hint or "")
+		eb:SetTextColor(GM.RGB(hint and "textDim" or textColor))
+	end
+	if mode == "mark" or mode == "overlay" or opts.onChange or opts.readOnlyText then
+		eb:SetScript("OnTextChanged", function(self, user)
+			if mode == "overlay" then
+				SyncHint(self)
+				if opts.trackDirty and user then self.dirty = true end
+			elseif mode == "mark" and user then
+				self.dirty = true
+				if opts.markOnChange ~= false then W.SetMark(self, "dirty") end
+			end
+			if opts.readOnlyText and user then
+				self:SetText(opts.readOnlyText())
+				self:HighlightText()
+			end
+			if opts.onChange then opts.onChange(self, user) end
+		end)
+	end
+	local focusTint = not opts.noFocusTint and mode ~= "overlay" and mode ~= "mark"
+	if focusTint or opts.hideHintOnFocus or opts.focusPlaceholder or opts.onFocus or opts.readOnlyText then
+		eb:SetScript("OnEditFocusGained", function(self)
+			if opts.hideHintOnFocus then SyncHint(self) end
+			if focusTint or opts.focusPlaceholder then
+				if hint and self:GetText() == hint then
+					self:SetText("")
+					self:SetTextColor(GM.RGB("text"))
+				end
+				if focusTint and not opts.readOnlyText and self._gmBg then
+					self._gmBg:SetColorTexture(GM.RGB("contMedium"))
+				end
+			end
+			if opts.readOnlyText then self:HighlightText() end
+			if opts.onFocus then opts.onFocus(self) end
+		end)
+	end
+	if focusTint or opts.hideHintOnFocus or opts.trackDirty or opts.onBlur then
+		eb:SetScript("OnEditFocusLost", function(self)
+			if opts.hideHintOnFocus then SyncHint(self) end
+			if opts.trackDirty then self.dirty = nil end
+			if focusTint and self._gmBg then
+				self._gmBg:SetColorTexture(GM.RGB("contLowest"))
+			end
+			if opts.onBlur then opts.onBlur(self) end
+		end)
+	end
+	eb:SetScript("OnEscapePressed", function(self)
+		if mode == "mark" or opts.trackDirty then self.dirty = nil end
+		if not opts.keepFocusOnEscape then self:ClearFocus() end
+		if opts.onEscape then opts.onEscape() end
 	end)
-	eb:SetScript("OnEditFocusLost", function()
-		if eb._gmBg then eb._gmBg:SetColorTexture(GM.RGB("contLowest")) end
-	end)
-	eb:SetScript("OnEscapePressed", function() eb:ClearFocus() end)
-	eb:SetScript("OnEnterPressed", function() eb:ClearFocus() end)
+	if focusTint or opts.clearOnEnter or opts.onCommit then
+		W.BindCommit(eb, function(self)
+			if opts.trackDirty then self.dirty = nil self:ClearFocus() end
+			if opts.onCommit then opts.onCommit(self) else self:ClearFocus() end
+		end)
+	end
 	return eb
 end
 
--- same bordered editbox, but the hint is an OVERLAY fontstring —
--- it survives focus and reads as a label instead of pre-filled
--- text (W.EditBox clears its hint on focus)
-function W.HintEdit(parent, w, hint)
-	local e = CreateFrame("EditBox", nil, parent)
-	e:SetSize(w, 18)
-	e:SetAutoFocus(false)
-	e:SetFont(GM.FONT, 10, "")
-	e:SetTextColor(GM.RGB("text"))
-	e:SetTextInsets(4, 4, 0, 0)
-	GM.Panel(e, "contLowest")
-	e.hint = GM.MakeFontString(e, GM.FONT, 9, "textDim")
-	e.hint:SetPoint("LEFT", 4, 0)
-	e.hint:SetText(LT(hint))
-	e:SetScript("OnTextChanged", function(s)
-		s.hint:SetShown(s:GetText() == "")
-	end)
-	e:SetScript("OnEscapePressed", function(s) s:ClearFocus() end)
-	return e
+function W.EditBox(parent, w, hint, onChange)
+	return W.Edit(parent, { w = w, hint = hint, onChange = onChange })
+end
+
+function W.HintEdit(parent, w, hint, onChange)
+	return W.Edit(parent, { w = w, hint = hint, mode = "overlay", onChange = onChange })
 end
 
 -- canonical display for money input: "10g", "5s", "1g 2s 30c"
@@ -316,6 +626,95 @@ function W.HintHide()
 	if hint then hint:Hide() end
 end
 
+function W.Tooltip(frame, opts, layer)
+	layer = layer or "widget"
+	local bindings = frame._gmTooltips
+	if not bindings then
+		bindings = {}
+		frame._gmTooltips = bindings
+	end
+	local bound = bindings[layer]
+	bindings[layer] = opts
+	if bound then return end
+	frame:HookScript("OnEnter", function(self)
+		local tip = bindings[layer]
+		if tip.show then tip.show(self) end
+	end)
+	frame:HookScript("OnLeave", function(self)
+		local tip = bindings[layer]
+		if tip.hide then tip.hide(self) end
+	end)
+	frame:HookScript("OnHide", function(self)
+		local tip = bindings[layer]
+		if tip.hideOnHide and tip.hide then tip.hide(self) end
+	end)
+end
+
+local function RichHintFrame(ctx, SP)
+	if ctx._hint then return ctx._hint end
+	local f = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+	f:SetFrameStrata("TOOLTIP")
+	f:SetClampedToScreen(true)
+	ctx:Fill(f, "contMedium")
+	ctx:Border(f, "outline")
+	f:Hide()
+
+	local ttl = f:CreateFontString(nil, "OVERLAY")
+	ttl:SetPoint("TOPLEFT", SP.md, -SP.sm)
+	ttl:SetFont(ctx:Font("semibold"), 14 * ctx.textScale, "")
+	ttl:SetTextColor(ctx:Color("accent"))
+	f._ttl = ttl
+
+	local body = f:CreateFontString(nil, "OVERLAY")
+	body:SetPoint("TOPLEFT", SP.md, -(SP.sm + 18))
+	body:SetFont(ctx:Font("regular"), 14 * ctx.textScale, "")
+	body:SetTextColor(ctx:Color("text"))
+	body:SetWidth(280)
+	body:SetWordWrap(true)
+	body:SetJustifyH("LEFT")
+	f._body = body
+	ctx._hint = f
+	return f
+end
+
+-- ctx:HintShow(target, content) — content = string, or
+-- {title=, body=, glossary={{"code","def"},...}}
+function W.RichHintShow(self, target, content, SP)
+	local f = RichHintFrame(self, SP)
+	local title, body = "", ""
+	local gloss
+	if type(content) == "table" then
+		title = content.title or ""
+		body = content.body or ""
+		gloss = content.glossary
+	else
+		body = content or ""
+	end
+	f._ttl:SetText(title)
+	f._ttl:SetShown(title ~= "")
+	local h = SP.sm + (title ~= "" and 18 or 0)
+	f._body:SetPoint("TOPLEFT", SP.md, -(h + 2))
+	f._body:SetText(body)
+	if gloss and #gloss > 0 then
+		local parts = { body }
+		for _, g in ipairs(gloss) do
+			parts[#parts + 1] = ("|cff%s%s|r — %s")
+				:format(self:Hex("accent"), g[1], g[2])
+		end
+		f._body:SetText(table.concat(parts, "\n"))
+	end
+	f:SetWidth(300)
+	f:SetHeight(h + 2 + f._body:GetStringHeight() + SP.sm)
+	f:ClearAllPoints()
+	f:SetPoint("TOPLEFT", target, "BOTTOMLEFT", 0, -4)
+	f:Show()
+	return f
+end
+
+function W.RichHintHide(self)
+	if self._hint then self._hint:Hide() end
+end
+
 function W.Tip(f, linesFn)
 	-- accepts a fn returning lines, a lines table, a plain
 	-- string, or nil (no tip)
@@ -331,13 +730,10 @@ function W.Tip(f, linesFn)
 	-- hover. Re-calling swaps the data, never stacks — a Tip() left
 	-- inside a render loop piled a hook pair per refresh until the
 	-- hover chain blew the C stack mid-craft-run
-	f._gmTipFn = linesFn
-	if f._gmTipBound then return end
-	f._gmTipBound = true
-	f:HookScript("OnEnter", function()
-		W.HintShow(f, f._gmTipFn and f._gmTipFn())
-	end)
-	f:HookScript("OnLeave", W.HintHide)
+	W.Tooltip(f, {
+		show = function(self) W.HintShow(self, linesFn(self)) end,
+		hide = W.HintHide,
+	}, "hint")
 end
 
 -- any modified click = Blizzard's default item action (ctrl+click =
@@ -426,39 +822,20 @@ function W.LinkChip(parent, w, h)
 end
 
 -- paneled action button, larger variant (contHigh + FONT_BOLD 10
--- accent, centered). No handlers wired — callers SetScript their own
--- OnClick; CraftingUI's secure OPEN overlay needs a bare button to
--- cover. Was an identical Btn triple in CraftingUI/GroupsUI/OpsUI.
+-- accent, centered). Callers bind actions with SetAction.
 function W.ActionBtn(parent, label, w, h, raw)
-	local b = CreateFrame("Button", nil, parent)
-	b:SetSize(w, h or 20)
-	GM.Panel(b, "contHigh")
-	b.text = GM.MakeFontString(b, GM.FONT_BOLD, 10, "accent")
-	b.text:SetPoint("CENTER")
-	b.text:SetWidth(w - 8)
-	b.text:SetWordWrap(false)
-	-- raw: dynamic data (board names) — LT on those logs
-	-- "unregistered L key" for every user-created value
-	b.text:SetText(raw and label or LT(label))
-	return b
+	return W.Button(parent, { w = w, h = h, label = label, raw = raw,
+		fill = "contHigh", size = 10, textColor = "accent",
+		textWidth = w - 8, wrap = false })
 end
 
 -- small text-× dismiss/remove button — textDim glyph that flashes
 -- err on hover (was four hand-rolled copies with only one having
 -- the hover; now they all do)
 function W.XBtn(parent, s)
-	local x = CreateFrame("Button", nil, parent)
-	x:SetSize(s or 14, s or 14)
-	x.text = GM.MakeFontString(x, GM.FONT_BOLD, (s or 14) - 4, "textDim")
-	x.text:SetPoint("CENTER")
-	x.text:SetText("x")
-	x:SetScript("OnEnter", function()
-		x.text:SetTextColor(GM.RGB("err"))
-	end)
-	x:SetScript("OnLeave", function()
-		x.text:SetTextColor(GM.RGB("textDim"))
-	end)
-	return x
+	s = s or 14
+	return W.Button(parent, { w = s, h = s, label = "x", raw = true,
+		size = s - 4, hoverColor = "err" })
 end
 
 -- status line setter — the ui.footer pattern in the takeover windows
@@ -470,35 +847,8 @@ end
 -- marked editbox: 2px edge mark goes accent when the user edits
 -- (eb.dirty set), Escape drops dirty + clears focus. onEscape fires
 -- after ClearFocus — pass the module's Refresh so the row repaints.
--- Was an identical pair in GroupsUI/OpsUI (GroupsUI layers its own
--- OnEditFocusGained capture on top via SetScript).
 function W.DirtyEditBox(parent, w, h, onEscape)
-	local eb = CreateFrame("EditBox", nil, parent)
-	eb:SetSize(w, h or 20)
-	eb:SetAutoFocus(false)
-	eb:SetFont(GM.FONT, 10, "")
-	eb:SetTextColor(GM.RGB("text"))
-	eb:SetTextInsets(5, 4, 0, 0)
-	local bg = eb:CreateTexture(nil, "BACKGROUND")
-	bg:SetAllPoints()
-	bg:SetColorTexture(GM.RGB("contLowest"))
-	local mark = eb:CreateTexture(nil, "ARTWORK")
-	mark:SetSize(2, (h or 20) - 2)
-	mark:SetPoint("TOPLEFT", eb, "TOPLEFT", 0, -1)
-	mark:SetColorTexture(GM.RGB("outlineVar"))
-	eb.mark = mark
-	eb:SetScript("OnEscapePressed", function(self)
-		self.dirty = nil
-		self:ClearFocus()
-		if onEscape then onEscape() end
-	end)
-	eb:SetScript("OnTextChanged", function(self, user)
-		if user then
-			self.dirty = true
-			self.mark:SetColorTexture(GM.RGB("accent"))
-		end
-	end)
-	return eb
+	return W.Edit(parent, { w = w, h = h or 20, mode = "mark", onEscape = onEscape })
 end
 
 -- dirty-mark paint for W.DirtyEditBox: the 2px edge strip reads
@@ -509,9 +859,8 @@ function W.SetMark(eb, state)
 			or state == "dirty" and "accent" or "outlineVar"))
 end
 
--- scrollable multiline editbox — returns (scroll, eb). Callers
--- keep their own esc/enter handling and geometry
-function W.ScrollEdit(parent, w)
+-- scrollable multiline editbox — returns (scroll, eb)
+function W.ScrollEdit(parent, w, onEscape)
 	local scroll = CreateFrame("ScrollFrame", nil, parent,
 		"UIPanelScrollFrameTemplate")
 	GM.Panel(scroll, "contLowest")
@@ -521,6 +870,7 @@ function W.ScrollEdit(parent, w)
 	eb:SetFont(GM.FONT, 10, "")
 	eb:SetTextColor(GM.RGB("text"))
 	eb:SetWidth(w or 500)
+	if onEscape then eb:SetScript("OnEscapePressed", onEscape) end
 	scroll:SetScrollChild(eb)
 	return scroll, eb
 end
@@ -528,20 +878,62 @@ end
 -- text segment button (toggle-strip member) + selected-state paint.
 -- Was an identical Segment/PaintSeg pair in GroupsUI/OpsUI.
 function W.Segment(parent, label, w, h)
-	local b = CreateFrame("Button", nil, parent)
-	b:SetSize(w, h or 18)
-	GM.Panel(b, "contLowest")
-	b.text = GM.MakeFontString(b, GM.FONT_BOLD, 9, "textDim")
-	b.text:SetPoint("CENTER")
-	b.text:SetWidth(w - 8)
-	b.text:SetWordWrap(false)
-	b.text:SetText(LT(label))
-	return b
+	return W.Button(parent, { w = w, h = h or 18, label = label,
+		fill = "contLowest", selectedFill = "contHighest",
+		selectedColor = "accent", textWidth = w - 8, wrap = false })
 end
 
 function W.PaintSeg(b, selected)
-	b._gmBg:SetColorTexture(GM.RGB(selected and "contHighest" or "contLowest"))
-	b.text:SetTextColor(GM.RGB(selected and "accent" or "textDim"))
+	b:SetControlSelected(selected)
+end
+
+function W.BoolSegments(parent, onChange, get, set)
+	local holder = CreateFrame("Frame", nil, parent)
+	holder:SetSize(76, 18)
+	local function Segment(label, value)
+		return W.Button(holder, { w = 38, h = 18, font = GM.FONT_MED,
+			label = label, raw = true, fill = "contHigh", selectedColor = "accent",
+			onClick = function()
+				set(value)
+				holder.paint()
+				onChange()
+			end })
+	end
+	local on = Segment("On", true)
+	local off = Segment("Off", false)
+	on:SetPoint("LEFT")
+	off:SetPoint("LEFT", on, "RIGHT", 1, 0)
+	function holder.paint()
+		local value = get()
+		on:SetControlSelected(value)
+		off:SetControlSelected(not value)
+	end
+	holder.paint()
+	return holder
+end
+
+function W.CycleButton(parent, onChange, w, get, set, domain, display)
+	local b = W.Button(parent, { w = w or 76, h = 18, font = GM.FONT_MED,
+		fill = "contHigh", textColor = "text" })
+	function b.paint()
+		local value = get()
+		b:SetControlText(display and display[value] or tostring(value))
+	end
+	b:SetAction(function()
+		local value = get()
+		local nextValue = domain[1]
+		for i, v in ipairs(domain) do
+			if v == value then
+				nextValue = domain[i % #domain + 1]
+				break
+			end
+		end
+		set(nextValue)
+		b.paint()
+		onChange()
+	end)
+	b.paint()
+	return b
 end
 
 -- scanline fill of a polygon: each horizontal band lays one pooled
@@ -864,20 +1256,52 @@ end
 -- positions under the toolbar row — CraftingUI uses -52, OpsUI -34.
 -- Was two near-identical Panel()s; p.titleFs and p.count are both set
 -- so either consumer's field name resolves.
+function W.Panel(parent, opts)
+	local p = CreateFrame("Frame", nil, parent, opts.template)
+	if opts.x then p:SetPoint("TOPLEFT", opts.x, opts.y or 0) end
+	if opts.bottom then p:SetPoint("BOTTOM", 0, opts.bottom) end
+	if opts.w then
+		if opts.h then p:SetSize(opts.w, opts.h) else p:SetWidth(opts.w) end
+	end
+	if opts.clip then p:SetClipsChildren(true) end
+	if opts.fill ~= false then (opts.paint or GM.Panel)(p, opts.fill or "contLowest", opts.border) end
+	p._panelFill, p._panelBorder = opts.fill or "contLowest", opts.border
+	if opts.animate then W.FadeOnShow(p) end
+	if opts.title == nil then return p end
+	local t, count
+	if opts.headerHeight then
+		local hdr = CreateFrame("Frame", nil, p)
+		hdr:SetPoint("TOPLEFT", 0, 0)
+		hdr:SetPoint("TOPRIGHT", 0, 0)
+		hdr:SetHeight(opts.headerHeight)
+		opts.paint(hdr, "contMedium", false)
+		t = opts.makeLabel(hdr, "title")
+		t:SetPoint("LEFT", opts.pad, 0)
+		count = opts.makeLabel(hdr, "count")
+		count:SetPoint("RIGHT", -opts.pad, 0)
+		local divider = hdr:CreateTexture(nil, "BORDER")
+		divider:SetPoint("BOTTOMLEFT", 0, 0)
+		divider:SetPoint("BOTTOMRIGHT", 0, 0)
+		divider:SetHeight(1)
+		divider:SetColorTexture(opts.color("outlineVar"))
+		p.header = hdr
+	else
+		t = GM.MakeFontString(p, GM.FONT_BOLD, 9, "secondary")
+		t:SetPoint("TOPLEFT", 8, -6)
+		t:SetWordWrap(false)
+		count = GM.MakeFontString(p, GM.FONT, 9, "textDim")
+		count:SetPoint("TOPRIGHT", -8, -7)
+	end
+	t:SetText(opts.raw and opts.title or LT(opts.title))
+	p.title, p.titleFs = t, t
+	p.count = count
+	return p, t
+end
+
 function W.ColPanel(parent, x, w, title, topY, botY)
-	local p = CreateFrame("Frame", nil, parent)
-	p:SetPoint("TOPLEFT", x, topY or -52)
-	p:SetPoint("BOTTOM", 0, botY or 30)
-	p:SetWidth(w)
-	GM.Panel(p, "contLowest")
-	p:SetClipsChildren(true)
-	local t = GM.MakeFontString(p, GM.FONT_BOLD, 9, "secondary")
-	t:SetPoint("TOPLEFT", 8, -6)
-	t:SetText(LT(title))
-	p.titleFs = t
-	p.count = GM.MakeFontString(p, GM.FONT, 9, "textDim")
-	p.count:SetPoint("TOPRIGHT", -8, -7)
-	t:SetWordWrap(false)
+	local p = W.Panel(parent, {
+		x = x, y = topY or -52, bottom = botY or 30, w = w, title = title, clip = true,
+	})
 	return p
 end
 
@@ -893,20 +1317,7 @@ end
 -- collisions note in AGENTS.md). Returns (panel, titleFS) — the
 -- title fs lets callers recolor/wrap.
 function W.TitledPanel(f, title, x, y, w, h)
-	local p = CreateFrame("Frame", nil, f)
-	if x then
-		p:SetPoint("TOPLEFT", x, y or 0)
-		if w then p:SetSize(w, h or 20) end
-	end
-	GM.Panel(p, "contLowest")
-	local t = GM.MakeFontString(p, GM.FONT_BOLD, 9, "secondary")
-	t:SetPoint("TOPLEFT", 8, -6)
-	t:SetWordWrap(false)
-	t:SetText(LT(title))
-	p.title = t
-	p.count = GM.MakeFontString(p, GM.FONT, 9, "textDim")
-	p.count:SetPoint("TOPRIGHT", -8, -7)
-	return p, t
+	return W.Panel(f, { title = title, x = x, y = y, w = x and w, h = h or 20 })
 end
 
 function W.SwitchBtn(native, onClick, onShow)
@@ -947,7 +1358,20 @@ function W.EnsureSwitchBtn(ui, frame, onOpen, onPark)
 	end)
 end
 
-function W.HoverTint(row)
+function W.HoverTint(row, opts)
+	if opts then
+		if not row._guiuHoverT then
+			local tint = row:CreateTexture(nil, "OVERLAY")
+			tint:SetAllPoints()
+			tint:Hide()
+			row._guiuHoverT = tint
+			row:HookScript("OnEnter", function() tint:Show() end)
+			row:HookScript("OnLeave", function() tint:Hide() end)
+		end
+		row._guiuHoverT:SetColorTexture(opts.r or 1, opts.g or 1,
+			opts.b or 1, opts.a or 0.08)
+		return row._guiuHoverT
+	end
 	if not HL_R then HL_R, HL_G, HL_B = GM.RGB("contHighest") end
 	row.hl = row:CreateTexture(nil, "HIGHLIGHT")
 	row.hl:SetAllPoints()
@@ -965,6 +1389,79 @@ function W.Zebra(row, i)
 	row.bg:SetColorTexture(GM.RGB(
 		i % 2 == 0 and "contMedium" or "contLowest"))
 	return row
+end
+
+function W.ItemTooltip(target, getItem)
+	target:HookScript("OnEnter", function(self)
+		local id, link = getItem(self)
+		if not (id or link) then return end
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		if link then GameTooltip:SetHyperlink(link)
+		elseif GameTooltip.SetItemByID then GameTooltip:SetItemByID(id)
+		else GameTooltip:SetHyperlink("item:" .. id) end
+		GameTooltip:Show()
+	end)
+	target:HookScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+function W.RowButton(parent, opts)
+	local row = W.Button(parent, { w = opts.w, h = opts.h, fill = opts.fill,
+		border = opts.border, onClick = opts.onClick, noLabel = true,
+		onEnter = opts.onEnter, onLeave = opts.onLeave })
+	if opts.stripe then W.Zebra(row, opts.stripe) end
+	if opts.highlight then W.HoverTint(row) end
+	if opts.clicks then row:RegisterForClicks(unpack(opts.clicks)) end
+	if opts.wheel then
+		row:EnableMouseWheel(true)
+		row:SetScript("OnMouseWheel", opts.wheel)
+	end
+	if opts.itemField then
+		W.ItemTooltip(row, function(self) return self[opts.itemField] end)
+	end
+	return row
+end
+
+function W.MenuEntry(parent, opts)
+	local hover
+	local b = W.Button(parent, { h = opts.h or 18, font = GM.FONT, size = 10,
+		textColor = "text", selectedColor = "accent", wrap = false,
+		textPoint = { "LEFT", 6, 0 },
+		onEnter = function() hover:Show() end, onLeave = function() hover:Hide() end })
+	hover = b:CreateTexture(nil, "ARTWORK")
+	hover:SetAllPoints()
+	hover:SetColorTexture(GM.RGB("contHigh"))
+	hover:Hide()
+	if opts.wheel then
+		b:EnableMouseWheel(true)
+		b:SetScript("OnMouseWheel", opts.wheel)
+	end
+	function b:SetEntry(text, checked, heading, width, justify, action)
+		self:SetWidth(width)
+		self.text:SetWidth(width - 12)
+		self.text:SetJustifyH(justify)
+		self:SetControlText(text)
+		self:SetControlTextColor(heading and "textDim" or "text")
+		self:SetControlSelected(checked)
+		self:SetAction(action)
+	end
+	return b
+end
+
+function W.DismissLayer(parent, bounds, level, dismiss)
+	local button = W.RowButton(parent, { onClick = dismiss })
+	button:SetAllPoints(bounds)
+	button:SetFrameLevel(parent:GetFrameLevel() + level)
+	return button
+end
+
+function W.TickButton(parent, size)
+	local button = W.RowButton(parent, { w = size, h = size, fill = "contHigh" })
+	local tick = button:CreateTexture(nil, "OVERLAY")
+	tick:SetSize(size / 2, size / 2)
+	tick:SetPoint("CENTER")
+	tick:SetColorTexture(GM.RGB("accent"))
+	function button:SetChecked(checked) tick:SetShown(checked) end
+	return button
 end
 
 -- resolved-name painter: writes the full "First Last" (surname
@@ -1083,6 +1580,62 @@ function W.ScrollText(fs, off, visible, total)
 	end
 end
 
+function W.OverlayMenu(owner, anchor, entries, opts)
+	if not owner._popup then
+		local p = W.Panel(UIParent, { fill = "contMedium", border = "outline",
+			template = "BackdropTemplate", paint = opts.paint })
+		p:SetFrameStrata("TOOLTIP")
+		p:SetClampedToScreen(true)
+		p:EnableMouse(true)
+		p._items = {}
+		p:Hide()
+		-- close on outside click
+		p:SetScript("OnShow", function()
+			p._closeTimer = p._closeTimer
+				or CreateFrame("Frame", nil, p)
+			p._closeTimer:SetScript("OnUpdate", function()
+				if not p:IsMouseOver() and IsMouseButtonDown() then
+					p:Hide()
+				end
+			end)
+		end)
+		p:SetScript("OnHide", function()
+			if p._closeTimer then
+				p._closeTimer:SetScript("OnUpdate", nil)
+			end
+		end)
+		owner._popup = p
+	end
+	local p = owner._popup
+	-- rebuild item rows
+	for _, it in ipairs(p._items) do it:Hide() end
+	wipe(p._items)
+	local y = -opts.inset
+	local w = 120
+	for i, e in ipairs(entries) do
+		local b = W.Button(p, { h = opts.rowHeight, raw = true, label = e.label,
+			textPoint = { "LEFT", opts.textInset, 0 }, makeLabel = opts.makeLabel,
+			color = opts.color, paintFill = opts.paint,
+			fill = "contMedium", hoverFill = "contHighest",
+			textColor = e.disabled and "textDim" or "text",
+			onClick = not e.disabled and function()
+				p:Hide()
+				if opts.onPick then opts.onPick(e) end
+				if e.onClick then e.onClick(e) end
+			end or nil })
+		b:SetPoint("TOPLEFT", opts.inset, y)
+		w = math.max(w, b.text:GetStringWidth() + opts.textPadding * 2)
+		y = y - opts.rowHeight
+		p._items[i] = b
+	end
+	for _, it in ipairs(p._items) do it:SetWidth(w - opts.inset * 2) end
+	p:SetSize(w, -y + opts.inset)
+	p:ClearAllPoints()
+	p:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+	p:Show()
+	return p
+end
+
 -- dropdown popover anchored under a button: entries are
 -- { label, checked, cb } rows; wheel-pages long lists, a
 -- screen-wide catcher dismisses it. One menu per host frame —
@@ -1097,16 +1650,12 @@ function W.PopupMenu(btn, entries, opts)
 		return
 	end
 	if not m then
-		local catcher = CreateFrame("Button", nil, host)
-		catcher:SetAllPoints(UIParent)
-		catcher:SetFrameLevel(host:GetFrameLevel() + 39)
-		catcher:SetScript("OnClick", function()
+		local catcher = W.DismissLayer(host, UIParent, (opts.level or 40) - 1, function(catcher)
 			host._gmMenu:Hide()
 			catcher:Hide()
 		end)
-		m = CreateFrame("Frame", nil, host)
-		m:SetFrameLevel(host:GetFrameLevel() + 40)
-		GM.Panel(m, "contLow", "outline")
+		m = W.Panel(host, { fill = "contLow", border = "outline" })
+		m:SetFrameLevel(host:GetFrameLevel() + (opts.level or 40))
 		m.catcher = catcher
 		host._gmMenu = m
 	end
@@ -1140,29 +1689,15 @@ function W.PopupMenu(btn, entries, opts)
 			if not e then break end
 			local b = m.btns[i]
 			if not b then
-				b = CreateFrame("Button", nil, m)
-				b:SetHeight(18)
-				b.text = GM.MakeFontString(b, GM.FONT, 10, "text")
-				b.text:SetPoint("LEFT", 6, 0)
-				b.text:SetWidth(w - 12)
-				b.text:SetWordWrap(false)
-				local hov = b:CreateTexture(nil, "ARTWORK")
-				hov:SetAllPoints()
-				hov:SetColorTexture(GM.RGB("contHigh"))
-				hov:Hide()
-				b:SetScript("OnEnter", function() hov:Show() end)
-				b:SetScript("OnLeave", function() hov:Hide() end)
+				b = W.MenuEntry(m, {})
 				m.btns[i] = b
 			end
-			b:SetWidth(w)
 			b:SetPoint("TOPLEFT", 2, -2 - (i - 1) * 18)
-			b.text:SetJustifyH(opts.justify or "LEFT")
 			-- raw: dynamic data (group paths, zone names) — LT on
 			-- those logs "unregistered L key" against the strict
 			-- localizer for every entry, every open
-			b.text:SetText((opts.raw or e.raw) and e.label or LT(e.label))
-			b.text:SetTextColor(GM.RGB(e.checked and "accent" or "text"))
-			b:SetScript("OnClick", function()
+			local label = (opts.raw or e.raw) and e.label or LT(e.label)
+			b:SetEntry(label, e.checked, false, w, opts.justify or "LEFT", function()
 				m:Hide()
 				m.catcher:Hide()
 				e.cb()
@@ -1181,13 +1716,13 @@ function W.PopupMenu(btn, entries, opts)
 	-- TOPRIGHT grows the menu left of the button — flip when that
 	-- would underflow the screen edge; the clamp is the hard guard
 	m:ClearAllPoints()
-	local br = btn and btn:GetRight() or 0
-	if br - (w + 4) < 0 then
+	local br = not opts.fixedRight and btn and btn:GetRight() or 0
+	if not opts.fixedRight and br - (w + 4) < 0 then
 		m:SetPoint("TOPLEFT", btn, "BOTTOMLEFT", 0, -2)
 	else
 		m:SetPoint("TOPRIGHT", btn, "BOTTOMRIGHT", 0, -2)
 	end
-	m:SetClampedToScreen(true)
+	if not opts.fixedRight then m:SetClampedToScreen(true) end
 	m.btn = btn
 	m:Show()
 	m.catcher:Show()
@@ -1744,52 +2279,94 @@ end
 --     title/close/tabs (PlanQueue's title strip is bespoke)
 -- Returns frame, titleFS, closeBtn.
 function W.Window(o)
-	local f = CreateFrame("Frame", o.name, UIParent)
+	local f = CreateFrame("Frame", o.name, UIParent, o.template)
 	f:SetSize(o.w or 640, o.h or 480)
-	f:SetPoint("CENTER", o.x or 0, o.y or 0)
+	if o.point then
+		f:SetPoint(o.point, UIParent, o.point, o.x or 0, o.y or 0)
+	else
+		f:SetPoint("CENTER", o.x or 0, o.y or 0)
+	end
 	-- "normal" window strata on this client (PlanQueue's note): HIGH +
 	-- Toplevel stacks with TSM/Ellesmere panels. Toplevel's auto-raise
 	-- is unreliable here, so clicks raise manually — last-clicked wins.
 	f:SetFrameStrata(o.strata or "HIGH")
 	f:SetToplevel(true)
-	f:SetMovable(true)
 	f:EnableMouse(true)
-	f:RegisterForDrag("LeftButton")
-	f:SetScript("OnDragStart", f.StartMoving)
-	f:SetScript("OnDragStop", f.StopMovingOrSizing)
-	f:SetClampedToScreen(true)
+	if o.minWidth and f.SetResizeBounds then f:SetResizeBounds(o.minWidth, o.minHeight) end
+	if o.clamp ~= false then f:SetClampedToScreen(true) end
 	if o.level then f:SetFrameLevel(o.level) end
-	f:SetScript("OnMouseDown", function(fr)
-		if fr.Raise then fr:Raise()
-		elseif RaiseFrame then RaiseFrame(fr) end
-	end)
-	GM.Panel(f, o.fill or "contLow", o.border or "outlineVar")
-	if o.name then tinsert(UISpecialFrames, o.name) end
+	if o.raise ~= false then
+		f:SetScript("OnMouseDown", function(fr)
+			if fr.Raise then fr:Raise()
+			elseif RaiseFrame then RaiseFrame(fr) end
+		end)
+	end
+	f._windowFill, f._windowBorder = o.fill or "contLow", o.border or "outlineVar"
+	f._windowPaint = o.paint
+	local paint = o.paint or GM.Panel
+	paint(f, f._windowFill, f._windowBorder)
+	if o.name and o.escape ~= false then tinsert(UISpecialFrames, o.name) end
 	f:Hide()
 	if o.onHide then f:SetScript("OnHide", o.onHide) end
+	W.FadeOnShow(f)
+	local header = f
+	if o.headerHeight then
+		header = CreateFrame("Frame", nil, f)
+		header:SetPoint("TOPLEFT", 0, 0)
+		header:SetPoint("TOPRIGHT", 0, 0)
+		header:SetHeight(o.headerHeight)
+		if o.paintHeader then o.paintHeader(header) end
+	end
+	if o.movable ~= false then
+		f:SetMovable(true)
+		if header ~= f then header:EnableMouse(true) end
+		header:RegisterForDrag("LeftButton")
+		header:SetScript("OnDragStart", function() f:StartMoving() end)
+		header:SetScript("OnDragStop", function() f:StopMovingOrSizing() end)
+	end
 	if o.noChrome then return f end
 
-	local title = GM.MakeFontString(f, GM.FONT_BOLD, 13, "accent")
-	title:SetPoint("TOPLEFT", 12, -10)
-	title:SetText(LT(o.title or ""))
+	local title = o.makeTitle and o.makeTitle(header)
+		or GM.MakeFontString(header, GM.FONT_BOLD, 13, "accent")
+	if not o.makeTitle then title:SetPoint("TOPLEFT", 12, -10) end
+	title:SetText(o.raw and (o.title or "") or LT(o.title or ""))
 	f.titleFs = title
 
-	local close = CreateFrame("Button", nil, f)
-	close:SetSize(16, 16)
-	close:SetPoint("TOPRIGHT", -6, -6)
-	close.text = GM.MakeFontString(close, GM.FONT_BOLD, 12, "textDim")
-	close.text:SetPoint("CENTER")
-	close.text:SetText("x")
-	close:SetScript("OnClick", function()
-		if o.onClose then o.onClose() end
-		f:Hide()
-	end)
+	local closeOpts = o.close or { w = 16, h = 16, label = "x", raw = true, size = 12 }
+	closeOpts.onClick = function()
+		if o.onClose then o.onClose(f) end
+		if not (o.onClose and o.overrideClose) then W.CloseWindow(f) end
+	end
+	local close = W.Button(header, closeOpts)
+	close:SetPoint("TOPRIGHT", o.headerHeight and 0 or -6, o.headerHeight and 0 or -6)
 	f.closeBtn = close
 
 	if o.tab and GM.Dashboard and GM.Dashboard.AddTabs then
 		GM.Dashboard.AddTabs(f, title, o.tab)
 	end
-	return f, title, close
+	return f, title, close, header
+end
+
+function W.Modal(opts)
+	local f = CreateFrame("Frame", opts.name, UIParent)
+	f:SetSize(opts.w, opts.h)
+	f:SetPoint("CENTER", 0, opts.y or 0)
+	f:SetFrameStrata("FULLSCREEN_DIALOG")
+	f:SetToplevel(true)
+	f:EnableMouse(true)
+	if opts.movable then
+		f:SetMovable(true)
+		f:RegisterForDrag("LeftButton")
+		f:SetScript("OnDragStart", f.StartMoving)
+		f:SetScript("OnDragStop", f.StopMovingOrSizing)
+	end
+	if opts.clamp then f:SetClampedToScreen(true) end
+	f._windowFill, f._windowBorder = "contLow", opts.border or "outlineVar"
+	GM.Panel(f, f._windowFill, f._windowBorder)
+	if opts.escape then tinsert(UISpecialFrames, opts.name) end
+	f:Hide()
+	W.FadeOnShow(f)
+	return f
 end
 
 -- Blizzard-style coin input: three digit boxes with persistent
@@ -1992,14 +2569,34 @@ end
 -- pct}; price/vel fall back to GM.ItemEntry's market fields
 -- unless opts.auto = false. opts.onClick fires only on a plain
 -- left click — modified clicks belong to the default chain.
+function W.Progress(parent, opts)
+	if opts.fill then opts.paint(parent, opts.fill) end
+	local bar = parent:CreateTexture(nil, "ARTWORK")
+	if opts.height then
+		bar:SetPoint("BOTTOMLEFT", 0, 0)
+		bar:SetHeight(opts.height)
+	else
+		bar:SetPoint("TOPLEFT", 0, 0)
+		bar:SetPoint("BOTTOMLEFT", 0, 0)
+	end
+	bar:SetColorTexture((opts.color or GM.RGB)("accent"))
+	return bar
+end
+
+function W.SetProgress(bar, width, value, hideAtEnds)
+	if hideAtEnds and not (value and value > 0 and value < 1) then
+		bar:Hide()
+	else
+		bar:SetWidth(math.max(hideAtEnds and 0 or 1, width * math.min(1, math.max(0, value))))
+		if hideAtEnds then bar:Show() end
+	end
+end
+
 function W.ItemRow(parent, opts)
 	opts = opts or {}
 	local h = opts.h or 18
 	local iconSz = opts.icon or (h - 4)
-	local row = CreateFrame("Button", nil, parent)
-	row:SetHeight(h)
-	if opts.w then row:SetWidth(opts.w) end
-	W.HoverTint(row)
+	local row = W.RowButton(parent, { h = h, w = opts.w, highlight = true })
 
 	row.icon = row:CreateTexture(nil, "ARTWORK")
 	row.icon:SetSize(iconSz, iconSz)
@@ -2029,24 +2626,26 @@ function W.ItemRow(parent, opts)
 	row.name:SetJustifyH("LEFT")
 	row.name:SetWordWrap(false)
 
-	row:SetScript("OnEnter", function(self)
-		if not self.id then return end
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		-- ctx.link carries the variant suffix — SetItemByID
-		-- would tip the base item
-		local link = self.ctx and self.ctx.link
-		if link then
-			GameTooltip:SetHyperlink(link)
-		elseif GameTooltip.SetItemByID then
-			GameTooltip:SetItemByID(self.id)
-		else
-			GameTooltip:SetHyperlink("item:" .. self.id)
-		end
-		GameTooltip:Show()
-	end)
-	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	W.Tooltip(row, {
+		show = function(self)
+			if not self.id then return end
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			-- ctx.link carries the variant suffix — SetItemByID
+			-- would tip the base item
+			local link = self.ctx and self.ctx.link
+			if link then
+				GameTooltip:SetHyperlink(link)
+			elseif GameTooltip.SetItemByID then
+				GameTooltip:SetItemByID(self.id)
+			else
+				GameTooltip:SetHyperlink("item:" .. self.id)
+			end
+			GameTooltip:Show()
+		end,
+		hide = function() GameTooltip:Hide() end,
+	})
 	if opts.onClick then
-		row:SetScript("OnClick", function(self)
+		row:SetAction(function(self)
 			if IsModifiedClick() or not self.id then return end
 			opts.onClick(self, self.id)
 		end)
@@ -2108,13 +2707,38 @@ end
 -- Same item contract as W.ItemRow: SetItem(id|{id,name}), hover
 -- tooltip, modified clicks. opts.onClick = plain left click
 -- (modified clicks are consumed by the chain).
+function W.Row(parent, opts)
+	local row = CreateFrame("Frame", nil, parent)
+	if opts.w then row:SetSize(opts.w, opts.h) else row:SetHeight(opts.h) end
+	if opts.fill then GM.Panel(row, opts.fill, opts.border) end
+	return row
+end
+
+function W.TextRow(parent, opts)
+	local row
+	if opts.interactive then
+		row = W.RowButton(parent, opts)
+	else
+		row = W.Row(parent, opts)
+	end
+	for _, col in ipairs(opts.cols) do
+		local fs = GM.MakeFontString(row, col.font or GM.FONT, col.size or 10, col.color or "text")
+		if col.rightFirst then fs:SetPoint("RIGHT", col.right, 0) end
+		if col.left then fs:SetPoint("LEFT", col.left, 0) end
+		if col.right and not col.rightFirst then fs:SetPoint("RIGHT", col.right, 0) end
+		if col.w then fs:SetWidth(col.w) end
+		if col.align then fs:SetJustifyH(col.align) end
+		if col.wrap ~= true then fs:SetWordWrap(false) end
+		row[col.key] = fs
+	end
+	return row
+end
+
 function W.ColumnRow(parent, opts)
 	opts = opts or {}
 	local h = opts.h or 20
 	local iconSz = opts.icon or 16
-	local row = CreateFrame("Button", nil, parent)
-	row:SetHeight(h)
-	if opts.w then row:SetWidth(opts.w) end
+	local row = W.RowButton(parent, { w = opts.w, h = h })
 	row.bg = row:CreateTexture(nil, "BACKGROUND")
 	row.bg:SetAllPoints()
 	W.HoverTint(row)
@@ -2142,24 +2766,26 @@ function W.ColumnRow(parent, opts)
 		row[c.key] = fs
 	end
 
-	row:SetScript("OnEnter", function(self)
-		if not self.id then return end
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		-- ctx.link carries the variant suffix — SetItemByID
-		-- would tip the base item
-		local link = self.ctx and self.ctx.link
-		if link then
-			GameTooltip:SetHyperlink(link)
-		elseif GameTooltip.SetItemByID then
-			GameTooltip:SetItemByID(self.id)
-		else
-			GameTooltip:SetHyperlink("item:" .. self.id)
-		end
-		GameTooltip:Show()
-	end)
-	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	W.Tooltip(row, {
+		show = function(self)
+			if not self.id then return end
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			-- ctx.link carries the variant suffix — SetItemByID
+			-- would tip the base item
+			local link = self.ctx and self.ctx.link
+			if link then
+				GameTooltip:SetHyperlink(link)
+			elseif GameTooltip.SetItemByID then
+				GameTooltip:SetItemByID(self.id)
+			else
+				GameTooltip:SetHyperlink("item:" .. self.id)
+			end
+			GameTooltip:Show()
+		end,
+		hide = function() GameTooltip:Hide() end,
+	})
 	if opts.onClick then
-		row:SetScript("OnClick", function(self)
+		row:SetAction(function(self)
 			if IsModifiedClick() or not self.id then return end
 			opts.onClick(self, self.id)
 		end)

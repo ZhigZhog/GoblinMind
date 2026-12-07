@@ -52,26 +52,19 @@ local function Report(ok, err)
 	GM.View.Refresh("ah")
 end
 
-local function Row(parent, i, y0)
-	local row = CreateFrame("Frame", nil, parent)
-	row:SetHeight(ROW_H)
+local function BuildActionRow(parent, i, y0, opportunity)
+	local row = W.TextRow(parent, { h = ROW_H, cols = {
+		{ key = "name", left = 8, w = 200, align = "LEFT" },
+		{ key = "math", left = 216, right = -128, color = "textDim", align = "LEFT" },
+	} })
 	row:SetPoint("TOPLEFT", 0, y0 - (i - 1) * ROW_H)
 	row:SetPoint("TOPRIGHT", 0, y0 - (i - 1) * ROW_H)
-	row.name = GM.MakeFontString(row, GM.FONT, 10, "text")
-	row.name:SetPoint("LEFT", 8, 0)
-	row.name:SetWidth(200)
-	row.name:SetJustifyH("LEFT")
-	row.name:SetWordWrap(false)
-	row.math = GM.MakeFontString(row, GM.FONT, 10, "textDim")
-	row.math:SetPoint("LEFT", 216, 0)
-	row.math:SetPoint("RIGHT", -128, 0)
-	row.math:SetJustifyH("LEFT")
-	row.math:SetWordWrap(false)
-	row.a = Btn(row, 56, "", function() end)
-	row.a:SetSize(56, 16)
+	row.a = W.Button(row, { w = 56, h = 16, fill = "contHigh",
+		hoverFill = "contHighest", hoverColor = "text", textWidth = 48, wrap = false,
+		clickPulse = opportunity })
 	row.a:SetPoint("RIGHT", -66, 0)
-	row.b = Btn(row, 56, "", function() end)
-	row.b:SetSize(56, 16)
+	row.b = W.Button(row, { w = 56, h = 16, fill = "contHigh",
+		hoverFill = "contHighest", hoverColor = "text", textWidth = 48, wrap = false })
 	row.b:SetPoint("RIGHT", -6, 0)
 	return row
 end
@@ -97,7 +90,7 @@ local function PrefBox(parent, right, y, label, key, scale, lo)
 	local fs = GM.MakeFontString(parent, GM.FONT, 9, "textDim")
 	fs:SetPoint("RIGHT", eb, "LEFT", -6, 0)
 	fs:SetText(label)
-	eb:SetScript("OnEnterPressed", function(self)
+	GM.Widgets.BindCommit(eb, function(self)
 		local v = tonumber(self:GetText())
 		if v then GM.Model.SetPref(key, math.max(lo, v / scale)) end
 		self:ClearFocus()
@@ -110,8 +103,7 @@ end
 function RU.Build(parent)
 	if ui then return ui.frame end
 	ui = {}
-	local f = CreateFrame("Frame", nil, parent)
-	GM.Panel(f, "contLowest")
+	local f = W.Panel(parent, { fill = "contLowest" })
 	f:SetHeight(SUMMARY_H)
 	ui.frame = f
 	ui.summary = GM.MakeFontString(f, GM.FONT, 10, "textDim")
@@ -123,7 +115,7 @@ function RU.Build(parent)
 	end)
 	ui.toggle:SetSize(76, 16)
 	ui.toggle:SetPoint("TOPRIGHT", -4, -4)
-	f = CreateFrame("Frame", nil, f)
+	f = W.Panel(f, { fill = false, animate = true })
 	f:SetAllPoints()
 	f:Hide()
 	ui.details = f
@@ -138,8 +130,8 @@ function RU.Build(parent)
 		"resetStaleDays", 1, 1)
 	ui.opp, ui.pos = {}, {}
 	for i = 1, MAX_ROWS do
-		ui.opp[i] = Row(f, i, -6 - HEAD_H)
-		ui.pos[i] = Row(f, i, posY - HEAD_H)
+		ui.opp[i] = BuildActionRow(f, i, -6 - HEAD_H, true)
+		ui.pos[i] = BuildActionRow(f, i, posY - HEAD_H)
 	end
 	ui.emptyOpp = Empty(f, -6 - HEAD_H - 4,
 		GM.L("none qualified — scans fill this in"))
@@ -153,7 +145,7 @@ local function PaintOpp(row, o, name)
 		o.qty, Money(o.avg), Money(o.cost), Money(o.target),
 		o.margin * 100, Money(o.profit)))
 	row.a.text:SetText(GM.L("PLAN"))
-	row.a:SetScript("OnClick", function() Report(GM.Reset.Emit(o.itemID)) end)
+	row.a:SetAction(function() Report(GM.Reset.Emit(o.itemID)) end)
 	row.a:Show()
 	row.b:Hide()
 end
@@ -168,10 +160,11 @@ local function PaintPos(row, p, name)
 		p.bought or 0, p.posted or 0, p.sold or 0, Money(p.basis),
 		Money(p.target), m * 100, Money(p.exposure), flag))
 	row.a.text:SetText(GM.L("DEFEND"))
-	row.a:SetScript("OnClick", function() Report(GM.Reset.Defend(p.itemID)) end)
+	row.a:SetAction(function() Report(GM.Reset.Defend(p.itemID)) end)
 	row.a:SetShown(p.threat ~= nil)
+	W.NewAppearance(row.a, p.threat ~= nil and p.itemID or nil)
 	row.b.text:SetText(GM.L("ABORT"))
-	row.b:SetScript("OnClick", function() Report(GM.Reset.Abort(p.itemID)) end)
+	row.b:SetAction(function() Report(GM.Reset.Abort(p.itemID)) end)
 	row.b:Show()
 end
 
@@ -184,7 +177,7 @@ function RU.Refresh(vm)
 	if not (ui and ui.frame:IsVisible()) then return end
 	vm = vm or RU.Data()
 	ui.summary:SetShown(not vm.expanded)
-	ui.details:SetShown(not not vm.expanded)
+	W.SetPanelShown(ui.details, vm.expanded)
 	ui.toggle:SetShown(not vm.hasActions)
 	ui.toggle.text:SetText(vm.expanded and GM.L("COLLAPSE") or GM.L("EXPAND"))
 	if not vm.expanded then return SUMMARY_H end
@@ -201,7 +194,13 @@ function RU.Refresh(vm)
 	end
 	for i, row in ipairs(ui.pos) do
 		local p = vm.positions[i]
-		if p then PaintPos(row, p, vm.posNames[i]) row:Show() else row:Hide() end
+		if p then
+			row:Show()
+			PaintPos(row, p, vm.posNames[i])
+		else
+			W.NewAppearance(row.a, nil)
+			row:Hide()
+		end
 	end
 	ui.emptyOpp:SetShown(#vm.opps == 0)
 	ui.emptyPos:SetShown(#vm.positions == 0)

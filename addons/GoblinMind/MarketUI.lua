@@ -53,16 +53,6 @@ local function Segment(parent, x1, y1, x2, y2, key, layer)
 		Dot(parent, x1 + dx * i / steps, y1 + dy * i / steps, 2, key or "accent", layer)
 	end
 end
-local function Label(parent, x, y, str, key, size, justify)
-	local fs = GM.MakeFontString(parent, GM.FONT, size or 9, key or "textDim")
-	tinsert(art, fs)
-	fs:SetPoint(justify == "LEFT" and "BOTTOMLEFT"
-		or justify == "RIGHT" and "BOTTOMRIGHT" or "CENTER",
-		parent, "BOTTOMLEFT", x, y)
-	fs:SetJustifyH(justify or "CENTER")
-	fs:SetText(str)
-	return fs
-end
 local function Bar(parent, x, y, w, h, key, alpha, layer)
 	local t = parent:CreateTexture(nil, layer or "BACKGROUND")
 	tinsert(art, t)
@@ -368,12 +358,12 @@ local function DrawPrice(vm)
 		end
 	end
 	for _, a in ipairs(axis) do
-		Label(ch, ch:GetWidth() - 4, a.y, a.str, a.key, a.size, "RIGHT")
+		W.ChartLabel(ch, art, ch:GetWidth() - 4, a.y, a.str, a.key, a.size, "RIGHT")
 	end
 	if seriesMode then
-		Label(ch, padX, 4, window >= WEEK and "7d ago"
+		W.ChartLabel(ch, art, padX, 4, window >= WEEK and "7d ago"
 			or GM.FmtAge(window) .. " ago", "textDim", 8, "LEFT")
-		Label(ch, padX + cw, 4, "now", "textDim", 8, "RIGHT")
+		W.ChartLabel(ch, art, padX + cw, 4, "now", "textDim", 8, "RIGHT")
 	end
 end
 
@@ -422,11 +412,11 @@ local function DrawDepth(vm)
 	if entry and entry.p and entry.p > pmin and entry.p < pmax then
 		local x = px(entry.p)
 		Bar(ch, x, base, 1, top - base, "secondary", 0.8, "ARTWORK")
-		Label(ch, x, top + 1, "mkt", "secondary", 8)
+		W.ChartLabel(ch, art, x, top + 1, "mkt", "secondary", 8)
 	end
-	Label(ch, padX, 2, GM.Money(pmin), "textDim", 8, "LEFT")
-	Label(ch, padX + cw, 2, GM.Money(pmax), "textDim", 8, "RIGHT")
-	Label(ch, padX + cw + 30, base + (top - base) / 2 - 4,
+	W.ChartLabel(ch, art, padX, 2, GM.Money(pmin), "textDim", 8, "LEFT")
+	W.ChartLabel(ch, art, padX + cw, 2, GM.Money(pmax), "textDim", 8, "RIGHT")
+	W.ChartLabel(ch, art, padX + cw + 30, base + (top - base) / 2 - 4,
 		format("%du", cmax), "textDim", 8, "RIGHT")
 end
 
@@ -502,8 +492,8 @@ local function BindAskRow(row, a, idx)
 		local active = pc and pc.marketAsk == a
 		local blocked = pc and (pc.marketAsk or not a.id)
 		row.act.text:SetText(active and "…" or "BUY")
-		row.act:SetEnabled(GM.AH.open and not blocked)
-		row.act:SetScript("OnClick", function()
+		row.act:SetControlEnabled(GM.AH.open and not blocked)
+		row.act:SetAction(function()
 			if not mp:IsVisible() or a ~= row.a then return end
 			-- shift: buy out every lot from the cheapest up to this one
 			if IsShiftKeyDown() then
@@ -965,19 +955,16 @@ function MU.Build(f, ahui)
 			row.c4 = GM.MakeFontString(rf, GM.FONT, 9, "textDim")
 			row.c4:SetPoint("LEFT", 300, 0) row.c4:SetWidth(46)
 			row.c4:SetJustifyH("LEFT") row.c4:SetWordWrap(false)
-			local act = CreateFrame("Button", nil, rf)
-			act:SetSize(44, 14)
+			local act = W.Button(rf, { w = 44, h = 14,
+				size = 8, textColor = "accent", fill = "contHigh",
+				onEnter = function(self)
+					GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+					GameTooltip:SetText(GM.L("Buy this lot"))
+					GameTooltip:AddLine(GM.L("Shift-click: buy out every lot up to this price"), 1, 1, 1)
+					GameTooltip:Show()
+				end,
+				onLeave = function() GameTooltip:Hide() end })
 			act:SetPoint("RIGHT", -2, 0)
-			GM.Panel(act, "contHigh")
-			act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "accent")
-			act.text:SetPoint("CENTER")
-			act:SetScript("OnEnter", function(self)
-				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-				GameTooltip:SetText(GM.L("Buy this lot"))
-				GameTooltip:AddLine(GM.L("Shift-click: buy out every lot up to this price"), 1, 1, 1)
-				GameTooltip:Show()
-			end)
-			act:SetScript("OnLeave", function() GameTooltip:Hide() end)
 			row.act = act
 			GM.ui:HoverTint(rf, { a = 0.07 })
 		end,

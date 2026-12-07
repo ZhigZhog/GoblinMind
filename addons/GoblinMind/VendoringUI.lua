@@ -256,27 +256,22 @@ local function Build()
 
 	-- filter row: name search (all pages) + FLIPS-ONLY (BUY) +
 	-- collapse/expand-all for the class tree
-	ui.search = EditBox(f, 130, "filter…")
+	ui.search = EditBox(f, 130, "filter…", function()
+		ui.scroll = 0
+		VU.Refresh()
+	end)
 	ui.search:SetPoint("TOPLEFT", 12, -56)
-	ui.search:SetScript("OnTextChanged", function()
-		ui.scroll = 0
-		VU.Refresh()
-	end)
-	ui.flipsBtn = Btn(f, 76, "FLIPS ONLY", function()
-		ui.flipsOnly = not ui.flipsOnly or nil
-		ui.flipsBtn.text:SetTextColor(GM.RGB(ui.flipsOnly and "accent"
-			or "textDim"))
-		ui.scroll = 0
-		VU.Refresh()
-	end)
+	ui.flipsBtn = W.Button(f, { w = 76, label = "FLIPS ONLY", textWidth = 68, wrap = false,
+		fill = "contHigh", hoverFill = "contHighest", hoverColor = "text",
+		textColor = "textDim", selectedColor = "accent", hoverSelected = true,
+		tip = "Only vendor stock priced under 85% of market",
+		onClick = function(self)
+			ui.flipsOnly = not ui.flipsOnly or nil
+			self:SetControlSelected(ui.flipsOnly)
+			ui.scroll = 0
+			VU.Refresh()
+		end })
 	ui.flipsBtn:SetPoint("LEFT", ui.search, "RIGHT", 8, 0)
-	ui.flipsBtn.text:SetTextColor(GM.RGB("textDim"))
-	-- W.Btn's hover leave resets to textDim — re-assert the ON color
-	ui.flipsBtn:HookScript("OnLeave", function()
-		ui.flipsBtn.text:SetTextColor(GM.RGB(
-			ui.flipsOnly and "accent" or "textDim"))
-	end)
-	Tip(ui.flipsBtn, "Only vendor stock priced under 85% of market")
 	ui.collapseBtn = Btn(f, 100, "COLLAPSE ALL", function()
 		-- flip the current majority: anything expanded collapses;
 		-- an all-collapsed tree re-expands
@@ -329,12 +324,9 @@ local function Build()
 
 	ui.rows = {}
 	for i = 1, VISIBLE do
-		local row = CreateFrame("Button", nil, host)
+		local row = W.RowButton(host, { w = 528, h = ROW_H - 2, stripe = i, highlight = true })
 		row:RegisterForClicks("AnyUp")
-		row:SetSize(528, ROW_H - 2)
 		row:SetPoint("TOPLEFT", 0, -((i - 1) * ROW_H))
-		W.Zebra(row, i)
-		W.HoverTint(row)
 		row.icon = row:CreateTexture(nil, "ARTWORK")
 		row.icon:SetSize(18, 18)
 		row.icon:SetPoint("LEFT", 4, 0)
@@ -370,12 +362,9 @@ local function Build()
 			row.alt[k] = { tex = t, fs = fs }
 		end
 		-- per-row action (BUY/SELL/BUYBACK) — one call per click
-		local act = CreateFrame("Button", nil, row)
-		act:SetSize(46, 16)
+		local act = W.Button(row, { w = 46, h = 16,
+			size = 8, textColor = "accent", fill = "contHigh" })
 		act:SetPoint("RIGHT", -4, 0)
-		GM.Panel(act, "contHigh")
-		act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "accent")
-		act.text:SetPoint("CENTER")
 		row.act = act
 		-- shift-click swaps the action button for a qty prompt:
 		-- Enter buys N items, Escape / click-away restores the button
@@ -383,34 +372,35 @@ local function Build()
 		qb:SetPoint("RIGHT", -4, 0)
 		if qb.SetNumeric then qb:SetNumeric(true) end
 		qb:Hide()
-		qb:SetScript("OnEnterPressed", function(eb)
+		GM.Widgets.BindCommit(qb, function(eb)
 			local n = math.floor(tonumber(eb:GetText()) or 0)
 			local idx = eb.buyIdx
 			eb:ClearFocus()
 			if idx and n > 0 then GM.MerchantBuy(idx, n) end
 			VU.Refresh()
 		end)
-		qb:SetScript("OnEscapePressed", function(eb) eb:ClearFocus() end)
 		qb:HookScript("OnEditFocusLost", function(eb)
 			eb:Hide()
 			row.act:Show()
 		end)
 		row.qtyBox = qb
 		-- item tooltips on the row body, not over the action button
-		row:SetScript("OnEnter", function(self)
-			if self.tip then
-				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-				if self.tip == "buy" then
-					pcall(GameTooltip.SetMerchantItem, GameTooltip, self.tipIdx)
-				elseif self.tip == "back" then
-					pcall(GameTooltip.SetBuybackItem, GameTooltip, self.tipIdx)
-				elseif self.tipID then
-					GameTooltip:SetItemByID(self.tipID)
+		GM.Widgets.Tooltip(row, {
+			show = function(self)
+				if self.tip then
+					GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+					if self.tip == "buy" then
+						pcall(GameTooltip.SetMerchantItem, GameTooltip, self.tipIdx)
+					elseif self.tip == "back" then
+						pcall(GameTooltip.SetBuybackItem, GameTooltip, self.tipIdx)
+					elseif self.tipID then
+						GameTooltip:SetItemByID(self.tipID)
+					end
+					GameTooltip:Show()
 				end
-				GameTooltip:Show()
-			end
-		end)
-		row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			end,
+			hide = function() GameTooltip:Hide() end,
+		})
 		ui.rows[i] = row
 	end
 
@@ -527,7 +517,7 @@ function VU.Refresh(vm)
 			row.c2:SetText("")
 			row.c3:SetText("")
 			local cls = r.cls
-			row:SetScript("OnClick", function()
+			row:SetAction(function()
 				ui.collapsed[cls] = not ui.collapsed[cls] or nil
 				VU.Refresh()
 			end)
@@ -549,7 +539,7 @@ function VU.Refresh(vm)
 			row.c1:SetText("×" .. (r.qty or 1))
 			-- rows are recycled — shed a previous header's collapse
 			-- handler before the page branch installs its own (sell)
-			row:SetScript("OnClick", nil)
+			row:SetAction(nil)
 			if ui.page == "buy" then
 				local shown = 0
 				if r.alt then
@@ -591,7 +581,7 @@ function VU.Refresh(vm)
 				local idx = r.index
 				-- Blizzard merchant parity: modified clicks on the
 				-- row (or its BUY button) preview/link, never buy
-				row.act:SetScript("OnClick", function()
+				row.act:SetAction(function()
 					if r.out then return end
 					if IsShiftKeyDown() then
 						row.act:Hide()
@@ -608,7 +598,7 @@ function VU.Refresh(vm)
 					GM.MerchantBuy(idx, r.qty or 1)
 					VU.Refresh()
 				end)
-				row:SetScript("OnClick", function()
+				row:SetAction(function()
 					if IsModifiedClick() and r.id then
 						GM.Ops.Click(r)
 					end
@@ -621,7 +611,7 @@ function VU.Refresh(vm)
 				row.act.text:SetTextColor(GM.RGB("warn"))
 				row.tipID = r.id
 				local bag, slot = r.bag, r.slot
-				row.act:SetScript("OnClick", function()
+				row.act:SetAction(function()
 					if IsModifiedClick() and r.id then
 						GM.Ops.Click(r)
 						return
@@ -631,7 +621,7 @@ function VU.Refresh(vm)
 						VU.Refresh()
 					end
 				end)
-				row:SetScript("OnClick", function(_, btn)
+				row:SetAction(function(_, btn)
 					if btn == "RightButton" then
 						GM.Vendoring.BlacklistToggle(r.id)
 						VU.Refresh()
@@ -647,7 +637,7 @@ function VU.Refresh(vm)
 				row.act.text:SetTextColor(GM.RGB("accent"))
 				row.tip, row.tipIdx = "back", r.index
 				local idx = r.index
-				row.act:SetScript("OnClick", function()
+				row.act:SetAction(function()
 					if IsModifiedClick() and r.id then
 						GM.Ops.Click(r)
 						return
@@ -655,7 +645,7 @@ function VU.Refresh(vm)
 					pcall(BuybackItem, idx)
 					VU.Refresh()
 				end)
-				row:SetScript("OnClick", function()
+				row:SetAction(function()
 					if IsModifiedClick() and r.id then
 						GM.Ops.Click(r)
 					end

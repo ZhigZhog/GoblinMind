@@ -261,7 +261,7 @@ local function Build()
 	-- toolbar: search + page toggles + scan shortcuts — positions are
 	-- owned by the layout row wired up at the end of Build
 	ui.search = EditBox(f, 150, "search…")
-	ui.search:SetScript("OnEnterPressed", function(self)
+	GM.Widgets.BindCommit(ui.search, function(self)
 		self:ClearFocus()
 		ui.scroll = 0
 		DoSearch()
@@ -321,8 +321,7 @@ local function Build()
 	end)
 
 	-- left pane: results (SHOP) or owned auctions (MINE)
-	local lp = CreateFrame("Frame", nil, f)
-	GM.Panel(lp, "contLowest")
+	local lp = W.Panel(f, { fill = "contLowest" })
 	ui.lp = lp
 	ui.lHead = GM.MakeFontString(lp, GM.FONT_BOLD, 9, "secondary")
 	ui.lHead:SetPoint("TOPLEFT", 8, -6)
@@ -388,11 +387,9 @@ local function Build()
 	end)
 	ui.rows = {}
 	for i = 1, VISIBLE do
-		local row = CreateFrame("Button", nil, lp)
-		row:SetSize(396, ROW_H - 2)
+		local row = W.RowButton(lp, { w = 396, h = ROW_H - 2,
+			stripe = i, highlight = true, itemField = "tipID" })
 		row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
-		W.Zebra(row, i)
-		W.HoverTint(row)
 		row.icon = row:CreateTexture(nil, "ARTWORK")
 		row.icon:SetSize(16, 16)
 		row.icon:SetPoint("LEFT", 4, 0)
@@ -411,29 +408,17 @@ local function Build()
 		row.c2:SetJustifyH("LEFT")
 		row.c2:SetWordWrap(false)
 		row.name:SetWordWrap(false)
-		local act = CreateFrame("Button", nil, row)
-		act:SetSize(50, 16)
+		local act = W.Button(row, { w = 50, h = 16,
+			size = 8, textColor = "warn", fill = "contHigh" })
 		act:SetPoint("RIGHT", -4, 0)
-		GM.Panel(act, "contHigh")
-		act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "warn")
-		act.text:SetPoint("CENTER")
 		row.act = act
-		row:SetScript("OnEnter", function(self)
-			if self.tipID then
-				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-				GameTooltip:SetItemByID(self.tipID)
-				GameTooltip:Show()
-			end
-		end)
-		row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		ui.rows[i] = row
 	end
 	ui.lEmpty = GM.MakeFontString(lp, GM.FONT, 10, "textDim")
 	ui.lEmpty:SetPoint("CENTER", 0, -10)
 
 	-- right pane: per-listing asks for the selected SHOP row
-	local rp = CreateFrame("Frame", nil, f)
-	GM.Panel(rp, "contLowest")
+	local rp = W.Panel(f, { fill = "contLowest" })
 	ui.rHead = GM.MakeFontString(rp, GM.FONT_BOLD, 9, "secondary")
 	ui.rHead:SetPoint("TOPLEFT", 8, -6)
 	-- "LISTINGS — <long item name>" must clip before the scroll
@@ -460,14 +445,11 @@ local function Build()
 	ui.rp = rp
 	ui.askRows = {}
 	for i = 1, ASK_VISIBLE do
-		local row = CreateFrame("Button", nil, rp)
+		local row = W.RowButton(rp, { h = ROW_H - 2, stripe = i, highlight = true })
 		-- dual-anchored so rows always span pane-width minus the 8px
 		-- inset each side, whatever the fill slot resolves to
-		row:SetHeight(ROW_H - 2)
 		row:SetPoint("TOPLEFT", 8, -34 - ((i - 1) * ROW_H))
 		row:SetPoint("TOPRIGHT", -8, -34 - ((i - 1) * ROW_H))
-		W.Zebra(row, i)
-		W.HoverTint(row)
 		row.c1 = GM.MakeFontString(row, GM.FONT, 10, "text")
 		row.c1:SetPoint("LEFT", 8, 0)
 		row.c1:SetWidth(58)
@@ -483,12 +465,9 @@ local function Build()
 		row.c3:SetWidth(104)
 		row.c3:SetJustifyH("LEFT")
 		row.c3:SetWordWrap(false)
-		local act = CreateFrame("Button", nil, row)
-		act:SetSize(52, 16)
+		local act = W.Button(row, { w = 52, h = 16,
+			size = 8, textColor = "accent", fill = "contHigh" })
 		act:SetPoint("RIGHT", -4, 0)
-		GM.Panel(act, "contHigh")
-		act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "accent")
-		act.text:SetPoint("CENTER")
 		row.act = act
 		ui.askRows[i] = row
 	end
@@ -499,7 +478,9 @@ local function Build()
 	-- parity: enter N, buy through the ask levels → quote → CONFIRM)
 	ui.qtyLbl = GM.MakeFontString(rp, GM.FONT_BOLD, 9, "secondary")
 	ui.qtyLbl:SetText("QTY")
-	ui.qty = EditBox(rp, 40, "qty")
+	ui.qty = EditBox(rp, 40, "qty", function()
+		if ui.frame:IsShown() then AU.Refresh() end
+	end)
 	ui.qty:SetPoint("TOPRIGHT", -84, -4)
 	-- label hugs the box — fixed TOPRIGHT offsets stranded it when
 	-- the pane filled wider
@@ -507,9 +488,6 @@ local function Build()
 	-- no SetNumeric — it strips the "qty" hint on this client and the
 	-- empty dark box was invisible. tonumber() validates on use.
 	GM.Panel(ui.qty, "contMedium")
-	ui.qty:SetScript("OnTextChanged", function()
-		if ui.frame:IsShown() then AU.Refresh() end
-	end)
 	ui.buyN = Btn(rp, 76, "BUY", function() AU.BuyN() end)
 	ui.buyN:SetPoint("TOPRIGHT", -8, -4)
 	ui.buyN.text:SetTextColor(GM.RGB("accent"))
@@ -518,8 +496,7 @@ local function Build()
 	-- BIDS (auctions we're in) underneath. MINE_VISIBLE rows each.
 	local MINE_VISIBLE = 6
 	local MINE_PANE_H = 22 + MINE_VISIBLE * ROW_H + 8
-	local fp = CreateFrame("Frame", nil, f)
-	GM.Panel(fp, "contLowest")
+	local fp = W.Panel(f, { fill = "contLowest" })
 	fp:EnableMouseWheel(true)
 	fp:SetScript("OnMouseWheel", function(_, d)
 		ui.scroll = math.max(0, ui.scroll - d * 3)
@@ -541,12 +518,9 @@ local function Build()
 	ui.mCount:SetPoint("TOPRIGHT", -8, -7)
 	ui.mRows = {}
 	for i = 1, MINE_VISIBLE do
-		local row = CreateFrame("Button", nil, fp)
-		row:SetHeight(ROW_H - 2)
+		local row = W.RowButton(fp, { h = ROW_H - 2, stripe = i, highlight = true, itemField = "tipID" })
 		row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
 		row:SetPoint("TOPRIGHT", -8, -22 - ((i - 1) * ROW_H))
-		W.Zebra(row, i)
-		W.HoverTint(row)
 		row.icon = row:CreateTexture(nil, "ARTWORK")
 		row.icon:SetSize(16, 16)
 		row.icon:SetPoint("LEFT", 4, 0)
@@ -581,22 +555,11 @@ local function Build()
 		row.stat:SetWordWrap(false)
 		row.time = GM.MakeFontString(row, GM.FONT, 9, "textDim")
 		row.time:SetPoint("LEFT", 640, 0)
-		local act = CreateFrame("Button", nil, row)
-		act:SetSize(56, 16)
+		local act = W.Button(row, { w = 56, h = 16,
+			size = 8, textColor = "warn", fill = "contHigh" })
 		act:SetPoint("RIGHT", -4, 0)
-		GM.Panel(act, "contHigh")
-		act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "warn")
-		act.text:SetPoint("CENTER")
 		act.text:SetText("CANCEL")
 		row.act = act
-		row:SetScript("OnEnter", function(self)
-			if self.tipID then
-				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-				GameTooltip:SetItemByID(self.tipID)
-				GameTooltip:Show()
-			end
-		end)
-		row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		ui.mRows[i] = row
 	end
 	ui.fEmpty = GM.MakeFontString(fp, GM.FONT, 10, "textDim")
@@ -604,8 +567,7 @@ local function Build()
 
 	-- bottom half: auctions we've bid on — our bid, current bid,
 	-- buyout, time left, and winning/outbid status; REBID = +1c
-	local bp = CreateFrame("Frame", nil, f)
-	GM.Panel(bp, "contLowest")
+	local bp = W.Panel(f, { fill = "contLowest" })
 	bp:EnableMouseWheel(true)
 	bp:SetScript("OnMouseWheel", function(_, d)
 		ui.bidScroll = math.max(0, (ui.bidScroll or 0) - d * 3)
@@ -624,12 +586,9 @@ local function Build()
 	ui.bCount:SetPoint("TOPRIGHT", -8, -7)
 	ui.bRows = {}
 	for i = 1, MINE_VISIBLE do
-		local row = CreateFrame("Button", nil, bp)
-		row:SetHeight(ROW_H - 2)
+		local row = W.RowButton(bp, { h = ROW_H - 2, stripe = i, highlight = true, itemField = "tipID" })
 		row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
 		row:SetPoint("TOPRIGHT", -8, -22 - ((i - 1) * ROW_H))
-		W.Zebra(row, i)
-		W.HoverTint(row)
 		row.icon = row:CreateTexture(nil, "ARTWORK")
 		row.icon:SetSize(16, 16)
 		row.icon:SetPoint("LEFT", 4, 0)
@@ -653,22 +612,11 @@ local function Build()
 		row.stat:SetWidth(40)
 		row.stat:SetJustifyH("LEFT")
 		row.stat:SetWordWrap(false)
-		local act = CreateFrame("Button", nil, row)
-		act:SetSize(56, 16)
+		local act = W.Button(row, { w = 56, h = 16,
+			size = 8, textColor = "accent", fill = "contHigh" })
 		act:SetPoint("RIGHT", -4, 0)
-		GM.Panel(act, "contHigh")
-		act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "accent")
-		act.text:SetPoint("CENTER")
 		act.text:SetText("REBID")
 		row.act = act
-		row:SetScript("OnEnter", function(self)
-			if self.tipID then
-				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-				GameTooltip:SetItemByID(self.tipID)
-				GameTooltip:Show()
-			end
-		end)
-		row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		ui.bRows[i] = row
 	end
 	ui.bEmpty = GM.MakeFontString(bp, GM.FONT, 10, "textDim")
@@ -751,14 +699,13 @@ local function Build()
 	-- ============ filter popover ============
 	-- client-side filters over the shared browse array — changes
 	-- re-render instantly, no re-query
-	local fb = CreateFrame("Frame", nil, f)
+	local fb = W.Panel(f, { fill = "contHigh", border = "outlineVar" })
 	-- 166: CLEAR's top edge used to shave the max-price copper box
 	fb:SetSize(216, 166)
 	-- pops under its button — a fixed frame offset put it over the
 	-- pane header and buried the toggle that closes it
 	fb:SetPoint("TOPRIGHT", ui.fltBtn, "BOTTOMRIGHT", 0, -4)
 	fb:SetFrameStrata("DIALOG")
-	GM.Panel(fb, "contHigh", "outlineVar")
 	fb:Hide()
 	ui.filterBox = fb
 	ui.filters = ui.filters or {}
@@ -771,10 +718,9 @@ local function Build()
 	-- updated, so the applied value was invisible). Frame level is
 	-- bumped hard: siblings created later draw over a child popover,
 	-- which was rendering the list with no backing panel
-	local db = CreateFrame("Frame", nil, fb)
+	local db = W.Panel(fb, { fill = "contHigh", border = "outlineVar" })
 	db:SetFrameStrata("DIALOG")
 	db:SetFrameLevel(fb:GetFrameLevel() + 10)
-	GM.Panel(db, "contHigh", "outlineVar")
 	db:Hide()
 	ui.dropBox = db
 	local dbT = GM.MakeFontString(db, GM.FONT_BOLD, 9, "accent")
@@ -805,7 +751,7 @@ local function Build()
 				-- colors would hide a text-color highlight
 				b.text:SetText((i == selIx
 					and GM.CC("accent") .. "» |r" or "") .. opt)
-				b:SetScript("OnClick", function()
+				b:SetAction(function()
 					onPick(i)
 					db:Hide()
 					db.anchor = nil
@@ -905,7 +851,7 @@ local function Build()
 	end
 	for _, eb in ipairs({ ui.minIlvl, ui.maxIlvl, ui.minC.g,
 		ui.minC.s, ui.minC.c, ui.maxC.g, ui.maxC.s, ui.maxC.c }) do
-		eb:SetScript("OnEnterPressed", function(self)
+		GM.Widgets.BindCommit(eb, function(self)
 			self:ClearFocus()
 			ApplyTextFilters()
 		end)
@@ -925,7 +871,7 @@ local function Build()
 
 	-- ============ saved searches ============
 	-- name prompt — {name, q, f} goes into GM.db.ahSearches
-	local nb = CreateFrame("Frame", nil, f)
+	local nb = W.Panel(f, { fill = "contHigh", border = "outlineVar" })
 	nb:SetSize(216, 44)
 	-- right of the saved-searches popover and well above it in level —
 	-- it used to open exactly beneath sb and look dead. The add
@@ -933,7 +879,6 @@ local function Build()
 	nb:SetPoint("TOPLEFT", lp, "TOPLEFT", 232, -20)
 	nb:SetFrameStrata("DIALOG")
 	nb:SetFrameLevel(500)
-	GM.Panel(nb, "contHigh", "outlineVar")
 	nb:Hide()
 	ui.nameBox = nb
 	local nbT = GM.MakeFontString(nb, GM.FONT_BOLD, 9, "accent")
@@ -959,7 +904,7 @@ local function Build()
 	end)
 	nb.ok:SetSize(40, 16)
 	nb.ok:SetPoint("LEFT", nb.eb, "RIGHT", 6, 0)
-	nb.eb:SetScript("OnEnterPressed", function()
+	GM.Widgets.BindCommit(nb.eb, function()
 		nb.ok:GetScript("OnClick")(nb.ok)
 		nb.eb:ClearFocus()
 	end)
@@ -1010,14 +955,13 @@ local function Build()
 			{ L("Junk"), 0 }, { L("Reagents"), 1 }, { L("Pets"), 2 },
 			{ L("Holiday"), 3 }, { L("Mounts"), 5 }, { L("Other"), 4 } } },
 	}
-	local bb = CreateFrame("Frame", nil, f)
+	local bb = W.Panel(f, { fill = "contHigh", border = "outlineVar" })
 	bb:SetSize(336, 24 + 17 * 18 + 8)
 	-- too wide to drop under BROWSE without clipping off-window —
 	-- left-aligns inside the pane, below the header so the toggle
 	-- buttons stay clickable
 	bb:SetPoint("TOPLEFT", lp, "TOPLEFT", 8, -20)
 	bb:SetFrameStrata("DIALOG")
-	GM.Panel(bb, "contHigh", "outlineVar")
 	bb:Hide()
 	ui.browseBox = bb
 	local bbT = GM.MakeFontString(bb, GM.FONT_BOLD, 9, "accent")
@@ -1058,7 +1002,7 @@ local function Build()
 				b.text:SetText(s[1])
 				local cls, sub, label =
 					root[2], s[2], root[1] .. " / " .. s[1]
-				b:SetScript("OnClick", function()
+				b:SetAction(function()
 					ui.search:SetText("")
 					GM.AH.ShopSearch("",
 						{ { classID = cls, subClassID = sub } }, label)
@@ -1077,13 +1021,12 @@ local function Build()
 	AU.BuildBrowseSubs()
 
 	-- ============ post dialog ============
-	local pd = CreateFrame("Frame", nil, f)
+	local pd = W.Panel(f, { fill = "contHigh", border = "outlineVar" })
 	-- 290: the price GoldEdit paints ~26px past its declared width —
 	-- at 250 the trailing "c" label spilled off the dialog edge
 	pd:SetSize(290, 176)
 	pd:SetPoint("CENTER", 0, 30)
 	pd:SetFrameStrata("FULLSCREEN_DIALOG")
-	GM.Panel(pd, "contHigh", "outlineVar")
 	pd:Hide()
 	ui.postD = pd
 	local pdT = GM.MakeFontString(pd, GM.FONT_BOLD, 11, "accent")
@@ -1182,11 +1125,10 @@ end
 -- saved-searches dropdown — rebuilt each open so deletions vanish
 function BuildSavedBox()
 	if not ui.savedBox then
-		local sb = CreateFrame("Frame", nil, ui.frame)
+		local sb = W.Panel(ui.frame, { fill = "contHigh", border = "outlineVar" })
 		sb:SetSize(216, 8 + 8 * 18 + 22)
 		sb:SetPoint("TOPRIGHT", ui.saveBtn, "BOTTOMRIGHT", 0, -4)
 		sb:SetFrameStrata("DIALOG")
-		GM.Panel(sb, "contHigh", "outlineVar")
 		sb.rows = {}
 		for i = 1, 8 do
 			local b = Btn(sb, 168, "", nil)
@@ -1218,7 +1160,7 @@ function BuildSavedBox()
 			r.b:Show() r.x:Show()
 			r.b.text:SetText(sv.name or "?")
 			local q, f = sv.q, sv.f
-			r.b:SetScript("OnClick", function()
+			r.b:SetAction(function()
 				ui.search:SetText(q or "")
 				ui.filters = {}
 				for k, v in pairs(f or {}) do ui.filters[k] = v end
@@ -1227,7 +1169,7 @@ function BuildSavedBox()
 				DoSearch()
 			end)
 			local ix = i
-			r.x:SetScript("OnClick", function()
+			r.x:SetAction(function()
 				tremove(GM.Model.Pref("ahSearches") or {}, ix)
 				BuildSavedBox()
 			end)
@@ -1242,11 +1184,10 @@ end
 -- unscoped, SHOPPING SCAN refuses to run
 function BuildGroupsBox()
 	if not ui.groupsBox then
-		local gb = CreateFrame("Frame", nil, ui.frame)
+		local gb = W.Panel(ui.frame, { fill = "contHigh", border = "outlineVar" })
 		gb:SetSize(240, 22 + 14 * 18 + 28)
 		gb:SetPoint("TOPRIGHT", ui.grpBtn, "BOTTOMRIGHT", 0, -4)
 		gb:SetFrameStrata("DIALOG")
-		GM.Panel(gb, "contHigh", "outlineVar")
 		local t = GM.MakeFontString(gb, GM.FONT_BOLD, 9, "accent")
 		t:SetPoint("TOPLEFT", 8, -6)
 		t:SetText("SCAN GROUPS")
@@ -1302,7 +1243,7 @@ function BuildGroupsBox()
 				or GM.CC("textDim") .. "[ ] |r")
 				.. strrep("  ", depth) .. GM.Groups.Leaf(g.path)
 				.. GM.CC("secondary") .. "  ×" .. g.n .. "|r")
-			b:SetScript("OnClick", function()
+			b:SetAction(function()
 				local sg = GM.Model.Pref("scanGroups", {})
 				sg[g.path] = (not sg[g.path]) or nil
 				if not next(sg) then
@@ -1419,14 +1360,14 @@ function AU.Refresh(vm)
 					row.act.text:SetText("POST")
 					row.act.text:SetTextColor(GM.RGB("accent"))
 					local pctx = r.ctx or r.id
-					row.act:SetScript("OnClick", function()
+					row.act:SetAction(function()
 						AU.OpenPost(pctx)
 					end)
 				else
 					row.act:Hide()
 				end
 				local sel = r
-				row:SetScript("OnClick", function()
+				row:SetAction(function()
 					if IsModifiedClick() then
 						if sel.id then GM.Ops.Click(sel) end
 						return
@@ -1495,7 +1436,7 @@ function AU.Refresh(vm)
 					or confirming and "warn"
 					or a.bidOnly and "secondary" or "accent"))
 				local ask = a
-				row.act:SetScript("OnClick", function()
+				row.act:SetAction(function()
 					if confirming then
 						local pc = GM.AH.pendingConfirm
 						if pc and not pc.marketAsk and ui.sel and pc.itemID == ui.sel.id then
@@ -1564,12 +1505,12 @@ function AU.Refresh(vm)
 					or "<1m") or "—")
 				row.act:SetShown(not r.paidOut) -- sold can't be canceled
 				local aid = r.aid
-				row.act:SetScript("OnClick", function()
+				row.act:SetAction(function()
 					GM.Ops.Cancel(r.ctx or r.id,
 						{ aid = aid, qty = r.qty })
 					AU.Refresh()
 				end)
-				row:SetScript("OnClick", function()
+				row:SetAction(function()
 					if not r.id then return end
 					if IsModifiedClick() then GM.Ops.Click(r)
 					else GM.TargetItem(r.id, r.link, r.key) end
@@ -1611,7 +1552,7 @@ function AU.Refresh(vm)
 				local aid, id, cur = r.aid, r.id, r.curBid
 				if st == "outbid" and cur then
 					row.act:Show()
-					row.act:SetScript("OnClick", function()
+					row.act:SetAction(function()
 						GM.Ops.Bid(r.ctx or id,
 							{ aid = aid, qty = r.qty, total = cur + 1, buyout = r.buyout })
 						GM.Time.After(0.5, AU.Refresh)
@@ -1619,7 +1560,7 @@ function AU.Refresh(vm)
 				else
 					row.act:Hide()
 				end
-				row:SetScript("OnClick", function()
+				row:SetAction(function()
 					if not r.id then return end
 					if IsModifiedClick() then GM.Ops.Click(r)
 					else GM.TargetItem(r.id, r.link, r.key) end

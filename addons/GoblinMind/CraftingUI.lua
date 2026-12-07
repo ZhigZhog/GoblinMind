@@ -28,10 +28,6 @@ local PROF_W, REC_W = 180, 440
 local PROF_ROWS, LIST_ROWS = 16, 21
 local QUEUE_DETAIL_ROWS = 9
 
-local function Panel(parent, x, w, title)
-	return W.ColPanel(parent, x, w, title, -52) -- toolbar row sits at -32..-48
-end
-
 local EditBox = W.EditBox
 local SEARCH_HINT = "filter recipes…"
 
@@ -55,19 +51,13 @@ local function ItemGroup(id)
 end
 
 local function ListRow(parent, w)
-	local r = CreateFrame("Button", nil, parent)
-	r:SetSize(w, ROW_H)
-	GM.Panel(r, "contLowest")
-	W.HoverTint(r)
-	r.text = GM.MakeFontString(r, GM.FONT, 10, "text")
-	r.text:SetPoint("LEFT", 6, 0)
 	-- width cap + no-wrap: a long name clips instead of bleeding
 	-- into the right-anchored level/count sub (AGENTS header rule) —
 	-- 78px reserve covers "186/225 · 39" in MED 8
-	r.text:SetWidth(w - 78)
-	r.text:SetWordWrap(false)
-	r.text:SetJustifyH("LEFT")
-	return r
+	return W.TextRow(parent, { interactive = true, w = w, h = ROW_H,
+		fill = "contLowest", highlight = true, cols = {
+			{ key = "text", left = 6, w = w - 78, align = "LEFT" },
+		} })
 end
 
 -- shared name prompt for category create/assign flows — the existing
@@ -75,11 +65,10 @@ end
 -- one to reuse it, or type a new name + OK
 local function CatPrompt(title, cb)
 	if not ui.catBox then
-		local p = CreateFrame("Frame", nil, ui.frame)
+		local p = W.Panel(ui.frame, { fill = "contHigh" })
 		p:SetSize(260, 64)
 		p:SetPoint("BOTTOMLEFT", 10, 30)
 		p:SetFrameStrata("DIALOG")
-		GM.Panel(p, "contHigh")
 		p.title = GM.MakeFontString(p, GM.FONT_BOLD, 9, "accent")
 		p.title:SetPoint("TOPLEFT", 8, -6)
 		p.eb = EditBox(p, 176, "category name…")
@@ -94,8 +83,8 @@ local function CatPrompt(title, cb)
 			p.eb:ClearFocus()
 			p:Hide()
 		end
-		ok:SetScript("OnClick", function() finish(p.eb:GetText()) end)
-		p.eb:SetScript("OnEnterPressed", function() ok:Click() end)
+		ok:SetAction(function() finish(p.eb:GetText()) end)
+		GM.Widgets.BindCommit(p.eb, function() ok:Click() end)
 		-- existing categories — dropdown rows under the input
 		p.catBtns = {}
 		for i = 1, 8 do
@@ -118,7 +107,7 @@ local function CatPrompt(title, cb)
 			b:Show()
 			b.text:SetText(c.name .. "  ×" .. c.n)
 			local name = c.name
-			b:SetScript("OnClick", function()
+			b:SetAction(function()
 				if p.cb then p.cb(name) end
 				p.eb:SetText("")
 				p.eb:ClearFocus()
@@ -197,18 +186,17 @@ local function BuildUI()
 	end)
 
 	-- toolbar: name filter + recipe toggles
-	ui.search = EditBox(f, 150, SEARCH_HINT)
-	ui.search:SetPoint("TOPLEFT", 12, -32)
-	ui.search:SetScript("OnTextChanged", function()
+	ui.search = EditBox(f, 150, SEARCH_HINT, function()
 		ui.recOff = 0
 		CU.Refresh()
 	end)
+	ui.search:SetPoint("TOPLEFT", 12, -32)
 	ui.filters = {}
 	local function FilterToggle(text, w, key, anchor, exclusive)
 		local b = Btn(f, text, w, 16)
 		ui.filters[key] = b
 		b:SetPoint("LEFT", anchor, "RIGHT", 8, 0)
-		b:SetScript("OnClick", function()
+		b:SetAction(function()
 			ui[key] = not ui[key] or nil
 			if exclusive and ui[key] then ui[exclusive] = nil end
 			ui.recOff = 0
@@ -230,14 +218,14 @@ local function BuildUI()
 			"Brings the default professions frame back and hides this",
 			"window. The GOBLINMIND button on that frame switches back." }
 	end)
-	blizz:SetScript("OnClick", function()
+	blizz:SetAction(function()
 		ui.wantDefault = true
 		ui.frame:Hide() -- OnHide → RestoreDefault parks it back on-screen
 	end)
 	local clearFilters = Btn(f, L("Clear filters"), 110, 16, true)
 	ui.clearFilters = clearFilters
 	clearFilters:SetPoint("LEFT", blizz, "RIGHT", 8, 0)
-	clearFilters:SetScript("OnClick", function()
+	clearFilters:SetAction(function()
 		ui.matsOnly, ui.skillUp, ui.canLearn, ui.recOff = nil, nil, nil, 0
 		ui.search:ClearFocus()
 		if ui.search:GetText() ~= L(SEARCH_HINT) then
@@ -249,7 +237,7 @@ local function BuildUI()
 	end)
 
 	-- left: professions (+ user categories)
-	local profP = Panel(f, 10, PROF_W, "PROFESSIONS")
+	local profP = W.ColPanel(f, 10, PROF_W, "PROFESSIONS")
 	ui.profP = profP
 	ui.profRows = {}
 	for i = 1, PROF_ROWS do
@@ -278,7 +266,7 @@ local function BuildUI()
 			"from your current skill to the rank cap —",
 			"preview it here, then queue the steps" }
 	end)
-	planBtn:SetScript("OnClick", function()
+	planBtn:SetAction(function()
 		local prof = ui.selProf or ui.selCatProf
 		if not prof then
 			Footer("select a profession first", true) return
@@ -305,7 +293,7 @@ local function BuildUI()
 	local addCat = Btn(profP, "+ CATEGORY", 92, 16)
 	addCat:SetPoint("BOTTOMLEFT", 8, 6)
 	addCat.text:SetTextColor(GM.RGB("secondary"))
-	addCat:SetScript("OnClick", function()
+	addCat:SetAction(function()
 		CatPrompt("new category", function(name)
 			GM.Crafting.CatCreate(name)
 			ui.selCat, ui.selProf, ui.selCatProf, ui.recOff =
@@ -316,7 +304,7 @@ local function BuildUI()
 	end)
 
 	-- middle: recipes of the selected profession
-	local recP = Panel(f, 10 + PROF_W + 6, REC_W, "RECIPES")
+	local recP = W.ColPanel(f, 10 + PROF_W + 6, REC_W, "RECIPES")
 	ui.recP = recP
 	-- column headers riding under the panel title — the tree's
 	-- group bands share these columns
@@ -336,11 +324,9 @@ local function BuildUI()
 	fs:SetText("Q")
 	ui.recRows = {}
 	for i = 1, LIST_ROWS do
-		local r = CreateFrame("Button", nil, recP)
-		r:SetSize(REC_W - 16, ROW_H)
+		local r = W.RowButton(recP, { w = REC_W - 16, h = ROW_H, fill = "contLowest" })
 		r:SetPoint("TOPLEFT", 8, -40 - (i - 1) * (ROW_H + 2))
 		r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-		GM.Panel(r, "contLowest")
 		r.skill = GM.MakeFontString(r, GM.FONT_BOLD, 9, "pos")
 		r.skill:SetPoint("LEFT", 6, 0)
 		r.skill:SetWidth(22)
@@ -366,12 +352,9 @@ local function BuildUI()
 		r.can:SetWidth(58) -- clipped so "bags 99 +99" can't reach qbtn
 		r.can:SetJustifyH("LEFT")
 		r.can:SetWordWrap(false)
-		r.qbtn = CreateFrame("Button", nil, r)
-		r.qbtn:SetSize(40, ROW_H - 2)
+		r.qbtn = W.Button(r, { w = 40, h = ROW_H - 2,
+			size = 9, textColor = "accent", fill = "contHigh" })
 		r.qbtn:SetPoint("RIGHT", -2, 0)
-		GM.Panel(r.qbtn, "contHigh")
-		r.qbtn.text = GM.MakeFontString(r.qbtn, GM.FONT_BOLD, 9, "accent")
-		r.qbtn.text:SetPoint("CENTER")
 		r.qbtn.text:SetWidth(40)
 		r.qbtn.text:SetWordWrap(false)
 		-- tip bound ONCE — Refresh assigns r._row per slot; hooking
@@ -413,11 +396,11 @@ local function BuildUI()
 	recUp:SetPoint("TOPRIGHT", -124, -4)
 	local recDn = Btn(recP, "▼", 22, 14)
 	recDn:SetPoint("TOPRIGHT", -100, -4)
-	recUp:SetScript("OnClick", function()
+	recUp:SetAction(function()
 		ui.recOff = math.max(0, (ui.recOff or 0) - LIST_ROWS)
 		CU.Refresh()
 	end)
-	recDn:SetScript("OnClick", function()
+	recDn:SetAction(function()
 		ui.recOff = (ui.recOff or 0) + LIST_ROWS
 		CU.Refresh()
 	end)
@@ -439,55 +422,44 @@ local function BuildUI()
 	ui.recEmptyHint:SetText(L("Open a profession window to capture its recipes."))
 
 	-- right: the queue
-	local qP = Panel(f, 10 + PROF_W + 6 + REC_W + 6,
+	local qP = W.ColPanel(f, 10 + PROF_W + 6 + REC_W + 6,
 		WIN_W - PROF_W - REC_W - 38, "QUEUE")
 	ui.qP = qP
 	ui.qRows = {}
 	local qw = WIN_W - PROF_W - REC_W - 38 - 16
 	for i = 1, 11 do
-		local r = CreateFrame("Button", nil, qP)
-		r:SetSize(qw, ROW_H)
+		local r = W.RowButton(qP, { w = qw, h = ROW_H, fill = "contLowest", highlight = true })
 		r:SetPoint("TOPLEFT", 8, -24 - (i - 1) * (ROW_H + 2))
-		GM.Panel(r, "contLowest")
-		W.HoverTint(r)
 		r.name = GM.MakeFontString(r, GM.FONT, 10, "text")
 		r.name:SetPoint("LEFT", 6, 0)
 		r.name:SetWidth(130)
 		r.name:SetJustifyH("LEFT")
-		r.qty = CreateFrame("EditBox", nil, r)
-		r.qty:SetSize(34, ROW_H - 4)
+		r.qty = W.Edit(r, { w = 34, h = ROW_H - 4, font = GM.FONT_BOLD,
+			textColor = "accent", fill = "contLow", noFocusTint = true,
+			nativeInsets = true, nativeText = true,
+			onFocus = function(self)
+				self:SetText(self._q and tostring(self._q) or "")
+				self:HighlightText()
+			end,
+			onCommit = function(self)
+				local n = tonumber((self:GetText():gsub("%D", "")))
+				if n and self._id then
+					GM.Crafting.QueueSet(self._id, n)
+				end
+				self:ClearFocus()
+				CU.Refresh()
+			end,
+			onBlur = function(self)
+				if self._q then self:SetText("×" .. self._q) end
+			end })
 		r.qty:SetPoint("LEFT", 138, 0)
 		r.name:SetWordWrap(false)
 		r.skipped = GM.MakeFontString(r, GM.FONT, 9, "warn")
 		r.skipped:SetPoint("RIGHT", -6, 0)
 		r.skipped:SetText(L("Skipped"))
 		r.skipped:Hide()
-		r.qty:SetAutoFocus(false)
-		r.qty:SetFont(GM.FONT_BOLD, 10, "")
-		r.qty:SetTextColor(GM.RGB("accent"))
 		r.qty:SetJustifyH("RIGHT")
 		r.qty:EnableMouse(true)
-		GM.Panel(r.qty, "contLow") -- visible field — reads as editable
-		r.qty:SetScript("OnEditFocusGained", function(self)
-			-- bare digits + select-all: typing REPLACES the count —
-			-- leaving "×18" in place meant typing 5 parsed as 185
-			self:SetText(self._q and tostring(self._q) or "")
-			self:HighlightText()
-		end)
-		r.qty:SetScript("OnEnterPressed", function(self)
-			local n = tonumber((self:GetText():gsub("%D", "")))
-			if n and self._id then
-				GM.Crafting.QueueSet(self._id, n) -- 0 clears the row
-			end
-			self:ClearFocus()
-			CU.Refresh()
-		end)
-		r.qty:SetScript("OnEscapePressed", function(self)
-			self:ClearFocus()
-		end)
-		r.qty:SetScript("OnEditFocusLost", function(self)
-			if self._q then self:SetText("×" .. self._q) end
-		end)
 		W.Tip(r.qty, function()
 			return { "queued quantity",
 				"click · type a number · Enter commits · Esc reverts",
@@ -498,12 +470,9 @@ local function BuildUI()
 		r.profit:SetWidth(64)
 		r.profit:SetJustifyH("LEFT")
 		local function StepBtn(dx, label)
-			local b = CreateFrame("Button", nil, r)
-			b:SetSize(16, ROW_H - 2)
+			local b = W.Button(r, { w = 16, h = ROW_H - 2,
+				size = 9, textColor = "textDim", fill = "contHigh" })
 			b:SetPoint("RIGHT", dx, 0)
-			GM.Panel(b, "contHigh")
-			b.text = GM.MakeFontString(b, GM.FONT_BOLD, 9, "textDim")
-			b.text:SetPoint("CENTER")
 			b.text:SetWidth(14)
 			b.text:SetWordWrap(false)
 			b.text:SetText(label)
@@ -569,31 +538,19 @@ local function BuildUI()
 
 	-- detail pane: the selected recipe — Blizzard's right pane
 	-- equivalent (output, reagents with have/need, craft actions)
-	local det = CreateFrame("Frame", nil, qP)
+	local det = W.Panel(qP, { fill = "contLow" })
 	det:SetPoint("TOPLEFT", 8, -32 - QUEUE_DETAIL_ROWS * (ROW_H + 2))
 	det:SetSize(qw + 8, 192)
-	GM.Panel(det, "contLow")
 	ui.det = det
 	ui.detIcon = det:CreateTexture(nil, "ARTWORK")
 	ui.detIcon:SetSize(22, 22)
 	ui.detIcon:SetPoint("TOPLEFT", 10, -8)
 	-- hover → the real item tooltip (textures can't take scripts)
-	ui.detIconBtn = CreateFrame("Button", nil, det)
+	ui.detIconBtn = W.RowButton(det, { itemField = "itemID" })
 	ui.detIconBtn:SetAllPoints(ui.detIcon)
-	ui.detIconBtn:SetScript("OnEnter", function(self)
-		if not self.itemID then return end
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		if GameTooltip.SetItemByID then
-			GameTooltip:SetItemByID(self.itemID)
-		else
-			GameTooltip:SetHyperlink("item:" .. self.itemID)
-		end
-		GameTooltip:Show()
-	end)
-	ui.detIconBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	-- ctrl+click = dress-up preview, shift+click = chat link —
 	-- Blizzard's modified-click chain via the shared helper
-	ui.detIconBtn:SetScript("OnClick", function(self)
+	ui.detIconBtn:SetAction(function(self)
 		if IsModifiedClick() and self.itemID then
 			GM.Ops.Click(self.itemID)
 		end
@@ -627,11 +584,10 @@ local function BuildUI()
 		-- top+height, NOT top+bottom-right: the latter stretches each
 		-- box to the pane's lower edge and swallows clicks meant for
 		-- the buttons below
-		m.hit = CreateFrame("Button", nil, det)
+		m.hit = W.RowButton(det, { h = 14 })
 		m.hit:SetPoint("TOPLEFT", det, "TOPLEFT", 6, -52 - (i - 1) * 15)
 		m.hit:SetPoint("RIGHT", det, "RIGHT", -6, 0)
-		m.hit:SetHeight(14)
-		m.hit:SetScript("OnClick", function(self)
+		m.hit:SetAction(function(self)
 			if IsModifiedClick() and self.itemID then
 				GM.Ops.Click(self.itemID)
 			end
@@ -660,7 +616,7 @@ local function BuildUI()
 	ui.craftHint:SetPoint("LEFT", ui.craft1, "RIGHT", 8, 0)
 	ui.craftHint:SetWidth(136)
 	ui.craftHint:SetJustifyH("LEFT")
-	ui.craft1:SetScript("OnClick", function()
+	ui.craft1:SetAction(function()
 		if ui.foreign then return CU.ForeignRequest() end
 		if not ui.sel then return end
 		local n = GM.Crafting.Craftable(ui.sel)
@@ -683,7 +639,7 @@ local function BuildUI()
 			"Adds this recipe's reagent checklist to the quest",
 			"tracker, same as Blizzard's Track Recipe button." }
 	end)
-	ui.trackBtn:SetScript("OnClick", function()
+	ui.trackBtn:SetAction(function()
 		if not ui.sel then return end
 		local set = C_TradeSkillUI and C_TradeSkillUI.SetRecipeTracked
 		if not set then
@@ -720,7 +676,7 @@ local function BuildUI()
 			"Categories list at the bottom of the professions panel —",
 			"right-click a category to delete it." }
 	end)
-	ui.catBtn:SetScript("OnClick", function()
+	ui.catBtn:SetAction(function()
 		if not ui.sel then return end
 		local id = ui.sel
 		CatPrompt("category for " .. (GoblinMindCrafting.recipes[id]
@@ -736,7 +692,7 @@ local function BuildUI()
 	emit:SetPoint("BOTTOMRIGHT", -8, 6)
 	GM.Panel(emit, "accent")
 	emit.text:SetTextColor(GM.RGB("contLowest"))
-	emit:SetScript("OnClick", function()
+	emit:SetAction(function()
 		-- pcall: a math/UI error in the emit path must surface in the
 		-- footer, not die silently inside the click handler — and the
 		-- plan window opens before Refresh so a refresh fault can't
@@ -757,7 +713,7 @@ local function BuildUI()
 	emit.text:SetWordWrap(true)
 	clear:SetPoint("RIGHT", emit, "LEFT", -6, 0)
 	ui.emitBtn, ui.clearBtn = emit, clear
-	clear:SetScript("OnClick", function()
+	clear:SetAction(function()
 		GM.Crafting.QueueClear()
 		CU.Refresh()
 		Footer("queue cleared")
@@ -768,7 +724,7 @@ local function BuildUI()
 	qplan.text:SetWordWrap(true)
 	GM.Panel(qplan, "accent")
 	qplan.text:SetTextColor(GM.RGB("contLowest"))
-	qplan:SetScript("OnClick", function()
+	qplan:SetAction(function()
 		local plan = ui.plan
 		if not plan then return end
 		local res, err = GM.Trade.QueuePlan(plan)
@@ -785,7 +741,7 @@ local function BuildUI()
 	-- deliberately unextractable, so they can never register)
 	local xplan = Btn(qP, "x", 22, nil, true)
 	xplan:SetPoint("RIGHT", qplan, "LEFT", -6, 0)
-	xplan:SetScript("OnClick", function()
+	xplan:SetAction(function()
 		ui.plan, ui.planProf = nil, nil
 		CU.Refresh()
 	end)
@@ -1134,7 +1090,7 @@ function CU.Refresh(vm)
 			r.text:SetText(p.label)
 			r.text:SetTextColor(GM.RGB("textDim"))
 			r.sub:SetText("")
-			r:SetScript("OnClick", nil)
+			r:SetAction(nil)
 		elseif p then
 			r:Show()
 			local sel = p.cat and ui.selCat == p.cat
@@ -1153,7 +1109,7 @@ function CU.Refresh(vm)
 					.. " · " .. p.n)
 				or p.n)
 			local key, cat = p.prof, p.cat
-			r:SetScript("OnClick", function(_, btn)
+			r:SetAction(function(_, btn)
 				if cat and btn == "RightButton" then
 					GM.Crafting.CatDelete(cat)
 					if ui.selCat == cat then
@@ -1211,7 +1167,7 @@ function CU.Refresh(vm)
 			r.can:SetText("")
 			r.qbtn:Hide()
 			local cls = row.cls
-			r:SetScript("OnClick", function()
+			r:SetAction(function()
 				ui.recCollapsed = ui.recCollapsed or {}
 				ui.recCollapsed[cls] = not ui.recCollapsed[cls] or nil
 				CU.Refresh()
@@ -1298,13 +1254,13 @@ function CU.Refresh(vm)
 					r.qbtn.text:SetTextColor(GM.RGB("accent"))
 				end
 				local id2, sug = row.recipeID, row.suggest
-				r.qbtn:SetScript("OnClick", function()
+				r.qbtn:SetAction(function()
 					GM.Crafting.QueueAdd(id2, max(1, sug or 1))
 					CU.Refresh()
 				end)
 			end
 			local id = row.recipeID
-			r:SetScript("OnClick", function(_, btn)
+			r:SetAction(function(_, btn)
 				-- right-click in a category view pulls the recipe out
 				if IsModifiedClick() and row.itemID then
 					GM.Ops.Click(row.itemID)
@@ -1375,7 +1331,7 @@ function CU.Refresh(vm)
 				r.profit:SetTextColor(GM.RGB("textDim"))
 				r.plus:Hide() r.minus:Hide()
 				r.del:Hide() r.craft:Hide()
-				r:SetScript("OnClick", nil)
+				r:SetAction(nil)
 			else
 				r._q, r._id = nil, nil
 				r:Hide()
@@ -1407,13 +1363,13 @@ function CU.Refresh(vm)
 			r.profit:SetText(p and GM.Signed(p) or "—")
 			r.profit:SetTextColor(GM.RGB("textDim"))
 			r.plus:Show() r.minus:Show() r.del:Show() r.craft:Show()
-			r.plus:SetScript("OnClick", function()
+			r.plus:SetAction(function()
 				GM.Crafting.QueueAdd(id, 1) CU.Refresh()
 			end)
-			r.minus:SetScript("OnClick", function()
+			r.minus:SetAction(function()
 				GM.Crafting.QueueAdd(id, -1) CU.Refresh()
 			end)
-			r.del:SetScript("OnClick", function()
+			r.del:SetAction(function()
 				GM.Crafting.QueueSet(id, 0) CU.Refresh()
 			end)
 			-- » = craft the queued amount in one call — Blizzard's
@@ -1424,7 +1380,7 @@ function CU.Refresh(vm)
 			GateCraft(r.craft, id, q.qty, (q.craftable or 0) > 0)
 			r.craft.text:SetTextColor(GM.RGB(
 				(q.craftable or 0) > 0 and "accent" or "textDim"))
-			r.craft:SetScript("OnClick", function()
+			r.craft:SetAction(function()
 				if (q.craftable or 0) < 1 then
 					Footer("no materials on hand", true)
 					return
@@ -1433,7 +1389,7 @@ function CU.Refresh(vm)
 				if not ok then Footer(err, true) end
 				CU.Refresh()
 			end)
-			r:SetScript("OnClick", function()
+			r:SetAction(function()
 				if IsModifiedClick() and q.itemID then
 					GM.Ops.Click(q.itemID)
 				else

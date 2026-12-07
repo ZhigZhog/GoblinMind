@@ -79,19 +79,11 @@ end
 
 local function Build()
 	if ui then return end
-	local f = CreateFrame("Frame", "GoblinMindOnboardFrame", UIParent)
-	f:SetSize(460, 400)
-	f:SetPoint("CENTER")
-	f:SetFrameStrata("HIGH")
-	f:SetToplevel(true)
-	f:SetMovable(true)
-	f:EnableMouse(true)
-	f:RegisterForDrag("LeftButton")
-	f:SetScript("OnDragStart", f.StartMoving)
-	f:SetScript("OnDragStop", f.StopMovingOrSizing)
-	f:Hide()
-	GM.Panel(f, "contLow")
-	tinsert(UISpecialFrames, "GoblinMindOnboardFrame")
+	local f = W.Window({ name = "GoblinMindOnboardFrame", w = 460, h = 400,
+		noChrome = true, clamp = false, raise = false,
+		onHide = function(window)
+			if not window._done then GM.Model.SetPref("obDismissed", time()) end
+		end })
 	ui = f
 
 	local title = GM.MakeFontString(f, GM.FONT_BOLD, 13, "accent")
@@ -100,13 +92,7 @@ local function Build()
 
 	local close = W.XBtn(f, 16)
 	close:SetPoint("TOPRIGHT", -6, -6)
-	close:SetScript("OnClick", function() f:Hide() end)
-	-- every hide that isn't the DONE button = dismissed mid-flow;
-	-- MaybeShow re-opens it at login until the wizard is finished
-	f:SetScript("OnHide", function()
-		if f._done then return end
-		GM.Model.SetPref("obDismissed", time())
-	end)
+	close:SetAction(function() W.CloseWindow(f) end)
 	-- page-1 status is live — a D-probe answer can land while the
 	-- wizard sits open; refresh at a lazy cadence so the mesh line
 	-- catches it without needing a page switch
@@ -198,7 +184,7 @@ local function Build()
 	end)
 	skip:SetPoint("LEFT", connect, "RIGHT", 8, 0)
 
-	local later = Btn(p1, 90, "LATER", function() f:Hide() end)
+	local later = Btn(p1, 90, "LATER", function() W.CloseWindow(f) end)
 	later:SetPoint("LEFT", skip, "RIGHT", 8, 0)
 
 	-- self-host share line — filled by Refresh() only when the emit
@@ -325,19 +311,8 @@ local function Build()
 	local pathLab = GM.MakeFontString(p4, GM.FONT, 9, "textDim")
 	pathLab:SetPoint("TOPLEFT", cBody, "BOTTOMLEFT", 0, -8)
 	pathLab:SetText("FOLDER (click the box, ctrl+a, ctrl+c)")
-	local pathEb = W.EditBox(p4, 432)
+	local pathEb = W.Edit(p4, { w = 432, readOnlyText = function() return ui.pathText or "" end })
 	pathEb:SetPoint("TOPLEFT", pathLab, "BOTTOMLEFT", -2, -4)
-	pathEb:SetAutoFocus(false)
-	pathEb:SetScript("OnEditFocusGained", function(eb)
-		eb:HighlightText()
-	end)
-	pathEb:SetScript("OnTextChanged", function(eb, user)
-		-- read-only: restore the real path if the player types
-		if user then eb:SetText(ui.pathText or "") eb:HighlightText() end
-	end)
-	pathEb:SetScript("OnEscapePressed", function(eb)
-		eb:ClearFocus()
-	end)
 	ui.pathEb = pathEb
 
 	local cBack = Btn(p4, 90, "< BACK", function() SetPage("import") end)

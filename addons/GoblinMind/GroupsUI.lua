@@ -17,10 +17,6 @@ end
 
 -- ============ widget helpers ============
 
-local function EditBox(parent, w, h)
-	return W.DirtyEditBox(parent, w, h, GU.Refresh)
-end
-
 local Btn = W.ActionBtn
 local Tip = W.Tip
 
@@ -39,11 +35,6 @@ local TREE_ROWS, LIST_ROWS = 22, 20
 -- placeholder text the compare sites need identical — one localized
 -- constant, not five driftable literals
 local NEWG_LBL = (GM.L or function(s) return s end)("new group path…")
-
-local function ColPanel(parent, x, w, title)
-	local p = W.ColPanel(parent, x, w, title, 0, 0)
-	return p, p.titleFs
-end
 
 -- item row: the shared W.ItemRow (icon, rarity name, tooltip,
 -- modified clicks) + this panel's sub-line, right text, remove
@@ -77,7 +68,7 @@ local function ItemRow(parent, w)
 end
 
 local function ListPanel(parent, x, w, title, onWheel)
-	local p, t = ColPanel(parent, x, w, title)
+	local p = W.ColPanel(parent, x, w, title, 0, 0)
 	p:EnableMouseWheel(true)
 	p:SetScript("OnMouseWheel", onWheel)
 	local rows = {}
@@ -86,7 +77,7 @@ local function ListPanel(parent, x, w, title, onWheel)
 		row:SetPoint("TOPLEFT", 8, -24 - (i - 1) * 23)
 		rows[i] = row
 	end
-	return p, t, rows
+	return p, p.titleFs, rows
 end
 
 local RowName -- defined below with the name-cache helpers
@@ -112,17 +103,14 @@ local function BuildUI()
 	-- page segments: ITEMS | OPS
 	ui.pageSegs = {}
 	for i, p in ipairs({ { "ITEMS", "items" }, { "OPS", "ops" } }) do
-		local b = CreateFrame("Button", nil, f)
-		b:SetSize(50, 18)
+		local b = W.Button(f, { w = 50, h = 18,
+			font = GM.FONT_MED, size = 9, textColor = "textDim", fill = "contHigh" })
 		b:SetPoint("TOPRIGHT", -30 - (2 - i) * 54, -8)
-		GM.Panel(b, "contHigh")
-		b.text = GM.MakeFontString(b, GM.FONT_MED, 9, "textDim")
-		b.text:SetPoint("CENTER")
 		b.text:SetWidth(130)
 		b.text:SetWordWrap(false)
 		b.text:SetText(p[1])
 		b.key = p[2]
-		b:SetScript("OnClick", function() ui.page = p[2] GU.Refresh() end)
+		b:SetAction(function() ui.page = p[2] GU.Refresh() end)
 		ui.pageSegs[i] = b
 	end
 
@@ -133,7 +121,8 @@ local function BuildUI()
 	ui.pageItems = items
 
 	-- col A: group tree + management
-	local treeP, treeT = ColPanel(items, 0, 186, "GROUPS")
+	local treeP = W.ColPanel(items, 0, 186, "GROUPS", 0, 0)
+	local treeT = treeP.titleFs
 	ui.treePanel = treeP
 	treeP:EnableMouseWheel(true)
 	treeP:SetScript("OnMouseWheel", function(_, d)
@@ -142,22 +131,17 @@ local function BuildUI()
 	end)
 	ui.treeRows = {}
 	for i = 1, TREE_ROWS do
-		local row = CreateFrame("Button", nil, treeP)
-		row:SetSize(172, 18)
+		local row = W.RowButton(treeP, { w = 172, h = 18, highlight = true })
 		row:SetPoint("TOPLEFT", 6, -22 - (i - 1) * 20)
 		row.gmTreeRow = true
-		W.HoverTint(row)
 		-- real expander (was a decorative ▼ in the row text — it
 		-- collapsed nothing and its clicks fell through to the
 		-- move-drag handler → "Base Group can't be moved")
-		row.collapse = CreateFrame("Button", nil, row)
-		row.collapse:SetSize(14, 18)
+		row.collapse = W.Button(row, { w = 14, h = 18, font = GM.FONT,
+			size = 10, textColor = "secondary" })
 		row.collapse:SetPoint("LEFT", 0, 0)
 		row.collapse:SetFrameLevel(row:GetFrameLevel() + 1)
-		row.collapse.text = GM.MakeFontString(row.collapse, GM.FONT,
-			10, "secondary")
-		row.collapse.text:SetPoint("CENTER", 0, 0)
-		row.collapse:SetScript("OnClick", function(self)
+		row.collapse:SetAction(function(self)
 			local p = self:GetParent().path
 			if not p then return end
 			ui.collapsed[p] = not ui.collapsed[p] or nil
@@ -169,7 +153,7 @@ local function BuildUI()
 		row.text:SetWidth(168)
 		row.text:SetJustifyH("LEFT")
 		row.text:SetWordWrap(false)
-		row:SetScript("OnClick", function(self)
+		row:SetAction(function(self)
 			-- a drop resolving on this row shouldn't also select it —
 			-- ui.drag is still set when the release's OnClick fires
 			if ui.drag
@@ -191,14 +175,16 @@ local function BuildUI()
 					x = x, y = y }
 			end
 		end)
-		row:SetScript("OnEnter", function(self)
-			if not self.path then return end
-			GM.Widgets.HintShow(self, {
-				self.path,
-				"drag to nest · drop items to assign",
-			})
-		end)
-		row:SetScript("OnLeave", GM.Widgets.HintHide)
+		GM.Widgets.Tooltip(row, {
+			show = function(self)
+				if not self.path then return end
+				GM.Widgets.HintShow(self, {
+					self.path,
+					"drag to nest · drop items to assign",
+				})
+			end,
+			hide = GM.Widgets.HintHide,
+		})
 		-- drop an item on a group name → assign it there
 		row:SetScript("OnReceiveDrag", function(self)
 			local ty, id = GetCursorInfo()
@@ -210,19 +196,12 @@ local function BuildUI()
 		end)
 		ui.treeRows[i] = row
 	end
-	ui.newBox = EditBox(treeP, 172)
+	ui.newBox = W.Edit(treeP, { w = 172, h = 20, mode = "mark",
+		raw = true, hint = NEWG_LBL, focusPlaceholder = true, onEscape = GU.Refresh })
 	ui.newBox:SetPoint("BOTTOMLEFT", 6, 52)
-	ui.newBox:SetText(NEWG_LBL)
-	ui.newBox:SetTextColor(GM.RGB("textDim"))
-	ui.newBox:SetScript("OnEditFocusGained", function(self)
-		if self:GetText() == NEWG_LBL then
-			self:SetText("")
-			self:SetTextColor(GM.RGB("text"))
-		end
-	end)
 	local addG = Btn(treeP, "+", 18, 18)
 	addG:SetPoint("BOTTOMLEFT", 6, 30)
-	addG:SetScript("OnClick", function()
+	addG:SetAction(function()
 		local v = strtrim(ui.newBox:GetText() or "")
 		if v == "" or v == NEWG_LBL then return end
 		local leaf = GM.Groups.Ensure(v)
@@ -232,7 +211,7 @@ local function BuildUI()
 	end)
 	local renG = Btn(treeP, "REN", 32, 18)
 	renG:SetPoint("LEFT", addG, "RIGHT", 2, 0)
-	renG:SetScript("OnClick", function()
+	renG:SetAction(function()
 		local v = strtrim(ui.newBox:GetText() or "")
 		if v == "" or v == NEWG_LBL or not ui.editPath then return end
 		local _, err = GM.Groups.Rename(ui.editPath, v)
@@ -249,7 +228,7 @@ local function BuildUI()
 	local delG = Btn(treeP, "DEL", 44, 18)
 	ui.delBtn = delG
 	delG:SetPoint("LEFT", renG, "RIGHT", 2, 0)
-	delG:SetScript("OnClick", function(self)
+	delG:SetAction(function(self)
 		local path = editPath()
 		if path == "Base Group" then return end
 		if ui.delArm ~= path then
@@ -268,7 +247,7 @@ local function BuildUI()
 		"Click twice to confirm" } end)
 	local protG = Btn(treeP, "PROT", 36, 18)
 	protG:SetPoint("LEFT", delG, "RIGHT", 2, 0)
-	protG:SetScript("OnClick", function()
+	protG:SetAction(function()
 		if not ui.editPath then return end
 		local g = GM.Groups.db.groups[ui.editPath]
 		if not g then return end
@@ -313,40 +292,41 @@ local function BuildUI()
 	-- shown/ungrouped stats live on the bottom hint line — a title
 	-- string here collides with both
 	catT:SetText("")
-	ui.search = EditBox(catP, 200)
+	ui.search = W.Edit(catP, { w = 200, h = 20, mode = "mark",
+		onEscape = GU.Refresh, markOnChange = false,
+		onChange = function(_, user)
+			if user then
+				ui.catDirty = true
+				ui.catOff = 0
+				GM.Time.Debounce("gu-catq", 0.15,
+					function() GU.RefreshCatalogue() end)
+			end
+		end })
 	ui.search:SetPoint("TOPLEFT", 8, -2)
 	ui.search:SetHeight(16)
-	ui.search:SetScript("OnTextChanged", function(self, user)
-		if user then
-			self.dirty = true
-			ui.catDirty = true
-			ui.catOff = 0
-			GM.Time.Debounce("gu-catq", 0.15,
-				function() GU.RefreshCatalogue() end)
-		end
-	end)
 	ui.catHint = GM.MakeFontString(catP, GM.FONT, 8, "secondary")
 	ui.catHint:SetPoint("BOTTOMLEFT", 8, 4)
 	ui.catHint:SetText("click adds to selected group")
 	-- OWNED toggle: bags-only view vs the full DB catalogue
-	local own = CreateFrame("Button", nil, catP)
-	own:SetSize(54, 14)
+	local own = W.Button(catP, { w = 54, h = 14, label = "OWNED", raw = true,
+		fill = "contHigh", selectedFill = "accentDark", selectedColor = "accent",
+		paintFill = function(button, color)
+			if not button.bg then
+				button.bg = button:CreateTexture(nil, "BACKGROUND")
+				button.bg:SetAllPoints()
+			end
+			button.bg:SetColorTexture(GM.RGB(color))
+		end })
 	own:SetPoint("BOTTOMRIGHT", -6, 4)
 	ui.catHint:SetWidth(220)
 	ui.catHint:SetJustifyH("LEFT")
 	ui.catHint:SetWordWrap(false)
-	own.bg = own:CreateTexture(nil, "BACKGROUND")
-	own.bg:SetAllPoints()
-	own.text = GM.MakeFontString(own, GM.FONT_BOLD, 9, "textDim")
-	own.text:SetPoint("CENTER")
-	own.text:SetText("OWNED")
 	ui.ownBtn = own
 	local function PaintOwn()
-		own.bg:SetColorTexture(GM.RGB(ui.ownedOnly and "accentDark" or "contHigh"))
-		own.text:SetTextColor(GM.RGB(ui.ownedOnly and "accent" or "textDim"))
+		own:SetControlSelected(ui.ownedOnly)
 	end
 	PaintOwn()
-	own:SetScript("OnClick", function()
+	own:SetAction(function()
 		ui.ownedOnly = not ui.ownedOnly
 		ui.catDirty = true
 		ui.catOff = 0
@@ -462,18 +442,13 @@ local function BuildUI()
 	local function ShowXfer(mode)
 		local d = ui.xfer
 		if not d then
-			d = CreateFrame("Frame", "GoblinMindXfer", UIParent)
-			d:SetSize(560, 420)
-			d:SetPoint("CENTER", 0, 40)
-			d:SetFrameStrata("FULLSCREEN_DIALOG")
-			d:SetToplevel(true)
-			d:EnableMouse(true)
-			GM.Panel(d, "contLow", "outline")
+			d = W.Modal({ name = "GoblinMindXfer",
+				w = 560, h = 420, y = 40, border = "outline" })
 			d.title = GM.MakeFontString(d, GM.FONT_BOLD, 12, "accent")
 			d.title:SetPoint("TOPLEFT", 12, -10)
 			local close = W.XBtn(d, 16)
 			close:SetPoint("TOPRIGHT", -6, -6)
-			close:SetScript("OnClick", function() d:Hide() end)
+			close:SetAction(function() W.CloseWindow(d) end)
 			local scroll, eb = W.ScrollEdit(d, 524)
 			scroll:SetPoint("TOPLEFT", 10, -30)
 			scroll:SetPoint("BOTTOMRIGHT", -10, 40)
@@ -496,7 +471,7 @@ local function BuildUI()
 		d.title:SetText(mode == "import" and "IMPORT GROUPS"
 			or "EXPORT GROUPS")
 		d.ok.text:SetText(mode == "import" and "IMPORT" or "CLOSE")
-		d.ok:SetScript("OnClick", function()
+		d.ok:SetAction(function()
 			if mode == "export" then d:Hide() return end
 			local ok, n = GM.Groups.Import(d.eb:GetText())
 			if ok then
@@ -520,13 +495,13 @@ local function BuildUI()
 	-- fitted the 186px column on one line and read "R… D… P…"
 	local impG = Btn(treeP, "IMP", 34, 18)
 	impG:SetPoint("BOTTOMLEFT", 6, 8)
-	impG:SetScript("OnClick", function() ShowXfer("import") end)
+	impG:SetAction(function() ShowXfer("import") end)
 	Tip(impG, function() return { "Import groups",
 		"TSM exports, group: lists, or bare item ids",
 		"paste → IMPORT" } end)
 	local expG = Btn(treeP, "EXP", 34, 18)
 	expG:SetPoint("LEFT", impG, "RIGHT", 2, 0)
-	expG:SetScript("OnClick", function() ShowXfer("export") end)
+	expG:SetAction(function() ShowXfer("export") end)
 	Tip(expG, function() return { "Export groups",
 		"TSM-compatible format — paste straight into TSM",
 		"Base Group items export ungrouped" } end)
@@ -545,10 +520,9 @@ local function BuildUI()
 
 	ui.opRows = {}
 	for i, opType in ipairs(GM.Groups.OP_TYPES) do
-		local row = CreateFrame("Frame", nil, ops)
+		local row = W.Panel(ops, { fill = "contLowest" })
 		row:SetSize(560, 22)
 		row:SetPoint("TOPLEFT", 6, -30 - (i - 1) * 26)
-		GM.Panel(row, "contLowest")
 		row.opType = opType
 
 		row.lab = GM.MakeFontString(row, GM.FONT_BOLD, 10, "textDim")
@@ -571,7 +545,7 @@ local function BuildUI()
 
 		row.edit = Btn(row, "EDIT", 44, 16)
 		row.edit:SetPoint("RIGHT", -6, 0)
-		row.edit:SetScript("OnClick", function()
+		row.edit:SetAction(function()
 			GM.OpsUI.OpenGroup(editPath(), opType)
 		end)
 		Tip(row.edit, function()
@@ -777,13 +751,13 @@ function GU.RefreshMembers(vm)
 				row.x:Hide()
 			else
 				row.x:Show()
-				row.x:SetScript("OnClick", function()
+				row.x:SetAction(function()
 					GM.Groups.Unassign(id)
 					ui.catDirty = true
 					GU.Refresh()
 				end)
 			end
-			row:SetScript("OnClick", nil)
+			row:SetAction(nil)
 		else
 			row:Hide()
 		end
@@ -851,7 +825,7 @@ function GU.RefreshCatalogue(skipRebuild, vm)
 			row.x:Hide()
 			row.name:SetTextColor(GM.NameColor(
 				not e.grp and e.id, "textDim"))
-			row:SetScript("OnClick", function()
+			row:SetAction(function()
 				if ui.drag
 					or (ui.lastDrop and GetTime() - ui.lastDrop < 0.3) then
 					return

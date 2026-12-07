@@ -67,59 +67,34 @@ end
 -- dense data panes that can't spend 44px on a label
 function ctxMT:Panel(parent, opts)
 	opts = opts or {}
-	local self2 = self
-	-- leaf: the panel owns no container children (the body is its
-	-- own arrange root), so natural measurement goes through here
-	local cont = self:Leaf(parent, {})
-	local shell = cont.frame
-	self:Fill(shell, opts.fill or "contLow")
-	if opts.border ~= false then
-		self:Border(shell, "outlineVar")
-	end
-
 	local pad = Space(opts.pad ~= nil and opts.pad or "md")
-	local headerH = 0
-	if opts.title then
-		headerH = opts.slim and 22 or internal.HEADER_H
-	end
-
-	-- header: title (left) + count text (right) in a fixed strip
-	if opts.title then
-		local hdr = CreateFrame("Frame", nil, shell)
-		hdr:SetPoint("TOPLEFT", 0, 0)
-		hdr:SetPoint("TOPRIGHT", 0, 0)
-		hdr:SetHeight(headerH)
-		self:Fill(hdr, "contMedium")
-		local ttl = hdr:CreateFontString(nil, "OVERLAY")
-		ttl:SetPoint("LEFT", pad, 0)
-		if opts.slim then
-			self:ApplyStyle(ttl, "panelTitle")
-		else
-			ttl:SetFont(self:Font("semibold"),
-				16 * self.textScale, "")
-			ttl:SetTextColor(self:Color("text"))
-		end
-		ttl:SetText(opts.title)
-		local cnt = hdr:CreateFontString(nil, "OVERLAY")
-		cnt:SetPoint("RIGHT", -pad, 0)
-		if opts.slim then
-			self:ApplyStyle(cnt, "panelCount")
-		else
-			cnt:SetFont(self:Font("regular"),
-				14 * self.textScale, "")
-			cnt:SetTextColor(self:Color("textDim"))
-		end
-		cont._header = hdr
-		cont._titleFS = ttl
-		cont._countFS = cnt
-		function cont:SetTitle(t) ttl:SetText(t) end
-		function cont:SetCount(c) cnt:SetText(c or "") end
-		-- divider under the header
-		local dv = hdr:CreateTexture(nil, "BORDER")
-		dv:SetPoint("BOTTOMLEFT", 0, 0)
-		dv:SetPoint("BOTTOMRIGHT", 0, 0)
-		dv:SetHeight(1)
-		dv:SetColorTexture(self:Color("outlineVar"))
+	local headerH = opts.title and (opts.slim and 22 or internal.HEADER_H) or 0
+	local shell = self.widgets.Panel(type(parent) == "table" and parent.frame or parent, {
+		title = opts.title or nil, raw = true, fill = opts.fill or "contLow",
+		border = opts.border ~= false, pad = pad, headerHeight = headerH,
+		paint = function(frame, fill, border)
+			self:Fill(frame, fill)
+			if border then self:Border(frame, "outlineVar") end
+		end,
+		color = function(key) return self:Color(key) end,
+		makeLabel = function(frame, role)
+			local label = frame:CreateFontString(nil, "OVERLAY")
+			local title = role == "title"
+			if opts.slim then
+				self:ApplyStyle(label, title and "panelTitle" or "panelCount")
+			else
+				label:SetFont(self:Font(title and "semibold" or "regular"),
+					(title and 16 or 14) * self.textScale, "")
+				label:SetTextColor(self:Color(title and "text" or "textDim"))
+			end
+			return label
+		end,
+	})
+	local cont = self:Leaf(parent, { frame = shell })
+	if shell.header then
+		cont._header, cont._titleFS, cont._countFS = shell.header, shell.title, shell.count
+		function cont:SetTitle(t) shell.title:SetText(t) end
+		function cont:SetCount(c) shell.count:SetText(c or "") end
 	end
 
 	-- body: managed column inset by pad under the header
@@ -153,69 +128,46 @@ end
 -- absolutely — it's a root, not a managed child.
 function ctxMT:Window(name, opts)
 	opts = opts or {}
-	local f = CreateFrame("Frame", name or ("GoblinUIWin" ..
-		(self._winN and self._winN + 1 or 1)), UIParent,
-		"BackdropTemplate")
 	self._winN = (self._winN or 0) + 1
-	f:SetSize(opts.width or 640, opts.height or 480)
-	f:SetPoint(opts.point or "CENTER", UIParent, opts.point
-		or "CENTER", opts.x or 0, opts.y or 0)
-	f:SetFrameStrata(opts.strata or "DIALOG")
-	f:SetToplevel(true)
-	f:SetClampedToScreen(true)
-	f:EnableMouse(true)
-	if f.SetResizeBounds then
-		f:SetResizeBounds(opts.minWidth or 320,
-			opts.minHeight or 240)
+	local function color(key) return self:Color(key) end
+	local function label(parent, key)
+		local fs = parent:CreateFontString(nil, "OVERLAY")
+		fs:SetFont(self:Font("semibold"), 16 * self.textScale, "")
+		fs:SetTextColor(color(key))
+		return fs
 	end
-	f:Hide()
-	self:Fill(f, "surface")
-	self:Border(f, "outlineVar")
-
-	-- title bar
-	local hdr = CreateFrame("Frame", nil, f)
-	hdr:SetPoint("TOPLEFT", 0, 0)
-	hdr:SetPoint("TOPRIGHT", 0, 0)
-	hdr:SetHeight(internal.WIN_HEADER_H)
-	self:Fill(hdr, "contMedium")
-	local dv = hdr:CreateTexture(nil, "BORDER")
-	dv:SetPoint("BOTTOMLEFT", 0, 0)
-	dv:SetPoint("BOTTOMRIGHT", 0, 0)
-	dv:SetHeight(1)
-	dv:SetColorTexture(self:Color("outlineVar"))
-	local ttl = hdr:CreateFontString(nil, "OVERLAY")
-	ttl:SetPoint("LEFT", SP.lg, 0)
-	ttl:SetFont(self:Font("semibold"), 16 * self.textScale, "")
-	ttl:SetTextColor(self:Color("accent"))
-	ttl:SetText(opts.title or "")
-
-	-- close button — small native control in the header corner
-	local close = CreateFrame("Button", nil, hdr)
-	close:SetSize(internal.CONTROL_H, internal.WIN_HEADER_H)
-	close:SetPoint("TOPRIGHT", 0, 0)
-	local cx = close:CreateFontString(nil, "OVERLAY")
-	cx:SetPoint("CENTER", 0, 0)
-	cx:SetFont(self:Font("semibold"), 16 * self.textScale, "")
-	cx:SetTextColor(self:Color("textDim"))
-	cx:SetText("×")
-	close:SetScript("OnEnter", function()
-		cx:SetTextColor(self:Color("text"))
-	end)
-	close:SetScript("OnLeave", function()
-		cx:SetTextColor(self:Color("textDim"))
-	end)
-	close:SetScript("OnClick", function()
-		if opts.onClose then opts.onClose(f) else f:Hide() end
-	end)
-
-	-- movable via the header
-	if opts.movable ~= false then
-		f:SetMovable(true)
-		hdr:EnableMouse(true)
-		hdr:RegisterForDrag("LeftButton")
-		hdr:SetScript("OnDragStart", function() f:StartMoving() end)
-		hdr:SetScript("OnDragStop", function() f:StopMovingOrSizing() end)
-	end
+	local f, ttl, _, hdr = self.widgets.Window({
+		name = name or "GoblinUIWin" .. self._winN, template = "BackdropTemplate",
+		w = opts.width, h = opts.height, x = opts.x, y = opts.y,
+		point = opts.point or "CENTER", strata = opts.strata or "DIALOG",
+		minWidth = opts.minWidth or 320, minHeight = opts.minHeight or 240,
+		movable = opts.movable, escape = false, raise = false,
+		title = opts.title, raw = true, fill = "surface", border = "outlineVar",
+		headerHeight = internal.WIN_HEADER_H,
+		onClose = opts.onClose, overrideClose = true,
+		paint = function(frame, fill, border)
+			self:Fill(frame, fill)
+			self:Border(frame, border)
+		end,
+		paintHeader = function(header)
+			self:Fill(header, "contMedium")
+			local divider = header:CreateTexture(nil, "BORDER")
+			divider:SetPoint("BOTTOMLEFT", 0, 0)
+			divider:SetPoint("BOTTOMRIGHT", 0, 0)
+			divider:SetHeight(1)
+			divider:SetColorTexture(color("outlineVar"))
+		end,
+		makeTitle = function(header)
+			local fs = label(header, "accent")
+			fs:SetPoint("LEFT", SP.lg, 0)
+			return fs
+		end,
+		close = {
+			w = internal.CONTROL_H, h = internal.WIN_HEADER_H,
+			label = "×", raw = true, hoverColor = "text", color = color,
+			makeLabel = function(button) return label(button, "textDim") end,
+		},
+	})
 
 	-- body = managed Column filling under the header
 	local body = CreateFrame("Frame", nil, f)

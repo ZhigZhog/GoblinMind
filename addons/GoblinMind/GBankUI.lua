@@ -97,11 +97,9 @@ local function Withdraw(r, tab)
 end
 
 local function MakeRow(parent, i, arrow)
-	local row = CreateFrame("Button", nil, parent)
-	row:SetSize(304, ROW_H - 2)
+	local row = W.RowButton(parent, { w = 304, h = ROW_H - 2,
+		stripe = i, highlight = true, itemField = "tipID" })
 	row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
-	W.Zebra(row, i)
-	W.HoverTint(row)
 	W.ModifiedClick(row, function() return row.tipID end)
 	row.icon = row:CreateTexture(nil, "ARTWORK")
 	row.icon:SetSize(16, 16)
@@ -115,13 +113,10 @@ local function MakeRow(parent, i, arrow)
 	row.qty:SetWidth(40)
 	row.qty:SetJustifyH("LEFT")
 	row.qty:SetWordWrap(false)
-	local act = CreateFrame("Button", nil, row)
-	act:SetSize(36, 16)
+	local act = W.Button(row, { w = 36, h = 16,
+		size = 10, textColor = "accent", fill = "contHigh" })
 	act:SetPoint("RIGHT", -4, 0)
 	row.name:SetWordWrap(false)
-	GM.Panel(act, "contHigh")
-	act.text = GM.MakeFontString(act, GM.FONT_BOLD, 10, "accent")
-	act.text:SetPoint("CENTER")
 	act.text:SetText(arrow)
 	row.act = act
 	-- disabled moves explain themselves on hover — a dead arrow with
@@ -129,14 +124,6 @@ local function MakeRow(parent, i, arrow)
 	Tip(act, function()
 		return row.actWhy and { row.actWhy } or nil
 	end)
-	row:SetScript("OnEnter", function(self)
-		if self.tipID then
-			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-			GameTooltip:SetItemByID(self.tipID)
-			GameTooltip:Show()
-		end
-	end)
-	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	return row
 end
 
@@ -179,8 +166,7 @@ local function Build()
 	ui.tabs = CreateFrame("Frame", nil, f)
 	ui.tabBtns = {}
 
-	ui.lp = CreateFrame("Frame", nil, f)
-	GM.Panel(ui.lp, "contLowest")
+	ui.lp = W.Panel(f, { fill = "contLowest" })
 	local lh = GM.MakeFontString(ui.lp, GM.FONT_BOLD, 9, "secondary")
 	lh:SetPoint("TOPLEFT", 8, -6)
 	lh:SetText("BAGS → deposit")
@@ -196,8 +182,7 @@ local function Build()
 	ui.lrows = {}
 	for i = 1, VISIBLE do ui.lrows[i] = MakeRow(ui.lp, i, "→") end
 
-	ui.rp = CreateFrame("Frame", nil, f)
-	GM.Panel(ui.rp, "contLowest")
+	ui.rp = W.Panel(f, { fill = "contLowest" })
 	ui.rHead = GM.MakeFontString(ui.rp, GM.FONT_BOLD, 9, "secondary")
 	ui.rHead:SetPoint("TOPLEFT", 8, -6)
 	ui.rp.count = GM.MakeFontString(ui.rp, GM.FONT, 9, "textDim")
@@ -259,17 +244,14 @@ local function FillTabs()
 	for i = 1, n do
 		local b = ui.tabBtns[i]
 		if not b then
-			b = CreateFrame("Button", nil, ui.tabs)
-			b:SetSize(46, 18)
-			GM.Panel(b, "contHigh")
+			b = W.Button(ui.tabs, { w = 46, h = 18, fill = "contHigh",
+				size = 8, textPoint = { "RIGHT", -4, 0 }, selectedColor = "accent" })
 			b.icon = b:CreateTexture(nil, "ARTWORK")
 			b.icon:SetSize(14, 14)
 			b.icon:SetPoint("LEFT", 3, 0)
-			b.text = GM.MakeFontString(b, GM.FONT_BOLD, 8, "textDim")
-			b.text:SetPoint("RIGHT", -4, 0)
 			b:SetPoint("TOPLEFT", -((i - 1) * 50), 0)
 			local t = i
-			b:SetScript("OnClick", function()
+			b:SetAction(function()
 				pcall(SetCurrentGuildBankTab, t)
 				pcall(QueryGuildBankTab, t)
 				GM.Time.After(0.3, GU.Refresh)
@@ -288,7 +270,7 @@ local function FillTabs()
 			local _, icon = GetGuildBankTabInfo(i)
 			if icon then b.icon:SetTexture(icon) end
 		end
-		b.text:SetTextColor(GM.RGB(i == cur and "accent" or "textDim"))
+		b:SetControlSelected(i == cur)
 		b.icon:SetDesaturated(i ~= cur)
 	end
 end
@@ -308,13 +290,13 @@ local function Fill(rows, vis, scrollKey, onAct, actEnabled, disabledWhy)
 			row.qty:SetText("×" .. r.qty)
 			if actEnabled == false then
 				row.act.text:SetTextColor(GM.RGB("textDim"))
-				row.act:SetScript("OnClick", nil)
+				row.act:SetAction(nil)
 				row.actWhy = disabledWhy
 			else
 				row.act.text:SetTextColor(GM.RGB("accent"))
 				row.actWhy = nil
 				local item = r
-				row.act:SetScript("OnClick", function() onAct(item) end)
+				row.act:SetAction(function() onAct(item) end)
 			end
 		else
 			row:Hide()

@@ -327,20 +327,13 @@ local function Build()
 	-- COD toggle: when set the copper box feeds SetSendMailCOD
 	-- (payment on delivery) instead of SetSendMailMoney — the writ
 	-- board's escrow mechanism
-	ui.cod = CreateFrame("CheckButton", nil, ui.sendBar,
-		"UICheckButtonTemplate")
-	ui.cod:SetSize(18, 18)
+	ui.cod = W.CheckButton(ui.sendBar, { w = 18, h = 18, label = "COD", onClick = GateSend })
 	-- GoldEdit paints ~19px past its declared width (the trailing
 	-- "c" label) — anchor off the painted edge, not the frame
 	ui.cod:SetPoint("LEFT", ui.money, "LEFT",
 		(ui.money.effW or 108) + 8, 0)
-	ui.cod.text = GM.MakeFontString(ui.cod, GM.FONT, 9, "textDim")
-	ui.cod.text:SetPoint("LEFT", ui.cod, "RIGHT", 0, 0)
-	ui.cod.text:SetText("COD")
-	ui.cod:HookScript("OnClick", GateSend)
-	ui.send = Btn(ui.sendBar, 52, "SEND", function() MU.Send() end)
+	ui.send = Btn(ui.sendBar, 52, "SEND", function() MU.Send() end, { textColor = "accent" })
 	ui.send:SetPoint("LEFT", ui.cod.text, "RIGHT", 6, 0)
-	ui.send.text:SetTextColor(GM.RGB("accent"))
 	local clear = Btn(ui.sendBar, 52, "CLEAR", function()
 		pcall(ClearSendMail)
 		if GM.Banking and GM.Banking.ClearMailDraft then
@@ -402,11 +395,8 @@ local function Build()
 
 	ui.rows = {}
 	for i = 1, VISIBLE do
-		local row = CreateFrame("Button", nil, host)
-		row:SetSize(528, ROW_H - 2)
+		local row = W.RowButton(host, { w = 528, h = ROW_H - 2, stripe = i, highlight = true })
 		row:SetPoint("TOPLEFT", 0, -((i - 1) * ROW_H))
-		W.Zebra(row, i)
-		W.HoverTint(row)
 		row.c1 = GM.MakeFontString(row, GM.FONT, 10, "text")
 		row.c1:SetPoint("LEFT", 8, 0)
 		row.c1:SetWidth(134)
@@ -431,12 +421,9 @@ local function Build()
 		row.c3:SetWordWrap(false)
 		row.c5:SetWidth(24) -- keep clear of the row action button
 		row.c5:SetWordWrap(false)
-		local act = CreateFrame("Button", nil, row)
-		act:SetSize(46, 16)
+		local act = W.Button(row, { w = 46, h = 16,
+			size = 8, textColor = "accent", fill = "contHigh" })
 		act:SetPoint("RIGHT", -4, 0)
-		GM.Panel(act, "contHigh")
-		act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "accent")
-		act.text:SetPoint("CENTER")
 		row.act = act
 		W.ModifiedClick(row, function() return row.tipID end)
 		ui.rows[i] = row
@@ -447,10 +434,9 @@ local function Build()
 
 	-- compose strip (send page only): subject + multiline body sit
 	-- above the list; Refresh slides the header/host down to make room
-	local comp = CreateFrame("Frame", nil, f)
+	local comp = W.Panel(f, { fill = "contLowest", border = "outlineVar" })
 	comp:SetSize(536, 112)
 	comp:SetPoint("TOPLEFT", 12, -60)
-	GM.Panel(comp, "contLowest", "outlineVar")
 	ui.subject = EditBox(comp, 524, SUBJ_HINT)
 	ui.subject:SetPoint("TOPLEFT", 6, -6)
 	ui.subject:SetTextInsets(8, 8, 0, 0)
@@ -460,7 +446,7 @@ local function Build()
 	ui.body:SetMultiLine(true)
 	ui.body:SetTextInsets(8, 8, 6, 6)
 	-- multiline Enter is a newline, not "accept"
-	ui.body:SetScript("OnEnterPressed", function() end)
+	GM.Widgets.BindCommit(ui.body, function() end)
 	ui.body:SetMaxLetters(500)
 	ui.compose = comp
 	comp:Hide()
@@ -473,17 +459,15 @@ local function Build()
 	-- per order; COMPOSE writes the letter, sets the COD, and pulls
 	-- the goods into the send slots. SEND + the take-hook close the
 	-- loop (wship on send, wrecv when the buyer loots it)
-	local wp = CreateFrame("Frame", nil, f)
+	local wp = W.Panel(f, { fill = "contHigh" })
 	wp:SetSize(240, 396)
 	wp:SetPoint("TOPLEFT", f, "TOPRIGHT", 4, 0)
-	GM.Panel(wp, "contHigh")
 	wp.title = GM.MakeFontString(wp, GM.FONT_BOLD, 9, "secondary")
 	wp.title:SetPoint("TOPLEFT", 8, -6)
 	wp.title:SetText("DELIVER — open writs")
 	wp.rows = {}
 	for i = 1, 10 do
-		local r = CreateFrame("Frame", nil, wp)
-		r:SetSize(224, 32)
+		local r = W.Row(wp, { w = 224, h = 32 })
 		r:SetPoint("TOPLEFT", 8, -22 - (i - 1) * 34)
 		r.l1 = GM.MakeFontString(r, GM.FONT, 9, "text")
 		r.l1:SetPoint("TOPLEFT", 0, 0)
@@ -711,7 +695,7 @@ local function PaintDeliver()
 				.. ((GM.MoneyShort and GM.MoneyShort(e.total))
 					or tostring(e.total)) .. " due")
 			local ee = e
-			r.act:SetScript("OnClick", function()
+			r.act:SetAction(function()
 				MU.ComposeWrit(ee)
 			end)
 		else r:Hide() end
@@ -779,7 +763,7 @@ end
 -- can never light up on a send the spine would refuse
 function GateSend()
 	if not (ui and ui.send) then return end
-	ui.send:SetEnabled(GM.Ops.Can(nil, "sendmail", {
+	ui.send:SetControlEnabled(GM.Ops.Can(nil, "sendmail", {
 		to = strtrim(ui.to:GetText() or ""),
 		cod = ui.cod:GetChecked()
 			and (ui.money:GetCopper() or 0) or nil,
@@ -939,7 +923,7 @@ function MU.Refresh(vm)
 						or (r.money > 0 or r.items > 0) and "accent" or "err"))
 				end
 				local mail = r
-				row.act:SetScript("OnClick", function(act)
+				row.act:SetAction(function(act)
 					if flag == "RECV" then
 						-- matched writ COD: the take pays + stages wrecv
 						GM.Writs.AcceptMail(GM.Writs.MailHit(mail.index))
@@ -965,27 +949,29 @@ function MU.Refresh(vm)
 					end
 				end)
 				-- attachments in the hover tip
-				row:SetScript("OnEnter", function(self)
-					local lines
-					for j = 1, mail.items do
-						local link = GetInboxItemLink
-							and GetInboxItemLink(mail.index, j)
-						if link then
-							lines = lines or { mail.subject }
-							tinsert(lines, link)
+				GM.Widgets.Tooltip(row, {
+					show = function(self)
+						local lines
+						for j = 1, mail.items do
+							local link = GetInboxItemLink
+								and GetInboxItemLink(mail.index, j)
+							if link then
+								lines = lines or { mail.subject }
+								tinsert(lines, link)
+							end
 						end
-					end
-					if mail.money > 0 then
-						lines = lines or { mail.subject }
-						tinsert(lines, "money: " .. GM.Money(mail.money))
-					end
-					if mail.cod > 0 then
-						lines = lines or { mail.subject }
-						tinsert(lines, "COD due: " .. GM.Money(mail.cod))
-					end
-					if lines then GM.Widgets.HintShow(self, lines) end
-				end)
-				row:SetScript("OnLeave", GM.Widgets.HintHide)
+						if mail.money > 0 then
+							lines = lines or { mail.subject }
+							tinsert(lines, "money: " .. GM.Money(mail.money))
+						end
+						if mail.cod > 0 then
+							lines = lines or { mail.subject }
+							tinsert(lines, "COD due: " .. GM.Money(mail.cod))
+						end
+						if lines then GM.Widgets.HintShow(self, lines) end
+					end,
+					hide = GM.Widgets.HintHide,
+				})
 			else
 				row:Hide()
 			end
@@ -1022,17 +1008,19 @@ function MU.Refresh(vm)
 				row.act.text:SetText("SCAN")
 				row.act.text:SetTextColor(GM.RGB(r.pend > 0 and "accent" or "textDim"))
 				local path = r.path
-				row.act:SetScript("OnClick", function()
+				row.act:SetAction(function()
 					GM.Banking.MailingScan(path)
 				end)
-				row:SetScript("OnEnter", function(self)
-					GM.Widgets.HintShow(self, { r.path,
-						format("%d pending unit%s across %d item%s — "
-							.. "SCAN pushes send steps to the plan queue",
-							r.pend, r.pend == 1 and "" or "s",
-							r.n, r.n == 1 and "" or "s") })
-				end)
-				row:SetScript("OnLeave", GM.Widgets.HintHide)
+				GM.Widgets.Tooltip(row, {
+					show = function(self)
+						GM.Widgets.HintShow(self, { r.path,
+							format("%d pending unit%s across %d item%s — "
+								.. "SCAN pushes send steps to the plan queue",
+								r.pend, r.pend == 1 and "" or "s",
+								r.n, r.n == 1 and "" or "s") })
+					end,
+					hide = GM.Widgets.HintHide,
+				})
 			else
 				row:Hide()
 			end
@@ -1080,16 +1068,18 @@ function MU.Refresh(vm)
 				row.act.text:SetTextColor(GM.RGB(r.attached and "warn" or "accent"))
 				local item = r
 				row.tipID = item.id
-				row.act:SetScript("OnClick", function()
+				row.act:SetAction(function()
 					if item.attached then Detach(item) else Attach(item) end
 				end)
-				row:SetScript("OnEnter", function(self)
-					if not item.id then return end
-					GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-					GameTooltip:SetItemByID(item.id)
-					GameTooltip:Show()
-				end)
-				row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+				GM.Widgets.Tooltip(row, {
+					show = function(self)
+						if not item.id then return end
+						GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+						GameTooltip:SetItemByID(item.id)
+						GameTooltip:Show()
+					end,
+					hide = function() GameTooltip:Hide() end,
+				})
 			else
 				row:Hide()
 			end

@@ -48,8 +48,21 @@ function CreateFrame(kind, name, parent)
 	end })
 end
 GM.Widgets = {
+	Button = function(parent)
+		local b = CreateFrame("Button", nil, parent)
+		b.text = b:CreateFontString()
+		b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+		b.SetControlEnabled = b.SetEnabled
+		return b
+	end,
 	Zebra = noop,
 	ItemSlot = function() return CreateFrame("Frame") end,
+	ChartLabel = function(parent, art, _, _, text)
+		local label = parent:CreateFontString()
+		label:SetText(text)
+		table.insert(art, label)
+		return label
+	end,
 }
 
 local function node()

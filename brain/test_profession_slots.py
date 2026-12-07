@@ -53,6 +53,14 @@ def make_env(runtime, ref, setup=""):
             return frame
         end
         local colPanel = GM.Widgets.ColPanel
+        GM.Widgets.Edit = function(parent, opts)
+            local edit = CreateFrame("EditBox", nil, parent)
+            edit:SetSize(opts.w, opts.h)
+            edit:SetScript("OnEditFocusGained", opts.onFocus)
+            edit:SetScript("OnEditFocusLost", opts.onBlur)
+            edit:SetScript("OnEnterPressed", opts.onCommit)
+            return edit
+        end
         function GM.Widgets.ColPanel(...)
             local panel, title = colPanel(...)
             panel.titleFs = title
@@ -214,7 +222,7 @@ def make_filter_env(runtime, ref):
             return b
         end
         local editBox = GM.Widgets.EditBox
-        GM.Widgets.EditBox = function(parent, width, hint)
+        GM.Widgets.EditBox = function(parent, width, hint, onChange)
             local field = editBox()
             local setText = field.SetText
             function field:SetText(text)
@@ -222,6 +230,7 @@ def make_filter_env(runtime, ref):
                 if self._scripts.OnTextChanged then self._scripts.OnTextChanged(self) end
             end
             field:SetText(hint)
+            field:SetScript("OnTextChanged", onChange)
             if hint == "filter recipes…" then search = field end
             return field
         end
