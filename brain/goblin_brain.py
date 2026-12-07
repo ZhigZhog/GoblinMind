@@ -40,8 +40,10 @@ import uuid
 from collections import defaultdict, deque
 
 if __package__:
+    from . import price_forecast
     from .goblin_server import drop_ack, drop_rows
 else:
+    import price_forecast
     from goblin_server import drop_ack, drop_rows
 
 LOG = logging.getLogger('goblin_brain')
@@ -2375,11 +2377,13 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     realms = {}
     for scope, books in books_by_scope.items():
         # newest book per item defines the current listing picture
-        latest, latest_t = {}, 0
+        latest, observed_at, latest_t = {}, {}, 0
         for b in sorted(books, key=lambda x: x.get('t') or 0):
             latest_t = int(b.get('t') or latest_t)
             for iid, e in (b.get('items') or {}).items():
-                latest[_iid_key(iid)] = e
+                key = _iid_key(iid)
+                latest[key] = e
+                observed_at[key] = int(b.get('t') or now)
         items = {}
         dstats = delta_stats(scope)
         for iid, e in latest.items():
@@ -2481,6 +2485,18 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             or None,
             'generated': int(now),
         }
+        if not for_release:
+            forecasts, model = price_forecast.forecast(
+                hist.get(scope, {}), now, _market_value)
+            covered = 0
+            for item, (price, expires) in forecasts.items():
+                iid = _iid_key(item)
+                if (observed_at.get(iid) == expires - price_forecast.DAY
+                        and latest[iid].get('mb')):
+                    merged[iid].update(f=price, ft=expires)
+                    covered += 1
+            if covered:
+                realms[scope]['forecast'] = dict(model, items=covered)
         # crowd drop stats ride the scope's remote books — newest
         # drops-carrying book wins
         for b in sorted(books, key=lambda x: x.get('t') or 0):
