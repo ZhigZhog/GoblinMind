@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 
 from lupa import lua51, luajit21
+from sim.goblinui import load_goblinui
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -157,6 +158,7 @@ def run(name, runtime):
 
     lua = runtime()
     lua.execute((ROOT / "brain" / "sim" / "wow_stub.lua").read_text(encoding="utf-8"))
+    load_goblinui(lua)
     lua.execute(WIDGET_STUB)
     lua.globals().check = check
     for filename in ("Budgets.lua", "Widgets.lua"):

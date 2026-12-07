@@ -6,6 +6,7 @@ import subprocess
 import unittest
 
 from test_bid_only import ADDON, ROOT, SETUP, lua51, luajit21
+from sim.goblinui import load_goblinui
 
 REF = None
 
@@ -249,6 +250,7 @@ end
 def run_case(runtime, scenario):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
+    load_goblinui(lua, REF)
     lua.execute(SETUP)
     lua.execute("GM.MoneyShort = tostring")
     for name in ("AH", "Auctioning", "Ops", "ItemInput", "Widgets", "Shopping", "Sniper", "SniperUI"):

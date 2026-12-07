@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 
 from lupa import lua51, luajit21
+from sim.goblinui import load_goblinui
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,7 +55,7 @@ end
 """
 
 
-def window_runtime(runtime, ref=None):
+def window_runtime(runtime, ref=None, standalone=False):
     lua = runtime.LuaRuntime()
     for name in ("wow_stub.lua", "ui_frames.lua"):
         lua.execute((SIM / name).read_text(encoding="utf-8"))
@@ -65,9 +66,11 @@ def window_runtime(runtime, ref=None):
                   .decode("utf-8") if ref else (ROOT / path).read_text(encoding="utf-8"))
         lua.execute(source, *args, name=f"@{path}")
 
-    for module in ("Libs/LibStub", "Core/Core", "Core/Theme", "Layout/Layout", "Text/Text",
-                   "Widgets/Lists", "Widgets/Panels", "Widgets/Controls", "Widgets/Overlays"):
-        load(f"addons/GoblinUI/{module}.lua")
+    if standalone:
+        lua.globals().GM = None
+    load_goblinui(lua, ref)
+    if standalone:
+        return lua
     for module in ("Theme", "Time", "GoblinUIHost", "ViewMgr", "Model", "Widgets",
                    "Dashboard", "ResetUI", "AHUI", "Shopping", "MyAuctions", "WritsUI"):
         load(f"addons/GoblinMind/{module}.lua", "GoblinMind", lua.globals().GM)
@@ -700,6 +703,18 @@ check("GoblinUI List uses the widget action for its currently bound item",
 """
 
 
+STANDALONE = r"""
+local ui = LibStub("GoblinUI-1.0"):CreateContext("StandaloneFixture")
+local host = ui:AttachRoot(CreateFrame("Frame", nil, UIParent), {direction = "column"})
+local clicks = 0
+local b = ui:Button(host, {text = "Standalone", onClick = function() clicks = clicks + 1 end})
+b.button:Click()
+b:SetEnabled(false)
+b.button:Click()
+return GM == nil and b:GetText() == "Standalone" and clicks == 1
+"""
+
+
 def run(runtime, label, ref):
     lua = window_runtime(runtime, ref)
     passed = []
@@ -708,6 +723,11 @@ def run(runtime, label, ref):
         passed.append(bool(result))
         print(f"{'PASS' if result else 'FAIL'} {label}: {name}")
 
+    standalone = window_runtime(runtime, ref, standalone=True)
+    ok, result = standalone.eval("pcall")(standalone.eval("function() " + STANDALONE + " end"))
+    check("GoblinUI-only context constructs and dispatches a button", ok and result)
+    if not ok:
+        print(result)
     lua.globals().check = check
     lua.execute(SCENARIO)
     paths = ("BankUI", "MailUI", "MarketUI", "VendoringUI")
