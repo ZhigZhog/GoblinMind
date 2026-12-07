@@ -16,7 +16,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import goblin_brain as gb
@@ -137,6 +137,40 @@ class SaleEventStoreTests(unittest.TestCase):
 
 
 DAY = 86400
+
+
+class EmitSaleScopeTests(unittest.TestCase):
+    def test_unnamed_book_reads_sales_when_only_history_names_its_realm(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, now = Path(d), int(gb.time.time())
+            sv = root / 'WTF' / 'Account' / '1' / 'SavedVariables'
+            sv.mkdir(parents=True)
+            (sv / 'GoblinMind.lua').write_text(
+                'GoblinMindSettings = { books = { ["-Alliance"] = '
+                f'{{ t = {now}, items = {{ [7] = {{ mb = 100 }} }} }} }} }}',
+                encoding='utf-8')
+            (root / 'AppData.lua').write_text('', encoding='utf-8')
+            (root / 'history.json').write_text(json.dumps(
+                {REALM: {'7': [[now - 3600, 100, 1, 1]]}}))
+            (root / 'sales.json').write_text(json.dumps(
+                {'-Alliance': {'7': [[now - 60, 4, 50, 1, 3, 's']]}}))
+            with patch.multiple(
+                    gb, _backend_cfg=lambda: {}, _backend_req=Mock(),
+                    _install_uuid=lambda: 'test-install',
+                    API_STATE_PATH=str(root / 'state.json'),
+                    API_BOOK_PATH=str(root / 'book.json'),
+                    HIST_PATH=str(root / 'history.json'),
+                    SALES_PATH=str(root / 'sales.json'),
+                    HIST_DAILY_PATH=str(root / 'daily.json'),
+                    FILED_PATH=str(root / 'filed.json'),
+                    read_chunks=lambda path: {},
+                    tsm_items=lambda chunks, realm=None: ({}, 0, 0, 0)):
+                gb.cmd_book(str(root / 'AppData.lua'),
+                            [str(root / 'Data.lua')], root=str(root))
+            db = gb._parse_sv_tables(
+                (root / 'Data.lua').read_text(encoding='utf-8'),
+                ['GoblinMindDB'])['GoblinMindDB']
+        self.assertEqual(db['realms']['-Alliance']['items'][7].get('veln'), 1)
 
 
 class TieredRetentionTests(unittest.TestCase):

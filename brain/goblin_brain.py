@@ -2552,7 +2552,9 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     # {scope: {iid: [[ts,mb,sup,n],...]}} keyed by canonical scope —
     # every book scope aliasing the same realm writes one series
     hist = load_book_hist(books_by_scope)
-    sales = load_sale_events(books_by_scope)
+    # fold sales against the same scope set as history, so an alias
+    # whose named realm only history knows still finds its events
+    sales = load_sale_events(set(hist) | set(books_by_scope))
     hist_scope = canon_scopes(set(hist) | set(books_by_scope))
     for scope, books in books_by_scope.items():
         sh = hist.setdefault(hist_scope[scope], {})
