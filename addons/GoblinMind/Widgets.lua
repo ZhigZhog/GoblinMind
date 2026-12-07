@@ -23,6 +23,120 @@ end
 
 local HL_R, HL_G, HL_B = nil
 
+local animations = setmetatable({}, { __mode = "k" })
+
+function W.CancelAnim(node, channel)
+	local active = animations[node]
+	channel = channel or "alpha"
+	local job = active and active[channel]
+	if not job then return end
+	active[channel] = nil
+	if job.cancel then job.cancel() end
+	if job.restore then pcall(job.restore) end
+end
+
+function W.Anim(node, opts)
+	local kind = opts.kind or "fade"
+	local channel = opts.channel or (kind == "slide" and "offset" or "alpha")
+	W.CancelAnim(node, channel)
+	local time = GM.Time
+	local draw = opts.draw or function(v) node:SetAlpha(v) end
+	local from, to = opts.from, opts.to
+	local duration = opts.duration or 0.12
+	local final = kind == "pulse" and from or to
+	local function Draw(v)
+		local ok, err = pcall(draw, v)
+		if not ok and GM.Print then pcall(GM.Print, err) end
+		return ok
+	end
+	if not (time and time.FrameJob) or duration <= 0 then
+		if Draw(final) and opts.onDone then pcall(opts.onDone) end
+		return
+	end
+	if not Draw(from) then return end
+	local active = animations[node] or {}
+	animations[node] = active
+	local job = { restore = function() draw(final) end }
+	active[channel] = job
+	local start = time.Monotonic()
+	job.cancel = time.FrameJob(function(now)
+		if active[channel] ~= job then return end
+		if node.IsVisible and not node:IsVisible() then
+			W.CancelAnim(node, channel)
+			if opts.onDone then opts.onDone() end
+			return
+		end
+		local p = math.min(1, math.max(0, (now - start) / duration))
+		local v = kind == "pulse" and (1 - math.abs(2 * p - 1)) or p
+		if not Draw(from + (to - from) * v) or p == 1 then
+			if active[channel] == job then
+				active[channel] = nil
+				if opts.onDone then opts.onDone() end
+			end
+			return
+		end
+		return active[channel] == job
+	end)
+end
+
+function W.Pulse(node)
+	W.Anim(node, { kind = "pulse", from = 1, to = 0.76, duration = 0.18 })
+end
+
+local function FadeIn(node)
+	W.Anim(node, { from = 0.86, to = 1, duration = 0.10 })
+end
+
+function W.FadeOnShow(node)
+	local time = GM.Time
+	if not (time and time.FrameJob and node.SetAlpha and node.HookScript) then return end
+	node:HookScript("OnShow", FadeIn)
+	node:HookScript("OnHide", function(self) W.CancelAnim(self) end)
+end
+
+-- Only the decorative surface lingers; the real controls and lifecycle
+-- (including protected-action and session hooks) disappear immediately.
+local function FadeSurface(node, fill, border)
+	if not (GM.Time and GM.Time.FrameJob and node.GetCenter and node:IsVisible()) then return end
+	local x, y = node:GetCenter()
+	local w, h = node:GetSize()
+	if not (x and y and w > 0 and h > 0) then return end
+	local surface = node._closeSurface
+	if not surface then
+		surface = CreateFrame("Frame", nil, UIParent)
+		surface:EnableMouse(false)
+		surface:SetFrameLevel(node:GetFrameLevel())
+		surface:SetFrameStrata(node:GetFrameStrata())
+		GM.Panel(surface, fill, border)
+		node._closeSurface = surface
+		node:HookScript("OnShow", function()
+			W.CancelAnim(surface)
+			surface:Hide()
+		end)
+	end
+	surface:SetSize(w, h)
+	surface:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x, y)
+	surface:Show()
+	W.Anim(surface, { from = 0.30, to = 0, duration = 0.09,
+		onDone = function() surface:Hide() end })
+end
+
+function W.CloseWindow(node)
+	pcall(FadeSurface, node, node._windowFill, node._windowBorder)
+	node:Hide()
+end
+
+function W.SetPanelShown(node, shown)
+	if not shown then pcall(FadeSurface, node, node._panelFill, node._panelBorder) end
+	node:SetShown(not not shown)
+end
+
+function W.NewAppearance(node, key)
+	if node._appearanceKey == key then return end
+	node._appearanceKey = key
+	if key ~= nil then FadeIn(node) else W.CancelAnim(node) end
+end
+
 function W.Button(parent, opts)
 	local b = CreateFrame("Button", nil, parent, opts.template)
 	if opts.w then b:SetSize(opts.w, opts.h or 20) end
@@ -81,7 +195,10 @@ function W.Button(parent, opts)
 		Paint()
 	end
 	b:SetScript("OnClick", function(self, ...)
-		if enabled and not busy and action then action(self, ...) end
+		if enabled and not busy and action then
+			action(self, ...)
+			if opts.clickPulse then pcall(W.Pulse, self) end
+		end
 	end)
 	if opts.hoverFill or opts.hoverColor or opts.onEnter or opts.onLeave or opts.pressFill then
 		b:SetScript("OnEnter", function(self)
@@ -929,6 +1046,8 @@ function W.Panel(parent, opts)
 	end
 	if opts.clip then p:SetClipsChildren(true) end
 	if opts.fill ~= false then GM.Panel(p, opts.fill or "contLowest", opts.border) end
+	p._panelFill, p._panelBorder = opts.fill or "contLowest", opts.border
+	if opts.animate then W.FadeOnShow(p) end
 	if opts.title == nil then return p end
 	local t = GM.MakeFontString(p, GM.FONT_BOLD, 9, "secondary")
 	t:SetPoint("TOPLEFT", 8, -6)
@@ -1816,10 +1935,12 @@ function W.Window(o)
 		if fr.Raise then fr:Raise()
 		elseif RaiseFrame then RaiseFrame(fr) end
 	end)
-	GM.Panel(f, o.fill or "contLow", o.border or "outlineVar")
+	f._windowFill, f._windowBorder = o.fill or "contLow", o.border or "outlineVar"
+	GM.Panel(f, f._windowFill, f._windowBorder)
 	if o.name then tinsert(UISpecialFrames, o.name) end
 	f:Hide()
 	if o.onHide then f:SetScript("OnHide", o.onHide) end
+	W.FadeOnShow(f)
 	if o.noChrome then return f end
 
 	local title = GM.MakeFontString(f, GM.FONT_BOLD, 13, "accent")
@@ -1835,7 +1956,7 @@ function W.Window(o)
 	close.text:SetText("x")
 	close:SetScript("OnClick", function()
 		if o.onClose then o.onClose() end
-		f:Hide()
+		W.CloseWindow(f)
 	end)
 	f.closeBtn = close
 

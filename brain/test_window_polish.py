@@ -43,6 +43,8 @@ function flush_ui()
         if f:IsVisible() and f._scripts.OnUpdate then f._scripts.OnUpdate(f, 0) end
     end
 end
+profile_ms = 0
+function debugprofilestop() return profile_ms end
 function ah_session(open)
     GM.AH.open = open
     fire_event(open and "AUCTION_HOUSE_SHOW" or "AUCTION_HOUSE_CLOSED")
@@ -83,6 +85,63 @@ check("Column panel retains its header and column anchors",
     column.titleFs:GetText() == "x" and column.count ~= nil and column:GetWidth() == 100
     and column.points[1].x == 13 and column.points[1].y == 0 and column.points[2].y == 0)
 check("Both panel presets use one constructor API", type(W.Panel) == "function")
+
+check("Time budgets guarded fade, slide and pulse draws", W.Anim ~= nil and GM.Time.FrameJob ~= nil)
+if W.Anim then
+    local frame = CreateFrame("Frame", nil, UIParent)
+    local slide, errors, deferred, runs = nil, 0, 0, 0
+    local function advance(dt)
+        _NOW.t = _NOW.t + dt
+        flush_ui()
+    end
+    W.Anim(frame, {from = 0, to = 1, duration = 1})
+    W.Anim(frame, {kind = "slide", from = -4, to = 0, duration = 1,
+        draw = function(value) slide = value end})
+    advance(0.5)
+    assert(frame.alpha == 0.5 and slide == -2)
+    advance(0.5)
+    assert(frame.alpha == 1 and slide == 0)
+    W.Anim(frame, {kind = "pulse", from = 1, to = 0.5, duration = 1})
+    advance(0.5)
+    assert(frame.alpha == 0.5)
+    advance(0.5)
+    assert(frame.alpha == 1)
+    W.Anim(frame, {from = 0, to = 1, duration = 1, draw = function(value)
+        if value > 0 then errors = errors + 1 error("draw failed") end
+    end})
+    GM.Time.FrameJob(function() runs = runs + 1; profile_ms = profile_ms + 2 end)
+    GM.Time.FrameJob(function() deferred = deferred + 1 end)
+    advance(0.5)
+    assert(errors == 1 and runs == 1 and deferred == 0)
+    advance(0.5)
+    assert(errors == 1 and deferred == 1)
+
+    local hides = 0
+    local function mock_bounds(node)
+        node.GetCenter = function() return 120, 120 end
+        node.GetFrameStrata = function() return "HIGH" end
+    end
+    local window, _, close = W.Window({ title = "x", onHide = function() hides = hides + 1 end })
+    mock_bounds(window)
+    window:Show()
+    assert(window.alpha < 1)
+    advance(0.2)
+    assert(window.alpha == 1)
+    close:Click()
+    assert(not window:IsShown() and hides == 1)
+    assert(window._closeSurface:IsShown())
+    advance(0.2)
+    assert(not window._closeSurface:IsShown())
+    local animated = W.Panel(UIParent, { w = 100, h = 80, animate = true })
+    mock_bounds(animated)
+    animated:Hide()
+    W.SetPanelShown(animated, true)
+    assert(animated.alpha < 1)
+    W.SetPanelShown(animated, false)
+    assert(not animated:IsShown() and animated._closeSurface:IsShown())
+    advance(0.2)
+    assert(not animated._closeSurface:IsShown())
+end
 
 local hits = 0
 local button = W.Btn(UIParent, 72, "x", function() hits = hits + 1 end)
@@ -155,11 +214,31 @@ opportunities = {{itemID = 123, qty = 5, avg = 100, cost = 500,
 V.Refresh("ah")
 check("opportunities auto-expand and expose an action", check_dock(168)
     and find_text(ah.frame, "PLAN") ~= nil)
+check("Reset PLAN action runs in the click with widget-owned feedback",
+    W.Anim ~= nil and (function()
+        local picked
+        GM.Reset.Emit = function(id) picked = id return true end
+        local button = find_text(ah.frame, "PLAN").parent
+        button:Click()
+        _NOW.t = _NOW.t + 0.08
+        flush_ui()
+        return picked == 123 and button.alpha < 1
+    end)())
 opportunities = nil
 positions = {{itemID = 123, target = 250}}
 V.Refresh("ah")
 check("tracked positions auto-expand and expose an action", check_dock(168)
     and find_text(ah.frame, "ABORT") ~= nil)
+if W.Anim then
+    positions[1].threat = {}
+    V.Refresh("ah")
+    local defend = assert(find_text(ah.frame, "DEFEND")).parent
+    assert(defend.alpha < 1)
+    _NOW.t = _NOW.t + 0.2
+    flush_ui()
+    V.Refresh("ah")
+    assert(defend.alpha == 1)
+end
 positions = nil
 V.Refresh("ah")
 check("automatic expansion does not change the preference", check_dock(24))

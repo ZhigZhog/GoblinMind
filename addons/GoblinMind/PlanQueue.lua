@@ -235,7 +235,7 @@ local function Build()
 	-- frame.closeBtn also gives the module tab strip its right bound
 	local close = GM.Widgets.XBtn(frame, 16)
 	close:SetPoint("TOPRIGHT", -6, -6)
-	close:SetScript("OnClick", function() frame:Hide() end)
+	close:SetAction(function() GM.Widgets.CloseWindow(frame) end)
 	frame.closeBtn = close
 	-- freshness text lives on the action-strip row's right edge —
 	-- the title row is title + module tabs now and a long age string

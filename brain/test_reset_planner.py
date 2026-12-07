@@ -542,7 +542,13 @@ def run(label, runtime, ref):
     lua.globals().check = check
     lua.execute(SCENARIO)
     lua.execute(PAYLOAD_SCENARIO)
-    lua.execute("GM.Widgets = { Btn = function(...) return RESET_TEST_BTN(...) end }")
+    lua.execute("""GM.Widgets = {
+        Btn = function(...) return RESET_TEST_BTN(...) end,
+        Button = function(...) return RESET_TEST_BTN(...) end,
+        Panel = function(...) return CreateFrame("Frame", nil, ...) end,
+        SetPanelShown = function(frame, shown) frame:SetShown(shown) end,
+        NewAppearance = function() end,
+    }""")
     for module in ("ViewMgr.lua", "AHUI.lua", "ResetUI.lua"):
         load(module)
     lua.execute(VIEW_SCENARIO)

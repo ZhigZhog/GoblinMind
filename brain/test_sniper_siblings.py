@@ -40,6 +40,10 @@ GM.Widgets = {
 		return button
 	end,
 	Tip = noop, ScrollText = noop, HoverTint = noop, ModifiedClick = noop,
+	NewAppearance = function(row, key)
+		if key and row.appearanceKey ~= key then row.appearances = (row.appearances or 0) + 1 end
+		row.appearanceKey = key
+	end,
 	XBtn = function() return CreateFrame("Button") end,
 	ColumnRow = function(_, spec)
 		local row = CreateFrame("Frame")
@@ -93,6 +97,7 @@ return {
 		local row = rows[i]
 		if row:IsShown() then return row.name.value:gsub("|r", ""), row.unit.value end
 	end,
+	appearances = function(i) return rows[i].appearances or 0 end,
 }
 '''
 
@@ -116,6 +121,7 @@ def badge_repaint(runtime):
         snapshots.append(view.text(1))
     assert snapshots == [("Ore ×2", "10")] * 4, f"row across paints: {snapshots}"
     assert view.text(2) == ("Cloth", "14")
+    assert view.appearances(1) == view.appearances(2) == 1
     return "Ore ×2 on all four paints; Cloth has no badge"
 
 
@@ -124,8 +130,10 @@ def dismiss_siblings(runtime):
     view.seed()
     view.dismiss()
     assert view.text(1) == ("Ore", "11"), f"promoted row: {view.text(1)}"
+    assert view.appearances(1) == 2, "the new representative should animate once"
     view.dismiss()
     assert view.text(1) == ("Cloth", "14"), f"remaining row: {view.text(1)}"
+    assert view.appearances(1) == 2, "an already-present hit must not animate after moving"
     assert view.text(2) is None, "no Ore rows should remain"
     view.dismiss()
     assert view.text(1) is None, "the empty feed should hide the last row"

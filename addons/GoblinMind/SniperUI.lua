@@ -222,6 +222,7 @@ function SU.Refresh()
 	-- cheapest-first, so the first per itemID is the representative;
 	-- siblings count toward the ×N badge and resurface after it clears
 	local groups, seen, filtered = {}, {}, GM.Sniper.filtered or 0
+	local previous, current = ui.hitKeys or {}, {}
 	for _, h in ipairs(GM.Sniper.hits or {}) do
 		if not h.done then
 			if PassFilters(h) then
@@ -230,7 +231,9 @@ function SU.Refresh()
 				if group then
 					group.count = group.count + 1
 				else
-					group = { hit = h, count = 1 }
+					local key = h.key or h
+					group = { hit = h, count = 1, key = key, fresh = not previous[key] }
+					current[key] = true
 					seen[id] = group
 					groups[#groups + 1] = group
 				end
@@ -357,11 +360,23 @@ function SU.Refresh()
 		local row, group = ui.rows[i], groups[i + ui.scroll]
 		if group then
 			-- a row that throws hides itself — the feed survives
-			if not pcall(PaintRow, row, group.hit, group.count, i) then row:Hide() end
+			if pcall(PaintRow, row, group.hit, group.count, i) then
+				if row.feedingKey ~= group.key then
+					W.NewAppearance(row, group.fresh and group.key or nil)
+					row.feedingKey = group.key
+				end
+			else
+				W.NewAppearance(row, nil)
+				row.feedingKey = nil
+				row:Hide()
+			end
 		else
+			W.NewAppearance(row, nil)
+			row.feedingKey = nil
 			row:Hide()
 		end
 	end
+	ui.hitKeys = current
 end
 
 -- ============ open/close ============
