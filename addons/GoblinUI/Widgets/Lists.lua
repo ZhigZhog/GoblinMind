@@ -59,7 +59,7 @@ function ctxMT:List(parent, opts)
 
 	function node:SetOffset(o)
 		local maxO = math.max(0,
-			#self._items * rowH - sf:GetHeight())
+			#self._items * rowH - f:GetHeight())
 		self._offset = math.max(0, math.min(maxO, o))
 		sf:SetVerticalScroll(self._offset)
 		self:Rebind()
@@ -82,7 +82,7 @@ function ctxMT:List(parent, opts)
 			if item then
 				row.frame:ClearAllPoints()
 				row.frame:SetPoint("TOPLEFT", 0,
-					-(idx - 1) * rowH + self._offset)
+					-(idx - 1) * rowH)
 				row.frame:SetWidth(f:GetWidth())
 				row.frame:Show()
 				opts.bindRow(row, item, idx)
@@ -104,9 +104,7 @@ function ctxMT:List(parent, opts)
 		self._items = items or {}
 		child:SetSize(math.max(1, f:GetWidth()),
 			math.max(1, #self._items * rowH))
-		self._offset = math.min(self._offset,
-			math.max(0, #self._items * rowH - f:GetHeight()))
-		self:Rebind()
+		self:SetOffset(self._offset)
 	end
 	function node:GetItems() return self._items end
 	function node:GetCount() return #self._items end
@@ -130,7 +128,7 @@ function ctxMT:List(parent, opts)
 
 	function node:onArrange(w, h)
 		child:SetWidth(w)
-		self:Rebind()
+		self:SetOffset(self._offset)
 	end
 	function node:measure() return 0, 0 end -- pure fill
 

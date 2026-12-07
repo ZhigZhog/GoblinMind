@@ -1479,9 +1479,11 @@ local function PickerPaint()
 			.. (q == "" and " items" or " match"))
 	end
 	ui.listP.count:SetText("")
-	for i = 1, BrowseWant() do
+	local visible = BrowseWant()
+	ui.browseScroll = math.min(ui.browseScroll, math.max(0, limit - visible))
+	for i = 1, visible do
 		local r = ui.browseRows[i] or MkBrowseRow(i)
-		local pos = i + (ui.browseScroll or 0)
+		local pos = i + ui.browseScroll
 		local e = pos <= limit and hits[pos]
 		if e then
 			r.itemID = e.id
@@ -1513,17 +1515,22 @@ local function SearchPaint()
 	-- results state
 	for i = 1, #ui.browseRows do ui.browseRows[i]:Hide() end
 	local rows, _, age = OR.SearchRows()
+	rows = rows or {}
 	local name = GM.ItemNameOr(ui.searchItem)
 	ui.listP.title:SetText(("SEARCH — %s · %d listings · %ds")
-		:format(name, rows and #rows or 0, age or 0))
+		:format(name, #rows, age or 0))
 	ui.listP.count:SetText("")
-	for i = 1, ROWS do
+	local visible = math.min(ROWS, BrowseWant())
+	ui.browseScroll = math.min(ui.browseScroll, math.max(0, #rows - visible))
+	for i = 1, visible do
 		local r = ui.rows[i]
-		local e = rows and rows[i + (ui.browseScroll or 0)]
+		local e = rows[i + ui.browseScroll]
 		if not e then
 			r:Hide()
 		else
 			HideAll(r)
+			r:ClearAllPoints()
+			r:SetPoint("TOPLEFT", 8, -44 - (i - 1) * ROW_H)
 			local icon = GM.ItemIcon(ui.searchItem)
 			if icon then
 				r.icon:SetTexture(icon)

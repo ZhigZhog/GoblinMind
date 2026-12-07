@@ -604,7 +604,7 @@ function S.Refresh(vm)
 	end
 
 	local maxScroll = math.max(0, #display - ROWS)
-	ui.scroll = math.min(ui.scroll or 0, maxScroll)
+	ui.scroll = math.max(0, math.min(ui.scroll or 0, maxScroll))
 	GM.Widgets.ScrollText(ui.listCount, ui.scroll, ROWS, #display)
 	for i = 1, ROWS do
 		local row, e = ui.rows[i], display[i + ui.scroll]

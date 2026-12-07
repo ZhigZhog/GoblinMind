@@ -19,6 +19,7 @@ GM.AH = { open = true, shop = {}, shopSubs = {},
     ShopState = function() return {kind = "none"} end,
     BookLive = function() return true end }
 GM.PlanQueue = {}
+GM.Writs = {}
 GM.Reset = { SyncAll = noop, Data = function()
     return {opps = opportunities or {}, positions = positions or {},
         headroom = 250000, exposure = 0}
@@ -62,10 +63,10 @@ def window_runtime(runtime, ref=None):
                   .decode("utf-8") if ref else (ROOT / path).read_text(encoding="utf-8"))
         lua.execute(source, *args, name=f"@{path}")
 
-    for module in ("Libs/LibStub", "Core/Core", "Core/Theme", "Layout/Layout"):
+    for module in ("Libs/LibStub", "Core/Core", "Core/Theme", "Layout/Layout", "Widgets/Lists"):
         load(f"addons/GoblinUI/{module}.lua")
     for module in ("Theme", "Time", "GoblinUIHost", "ViewMgr", "Model", "Widgets",
-                   "Dashboard", "ResetUI", "AHUI", "Shopping", "MyAuctions"):
+                   "Dashboard", "ResetUI", "AHUI", "Shopping", "MyAuctions", "WritsUI"):
         load(f"addons/GoblinMind/{module}.lua", "GoblinMind", lua.globals().GM)
     return lua
 
@@ -152,6 +153,106 @@ local liveBags = find_text(auctions.frame, "Live") ~= nil
 auctions.segs[1]:Click()
 check("both My Auctions tabs show live freshness", liveBags
     and find_text(auctions.frame, "Live") ~= nil)
+
+local function wheel(frame, delta)
+    frame._scripts.OnMouseWheel(frame, delta)
+end
+local function craft_range(expected)
+    local count = shop.listCount:GetText()
+    return count:find(expected, 1, true) ~= nil
+        and shop.rows[1]:IsShown() and shop.rows[#shop.rows]:IsShown()
+end
+local recipes = {}
+GM.Crafting = { List = function() return recipes end }
+for id = 1, 659 do recipes[id] = { recipeID = id, itemID = 123 } end
+shop.modeTabs.btns.craft:Click()
+wheel(shop.list, 1)
+wheel(shop.list, 1)
+wheel(shop.list, 1)
+check("Shopping CRAFT clamps above row 1 (got "
+    .. shop.listCount:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") .. ")",
+    craft_range("1–13 of 659") and shop.rows[1].data.recipeID == 1)
+wheel(shop.list, -250)
+check("Shopping CRAFT ends at row 659", craft_range("647–659 of 659")
+    and shop.rows[#shop.rows].data.recipeID == 659)
+recipes = { recipes[1], recipes[2] }
+V.Refresh("market")
+check("Shopping CRAFT reclamps on shrink", shop.listCount:GetText() == ""
+    and shop.rows[1]:IsShown() and shop.rows[1].data.recipeID == 1
+    and shop.rows[2]:IsShown() and not shop.rows[3]:IsShown())
+shop.modeTabs.btns.shop:Click()
+wheel(shop.list, 1)
+check("Shopping SHOP retains its first group at the top", shop.rows[1]:IsShown()
+    and shop.rows[1].data.header)
+
+local offers, writs = {}, {}
+for id = 1, 30 do
+    offers[id] = { name = ("Offer %02d"):format(id), price = id }
+    writs[id] = { name = "Writ " .. id, id = id, updated = 31 - id }
+end
+GM.Writs.Rosters = function() return {{ chars = {"Crafter"}, offers = offers }} end
+GM.Writs.Writs = function() return { inb = {}, out = writs } end
+GM.Writs.MyUUID = function() return "me" end
+GM.Writs.Terminal = function() return false end
+local wu = GM.WritsUI
+local shops, myWrits = wu.Build(UIParent)
+for _, fixture in ipairs({
+    { "shops", shops, "SHOPS", "Offer 01", "Offer 30",
+        function() offers = { offers[1] } end },
+    { "writs", myWrits, "MY WRITS", "Writ 1", "Writ 30",
+        function() writs = { writs[1] } end },
+}) do
+    local tab, pane, label, first, last, shrink = unpack(fixture)
+    wu.SetTab(tab)
+    wu.Paint(tab)
+    wheel(pane, 1)
+    check(label .. " stays at the first row when wheeling up",
+        find_text(pane, first) ~= nil or find_text(pane, first .. GM.CC("textDim") .. " ·mats:buyer|r") ~= nil)
+    wheel(pane, -20)
+    local ui = ui_state(wu.Paint)
+    local rows = tab == "shops" and ui.sRows or ui.wRows
+    check(label .. " stops with the last row at the bottom",
+        rows[1]:IsShown() and rows[#rows]:IsShown()
+        and rows[#rows].name:GetText():find(last, 1, true) == 1)
+    shrink()
+    wu.Paint(tab)
+    check(label .. " reclamps on shrink", rows[1]:IsShown()
+        and rows[1].name:GetText():find(first, 1, true) == 1 and not rows[2]:IsShown())
+end
+
+-- Track the native offset separately from the virtualized row index.
+local create = CreateFrame
+function CreateFrame(kind, ...)
+    local frame = create(kind, ...)
+    if kind == "ScrollFrame" then
+        frame.SetScrollChild = function() end
+        frame.SetVerticalScroll = function(self, offset) self.nativeScroll = offset end
+    end
+    return frame
+end
+local list = GM.ui:List(UIParent, { rowHeight = 10, bindRow = function() end })
+local items = {}
+for id = 1, 20 do items[id] = id end
+list.frame:SetSize(100, 30)
+list:onArrange(100, 30)
+list:SetItems(items)
+wheel(list._sf, 1)
+check("GoblinUI List clamps to the first row", list._sf.nativeScroll == 0
+    and list._pool[1].item == 1)
+wheel(list._sf, -20)
+check("GoblinUI List clamps to the last page", list._sf.nativeScroll == 170
+    and list._pool[1].item == 18 and list._pool[3].item == 20)
+check("GoblinUI List positions rows in scroll-child coordinates",
+    list._pool[1].frame.points[1].y == -list._sf.nativeScroll)
+list:SetItems({1, 2})
+check("GoblinUI List updates the native offset when items shrink",
+    list._sf.nativeScroll == 0 and list._pool[1].item == 1)
+list:SetItems(items)
+wheel(list._sf, -20)
+list.frame:SetHeight(50)
+list:onArrange(100, 50)
+check("GoblinUI List reclamps when the viewport grows", list._sf.nativeScroll == 150
+    and list._pool[1].item == 16 and list._pool[5].item == 20)
 """
 
 
