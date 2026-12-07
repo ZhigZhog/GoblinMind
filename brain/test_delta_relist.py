@@ -18,13 +18,17 @@ import goblin_brain as gb
 
 
 def _run_delta(old_lots, new_lots, now=1700000000, scope='TestScope-Alliance'):
-    state = {}
+    state, sales = {}, {}
     with (patch.object(gb.time, 'time', return_value=now),
           patch.object(gb, '_load_api_state', side_effect=state.copy),
-          patch.object(gb, '_save_api_state', side_effect=state.update)):
+          patch.object(gb, '_save_api_state', side_effect=state.update),
+          patch.object(gb, 'load_sale_events',
+                       return_value=sales),
+          patch.object(gb, 'save_sale_events',
+                       return_value=True)):
         gb.delta_record({scope: {'lotsT': now - 900, 'lots': old_lots}})
         gb.delta_record({scope: {'lotsT': now, 'lots': new_lots}})
-    return state['sales'][scope]
+    return sales[scope]
 
 
 def _brute_max_matched(gone, app):
@@ -169,21 +173,28 @@ def _bench_delta(mod, old_lots, new_lots, runs=7):
     orig_load = mod._load_api_state
     orig_save = mod._save_api_state
     orig_time = mod.time.time
+    orig_sales = (getattr(mod, 'load_sale_events', None),
+                  getattr(mod, 'save_sale_events', None))
     try:
         mod.time.time = lambda: now
         for _ in range(runs):
-            state = {}
+            state, sales = {}, {}
             mod._load_api_state = state.copy
             mod._save_api_state = state.update
+            if hasattr(mod, 'save_sale_events'):
+                mod.load_sale_events = lambda scopes=(), sales=sales: sales
+                mod.save_sale_events = lambda ev: True
             mod.delta_record({scope: {'lotsT': now - 900, 'lots': old_lots}})
             t0 = time.perf_counter()
             mod.delta_record({scope: {'lotsT': now, 'lots': new_lots}})
             times.append((time.perf_counter() - t0) * 1000.0)
-            out_sales = state['sales'][scope]
+            out_sales = (sales or state['sales'])[scope]
     finally:
         mod._load_api_state = orig_load
         mod._save_api_state = orig_save
         mod.time.time = orig_time
+        if orig_sales[1] is not None:
+            mod.load_sale_events, mod.save_sale_events = orig_sales
     times.sort()
     return times[len(times) // 2], sum(len(v) for v in out_sales.values())
 

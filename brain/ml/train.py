@@ -1,0 +1,122 @@
+"""Train the ML solver models and export ml_models.json (M.F).
+
+    python brain/goblin_brain.py ml-train --data <dir> --out ml_models.json
+
+--data is either a dataset directory written by dataset.py (X.npy,
+Y.npy, features.json) or a raw bundle directory (book_history.json,
+sale_events.json / api_state.json, GoblinMind.lua), which is built in
+memory first. --dry-run loads, computes normalization stats and
+reports what each model would train on, writing nothing. torch is
+imported only when a model actually fits.
+"""
+import argparse
+import json
+import math
+import os
+import sys
+import time
+
+BRAIN = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BRAIN not in sys.path:
+    sys.path.insert(0, BRAIN)
+
+from ml import dataset, export, features as F, models  # noqa: E402
+
+
+def load(data_dir, k=3):
+    """(X, Y, meta) as numpy arrays from a dataset or bundle dir."""
+    import numpy as np
+
+    manifest = os.path.join(data_dir, 'features.json')
+    if os.path.exists(manifest):
+        with open(manifest, encoding='utf-8') as fh:
+            meta = json.load(fh)
+        names = [f['name'] for f in meta['features']]
+        if names != F.FEATURE_NAMES:
+            sys.exit('%s was built with a different feature set — rebuild '
+                     'it with dataset.py' % manifest)
+        return (np.load(os.path.join(data_dir, 'X.npy')),
+                np.load(os.path.join(data_dir, 'Y.npy')), meta)
+    built = dataset.build(dataset.load_inputs(data_dir), k=k)
+    nf, nt = len(F.FEATURE_NAMES), len(F.TARGET_NAMES)
+    return (np.asarray(built['X'], dtype=np.float32).reshape(-1, nf),
+            np.asarray(built['Y'], dtype=np.float32).reshape(-1, nt),
+            built['meta'])
+
+
+def _device(want):
+    if want != 'auto':
+        return want
+    try:
+        import torch
+    except ImportError:
+        return 'cpu'
+    return 'cuda' if torch.cuda.is_available() else 'cpu'
+
+
+def run(data_dir, out, dry_run=False, device='auto', only=None, k=3,
+        log=print):
+    t0 = time.time()
+    X, Y, meta = load(data_dir, k)
+    log('data: %s rows x %d features, %d targets, scope %s, days %s'
+        % (X.shape[0], X.shape[1], Y.shape[1], meta.get('scope'),
+           meta.get('days')))
+    norm = F.norm_stats(X)
+    thin = sorted(n for n, s in norm.items() if s['cover'] < 0.05)
+    if thin:
+        log('sparse features (<5%% rows): %s' % ', '.join(thin))
+    weights = {'norm': norm}
+    metrics = {'rows': int(X.shape[0]), 'scope': meta.get('scope'),
+               'days': meta.get('days'), 'k': meta.get('k', k),
+               'models': {}}
+    for name, cls in sorted(models.REGISTRY.items()):
+        if only and name not in only:
+            continue
+        cols = [F.TARGET_NAMES.index(t) for t in cls.targets]
+        labels = int((~_nan_rows(Y[:, cols])).sum())
+        log('model %-7s targets %s: %d labeled rows'
+            % (name, ','.join(cls.targets), labels))
+        if dry_run:
+            continue
+        try:
+            weights[name] = cls().fit(X, Y, norm, _device(device))
+            metrics['models'][name] = {'status': 'trained', 'labels': labels}
+        except NotImplementedError as e:
+            log('model %-7s skipped: %s not implemented yet' % (name, e))
+            metrics['models'][name] = {'status': 'stub', 'labels': labels}
+    if dry_run:
+        log('dry run: nothing written (%.1fs)' % (time.time() - t0))
+        return None
+    art = export.artifact(weights, metrics)
+    export.write(art, out)
+    log('wrote %s (model_v %d, %.1fs)' % (out, art['model_v'],
+                                         time.time() - t0))
+    return art
+
+
+def _nan_rows(cols):
+    import numpy as np
+    return np.isnan(cols).all(axis=1)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog='goblin_brain.py ml-train',
+                                 description=__doc__.splitlines()[0])
+    ap.add_argument('--data', required=True,
+                    help='dataset dir (dataset.py output) or raw bundle dir')
+    ap.add_argument('--out', default=os.path.join(BRAIN, 'ml_models.json'),
+                    help='artifact path (default brain/ml_models.json)')
+    ap.add_argument('--dry-run', action='store_true',
+                    help='load and report only; write nothing')
+    ap.add_argument('--device', default='auto',
+                    help="torch device: auto, cpu, cuda (default auto)")
+    ap.add_argument('--model', action='append', choices=sorted(models.REGISTRY),
+                    help='train only this model (repeatable)')
+    ap.add_argument('--k', type=int, default=3,
+                    help='label horizon in days for a raw bundle')
+    a = ap.parse_args(argv)
+    run(a.data, a.out, a.dry_run, a.device, a.model, a.k)
+
+
+if __name__ == '__main__':
+    main()
