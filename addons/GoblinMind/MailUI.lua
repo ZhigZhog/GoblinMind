@@ -338,9 +338,8 @@ local function Build()
 	ui.cod.text:SetPoint("LEFT", ui.cod, "RIGHT", 0, 0)
 	ui.cod.text:SetText("COD")
 	ui.cod:HookScript("OnClick", GateSend)
-	ui.send = Btn(ui.sendBar, 52, "SEND", function() MU.Send() end)
+	ui.send = Btn(ui.sendBar, 52, "SEND", function() MU.Send() end, { textColor = "accent" })
 	ui.send:SetPoint("LEFT", ui.cod.text, "RIGHT", 6, 0)
-	ui.send.text:SetTextColor(GM.RGB("accent"))
 	local clear = Btn(ui.sendBar, 52, "CLEAR", function()
 		pcall(ClearSendMail)
 		if GM.Banking and GM.Banking.ClearMailDraft then
@@ -771,7 +770,7 @@ end
 -- can never light up on a send the spine would refuse
 function GateSend()
 	if not (ui and ui.send) then return end
-	ui.send:SetEnabled(GM.Ops.Can(nil, "sendmail", {
+	ui.send:SetControlEnabled(GM.Ops.Can(nil, "sendmail", {
 		to = strtrim(ui.to:GetText() or ""),
 		cod = ui.cod:GetChecked()
 			and (ui.money:GetCopper() or 0) or nil,

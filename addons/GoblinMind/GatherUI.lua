@@ -515,8 +515,7 @@ local function Refresh(lite, vm)
 	end
 	-- routes only exist for HERB/MINE — grey out otherwise
 	local routeable = Routeable(ui.kindFilter)
-	ui.build:SetEnabled(routeable)
-	ui.build:SetAlpha(routeable and 1 or 0.4)
+	ui.build:SetControlEnabled(routeable)
 	ui.zoneBtn.text:SetText("ZONE: " .. (ui.contFilter
 		and ui.contFilter.label or ui.zoneFilter
 		and GM.Gather.ZoneName(ui.zoneFilter) or "all"))
@@ -892,7 +891,7 @@ local function Toggle()
 			W.PopupMenu(s, FilterEntries(), { host = ui, w = 150 })
 		end)
 		ui.filterBtn:SetPoint("LEFT", ui.zoneBtn, "RIGHT", 6, 0)
-		ui.build = Btn(ui, 70, "BUILD", Build)
+		ui.build = Btn(ui, 70, "BUILD", Build, { disabledAlpha = 0.4 })
 		ui.build:SetPoint("LEFT", ui.filterBtn, "RIGHT", 12, 0)
 		-- the herb/mine gate is invisible otherwise — the tip
 		-- explains why the button sits grey

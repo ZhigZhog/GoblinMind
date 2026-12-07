@@ -128,7 +128,8 @@ local function Build()
 		GM.View.Toggle("sniper")
 	end)
 	W.Tip(snipeBtn, "Open the Sniper deal panel.")
-	ui.action = W.Btn(f, 80, "SCAN", function() S.Action() end)
+	ui.action = W.Btn(f, 80, "SCAN", function() S.Action() end,
+		{ disabledAlpha = 0.55, disabledColor = "textDim", textColor = "text" })
 
 	ui.status = GM.MakeFontString(f, GM.FONT, 10, "textDim")
 
@@ -574,9 +575,7 @@ function S.Refresh(vm)
 	local shop = ui.mode == "shop"
 	ui.action:SetShown(shop)
 	local target, reason = ScanTarget()
-	ui.action:SetEnabled(target ~= nil)
-	ui.action:SetAlpha(target and 1 or 0.55)
-	ui.action.text:SetTextColor(GM.RGB(target and "text" or "textDim"))
+	ui.action:SetControlEnabled(target ~= nil)
 	local blocked = shop and reason
 	ui.scanHint:SetText(blocked or BUY_HINT)
 	ui.scanHint:SetJustifyH(blocked and "RIGHT" or "LEFT")
@@ -622,7 +621,7 @@ function S.Refresh(vm)
 			row.buy:Show()
 			row.buy.text:SetText(r.suggest and r.suggest > 0
 				and ("QUEUE ×" .. r.suggest) or "QUEUE")
-			row.buy:SetEnabled(true)
+			row.buy:SetControlEnabled(true)
 		elseif e.header then
 			local g = e.g
 			row:Show()
@@ -660,7 +659,7 @@ function S.Refresh(vm)
 			row.seller:SetText(d.own and (GM.CC("accent") .. "OWN|r") or (d.seller or "—"))
 			row.buy.text:SetText(pc and not pc.marketAsk
 				and pc.itemID == d.itemID and "CONFIRM" or "BUY")
-			row.buy:SetEnabled(GM.AH.open and not d.own and not (pc and pc.marketAsk))
+			row.buy:SetControlEnabled(GM.AH.open and not d.own and not (pc and pc.marketAsk))
 		end
 	end
 end

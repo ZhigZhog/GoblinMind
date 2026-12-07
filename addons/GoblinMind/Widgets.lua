@@ -271,7 +271,8 @@ function W.Btn(parent, w, label, fn, opts)
 	opts = opts or {}
 	return W.Button(parent, { w = w, label = label, onClick = fn,
 		fill = "contHigh", hoverFill = "contHighest", hoverColor = "text",
-		disabledAlpha = opts.disabledAlpha,
+		disabledAlpha = opts.disabledAlpha, disabledColor = opts.disabledColor,
+		textColor = opts.textColor,
 		textWidth = w - 8, wrap = false })
 end
 

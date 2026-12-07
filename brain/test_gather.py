@@ -1446,6 +1446,7 @@ loaded_map, selected_map = lua.execute('''
         Btn = function(_, _, _, click)
             local b = widget()
             b:SetScript("OnClick", click)
+            b.SetControlEnabled = b.SetEnabled
             return b
         end,
         Tip = noop, HoverTint = noop, TitledPanel = widget,
