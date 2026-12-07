@@ -51,13 +51,19 @@ local function LadderFresh(opp)
 	return not opp.fromBook or GM.AH.BookSnapshotFresh(opp.t)
 end
 
+local function EmittedVendorInfinite(id)
+	local vInf = GoblinMindDB and GoblinMindDB.vendorInf
+	return vInf and vInf[id]
+end
+
 function R.RestoreOpps()
 	local saved = StoredOpps()
 	if not saved then return end
 	local positions = StoredPositions() or {}
 	local book = GM.AH.book or {}
 	for id, opp in pairs(saved) do
-		if not positions[id] and book[id] and GM.AH.BookSnapshotFresh(opp.t) then
+		if not EmittedVendorInfinite(id) and not positions[id]
+			and book[id] and GM.AH.BookSnapshotFresh(opp.t) then
 			if MeetsMargin(opp) then
 				opp.fromBook = true
 				R.opps[id] = opp
@@ -170,8 +176,7 @@ local function Qualify(id, l, sig, ctx)
 	if not (GM.AH.IsCommodity and GM.AH.IsCommodity(id)) then
 		return nil, "unstackable"
 	end
-	local vInf = GoblinMindDB and GoblinMindDB.vendorInf
-	if (vInf and vInf[id]) or (GM.Vendoring
+	if EmittedVendorInfinite(id) or (GM.Vendoring
 		and GM.Vendoring.IsVendorInfinite
 		and GM.Vendoring.IsVendorInfinite(id)) then
 		return nil, "vendor infinite supply"
