@@ -66,15 +66,17 @@ function GM.MinimapInit()
 	b:SetScript("OnDragStop", function(self)
 		self:SetScript("OnUpdate", nil)
 	end)
-	b:SetScript("OnEnter", function(self)
-		GM.Widgets.HintShow(self, {
-			GM.CC("accent") .. "GoblinMind|r",
-			"Left-click: GoblinMind home",
-			"Drag: move around the minimap",
-			"/goblin minimap — show/hide this button",
-		})
-	end)
-	b:SetScript("OnLeave", GM.Widgets.HintHide)
+	GM.Widgets.Tooltip(b, {
+		show = function(self)
+			GM.Widgets.HintShow(self, {
+				GM.CC("accent") .. "GoblinMind|r",
+				"Left-click: GoblinMind home",
+				"Drag: move around the minimap",
+				"/goblin minimap — show/hide this button",
+			})
+		end,
+		hide = GM.Widgets.HintHide,
+	})
 
 	GM.minimapBtn = b
 	b:SetShown(not GM.Model.Pref("minimapHide"))

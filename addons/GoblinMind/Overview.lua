@@ -111,21 +111,23 @@ local function MakeTable(parent, cols, onClick)
 			fs:SetWordWrap(false)
 			row.cells[j] = fs
 		end
-		row:SetScript("OnEnter", function()
-			if row.id then
-				if GameTooltip.SetItemByID then
-					GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-					GameTooltip:SetItemByID(row.id)
-					GameTooltip:Show()
-				else
-					GM.Widgets.HintShow(row,
-						{ row.cells[1]:GetText() or "" })
+		GM.Widgets.Tooltip(row, {
+			show = function()
+				if row.id then
+					if GameTooltip.SetItemByID then
+						GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+						GameTooltip:SetItemByID(row.id)
+						GameTooltip:Show()
+					else
+						GM.Widgets.HintShow(row,
+							{ row.cells[1]:GetText() or "" })
+					end
 				end
-			end
-		end)
-		row:SetScript("OnLeave", function()
-			GameTooltip:Hide() GM.Widgets.HintHide()
-		end)
+			end,
+			hide = function()
+				GameTooltip:Hide() GM.Widgets.HintHide()
+			end,
+		})
 		row:SetAction(function()
 			if IsModifiedClick() then
 				if row.id then GM.Ops.Click(row.id) end

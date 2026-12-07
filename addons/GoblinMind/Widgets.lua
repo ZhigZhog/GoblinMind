@@ -626,6 +626,95 @@ function W.HintHide()
 	if hint then hint:Hide() end
 end
 
+function W.Tooltip(frame, opts, layer)
+	layer = layer or "widget"
+	local bindings = frame._gmTooltips
+	if not bindings then
+		bindings = {}
+		frame._gmTooltips = bindings
+	end
+	local bound = bindings[layer]
+	bindings[layer] = opts
+	if bound then return end
+	frame:HookScript("OnEnter", function(self)
+		local tip = bindings[layer]
+		if tip.show then tip.show(self) end
+	end)
+	frame:HookScript("OnLeave", function(self)
+		local tip = bindings[layer]
+		if tip.hide then tip.hide(self) end
+	end)
+	frame:HookScript("OnHide", function(self)
+		local tip = bindings[layer]
+		if tip.hideOnHide and tip.hide then tip.hide(self) end
+	end)
+end
+
+local function RichHintFrame(ctx, SP)
+	if ctx._hint then return ctx._hint end
+	local f = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+	f:SetFrameStrata("TOOLTIP")
+	f:SetClampedToScreen(true)
+	ctx:Fill(f, "contMedium")
+	ctx:Border(f, "outline")
+	f:Hide()
+
+	local ttl = f:CreateFontString(nil, "OVERLAY")
+	ttl:SetPoint("TOPLEFT", SP.md, -SP.sm)
+	ttl:SetFont(ctx:Font("semibold"), 14 * ctx.textScale, "")
+	ttl:SetTextColor(ctx:Color("accent"))
+	f._ttl = ttl
+
+	local body = f:CreateFontString(nil, "OVERLAY")
+	body:SetPoint("TOPLEFT", SP.md, -(SP.sm + 18))
+	body:SetFont(ctx:Font("regular"), 14 * ctx.textScale, "")
+	body:SetTextColor(ctx:Color("text"))
+	body:SetWidth(280)
+	body:SetWordWrap(true)
+	body:SetJustifyH("LEFT")
+	f._body = body
+	ctx._hint = f
+	return f
+end
+
+-- ctx:HintShow(target, content) — content = string, or
+-- {title=, body=, glossary={{"code","def"},...}}
+function W.RichHintShow(self, target, content, SP)
+	local f = RichHintFrame(self, SP)
+	local title, body = "", ""
+	local gloss
+	if type(content) == "table" then
+		title = content.title or ""
+		body = content.body or ""
+		gloss = content.glossary
+	else
+		body = content or ""
+	end
+	f._ttl:SetText(title)
+	f._ttl:SetShown(title ~= "")
+	local h = SP.sm + (title ~= "" and 18 or 0)
+	f._body:SetPoint("TOPLEFT", SP.md, -(h + 2))
+	f._body:SetText(body)
+	if gloss and #gloss > 0 then
+		local parts = { body }
+		for _, g in ipairs(gloss) do
+			parts[#parts + 1] = ("|cff%s%s|r — %s")
+				:format(self:Hex("accent"), g[1], g[2])
+		end
+		f._body:SetText(table.concat(parts, "\n"))
+	end
+	f:SetWidth(300)
+	f:SetHeight(h + 2 + f._body:GetStringHeight() + SP.sm)
+	f:ClearAllPoints()
+	f:SetPoint("TOPLEFT", target, "BOTTOMLEFT", 0, -4)
+	f:Show()
+	return f
+end
+
+function W.RichHintHide(self)
+	if self._hint then self._hint:Hide() end
+end
+
 function W.Tip(f, linesFn)
 	-- accepts a fn returning lines, a lines table, a plain
 	-- string, or nil (no tip)
@@ -641,13 +730,10 @@ function W.Tip(f, linesFn)
 	-- hover. Re-calling swaps the data, never stacks — a Tip() left
 	-- inside a render loop piled a hook pair per refresh until the
 	-- hover chain blew the C stack mid-craft-run
-	f._gmTipFn = linesFn
-	if f._gmTipBound then return end
-	f._gmTipBound = true
-	f:HookScript("OnEnter", function()
-		W.HintShow(f, f._gmTipFn and f._gmTipFn())
-	end)
-	f:HookScript("OnLeave", W.HintHide)
+	W.Tooltip(f, {
+		show = function(self) W.HintShow(self, linesFn(self)) end,
+		hide = W.HintHide,
+	}, "hint")
 end
 
 -- any modified click = Blizzard's default item action (ctrl+click =
@@ -2540,22 +2626,24 @@ function W.ItemRow(parent, opts)
 	row.name:SetJustifyH("LEFT")
 	row.name:SetWordWrap(false)
 
-	row:SetScript("OnEnter", function(self)
-		if not self.id then return end
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		-- ctx.link carries the variant suffix — SetItemByID
-		-- would tip the base item
-		local link = self.ctx and self.ctx.link
-		if link then
-			GameTooltip:SetHyperlink(link)
-		elseif GameTooltip.SetItemByID then
-			GameTooltip:SetItemByID(self.id)
-		else
-			GameTooltip:SetHyperlink("item:" .. self.id)
-		end
-		GameTooltip:Show()
-	end)
-	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	W.Tooltip(row, {
+		show = function(self)
+			if not self.id then return end
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			-- ctx.link carries the variant suffix — SetItemByID
+			-- would tip the base item
+			local link = self.ctx and self.ctx.link
+			if link then
+				GameTooltip:SetHyperlink(link)
+			elseif GameTooltip.SetItemByID then
+				GameTooltip:SetItemByID(self.id)
+			else
+				GameTooltip:SetHyperlink("item:" .. self.id)
+			end
+			GameTooltip:Show()
+		end,
+		hide = function() GameTooltip:Hide() end,
+	})
 	if opts.onClick then
 		row:SetAction(function(self)
 			if IsModifiedClick() or not self.id then return end
@@ -2678,22 +2766,24 @@ function W.ColumnRow(parent, opts)
 		row[c.key] = fs
 	end
 
-	row:SetScript("OnEnter", function(self)
-		if not self.id then return end
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		-- ctx.link carries the variant suffix — SetItemByID
-		-- would tip the base item
-		local link = self.ctx and self.ctx.link
-		if link then
-			GameTooltip:SetHyperlink(link)
-		elseif GameTooltip.SetItemByID then
-			GameTooltip:SetItemByID(self.id)
-		else
-			GameTooltip:SetHyperlink("item:" .. self.id)
-		end
-		GameTooltip:Show()
-	end)
-	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	W.Tooltip(row, {
+		show = function(self)
+			if not self.id then return end
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			-- ctx.link carries the variant suffix — SetItemByID
+			-- would tip the base item
+			local link = self.ctx and self.ctx.link
+			if link then
+				GameTooltip:SetHyperlink(link)
+			elseif GameTooltip.SetItemByID then
+				GameTooltip:SetItemByID(self.id)
+			else
+				GameTooltip:SetHyperlink("item:" .. self.id)
+			end
+			GameTooltip:Show()
+		end,
+		hide = function() GameTooltip:Hide() end,
+	})
 	if opts.onClick then
 		row:SetAction(function(self)
 			if IsModifiedClick() or not self.id then return end

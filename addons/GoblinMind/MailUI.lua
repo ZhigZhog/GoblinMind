@@ -949,27 +949,29 @@ function MU.Refresh(vm)
 					end
 				end)
 				-- attachments in the hover tip
-				row:SetScript("OnEnter", function(self)
-					local lines
-					for j = 1, mail.items do
-						local link = GetInboxItemLink
-							and GetInboxItemLink(mail.index, j)
-						if link then
-							lines = lines or { mail.subject }
-							tinsert(lines, link)
+				GM.Widgets.Tooltip(row, {
+					show = function(self)
+						local lines
+						for j = 1, mail.items do
+							local link = GetInboxItemLink
+								and GetInboxItemLink(mail.index, j)
+							if link then
+								lines = lines or { mail.subject }
+								tinsert(lines, link)
+							end
 						end
-					end
-					if mail.money > 0 then
-						lines = lines or { mail.subject }
-						tinsert(lines, "money: " .. GM.Money(mail.money))
-					end
-					if mail.cod > 0 then
-						lines = lines or { mail.subject }
-						tinsert(lines, "COD due: " .. GM.Money(mail.cod))
-					end
-					if lines then GM.Widgets.HintShow(self, lines) end
-				end)
-				row:SetScript("OnLeave", GM.Widgets.HintHide)
+						if mail.money > 0 then
+							lines = lines or { mail.subject }
+							tinsert(lines, "money: " .. GM.Money(mail.money))
+						end
+						if mail.cod > 0 then
+							lines = lines or { mail.subject }
+							tinsert(lines, "COD due: " .. GM.Money(mail.cod))
+						end
+						if lines then GM.Widgets.HintShow(self, lines) end
+					end,
+					hide = GM.Widgets.HintHide,
+				})
 			else
 				row:Hide()
 			end
@@ -1009,14 +1011,16 @@ function MU.Refresh(vm)
 				row.act:SetAction(function()
 					GM.Banking.MailingScan(path)
 				end)
-				row:SetScript("OnEnter", function(self)
-					GM.Widgets.HintShow(self, { r.path,
-						format("%d pending unit%s across %d item%s — "
-							.. "SCAN pushes send steps to the plan queue",
-							r.pend, r.pend == 1 and "" or "s",
-							r.n, r.n == 1 and "" or "s") })
-				end)
-				row:SetScript("OnLeave", GM.Widgets.HintHide)
+				GM.Widgets.Tooltip(row, {
+					show = function(self)
+						GM.Widgets.HintShow(self, { r.path,
+							format("%d pending unit%s across %d item%s — "
+								.. "SCAN pushes send steps to the plan queue",
+								r.pend, r.pend == 1 and "" or "s",
+								r.n, r.n == 1 and "" or "s") })
+					end,
+					hide = GM.Widgets.HintHide,
+				})
 			else
 				row:Hide()
 			end
@@ -1067,13 +1071,15 @@ function MU.Refresh(vm)
 				row.act:SetAction(function()
 					if item.attached then Detach(item) else Attach(item) end
 				end)
-				row:SetScript("OnEnter", function(self)
-					if not item.id then return end
-					GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-					GameTooltip:SetItemByID(item.id)
-					GameTooltip:Show()
-				end)
-				row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+				GM.Widgets.Tooltip(row, {
+					show = function(self)
+						if not item.id then return end
+						GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+						GameTooltip:SetItemByID(item.id)
+						GameTooltip:Show()
+					end,
+					hide = function() GameTooltip:Hide() end,
+				})
 			else
 				row:Hide()
 			end

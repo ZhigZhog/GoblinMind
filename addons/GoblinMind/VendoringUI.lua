@@ -389,20 +389,22 @@ local function Build()
 		end)
 		row.qtyBox = qb
 		-- item tooltips on the row body, not over the action button
-		row:SetScript("OnEnter", function(self)
-			if self.tip then
-				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-				if self.tip == "buy" then
-					pcall(GameTooltip.SetMerchantItem, GameTooltip, self.tipIdx)
-				elseif self.tip == "back" then
-					pcall(GameTooltip.SetBuybackItem, GameTooltip, self.tipIdx)
-				elseif self.tipID then
-					GameTooltip:SetItemByID(self.tipID)
+		GM.Widgets.Tooltip(row, {
+			show = function(self)
+				if self.tip then
+					GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+					if self.tip == "buy" then
+						pcall(GameTooltip.SetMerchantItem, GameTooltip, self.tipIdx)
+					elseif self.tip == "back" then
+						pcall(GameTooltip.SetBuybackItem, GameTooltip, self.tipIdx)
+					elseif self.tipID then
+						GameTooltip:SetItemByID(self.tipID)
+					end
+					GameTooltip:Show()
 				end
-				GameTooltip:Show()
-			end
-		end)
-		row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			end,
+			hide = function() GameTooltip:Hide() end,
+		})
 		ui.rows[i] = row
 	end
 

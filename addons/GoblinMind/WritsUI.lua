@@ -473,31 +473,33 @@ function WU.Build(f)
 		r.act2:Hide()
 		-- MY SHOP inline editors (hidden in other modes)
 
-		r:SetScript("OnEnter", function(s)
-			-- capsule rows carry the raw link (enchants, spell and
-			-- trade capsules all tooltip through SetHyperlink);
-			-- plain offers fall back to the item id
-			local lnk, id = s.offerLink, s.offerID
-			if not (lnk or id) then return end
-			GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
-			if lnk and lnk:match("|Htrade:") then
-				-- SetHyperlink on a trade link OPENS the linked
-				-- session on this client — the window was popping
-				-- up on hover like a tooltip. Text-only here; the
-				-- row click still opens it properly
-				GameTooltip:AddLine(lnk)
-				GameTooltip:AddLine("click to open their professions",
-					0.6, 0.6, 0.6)
-			elseif lnk then
-				GameTooltip:SetHyperlink(lnk)
-			elseif GameTooltip.SetItemByID then
-				GameTooltip:SetItemByID(id)
-			else
-				GameTooltip:SetHyperlink("item:" .. id)
-			end
-			GameTooltip:Show()
-		end)
-		r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		GM.Widgets.Tooltip(r, {
+			show = function(s)
+				-- capsule rows carry the raw link (enchants, spell and
+				-- trade capsules all tooltip through SetHyperlink);
+				-- plain offers fall back to the item id
+				local lnk, id = s.offerLink, s.offerID
+				if not (lnk or id) then return end
+				GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
+				if lnk and lnk:match("|Htrade:") then
+					-- SetHyperlink on a trade link OPENS the linked
+					-- session on this client — the window was popping
+					-- up on hover like a tooltip. Text-only here; the
+					-- row click still opens it properly
+					GameTooltip:AddLine(lnk)
+					GameTooltip:AddLine("click to open their professions",
+						0.6, 0.6, 0.6)
+				elseif lnk then
+					GameTooltip:SetHyperlink(lnk)
+				elseif GameTooltip.SetItemByID then
+					GameTooltip:SetItemByID(id)
+				else
+					GameTooltip:SetHyperlink("item:" .. id)
+				end
+				GameTooltip:Show()
+			end,
+			hide = function() GameTooltip:Hide() end,
+		})
 		ui.sRows[i] = r
 	end
 

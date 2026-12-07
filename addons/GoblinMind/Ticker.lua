@@ -132,20 +132,22 @@ local function Build()
 					GM.TargetItem(id)
 				end
 			end)
-			cell:SetScript("OnEnter", function(s)
-				bar._hover = true
-				GameTooltip:SetOwner(s, "ANCHOR_TOP")
-				if GameTooltip.SetItemByID then
-					GameTooltip:SetItemByID(id)
-				else
-					GameTooltip:SetHyperlink("item:" .. id)
-				end
-				GameTooltip:Show()
-			end)
-			cell:SetScript("OnLeave", function()
-				bar._hover = nil
-				GameTooltip:Hide()
-			end)
+			GM.Widgets.Tooltip(cell, {
+				show = function(s)
+					bar._hover = true
+					GameTooltip:SetOwner(s, "ANCHOR_TOP")
+					if GameTooltip.SetItemByID then
+						GameTooltip:SetItemByID(id)
+					else
+						GameTooltip:SetHyperlink("item:" .. id)
+					end
+					GameTooltip:Show()
+				end,
+				hide = function()
+					bar._hover = nil
+					GameTooltip:Hide()
+				end,
+			})
 			cell:SetScript("OnReceiveDrag", function()
 				local t, did = GetCursorInfo()
 				if t == "item" then ClearCursor() T.Add(did) end

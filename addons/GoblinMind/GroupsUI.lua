@@ -175,14 +175,16 @@ local function BuildUI()
 					x = x, y = y }
 			end
 		end)
-		row:SetScript("OnEnter", function(self)
-			if not self.path then return end
-			GM.Widgets.HintShow(self, {
-				self.path,
-				"drag to nest · drop items to assign",
-			})
-		end)
-		row:SetScript("OnLeave", GM.Widgets.HintHide)
+		GM.Widgets.Tooltip(row, {
+			show = function(self)
+				if not self.path then return end
+				GM.Widgets.HintShow(self, {
+					self.path,
+					"drag to nest · drop items to assign",
+				})
+			end,
+			hide = GM.Widgets.HintHide,
+		})
 		-- drop an item on a group name → assign it there
 		row:SetScript("OnReceiveDrag", function(self)
 			local ty, id = GetCursorInfo()

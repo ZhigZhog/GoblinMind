@@ -90,19 +90,18 @@ local function Build()
 		row:SetZebra(i)
 		-- armed destroy: click → ? → click sells one stack
 		local act = W.Button(row, { w = 52, h = 16,
-			size = 8, textColor = "warn", fill = "contHigh" })
+			size = 8, textColor = "warn", fill = "contHigh",
+			tip = function(act)
+				return act.deRow and {
+					"disenchant EV beats vendor + market",
+					"cast Disenchant yourself — the cast is protected",
+				} or {
+					"sell one stack to the open merchant",
+					"click to arm, click again to sell",
+				}
+			end })
 		act:SetPoint("RIGHT", -4, 0)
 		act.text:SetText("DESTROY")
-		act:SetScript("OnEnter", function(act)
-			GM.Widgets.HintShow(act, act.deRow and {
-				"disenchant EV beats vendor + market",
-				"cast Disenchant yourself — the cast is protected",
-			} or {
-				"sell one stack to the open merchant",
-				"click to arm, click again to sell",
-			})
-		end)
-		act:SetScript("OnLeave", GM.Widgets.HintHide)
 		row.act = act
 		ui.rows[i] = row
 	end

@@ -76,6 +76,34 @@ def window_runtime(runtime, ref=None):
 
 SCENARIO = r"""
 local W = GM.Widgets
+check("Tooltip replacement preserves widget hooks and managed rich content",
+    W.RichHintShow ~= nil and (function()
+        local calls = 0
+        local b = W.Button(UIParent, { w = 40, h = 20, label = "x",
+            onEnter = function() calls = calls + 1 end })
+        local makeFont = b.CreateFontString
+        local parent = UIParent
+        local frame
+        GM.ui:Tip(b, { title = "old", body = "old" })
+        GM.ui:Tip(b, { title = "Info", body = "Details", glossary = {{"A", "Definition"}} })
+        local create = CreateFrame
+        CreateFrame = function(kind, name, owner, template)
+            local f = create(kind, name, owner, template)
+            f.CreateFontString = function(self, ...)
+                local fs = makeFont(self, ...)
+                fs.GetStringHeight = function() return 12 end
+                return fs
+            end
+            if owner == parent then frame = f end
+            return f
+        end
+        b._scripts.OnEnter(b)
+        CreateFrame = create
+        local shown = calls == 1 and frame:IsShown() and frame._ttl:GetText() == "Info"
+            and frame._body:GetText():find("Definition", 1, true)
+        b._scripts.OnLeave(b)
+        return shown and not frame:IsShown()
+    end)())
 check("Modal owns dialog geometry and escape registration",
     W.Modal ~= nil and (function()
         local d = W.Modal({ name = "WidgetTestModal", w = 81, h = 54, y = 40, escape = true })

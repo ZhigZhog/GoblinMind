@@ -89,8 +89,10 @@ local function BuildRow(parent, i)
 	local function HideTip()
 		if GameTooltip then GameTooltip:Hide() end
 	end
-	row:SetScript("OnEnter", ShowTip)
-	row:SetScript("OnLeave", HideTip)
+	GM.Widgets.Tooltip(row, {
+		show = ShowTip,
+		hide = HideTip,
+	})
 	-- header rows collapse/expand their group on click; child rows
 	-- keep mouse free for the buy button and tooltip only
 	row:SetScript("OnMouseUp", function()

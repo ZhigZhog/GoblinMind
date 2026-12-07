@@ -58,7 +58,7 @@ GM.Widgets = {
         b.SetControlSelected = noop
         return b
     end,
-    Window = Widget, XBtn = Widget, Tip = noop, HoverTint = noop,
+    Window = Widget, XBtn = Widget, Tip = noop, Tooltip = noop, HoverTint = noop,
     ActionBtn = function()
         local b = Widget()
         b.text = Widget()

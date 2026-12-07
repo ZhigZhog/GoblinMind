@@ -13,90 +13,21 @@ local SP = internal.SP
 -- rich hover surface: title + wrapped body + optional glossary
 -- section; pins to a target frame, clamps to screen
 
-local function hintFrame(ctx)
-	if ctx._hint then return ctx._hint end
-	local f = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
-	f:SetFrameStrata("TOOLTIP")
-	f:SetClampedToScreen(true)
-	ctx:Fill(f, "contMedium")
-	ctx:Border(f, "outline")
-	f:Hide()
-
-	local ttl = f:CreateFontString(nil, "OVERLAY")
-	ttl:SetPoint("TOPLEFT", SP.md, -SP.sm)
-	ttl:SetFont(ctx:Font("semibold"), 14 * ctx.textScale, "")
-	ttl:SetTextColor(ctx:Color("accent"))
-	f._ttl = ttl
-
-	local body = f:CreateFontString(nil, "OVERLAY")
-	body:SetPoint("TOPLEFT", SP.md, -(SP.sm + 18))
-	body:SetFont(ctx:Font("regular"), 14 * ctx.textScale, "")
-	body:SetTextColor(ctx:Color("text"))
-	body:SetWidth(280)
-	body:SetWordWrap(true)
-	body:SetJustifyH("LEFT")
-	f._body = body
-	ctx._hint = f
-	return f
-end
-
--- ctx:HintShow(target, content) — content = string, or
--- {title=, body=, glossary={{"code","def"},...}}
 function ctxMT:HintShow(target, content)
-	local f = hintFrame(self)
-	local title, body = "", ""
-	local gloss
-	if type(content) == "table" then
-		title = content.title or ""
-		body = content.body or ""
-		gloss = content.glossary
-	else
-		body = content or ""
-	end
-	f._ttl:SetText(title)
-	f._ttl:SetShown(title ~= "")
-	local h = SP.sm + (title ~= "" and 18 or 0)
-	f._body:SetPoint("TOPLEFT", SP.md, -(h + 2))
-	f._body:SetText(body)
-	if gloss and #gloss > 0 then
-		local parts = { body }
-		for _, g in ipairs(gloss) do
-			parts[#parts + 1] = ("|cff%s%s|r — %s")
-				:format(self:Hex("accent"), g[1], g[2])
-		end
-		f._body:SetText(table.concat(parts, "\n"))
-	end
-	f:SetWidth(300)
-	f:SetHeight(h + 2 + f._body:GetStringHeight() + SP.sm)
-	f:ClearAllPoints()
-	f:SetPoint("TOPLEFT", target, "BOTTOMLEFT", 0, -4)
-	f:Show()
-	return f
+	return self.widgets.RichHintShow(self, target, content, SP)
 end
 
 function ctxMT:HintHide()
-	if self._hint then self._hint:Hide() end
+	self.widgets.RichHintHide(self)
 end
 
--- ctx:Tip(node, content) — bind hover hints to any node/frame
 function ctxMT:Tip(node, content)
 	local f = type(node) == "table" and node.frame or node
-	if f._guiuTip then
-		f._guiuTip = content
-		return
-	end
-	f._guiuTip = content
-	local prev = f:GetScript("OnEnter")
-	f:SetScript("OnEnter", function(...)
-		if prev then prev(...) end
-		self:HintShow(f, f._guiuTip)
-	end)
-	local prevL = f:GetScript("OnLeave")
-	f:SetScript("OnLeave", function(...)
-		if prevL then prevL(...) end
-		self:HintHide()
-	end)
-	f:SetScript("OnHide", function() self:HintHide() end)
+	self.widgets.Tooltip(f, {
+		show = function() self:HintShow(f, content) end,
+		hide = function() self:HintHide() end,
+		hideOnHide = true,
+	}, "context")
 end
 
 -- ============ PopupMenu ============

@@ -80,6 +80,10 @@ local function panel()
     return frame, title
 end
 GM.Widgets = {
+    Tooltip = function(frame, opts)
+        frame:HookScript("OnEnter", opts.show)
+        frame:HookScript("OnLeave", opts.hide)
+    end,
     BindCommit = function(edit, fn) edit:SetScript("OnEnterPressed", fn) end,
     Window = function(opts)
         local frame, title = panel()
