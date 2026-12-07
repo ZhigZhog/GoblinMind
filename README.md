@@ -4,7 +4,8 @@ A standalone auction-house intelligence addon for **World of Warcraft:
 Forever** (interface `16001`). Price model, execution planner, player
 buy-order boards, crafting planner + profit-seeking level solver,
 ledger, gathering routes + map overlays, group/operation system,
-market terminal, reset planner, session takeovers — TSM-styled dark UI,
+market terminal, buyout ladder, reset planner, session takeovers —
+TSM-styled dark UI with higher-contrast secondary and error text,
 **no TSM required**.
 
 **0.4.0-beta** — see [GitHub Releases](https://github.com/ZhigZhog/GoblinMind/releases)
@@ -92,21 +93,25 @@ balance at a glance.
 ### Shopping and your auctions
 
 In the AH window, **SHOP** offers grouped ask books with unit and lot
-prices, saved searches, and filters. Buy out individual lots, or choose
-a quantity and confirm the quote where commodity buying is supported.
-In the Market Ask Book, shift-click an ask's **BUY** (or run
-`/goblin ladder <price> [qty]`) to buy out every lot up to that price.
+prices, saved searches, and filters. Submitting a name search switches
+back to SHOP even if you're on MINE or MARKET. Buy out individual lots,
+or choose a quantity and confirm the quote where commodity buying is
+supported.
 **MINE** shows listings and active bids, with rebidding and undercut
 checks. **POST SCAN** and **CANCEL SCAN** build operation-driven plans.
+The scope label next to those buttons shows **All items** or the number
+of groups selected under GROUPS. **SHOPPING SCAN** in the GROUPS menu
+requires a selection; **FULL SCAN** isn't limited by that selection.
 
 The main window's **SHOPPING** tab (**SHOP** in compact navigation),
 or `/goblin shop`, opens a separate window with SHOP and CRAFT modes
 and a Sniper shortcut. CRAFT uses captured profession recipes even
-when the Auction House is closed; scanning and buying listings
-require an open Auction House. `/goblin market` still opens Shopping
-as a legacy alias. `/goblin auctions`
-opens My Auctions, including a BAGS page to preview posting decisions
-and choose which items POST SCAN should consider.
+when the Auction House is closed. In SHOP, SCAN becomes available when
+the AH is open and there's a target item in PLAN. `/goblin market`
+still opens Shopping as a legacy alias. `/goblin auctions` opens My
+Auctions, including a BAGS page to preview posting decisions and choose
+which items POST SCAN should consider. My Auctions distinguishes live
+listings from a saved snapshot and shows when it was last refreshed.
 
 ### Market terminal (MARKET tab in the AH window)
 
@@ -123,13 +128,34 @@ while the page is visible. A detachable **ticker tape** watchlist strip
 follows prices away from the AH. Use `/goblin ticker add <link or id>`
 to pin an item.
 
+The MARKET plan panel shows **Over budget −… · Confirm** when a step
+would exceed its budget envelope and is waiting for your override.
+Pending commodity quotes take precedence; an Ask Book quote is
+confirmed in the Ask Book.
+
+### Buyout ladder (`/goblin ladder <price> [qty]`)
+
+With the AH open, target an item in PLAN and run, for example,
+`/goblin ladder 12g50s 40` to scan it and queue up to 40 units with a
+ceiling of 12g50s per unit. Or shift-click **BUY** on a live row in the
+MARKET Ask Book to use that row's unit price as the ceiling without
+setting a quantity cap. The ladder starts with the cheapest eligible
+asks, skips your own and bid-only lots, and is limited by available
+gold and bag space. Non-commodity listings are bought as whole lots;
+commodities require a quote confirmation, and quotes with an average
+unit price over the ceiling are rejected. Execute the buy and
+mail-collection steps yourself. Unlike a reset, a ladder doesn't
+relist the stock or track a position.
+
 ### Reset planner (`/goblin reset`, with the AH open)
 
 The panel at the bottom of the AH window looks for stackable markets
 where clearing asks below a modeled price anchor passes sale-rate,
 exposure, and profit checks, including fees and deposits. It needs an
 emitted reset signal from the current watcher. Queue the buy-and-relist
-steps, track the position, and choose whether to defend or unwind.
+steps, track the position, and choose whether to defend or unwind. The
+dock opens automatically when opportunities or tracked positions exist;
+otherwise use **EXPAND** or **COLLAPSE** to show or hide the details.
 
 ### Buy-order boards + the open shop (`/goblin writs`)
 
@@ -162,8 +188,13 @@ an install that can. Live board updates use a dedicated channel
 
 ### Sniper (`/goblin snip`)
 
-Scan for AH deals ranked by percentage of market, filter for affordable,
-bid, or expiring lots, and scan to arm a buy or bid. Enable AUTO to
+Scan for AH deals ranked by percentage of market. GOLD, BID, and SOON
+filter for affordable, biddable, and soon-expiring lots. A row click
+selects the hit; right-click targets the item in PLAN. Use the row's
+**Buy** or **Bid +1c** button to check the live listing before committing
+with another click. A commodity purchase also has a quote-confirm step.
+**Bid +1c** offers one copper above the current bid, or the minimum bid
+if nobody has bid yet; it doesn't buy the lot outright. Enable AUTO to
 refresh while the Sniper window is open.
 
 ### Crafting planner (`/goblin crafts`)
@@ -173,24 +204,25 @@ Middle: recipe list with profit, craftable count, and queue controls —
 including **unlearned recipes within your level range** (grayed, with
 acquisition info in the detail pane — trainer/vendor/drop/quest
 sources with named NPCs, towns and zones; they can't be queued directly).
-Settings can hide unlearned recipes.
+Settings can hide unlearned recipes. **CRAFTABLE ONLY** and **CAN LEARN**
+are mutually exclusive; **HAS SKILL UP** can be combined with either.
+**Clear filters** resets the search and filter toggles.
+If no recipes have been captured, open a profession window to capture them.
 Right: detail — material locations across bags/bank/mail/gbank/AH/alts,
 full cost vs effective cost (mats you already own), profit vs buying
 the mats. QUEUE builds a stock plan; the plan executes through the
 tradeskill session with click-per-step crafts.
 
-**LEVEL PLAN** (the ▲ PLAN button on a profession) solves the
-profit-seeking path from your current skill to the rank cap — a
-per-level argmax over every recipe you know, priced against live
-mat costs, output values, and the real skill-up chance curve
-(orange/yellow/green). Unlearned recipes are gap-fill: when a
-world schematic would materially beat your known path,
-the totals line names it and where it comes from — trainer, vendor,
-or drop source. QUEUE PLAN writes exact quantities (re-runnable,
-never stacking), and EMIT PLAN produces the full economic loop per
-recipe in crafting order: fetch mats → buy → collect mail →
-craft → **post the output** → next recipe, with TRAIN errands
-positioned where the path needs a new schematic.
+**Preview leveling plan** shows a profit-seeking path from your current
+skill to the rank cap using material costs, output values, and modeled
+skill-up odds. In the queue pane, review recipe quantities and skill
+ranges, estimated cost, revenue and profit, and material shortfalls for
+the full path. The preview marks steps that need unlearned recipes and
+can suggest a better schematic and where to find it. **Add craftable
+steps** queues learned recipes at exact quantities without stacking
+the same plan on a repeat run. Then **Build execution plan** lays out the
+steps in recipe order: fetch mats → buy → collect mail → craft →
+**post the output**, with training reminders where needed.
 
 ### Gathering (`/goblin gather`)
 
@@ -318,6 +350,7 @@ shared board writes can relay through a peer with tracker access.
 | `/goblin writs` / `orders` / `writ` | buy-order boards and open shop |
 | `/goblin board <name>` | request to join a named board |
 | `/goblin snip` | sniper |
+| `/goblin ladder <price> [qty]` | scan the planner's target and queue a buyout up to a unit-price ceiling |
 | `/goblin reset` | AH window with the reset planner |
 | `/goblin autoscan [on\|off]` | toggle or set automatic book refresh while the AH is open |
 | `/goblin crafts` | crafting planner |
