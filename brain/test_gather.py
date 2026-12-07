@@ -1438,6 +1438,11 @@ loaded_map, selected_map = lua.execute('''
     local window = widget()
     GM.Widgets = {
         Window = function() return window end,
+        RowButton = function()
+            local b = widget()
+            b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+            return b
+        end,
         Btn = function(_, _, _, click)
             local b = widget()
             b:SetScript("OnClick", click)
@@ -3283,6 +3288,13 @@ lua.execute('''
 	GM.Time.Now = GM.Time.Now or function() return time() end
 	GM.FONT = GM.FONT or "font"
 	_HUD_CMD = {}
+	local createHudFrame = CreateFrame
+	GM.Widgets.RowButton = function(parent, opts)
+		local row = createHudFrame("Button", nil, parent)
+		row:SetSize(opts.w, opts.h)
+		row:SetScript("OnClick", opts.onClick)
+		return row
+	end
 	local cmd = GM.Cmd
 	GM.Cmd = function(n, fn) _HUD_CMD[n[1]] = fn end
 	_POS.map, _POS.n, _POS.w, _POS.facing = 1419, 5000, 5000, 0

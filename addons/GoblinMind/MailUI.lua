@@ -402,11 +402,8 @@ local function Build()
 
 	ui.rows = {}
 	for i = 1, VISIBLE do
-		local row = CreateFrame("Button", nil, host)
-		row:SetSize(528, ROW_H - 2)
+		local row = W.RowButton(host, { w = 528, h = ROW_H - 2, stripe = i, highlight = true })
 		row:SetPoint("TOPLEFT", 0, -((i - 1) * ROW_H))
-		W.Zebra(row, i)
-		W.HoverTint(row)
 		row.c1 = GM.MakeFontString(row, GM.FONT, 10, "text")
 		row.c1:SetPoint("LEFT", 8, 0)
 		row.c1:SetWidth(134)

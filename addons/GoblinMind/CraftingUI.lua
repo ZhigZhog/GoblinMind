@@ -51,19 +51,13 @@ local function ItemGroup(id)
 end
 
 local function ListRow(parent, w)
-	local r = CreateFrame("Button", nil, parent)
-	r:SetSize(w, ROW_H)
-	GM.Panel(r, "contLowest")
-	W.HoverTint(r)
-	r.text = GM.MakeFontString(r, GM.FONT, 10, "text")
-	r.text:SetPoint("LEFT", 6, 0)
 	-- width cap + no-wrap: a long name clips instead of bleeding
 	-- into the right-anchored level/count sub (AGENTS header rule) —
 	-- 78px reserve covers "186/225 · 39" in MED 8
-	r.text:SetWidth(w - 78)
-	r.text:SetWordWrap(false)
-	r.text:SetJustifyH("LEFT")
-	return r
+	return W.TextRow(parent, { interactive = true, w = w, h = ROW_H,
+		fill = "contLowest", highlight = true, cols = {
+			{ key = "text", left = 6, w = w - 78, align = "LEFT" },
+		} })
 end
 
 -- shared name prompt for category create/assign flows — the existing
@@ -332,11 +326,9 @@ local function BuildUI()
 	fs:SetText("Q")
 	ui.recRows = {}
 	for i = 1, LIST_ROWS do
-		local r = CreateFrame("Button", nil, recP)
-		r:SetSize(REC_W - 16, ROW_H)
+		local r = W.RowButton(recP, { w = REC_W - 16, h = ROW_H, fill = "contLowest" })
 		r:SetPoint("TOPLEFT", 8, -40 - (i - 1) * (ROW_H + 2))
 		r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-		GM.Panel(r, "contLowest")
 		r.skill = GM.MakeFontString(r, GM.FONT_BOLD, 9, "pos")
 		r.skill:SetPoint("LEFT", 6, 0)
 		r.skill:SetWidth(22)
@@ -438,11 +430,8 @@ local function BuildUI()
 	ui.qRows = {}
 	local qw = WIN_W - PROF_W - REC_W - 38 - 16
 	for i = 1, 11 do
-		local r = CreateFrame("Button", nil, qP)
-		r:SetSize(qw, ROW_H)
+		local r = W.RowButton(qP, { w = qw, h = ROW_H, fill = "contLowest", highlight = true })
 		r:SetPoint("TOPLEFT", 8, -24 - (i - 1) * (ROW_H + 2))
-		GM.Panel(r, "contLowest")
-		W.HoverTint(r)
 		r.name = GM.MakeFontString(r, GM.FONT, 10, "text")
 		r.name:SetPoint("LEFT", 6, 0)
 		r.name:SetWidth(130)

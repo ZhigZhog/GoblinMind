@@ -131,11 +131,9 @@ local function BuildUI()
 	end)
 	ui.treeRows = {}
 	for i = 1, TREE_ROWS do
-		local row = CreateFrame("Button", nil, treeP)
-		row:SetSize(172, 18)
+		local row = W.RowButton(treeP, { w = 172, h = 18, highlight = true })
 		row:SetPoint("TOPLEFT", 6, -22 - (i - 1) * 20)
 		row.gmTreeRow = true
-		W.HoverTint(row)
 		-- real expander (was a decorative ▼ in the row text — it
 		-- collapsed nothing and its clicks fell through to the
 		-- move-drag handler → "Base Group can't be moved")

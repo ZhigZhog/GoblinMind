@@ -105,6 +105,12 @@ GM.Widgets = {
     Footer = function(label, text) label:SetText(text) end,
     EnsureSwitchBtn = noop,
 }
+function GM.Widgets.RowButton(parent, opts) return GM.Widgets.Button(parent, opts) end
+function GM.Widgets.TextRow(parent, opts)
+    local row = GM.Widgets.RowButton(parent, opts)
+    for _, col in ipairs(opts.cols) do row[col.key] = row:CreateFontString() end
+    return row
+end
 GM.ui = { AttachRoot = CreateFrame, Row = CreateFrame, Text = CreateFrame,
     Adopt = function(_, frame) return frame end }
 GM.FramePark = { Park = noop, Restore = noop }

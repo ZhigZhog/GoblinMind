@@ -1101,10 +1101,9 @@ local function Toggle()
 
 		ui.rowFs, ui.gpmFs, ui.rowBtn = {}, {}, {}
 		for i = 1, ROWS do
-			local rb = CreateFrame("Button", nil, ui.inner)
-			rb:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+			local rb = W.RowButton(ui.inner, { w = 560, h = 19,
+				clicks = { "LeftButtonUp", "RightButtonUp" } })
 			rb:SetPoint("TOPLEFT", 0, -(i - 1) * 20)
-			rb:SetSize(560, 19)
 			-- zebra striping — SniperUI's list convention; the
 			-- pool indexes visible rows so Refresh decides parity
 			rb.zb = rb:CreateTexture(nil, "BACKGROUND")
@@ -1122,7 +1121,7 @@ local function Toggle()
 			fs:SetPoint("RIGHT", gpm, "LEFT", -8, 0)
 			fs:SetJustifyH("LEFT")
 			fs:SetWordWrap(false)
-			rb:SetScript("OnClick", function(s, btn)
+			rb:SetAction(function(s, btn)
 				local r = s._row
 				if not r then return end
 				-- share: right-click (or shift-left) links the spot

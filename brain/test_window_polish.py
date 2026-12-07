@@ -76,6 +76,15 @@ def window_runtime(runtime, ref=None):
 
 SCENARIO = r"""
 local W = GM.Widgets
+check("Interactive rows share native geometry, highlight and synchronous click dispatch",
+    W.RowButton ~= nil and (function()
+        local clicked
+        local row = W.RowButton(UIParent, { w = 120, h = 16, stripe = 2,
+            highlight = true, onClick = function(self) clicked = self end })
+        row:Click()
+        return clicked == row and row:GetWidth() == 120 and row:GetHeight() == 16
+            and row.bg ~= nil and row.hl ~= nil and row.text == nil
+    end)())
 check("Canonical field labels preserve the Settings label geometry",
     W.FieldLabel ~= nil and (function()
         local regular = W.FieldLabel(UIParent, "regular", nil, 26)

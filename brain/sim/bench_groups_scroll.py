@@ -48,6 +48,7 @@ function CreateFrame(_, _, parent)
 end
 
 GM.Widgets = {
+    RowButton = function(parent) return CreateFrame("Button", nil, parent) end,
     Button = function(parent)
         local b = CreateFrame("Button", nil, parent)
         b.text = Widget()

@@ -329,12 +329,9 @@ local function Build()
 
 	ui.rows = {}
 	for i = 1, VISIBLE do
-		local row = CreateFrame("Button", nil, host)
+		local row = W.RowButton(host, { w = 528, h = ROW_H - 2, stripe = i, highlight = true })
 		row:RegisterForClicks("AnyUp")
-		row:SetSize(528, ROW_H - 2)
 		row:SetPoint("TOPLEFT", 0, -((i - 1) * ROW_H))
-		W.Zebra(row, i)
-		W.HoverTint(row)
 		row.icon = row:CreateTexture(nil, "ARTWORK")
 		row.icon:SetSize(18, 18)
 		row.icon:SetPoint("LEFT", 4, 0)

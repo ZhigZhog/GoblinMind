@@ -63,6 +63,7 @@ GM.ui = {
     Adopt = noop,
 }
 GM.Widgets = {
+    RowButton = function(parent) return CreateFrame("Button", nil, parent) end,
     Button = function(parent)
         local b = Widget(parent)
         b.text = Widget(b)

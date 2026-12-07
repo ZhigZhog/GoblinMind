@@ -388,11 +388,9 @@ local function Build()
 	end)
 	ui.rows = {}
 	for i = 1, VISIBLE do
-		local row = CreateFrame("Button", nil, lp)
-		row:SetSize(396, ROW_H - 2)
+		local row = W.RowButton(lp, { w = 396, h = ROW_H - 2,
+			stripe = i, highlight = true, itemField = "tipID" })
 		row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
-		W.Zebra(row, i)
-		W.HoverTint(row)
 		row.icon = row:CreateTexture(nil, "ARTWORK")
 		row.icon:SetSize(16, 16)
 		row.icon:SetPoint("LEFT", 4, 0)
@@ -415,14 +413,6 @@ local function Build()
 			size = 8, textColor = "warn", fill = "contHigh" })
 		act:SetPoint("RIGHT", -4, 0)
 		row.act = act
-		row:SetScript("OnEnter", function(self)
-			if self.tipID then
-				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-				GameTooltip:SetItemByID(self.tipID)
-				GameTooltip:Show()
-			end
-		end)
-		row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		ui.rows[i] = row
 	end
 	ui.lEmpty = GM.MakeFontString(lp, GM.FONT, 10, "textDim")
@@ -457,14 +447,11 @@ local function Build()
 	ui.rp = rp
 	ui.askRows = {}
 	for i = 1, ASK_VISIBLE do
-		local row = CreateFrame("Button", nil, rp)
+		local row = W.RowButton(rp, { h = ROW_H - 2, stripe = i, highlight = true })
 		-- dual-anchored so rows always span pane-width minus the 8px
 		-- inset each side, whatever the fill slot resolves to
-		row:SetHeight(ROW_H - 2)
 		row:SetPoint("TOPLEFT", 8, -34 - ((i - 1) * ROW_H))
 		row:SetPoint("TOPRIGHT", -8, -34 - ((i - 1) * ROW_H))
-		W.Zebra(row, i)
-		W.HoverTint(row)
 		row.c1 = GM.MakeFontString(row, GM.FONT, 10, "text")
 		row.c1:SetPoint("LEFT", 8, 0)
 		row.c1:SetWidth(58)
@@ -535,12 +522,9 @@ local function Build()
 	ui.mCount:SetPoint("TOPRIGHT", -8, -7)
 	ui.mRows = {}
 	for i = 1, MINE_VISIBLE do
-		local row = CreateFrame("Button", nil, fp)
-		row:SetHeight(ROW_H - 2)
+		local row = W.RowButton(fp, { h = ROW_H - 2, stripe = i, highlight = true, itemField = "tipID" })
 		row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
 		row:SetPoint("TOPRIGHT", -8, -22 - ((i - 1) * ROW_H))
-		W.Zebra(row, i)
-		W.HoverTint(row)
 		row.icon = row:CreateTexture(nil, "ARTWORK")
 		row.icon:SetSize(16, 16)
 		row.icon:SetPoint("LEFT", 4, 0)
@@ -580,14 +564,6 @@ local function Build()
 		act:SetPoint("RIGHT", -4, 0)
 		act.text:SetText("CANCEL")
 		row.act = act
-		row:SetScript("OnEnter", function(self)
-			if self.tipID then
-				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-				GameTooltip:SetItemByID(self.tipID)
-				GameTooltip:Show()
-			end
-		end)
-		row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		ui.mRows[i] = row
 	end
 	ui.fEmpty = GM.MakeFontString(fp, GM.FONT, 10, "textDim")
@@ -615,12 +591,9 @@ local function Build()
 	ui.bCount:SetPoint("TOPRIGHT", -8, -7)
 	ui.bRows = {}
 	for i = 1, MINE_VISIBLE do
-		local row = CreateFrame("Button", nil, bp)
-		row:SetHeight(ROW_H - 2)
+		local row = W.RowButton(bp, { h = ROW_H - 2, stripe = i, highlight = true, itemField = "tipID" })
 		row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
 		row:SetPoint("TOPRIGHT", -8, -22 - ((i - 1) * ROW_H))
-		W.Zebra(row, i)
-		W.HoverTint(row)
 		row.icon = row:CreateTexture(nil, "ARTWORK")
 		row.icon:SetSize(16, 16)
 		row.icon:SetPoint("LEFT", 4, 0)
@@ -649,14 +622,6 @@ local function Build()
 		act:SetPoint("RIGHT", -4, 0)
 		act.text:SetText("REBID")
 		row.act = act
-		row:SetScript("OnEnter", function(self)
-			if self.tipID then
-				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-				GameTooltip:SetItemByID(self.tipID)
-				GameTooltip:Show()
-			end
-		end)
-		row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		ui.bRows[i] = row
 	end
 	ui.bEmpty = GM.MakeFontString(bp, GM.FONT, 10, "textDim")

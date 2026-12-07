@@ -32,6 +32,11 @@ end
 
 local pickPage
 GM.Widgets = {
+	RowButton = function(parent)
+		local row = CreateFrame("Button", nil, parent)
+		row.bg = row:CreateTexture()
+		return row
+	end,
 	Button = function(parent)
 		local b = CreateFrame("Button", nil, parent)
 		b.text = CreateFrame()

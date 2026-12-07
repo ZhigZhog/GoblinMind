@@ -161,17 +161,22 @@ end
 function W.Button(parent, opts)
 	local b = CreateFrame("Button", nil, parent, opts.template)
 	if opts.w then b:SetSize(opts.w, opts.h or 20) end
+	if not opts.w and opts.h then b:SetHeight(opts.h) end
 	local color = opts.color or GM.RGB
 	local baseText = opts.textColor or "textDim"
 	local paintFill = opts.paintFill or GM.Panel
-	b.text = opts.makeLabel and opts.makeLabel(b)
-		or GM.MakeFontString(b, opts.font or GM.FONT_BOLD, opts.size or 9, baseText)
-	b.text:SetPoint("CENTER")
-	if opts.textWidth then b.text:SetWidth(opts.textWidth) end
-	if opts.wrap == false then b.text:SetWordWrap(false) end
 	local action = opts.onClick
 	local label = opts.raw and opts.label or LT(opts.label)
-	if label ~= nil then b.text:SetText(label) end
+	local text
+	if not opts.noLabel then
+		text = opts.makeLabel and opts.makeLabel(b)
+			or GM.MakeFontString(b, opts.font or GM.FONT_BOLD, opts.size or 9, baseText)
+		b.text = text
+		if opts.fillLabel then text:SetAllPoints() else text:SetPoint("CENTER") end
+		if opts.textWidth then text:SetWidth(opts.textWidth) end
+		if opts.wrap == false then text:SetWordWrap(false) end
+		if label ~= nil then text:SetText(label) end
+	end
 	local enabled, busy, selected, hovered, pressed = true
 	local busyText
 
@@ -189,13 +194,13 @@ function W.Button(parent, opts)
 			fill, ink = opts.hoverFill or fill, opts.hoverColor or ink
 		end
 		if fill then paintFill(b, fill, opts.border) end
-		b.text:SetTextColor(color(ink))
+		if text then text:SetTextColor(color(ink)) end
 		if opts.disabledAlpha then b:SetAlpha((enabled and not busy) and 1 or opts.disabledAlpha) end
 	end
 
 	function b:SetControlText(value)
 		label = value
-		self.text:SetText((busy and not opts.stickyBusyText and busyText) or label or "")
+		if text then text:SetText((busy and not opts.stickyBusyText and busyText) or label or "") end
 	end
 	function b:SetAction(fn) action = fn end
 	function b:IsControlEnabled() return enabled end
@@ -1261,6 +1266,35 @@ function W.Zebra(row, i)
 	end
 	row.bg:SetColorTexture(GM.RGB(
 		i % 2 == 0 and "contMedium" or "contLowest"))
+	return row
+end
+
+function W.ItemTooltip(target, getItem)
+	target:HookScript("OnEnter", function(self)
+		local id, link = getItem(self)
+		if not (id or link) then return end
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		if link then GameTooltip:SetHyperlink(link)
+		elseif GameTooltip.SetItemByID then GameTooltip:SetItemByID(id)
+		else GameTooltip:SetHyperlink("item:" .. id) end
+		GameTooltip:Show()
+	end)
+	target:HookScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+function W.RowButton(parent, opts)
+	local row = W.Button(parent, { w = opts.w, h = opts.h, fill = opts.fill,
+		onClick = opts.onClick, noLabel = true, onEnter = opts.onEnter, onLeave = opts.onLeave })
+	if opts.stripe then W.Zebra(row, opts.stripe) end
+	if opts.highlight then W.HoverTint(row) end
+	if opts.clicks then row:RegisterForClicks(unpack(opts.clicks)) end
+	if opts.wheel then
+		row:EnableMouseWheel(true)
+		row:SetScript("OnMouseWheel", opts.wheel)
+	end
+	if opts.itemField then
+		W.ItemTooltip(row, function(self) return self[opts.itemField] end)
+	end
 	return row
 end
 
@@ -2426,9 +2460,14 @@ end
 -- tooltip, modified clicks. opts.onClick = plain left click
 -- (modified clicks are consumed by the chain).
 function W.TextRow(parent, opts)
-	local row = CreateFrame("Frame", nil, parent)
-	row:SetHeight(opts.h)
-	if opts.fill then GM.Panel(row, opts.fill, opts.border) end
+	local row
+	if opts.interactive then
+		row = W.RowButton(parent, opts)
+	else
+		row = CreateFrame("Frame", nil, parent)
+		if opts.w then row:SetSize(opts.w, opts.h) else row:SetHeight(opts.h) end
+		if opts.fill then GM.Panel(row, opts.fill, opts.border) end
+	end
 	for _, col in ipairs(opts.cols) do
 		local fs = GM.MakeFontString(row, col.font or GM.FONT, col.size or 10, col.color or "text")
 		if col.rightFirst then fs:SetPoint("RIGHT", col.right, 0) end
@@ -2436,7 +2475,7 @@ function W.TextRow(parent, opts)
 		if col.right and not col.rightFirst then fs:SetPoint("RIGHT", col.right, 0) end
 		if col.w then fs:SetWidth(col.w) end
 		if col.align then fs:SetJustifyH(col.align) end
-		fs:SetWordWrap(false)
+		if col.wrap ~= true then fs:SetWordWrap(false) end
 		row[col.key] = fs
 	end
 	return row

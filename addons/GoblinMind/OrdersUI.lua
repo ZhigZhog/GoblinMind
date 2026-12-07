@@ -54,35 +54,17 @@ local function ItemRef(id) return "i:" .. (tonumber(id) or id) end
 -- by Build (warm pool) and by paint (BrowseWant beyond the warm
 -- size); click behavior differs per ui.view at paint time
 local function MkBrowseRow(i)
-	local r = CreateFrame("Button", nil, ui.listP)
-	r:SetSize(684, 15)
+	local r = GM.Widgets.TextRow(ui.listP, { interactive = true, w = 684, h = 15,
+		itemField = "itemID", cols = {
+			{ key = "name", left = 18, w = 330, align = "LEFT" },
+			{ key = "price", left = 356, w = 110, align = "LEFT", color = "textDim", wrap = true },
+			{ key = "idfs", right = -4, size = 9, color = "textDim", wrap = true },
+		} })
 	r:SetPoint("TOPLEFT", 8, -40 - (i - 1) * 15)
 	r.icon = r:CreateTexture(nil, "ARTWORK")
 	r.icon:SetSize(13, 13)
 	r.icon:SetPoint("LEFT", 0, 0)
-	r.name = GM.MakeFontString(r, GM.FONT, 10, "text")
-	r.name:SetPoint("LEFT", 18, 0)
-	r.name:SetWidth(330)
-	r.name:SetWordWrap(false)
-	r.name:SetJustifyH("LEFT")
-	r.price = GM.MakeFontString(r, GM.FONT, 10, "textDim")
-	r.price:SetPoint("LEFT", 356, 0)
-	r.price:SetWidth(110)
-	r.price:SetJustifyH("LEFT")
-	r.idfs = GM.MakeFontString(r, GM.FONT, 9, "textDim")
-	r.idfs:SetPoint("RIGHT", -4, 0)
-	r:SetScript("OnEnter", function(s)
-		if not s.itemID then return end
-		GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
-		if GameTooltip.SetItemByID then
-			GameTooltip:SetItemByID(s.itemID)
-		else
-			GameTooltip:SetHyperlink("item:" .. s.itemID)
-		end
-		GameTooltip:Show()
-	end)
-	r:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	r:SetScript("OnClick", function(s)
+	r:SetAction(function(s)
 		if not s.itemID then return end
 		if IsModifiedClick() then
 			GM.Ops.Click(s.itemID)

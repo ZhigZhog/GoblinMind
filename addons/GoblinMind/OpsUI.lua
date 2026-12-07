@@ -193,22 +193,12 @@ local WIN_W, WIN_H = 860, 560
 local TYPE_ROWS, OP_ROWS = 9, 18
 
 local function ListRow(parent, w, textW)
-	local r = CreateFrame("Button", nil, parent)
-	r:SetSize(w, ROW_H)
-	GM.Panel(r, "contLowest")
-	W.HoverTint(r)
-	r.text = GM.MakeFontString(r, GM.FONT, 10, "text")
-	r.text:SetPoint("LEFT", 6, 0)
-	r.text:SetJustifyH("LEFT")
-	r.sub = GM.MakeFontString(r, GM.FONT_MED, 8, "textDim")
-	r.sub:SetPoint("RIGHT", -6, 0)
-	r.sub:SetWidth(70)
-	r.sub:SetJustifyH("RIGHT")
-	r.sub:SetWordWrap(false)
-	r.text:SetWidth(textW or (w - 10))
-	r.text:SetJustifyH("LEFT")
-	r.text:SetWordWrap(false)
-	return r
+	return W.TextRow(parent, { interactive = true, w = w, h = ROW_H,
+		fill = "contLowest", highlight = true, cols = {
+			{ key = "text", left = 6, w = textW or (w - 10), align = "LEFT" },
+			{ key = "sub", right = -6, w = 70, align = "RIGHT",
+				font = GM.FONT_MED, size = 8, color = "textDim" },
+		} })
 end
 
 local function BuildUI()

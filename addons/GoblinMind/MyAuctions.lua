@@ -123,15 +123,11 @@ local function Build()
 	ui.mCount:SetPoint("TOPRIGHT", -8, -7)
 	ui.mRows = {}
 	for i = 1, MINE_VISIBLE do
-		local row = CreateFrame("Button", nil, fp)
-		row:SetSize(760, ROW_H - 2)
+		local row = W.RowButton(fp, { w = 760, h = ROW_H - 2,
+			wheel = PostedWheel, stripe = i, highlight = true, itemField = "tipID" })
 		row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
 		-- rows blanket the pane — forward the wheel so scrolling
 		-- works over a row, not just the gutters
-		row:EnableMouseWheel(true)
-		row:SetScript("OnMouseWheel", PostedWheel)
-		W.Zebra(row, i)
-		W.HoverTint(row)
 		row.icon = row:CreateTexture(nil, "ARTWORK")
 		row.icon:SetSize(16, 16)
 		row.icon:SetPoint("LEFT", 4, 0)
@@ -166,14 +162,6 @@ local function Build()
 		row.stat:SetWordWrap(false)
 		row.time = GM.MakeFontString(row, GM.FONT, 9, "textDim")
 		row.time:SetPoint("LEFT", 640, 0)
-		row:SetScript("OnEnter", function(self)
-			if self.tipID then
-				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-				GameTooltip:SetItemByID(self.tipID)
-				GameTooltip:Show()
-			end
-		end)
-		row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		ui.mRows[i] = row
 	end
 	ui.fEmpty = GM.MakeFontString(fp, GM.FONT, 10, "textDim")
@@ -202,13 +190,9 @@ local function Build()
 	ui.bCount:SetPoint("TOPRIGHT", -8, -7)
 	ui.bRows = {}
 	for i = 1, MINE_VISIBLE do
-		local row = CreateFrame("Button", nil, bp)
-		row:SetSize(760, ROW_H - 2)
+		local row = W.RowButton(bp, { w = 760, h = ROW_H - 2,
+			wheel = BidWheel, stripe = i, highlight = true, itemField = "tipID" })
 		row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
-		row:EnableMouseWheel(true)
-		row:SetScript("OnMouseWheel", BidWheel)
-		W.Zebra(row, i)
-		W.HoverTint(row)
 		row.icon = row:CreateTexture(nil, "ARTWORK")
 		row.icon:SetSize(16, 16)
 		row.icon:SetPoint("LEFT", 4, 0)
@@ -237,14 +221,6 @@ local function Build()
 		act:SetPoint("RIGHT", -4, 0)
 		act.text:SetText("REBID")
 		row.act = act
-		row:SetScript("OnEnter", function(self)
-			if self.tipID then
-				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-				GameTooltip:SetItemByID(self.tipID)
-				GameTooltip:Show()
-			end
-		end)
-		row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		ui.bRows[i] = row
 	end
 	ui.bEmpty = GM.MakeFontString(bp, GM.FONT, 10, "textDim")
@@ -254,13 +230,9 @@ local function Build()
 	ui.excl = {}
 	ui.bagRows = {}
 	for i = 1, VISIBLE do
-		local row = CreateFrame("Button", nil, host)
-		row:SetSize(768, ROW_H - 2)
+		local row = W.RowButton(host, { w = 768, h = ROW_H - 2,
+			wheel = BagWheel, stripe = i, highlight = true })
 		row:SetPoint("TOPLEFT", 0, -((i - 1) * ROW_H))
-		row:EnableMouseWheel(true)
-		row:SetScript("OnMouseWheel", BagWheel)
-		W.Zebra(row, i)
-		W.HoverTint(row)
 		row.chk = W.Button(row, { w = 14, h = 14,
 			size = 10, textColor = "accent", fill = "contLowest", border = "outlineVar" })
 		row.chk:SetPoint("LEFT", 4, 0)
