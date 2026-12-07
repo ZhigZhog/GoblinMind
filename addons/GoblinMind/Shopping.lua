@@ -17,11 +17,10 @@ local BUY_HINT = "one protected call per click · items = PlaceBid · commoditie
 -- ============ window ============
 
 local function BuildRow(parent, i)
-	local row = CreateFrame("Frame", nil, parent)
-	row:SetHeight(24)
+	local row = GM.Widgets.Row(parent, { h = 24, fill = i % 2 == 0 and "contLow" or "contLowest",
+		border = "contLowest" })
 	row:SetPoint("TOPLEFT", 4, -4 - (i - 1) * 24)
 	row:SetPoint("TOPRIGHT", -4, -4 - (i - 1) * 24)
-	GM.Panel(row, i % 2 == 0 and "contLow" or "contLowest", "contLowest")
 	row.icon = row:CreateTexture(nil, "ARTWORK")
 	row.icon:SetSize(18, 18)
 	row.icon:SetPoint("LEFT", 4, 0)

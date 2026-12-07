@@ -399,10 +399,8 @@ function I.Mount(parent)
 
 	local rows = {}
 	local function MakeRow(ix)
-		local r = CreateFrame("Frame", nil, parent)
-		r:SetSize(436, 46)
+		local r = W.Row(parent, { w = 436, h = 46, fill = "contLowest" })
 		r:SetPoint("TOPLEFT", 12, -64 - (ix - 1) * 50)
-		GM.Panel(r, "contLowest")
 		r.addon = GM.MakeFontString(r, GM.FONT, 8, "textDim")
 		r.addon:SetPoint("TOPLEFT", 8, -4)
 		r.title = GM.MakeFontString(r, GM.FONT_BOLD, 10, "text")

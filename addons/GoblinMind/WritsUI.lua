@@ -568,8 +568,7 @@ function WU.Build(f)
 
 	ui.wRows = {}
 	for i = 1, ROWS do
-		local r = CreateFrame("Frame", nil, wp)
-		r:SetSize(684, 21)
+		local r = GM.Widgets.Row(wp, { w = 684, h = 21 })
 		r:SetPoint("TOPLEFT", 8, -44 - (i - 1) * 21)
 		r.dbg = r:CreateTexture(nil, "BACKGROUND")
 		r.dbg:SetPoint("TOPLEFT", 16, 0)
