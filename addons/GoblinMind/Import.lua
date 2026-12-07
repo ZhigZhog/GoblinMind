@@ -466,19 +466,9 @@ end
 local win
 local function BuildWindow()
 	if win then return end
-	local f = CreateFrame("Frame", "GoblinMindImportFrame", UIParent)
-	f:SetSize(460, 380)
-	f:SetPoint("CENTER")
-	f:SetFrameStrata("HIGH")
-	f:SetToplevel(true)
-	f:SetMovable(true)
-	f:EnableMouse(true)
-	f:RegisterForDrag("LeftButton")
-	f:SetScript("OnDragStart", f.StartMoving)
-	f:SetScript("OnDragStop", f.StopMovingOrSizing)
-	f:Hide()
-	GM.Panel(f, "contLow")
-	tinsert(UISpecialFrames, "GoblinMindImportFrame")
+	local W = GM.Widgets
+	local f = W.Window({ name = "GoblinMindImportFrame", w = 460, h = 380,
+		noChrome = true, clamp = false, raise = false })
 	win = f
 
 	local title = GM.MakeFontString(f, GM.FONT_BOLD, 13, "accent")
@@ -487,7 +477,7 @@ local function BuildWindow()
 
 	local close = W.XBtn(f, 16)
 	close:SetPoint("TOPRIGHT", -6, -6)
-	close:SetAction(function() f:Hide() end)
+	close:SetAction(function() W.CloseWindow(f) end)
 
 	f.refresh = I.Mount(f)
 
@@ -495,7 +485,7 @@ local function BuildWindow()
 		f.refresh()
 	end)
 	rescan:SetPoint("BOTTOMLEFT", 12, 10)
-	local done = GM.Widgets.Btn(f, 90, "CLOSE", function() f:Hide() end)
+	local done = W.Btn(f, 90, "CLOSE", function() W.CloseWindow(f) end)
 	done:SetPoint("BOTTOMRIGHT", -12, 10)
 end
 

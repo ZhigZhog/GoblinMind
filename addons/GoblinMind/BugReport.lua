@@ -70,19 +70,8 @@ local Btn = W and W.Btn
 
 local function Build()
 	if ui then return end
-	local f = CreateFrame("Frame", "GoblinMindBugFrame", UIParent)
-	f:SetSize(640, 420)
-	f:SetPoint("CENTER")
-	f:SetFrameStrata("HIGH")
-	f:SetToplevel(true)
-	f:SetMovable(true)
-	f:EnableMouse(true)
-	f:RegisterForDrag("LeftButton")
-	f:SetScript("OnDragStart", f.StartMoving)
-	f:SetScript("OnDragStop", f.StopMovingOrSizing)
-	f:Hide()
-	GM.Panel(f, "contLow")
-	tinsert(UISpecialFrames, "GoblinMindBugFrame")
+	local f = W.Window({ name = "GoblinMindBugFrame", w = 640, h = 420,
+		noChrome = true, clamp = false, raise = false })
 	ui = f
 
 	local title = GM.MakeFontString(f, GM.FONT_BOLD, 13, "accent")
@@ -91,7 +80,7 @@ local function Build()
 
 	local close = W.XBtn(f, 16)
 	close:SetPoint("TOPRIGHT", -6, -6)
-	close:SetAction(function() f:Hide() end)
+	close:SetAction(function() W.CloseWindow(f) end)
 
 	local hint = GM.MakeFontString(f, GM.FONT, 9, "textDim")
 	hint:SetPoint("TOPLEFT", 12, -30)
@@ -99,7 +88,7 @@ local function Build()
 		.. "attach the screenshot there too")
 
 	-- scrollable multiline editbox carrying the diagnostics block
-	local scroll, eb = W.ScrollEdit(f, 500, function() f:Hide() end)
+	local scroll, eb = W.ScrollEdit(f, 500, function() W.CloseWindow(f) end)
 	ui.eb = eb
 
 	local copy = Btn(f, 90, "SELECT ALL", function()

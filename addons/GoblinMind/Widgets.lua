@@ -2293,7 +2293,7 @@ function W.Window(o)
 	f:SetToplevel(true)
 	f:EnableMouse(true)
 	if o.minWidth and f.SetResizeBounds then f:SetResizeBounds(o.minWidth, o.minHeight) end
-	f:SetClampedToScreen(true)
+	if o.clamp ~= false then f:SetClampedToScreen(true) end
 	if o.level then f:SetFrameLevel(o.level) end
 	if o.raise ~= false then
 		f:SetScript("OnMouseDown", function(fr)
