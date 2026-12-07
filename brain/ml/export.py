@@ -1,7 +1,7 @@
 """Trained weights -> the ml_models.json artifact the watcher loads.
 
-    {"model_v": 1, "trained_t": <unix ts>, "metrics": {...},
-     "weights": {"norm": {feature: stats}, "<model>": {...}}}
+    {"model_v": 3, "trained_t": <unix ts>, "metrics": {...},
+     "weights": {"<model>": {...}}}
 
 `model_v` is the contract version: bump it whenever the shape of
 `weights` or a model's infer() input changes, so a watcher holding an
@@ -30,9 +30,14 @@ def artifact(weights, metrics, trained_t=None):
 def write(art, path):
     """Atomic write; float NaN/inf are rejected (the watcher's json
     parse must never see a non-standard token)."""
+    path = os.fspath(path)
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as fh:
         json.dump(art, fh, indent=1, allow_nan=False)
         fh.write('\n')
-    gb._atomic_replace(tmp, path)
+    if not gb._atomic_replace(tmp, path):
+        raise OSError(f'could not replace {path}')
     return path

@@ -3,15 +3,14 @@
     python brain/goblin_brain.py ml-train --data <dir> --out ml_models.json
 
 --data is either a dataset directory written by dataset.py (X.npy,
-Y.npy, features.json) or a raw bundle directory (book_history.json,
-sale_events.json / api_state.json, GoblinMind.lua), which is built in
-memory first. --dry-run loads, computes normalization stats and
-reports what each model would train on, writing nothing. torch is
-imported only when a model actually fits.
+Y.npy, features.json) for dry runs and demand, or a raw bundle directory
+(book_history.json, optional sale/ledger data). Value training requires
+the raw next-snapshot timestamps and replays the emit's feature builder.
+--dry-run loads the M.A matrix and writes nothing. Torch is imported
+only when a model actually fits.
 """
 import argparse
 import json
-import math
 import os
 import sys
 import time
@@ -55,8 +54,28 @@ def _device(want):
 
 
 def run(data_dir, out, dry_run=False, device='auto', only=None, k=3,
-        log=print):
+        log=print, report_path=None):
     t0 = time.time()
+    if not dry_run and (not only or 'value' in only):
+        from ml import backtest
+
+        if not os.path.isfile(os.path.join(data_dir, 'book_history.json')):
+            raise ValueError('value training requires the raw book_history.json '
+                             'for chronological replay')
+        report_path = report_path or os.path.join(BRAIN, 'ml', 'report.md')
+        weights, metrics, body = backtest.run(
+            data_dir, models.ValueModel(), _device(device), report_path)
+        log(body)
+        log('wrote %s' % report_path)
+        if not metrics['accepted']:
+            raise ValueError('value-model holdout gate failed; existing '
+                             'artifact left unchanged')
+        art = export.artifact({'value': weights}, {'models': {'value': metrics}})
+        export.write(art, out)
+        log('wrote %s (model_v %d, %.1fs)' % (out, art['model_v'],
+                                             time.time() - t0))
+        return art
+
     X, Y, meta = load(data_dir, k)
     log('data: %s rows x %d features, %d targets, scope %s, days %s'
         % (X.shape[0], X.shape[1], Y.shape[1], meta.get('scope'),
@@ -87,6 +106,10 @@ def run(data_dir, out, dry_run=False, device='auto', only=None, k=3,
     if dry_run:
         log('dry run: nothing written (%.1fs)' % (time.time() - t0))
         return None
+    if not any(m['status'] == 'trained' for m in metrics['models'].values()) \
+            and os.path.exists(out):
+        log('no models trained; existing artifact left unchanged')
+        return None
     art = export.artifact(weights, metrics)
     export.write(art, out)
     log('wrote %s (model_v %d, %.1fs)' % (out, art['model_v'],
@@ -112,10 +135,15 @@ def main(argv=None):
                     help="torch device: auto, cpu, cuda (default auto)")
     ap.add_argument('--model', action='append', choices=sorted(models.REGISTRY),
                     help='train only this model (repeatable)')
+    ap.add_argument('--report', help='value backtest report path (default brain/ml/report.md)')
     ap.add_argument('--k', type=int, default=3,
                     help='label horizon in days for a raw bundle')
     a = ap.parse_args(argv)
-    run(a.data, a.out, a.dry_run, a.device, a.model, a.k)
+    try:
+        run(a.data, a.out, a.dry_run, a.device, a.model, a.k,
+            report_path=a.report)
+    except (ValueError, OSError) as e:
+        ap.exit(1, f'{e}\n')
 
 
 if __name__ == '__main__':

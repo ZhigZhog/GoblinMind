@@ -76,8 +76,13 @@ def load_inputs(data_dir, priors_path=None):
         priors_path = own if os.path.exists(own) else DATA_LUA
     db = (gb.load_sv_tables(priors_path, ['GoblinMindDB'])
           .get('GoblinMindDB') or {}) if os.path.exists(priors_path) else {}
-    realms = {gb.canon_scopes(set(scopes) | {s})[s]: r or {}
-              for s, r in (db.get('realms') or {}).items()}
+    source_realms = db.get('realms') or {}
+    canonical = gb.canon_scopes(scopes | set(source_realms))
+    realms = {}
+    for scope, row in source_realms.items():
+        target = canonical[scope]
+        if target == scope or target not in realms:
+            realms[target] = row or {}
     priors = {s: r.get('items') or {} for s, r in realms.items()}
     # when each scope's priors were computed — rows older than that
     # would read the future through them
@@ -94,10 +99,11 @@ def load_inputs(data_dir, priors_path=None):
 
 
 def pick_scope(inputs):
-    """The canonical scope with the most full-resolution history."""
-    hist = inputs['hist']
-    return max(hist, key=lambda s: sum(len(v) for v in hist[s].values()),
-               default=None)
+    """The canonical scope with the most retained book records."""
+    hist, daily = inputs['hist'], inputs.get('daily') or {}
+    return max(sorted(set(hist) | set(daily)), key=lambda s: sum(
+        len(rows) for tier in (hist, daily) for rows in tier.get(s, {}).values()),
+        default=None)
 
 
 def _med(vals):
@@ -182,11 +188,12 @@ def build(inputs, scope=None, k=3, items=None):
         prior = (priors.get(_iid_key(iid)) or priors.get(iid)
                  or priors.get(bid) or {})
         drops = inputs['drops'].get(str(bid)) or []
+        chances = [_num(d.get('chance')) for d in drops]
         statics = [
             _num(inputs['vendor_buy'].get(str(bid))),
             1.0 if bid in inputs['vendor_inf'] else 0.0,
             float(len(drops)),
-            max((_num(d.get('chance')) for d in drops), default=NAN),
+            max((c for c in chances if math.isfinite(c)), default=NAN),
         ]
         prior_vals = [_num(prior.get(f)) for f in PRIOR_FIELDS]
         unknown_priors = [NAN] * len(PRIOR_FIELDS)

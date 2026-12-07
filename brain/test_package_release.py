@@ -104,6 +104,8 @@ class PackageReleaseTests(unittest.TestCase):
             self.assertNotEqual(payload, STALE)
             self.assertIn("GoblinMind_Data/GoblinMind_Data.toc", archive.namelist())
             self.assertIn("GoblinMind/brain/goblin_brain.py", archive.namelist())
+            self.assertIn("GoblinMind/brain/value_model.py", archive.namelist())
+            self.assertIn("GoblinMind/brain/ml_models.json", archive.namelist())
             self.assertNotIn("GoblinMind/brain/feeds.json", archive.namelist())
         self.assertEqual(self.data.read_bytes(), STALE)
         self.assertEqual(api_state.read_text(), state)

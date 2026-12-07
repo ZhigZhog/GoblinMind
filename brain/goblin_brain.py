@@ -275,7 +275,7 @@ ML_MODELS_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'ml_models.json')
 # the ml_models.json contract this brain reads (brain/ml/export.py
 # writes it); any other version is refused and the heuristics stand
-ML_MODEL_V = 1
+ML_MODEL_V = 3
 _ML_CACHE = {}
 
 
@@ -381,7 +381,8 @@ def load_ml_models():
     except (OSError, ValueError) as e:
         LOG.warning('ml_models.json unreadable (%s) — heuristics only', e)
     else:
-        if not isinstance(raw, dict) or raw.get('model_v') != ML_MODEL_V:
+        if (not isinstance(raw, dict) or type(raw.get('model_v')) is not int
+                or raw['model_v'] != ML_MODEL_V):
             LOG.warning('ml_models.json model_v %r is not %d — refused, '
                         'heuristics only',
                         raw.get('model_v') if isinstance(raw, dict) else raw,
@@ -391,8 +392,31 @@ def load_ml_models():
             LOG.warning('ml_models.json lacks weights/metrics — refused')
         else:
             art = raw
+    _ML_CACHE.clear()
     _ML_CACHE.update(sig=sig, art=art)
     return art
+
+
+def _load_value_model(now):
+    art = load_ml_models()
+    value = art and art['weights'].get('value')
+    if value is None or not art:
+        return None, None
+    if __package__:
+        from . import value_model
+    else:
+        import value_model
+    trained = art.get('trained_t')
+    if (not value_model.finite(trained)
+            or not 0 <= now - trained < value_model.MAX_MODEL_AGE):
+        return None, None
+    if 'predictor' not in _ML_CACHE:
+        try:
+            _ML_CACHE['predictor'] = value_model.Predictor(value)
+        except (TypeError, KeyError, ValueError, OverflowError) as exc:
+            LOG.warning('ml_models.json value model refused (%s) — heuristics only', exc)
+            _ML_CACHE['predictor'] = None
+    return _ML_CACHE['predictor'], value_model
 
 
 def load_vendor_inf():
@@ -473,11 +497,7 @@ def tsm_items(chunks, realm=None):
             # emitted copper values as "units/day" (vel=6600 on dead
             # items). Absent rate data stays nil, honestly.
             vel = region.get('regionSoldPerDay')
-            out = {
-                'p': p,
-                'p10': int(p * 0.85),   # placeholder band until the model lands
-                'p90': int(p * 1.15),
-            }
+            out = {'p': p, 'p10': int(p * 0.85), 'p90': int(p * 1.15)}
             # v2: pass every source field through with compact keys — the
             # pricing engine resolves db* names to these (see Pricing.lua)
             for k, v in (
@@ -2638,14 +2658,18 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     tsm_faction = realm.rsplit('-', 1)[-1] if realm else None
     tsm_consumed = set()
 
+    predictor, value_model = _load_value_model(now)
+    vendor_inf, drop_sources = load_vendor_inf(), load_drop_sources()
     realms = {}
     for scope, books in books_by_scope.items():
         # newest book per item defines the current listing picture
-        latest, latest_t = {}, 0
+        latest, observed_at, latest_t = {}, {}, 0
         for b in sorted(books, key=lambda x: x.get('t') or 0):
             latest_t = int(b.get('t') or latest_t)
             for iid, e in (b.get('items') or {}).items():
-                latest[_iid_key(iid)] = e
+                key = _iid_key(iid)
+                latest[key] = e
+                observed_at[key] = latest_t
         items = {}
         dstats = delta_stats(scope, sales, hist_scope)
         for iid, e in latest.items():
@@ -2688,9 +2712,16 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         if tsm_scope_items:
             tsm_consumed.add(realm)
         book_fresh = latest_t >= tsm_realm_age or not tsm_scope_items
+        tsm_asof = max(tsm_realm_age, tsm_region_age)
+        model_scope = hist_scope[scope]
+        model_history = hist.get(model_scope, {})
+        calibration = (predictor.refresh(now, model_history, vendor_inf or None,
+                                         drop_sources or None, tsm_scope_items, tsm_asof)
+                       if predictor and predictor.scope == model_scope else None)
         merged = dict(tsm_scope_items)
         for iid, e in items.items():
-            m = dict(merged.get(iid) or {})
+            prior = tsm_scope_items.get(iid) or {}
+            m = dict(prior)
             # cross-source sanity: our weighted mean diverging >25x
             # from TSM's own marketValue/historical is a data bug
             # (poisoned sample, stale emit), never a real market —
@@ -2722,6 +2753,18 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 for k in ('mb', 'sup', 'p', 'mkt', 'vel') + own:
                     if m.get(k) is None and e.get(k) is not None:
                         m[k] = e[k]
+            if (calibration is not None
+                    and (book_fresh or not any(
+                        prior.get(k) is not None for k in ('p', 'mkt')))):
+                # A TSM snapshot observed after this book cannot be its prior.
+                row = value_model.feature_row(
+                    model_history.get(str(iid), ()),
+                    now, iid, vendor_inf or None, drop_sources or None,
+                    value_model.observed_prior(prior, tsm_asof, observed_at[iid]),
+                    expected=(observed_at[iid], e.get('mb'), e.get('sup')))
+                q = predictor.infer(model_scope, row, calibration)
+                if value_model.accepts_interval(q, anchor):
+                    m.update(q)
             # vel divergence bound: TSM's regionSoldPerDay is a REGION
             # figure — it can sit orders of magnitude from a realm-
             # measured delta vel (ammo showed 22M/day feed vs ~30k/day
@@ -2852,15 +2895,12 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         'vendorBuy': load_vendor_buy(os.path.join(
             _sv_root(sv_arg, root), 'Interface', 'AddOns',
             'TradeSkillMaster_AppHelper', 'AppData.lua')),
-        'vendorInf': load_vendor_inf(),
+        'vendorInf': vendor_inf,
         'recipeSources': load_recipe_sources(),
         'skillBands': load_recipe_bands(),
         'fishPools': load_fish_pools(),
-        'dropSources': load_drop_sources(),
+        'dropSources': drop_sources,
     }
-    ml = load_ml_models()
-    LOG.debug('ml models: %s', 'v%d trained %s' % (
-        ml['model_v'], ml['trained_t']) if ml else 'none — heuristics')
     data = None
     for out in out_paths:
         if data is None:
@@ -4310,7 +4350,12 @@ def _run_ml_train(argv):
     except ImportError as e:
         sys.exit('ml-train needs the brain/ml/ package and numpy '
                  '(dev tree only): %s' % e)
-    train.main(argv)
+    try:
+        train.main(argv)
+    except ModuleNotFoundError as exc:
+        if exc.name not in ('numpy', 'torch'):
+            raise
+        sys.exit(f'ml-train requires {exc.name}; install it in the training environment')
 
 
 def main():
@@ -4319,7 +4364,8 @@ def main():
         argv = _bare_watch_args()
     if argv[0] == 'ml-train':
         return _run_ml_train(argv[1:])
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(
+        epilog='Additional command: ml-train (see ml-train --help).')
     ap.add_argument('cmd', choices=sorted(COMMANDS))
     ap.add_argument('appdata', nargs='?',
                     help='feed name from feeds.json, an AppData.lua '

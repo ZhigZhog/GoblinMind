@@ -344,6 +344,29 @@ class DatasetJoinTests(unittest.TestCase):
         self.assertEqual(out['keys'], [[0, 10072, 20000]])
         self.assertEqual(_col(out['X'][0], 'vendor_buy'), 7)
 
+    def test_daily_only_scope_and_missing_drop_chance(self):
+        out = ds.build(_inputs(
+            hist={'Empty-Horde': {}},
+            daily={REALM: {'5498': [['2024-10-04', 20, 10, 1, 2]]}},
+            drops={'5498': [{'chance': None}, {'chance': 2.5}]}))
+        self.assertEqual(out['meta']['scope'], REALM)
+        self.assertEqual(len(out['X']), 1)
+        self.assertEqual(_col(out['X'][0], 'drop_chance_max'), 2.5)
+
+    def test_canonical_priors_win_regardless_of_input_order(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / 'Data.lua'
+            scopes = [
+                f'["{REALM}"]={{dataAge=200,items={{[5498]={{hist=30}}}}}}',
+                '["-Alliance"]={dataAge=100,items={[5498]={hist=90}}}',
+            ]
+            for rows in (scopes, scopes[::-1]):
+                path.write_text('GoblinMindDB = {realms={' + ','.join(rows)
+                                + '}}', encoding='utf-8')
+                inputs = ds.load_inputs(td)
+                self.assertEqual(inputs['priors'], {REALM: {5498: {'hist': 30}}})
+                self.assertEqual(inputs['priors_t'], {REALM: 200})
+
     def test_write_emits_arrays_and_manifest(self):
         try:
             import numpy as np
@@ -422,6 +445,23 @@ class BundleSliceTests(unittest.TestCase):
 
 
 class TrainScaffoldTests(unittest.TestCase):
+    def test_missing_numpy_is_a_cli_error_without_traceback(self):
+        from ml import train
+        with patch.object(train, 'load', side_effect=ModuleNotFoundError(
+                "No module named 'numpy'", name='numpy')):
+            with self.assertRaisesRegex(SystemExit, 'ml-train requires numpy'):
+                gb._run_ml_train(['--data', '.', '--dry-run'])
+
+    def test_top_level_help_lists_ml_train(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        output = StringIO()
+        with patch.object(sys, 'argv', ['goblin_brain.py', '--help']):
+            with redirect_stdout(output), self.assertRaises(SystemExit) as exc:
+                gb.main()
+        self.assertEqual(exc.exception.code, 0)
+        self.assertIn('ml-train', output.getvalue())
+
     def test_watcher_import_stays_stdlib(self):
         import subprocess
         code = ('import sys, goblin_brain; '
@@ -454,7 +494,7 @@ class TrainScaffoldTests(unittest.TestCase):
                                         log=lines.append))
             self.assertFalse(os.path.exists(out))
             self.assertIn('dry run', lines[-1])
-            art = train.run(td, out, log=lines.append)
+            art = train.run(td, out, only=['demand'], log=lines.append)
             with open(out) as fh:
                 self.assertEqual(json.load(fh), art)
             self.assertEqual(set(art), {'model_v', 'trained_t', 'metrics',
@@ -464,6 +504,12 @@ class TrainScaffoldTests(unittest.TestCase):
                               art['metrics']['models'].values()}, {'stub'})
             self.assertEqual(set(art['weights']['norm']),
                              set(F.FEATURE_NAMES))
+            fitted = dict(art, weights={'value': {'scope': REALM}})
+            Path(out).write_text(json.dumps(fitted), encoding='utf-8')
+            original = Path(out).read_bytes()
+            self.assertIsNone(train.run(td, out, only=['demand'], log=lines.append))
+            self.assertEqual(Path(out).read_bytes(), original)
+            self.assertIn('existing artifact left unchanged', lines[-1])
 
 
 class ModelArtifactTests(unittest.TestCase):
@@ -487,6 +533,8 @@ class ModelArtifactTests(unittest.TestCase):
                 'weights': {}}
         with self.assertLogs(gb.LOG, 'WARNING'):
             self.assertIsNone(self.load(dict(good, model_v=99)))
+        with patch.object(gb, 'ML_MODEL_V', 1), self.assertLogs(gb.LOG, 'WARNING'):
+            self.assertIsNone(self.load(dict(good, model_v=True)))
         with self.assertLogs(gb.LOG, 'WARNING'):
             self.assertIsNone(self.load({'model_v': gb.ML_MODEL_V}))
         with self.assertLogs(gb.LOG, 'WARNING'):
