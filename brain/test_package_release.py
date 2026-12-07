@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Release ZIP integration test: python -X utf8 brain/test_package_release.py."""
+import importlib
+import json
+import os
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGER = ROOT / "scripts" / "package-release.py"
+DATA = "GoblinMind_Data/Data.lua"
+BOOK_SCOPE = "CAMWOWUS1Realm5PvE-Alliance"
+TSM_SCOPE = "Normal-Alliance"
+STALE = b"GoblinMindDB = {generated=1}\n"
+
+
+class PackageReleaseTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.script = self.root / "scripts" / PACKAGER.name
+        self.script.parent.mkdir()
+        shutil.copyfile(PACKAGER, self.script)
+        self.brain = self.root / "brain"
+        self.brain.mkdir()
+        for name in runpy.run_path(str(PACKAGER))["BRAIN_FILES"]:
+            shutil.copyfile(ROOT / "brain" / name, self.brain / name)
+        self.data = self.root / "addons" / DATA
+        self.data.parent.mkdir(parents=True)
+        self.data.write_bytes(STALE)
+        (self.data.parent / "GoblinMind_Data.toc").write_text("Data.lua\n")
+        self.archive = self.root / "dist" / "GoblinMind-test.zip"
+        self.wow = self.root / "wow"
+        self.sv = (self.wow / "WTF" / "Account" / "1" / "SavedVariables"
+                   / "GoblinMind.lua")
+        self.appdata = (self.wow / "Interface" / "AddOns"
+                        / "TradeSkillMaster_AppHelper" / "AppData.lua")
+        self.sv.parent.mkdir(parents=True)
+        self.appdata.parent.mkdir(parents=True)
+
+    def package(self, *args):
+        return subprocess.run(
+            [sys.executable, "-X", "utf8", str(self.script), "test", *args],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+
+    def write_appdata(self, timestamp):
+        self.appdata.write_text(
+            f'select(2, ...).LoadData("AUCTIONDB_NON_COMMODITY","{TSM_SCOPE}",'
+            f'[[return {{downloadTime={timestamp},'
+            'fields={"itemString","marketValue","historical"},'
+            'data={{2008,9C,V8},{2009,CG,J8}}}]])\n',
+            encoding="utf-8",
+        )
+        self.settle_appdata()
+
+    def settle_appdata(self):
+        settled_at = time.time() - 60
+        os.utime(self.appdata, (settled_at, settled_at))
+
+    def write_book(self, timestamp):
+        self.sv.write_text(
+            'GoblinMindSettings = {books={'
+            f'["{BOOK_SCOPE}"]={{t={timestamp},items={{'
+            '[2008]={mb=350,mbx=360,sup=7,n=2},[2010]={mb=500}}}}}}\n',
+            encoding="utf-8",
+        )
+
+    def test_zip_contains_fresh_schema_valid_data(self):
+        started = int(time.time())
+        self.write_appdata(started - 60)
+        self.write_book(started)
+        (self.brain / "feeds.json").write_text(json.dumps({
+            "forever": {"appdata": str(self.appdata), "root": str(self.wow),
+                        "realm": TSM_SCOPE,
+                        "out": [str(self.data)]},
+        }))
+        (self.brain / "filed_bugs.json").write_text(
+            '{"local-report":"https://example.com/local-report"}')
+        api_state = self.brain / "api_state.json"
+        state = '{"backend":{"up":{"ok":false,"err":"local backend error"}}}'
+        api_state.write_text(state)
+        (self.brain / "api_book.json").write_text(json.dumps({"books": {
+            BOOK_SCOPE: {"t": started + 60, "items": {"2008": {"mb": 800}}},
+            "Unrelated-Horde": {"t": started, "items": {
+                str(i): {"mb": 900} for i in range(2020, 2024)
+            }},
+        }}))
+
+        result = self.package()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with zipfile.ZipFile(self.archive) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(archive.namelist().count(DATA), 1)
+            payload = archive.read(DATA)
+            self.assertNotEqual(payload, STALE)
+            self.assertIn("GoblinMind_Data/GoblinMind_Data.toc", archive.namelist())
+            self.assertIn("GoblinMind/brain/goblin_brain.py", archive.namelist())
+            self.assertNotIn("GoblinMind/brain/feeds.json", archive.namelist())
+        self.assertEqual(self.data.read_bytes(), STALE)
+        self.assertEqual(api_state.read_text(), state)
+        self.assertFalse((self.brain / "book_history.json").exists())
+
+        runtime = os.environ.get("GOBLIN_SIM_LUA", "lua51")
+        lua = importlib.import_module(f"lupa.{runtime}").LuaRuntime()
+        lua.execute(payload)
+        db = lua.globals().GoblinMindDB
+        self.assertEqual((db.version, db.source, db.feed), (3, "bookfeed", "forever"))
+        self.assertGreaterEqual(db.generated, started)
+        self.assertEqual(db.dataAge, started)
+        self.assertEqual(db.realmAge, started - 60)
+        self.assertIsNone(db.realms["Unrelated-Horde"])
+        items = db.realms[BOOK_SCOPE]["items"]
+        self.assertEqual((items[2008].mbx, items[2008].p, items[2008].reset["a"]),
+                         (360, 350, 350))
+        self.assertEqual(items[2009].p, 400)
+        self.assertEqual(items[2010].p, 500)
+        self.assertEqual(db["items"][2010].p, 500)
+        for key in ("filedBugs", "backend", "api", "brain", "writs", "relayResults"):
+            self.assertIsNone(db[key], key)
+        vendors = json.loads((self.brain / "vendor_inf.json").read_bytes())
+        self.assertTrue(vendors)
+        self.assertEqual(dict(db.vendorInf.items()), dict.fromkeys(vendors, 1))
+        print(f"{runtime}: ZIP contained fresh Data.lua (source={db.source}, "
+              f"generated={db.generated}, vendorInf={len(vendors)} entries)")
+
+    def test_missing_or_empty_appdata_does_not_ship_stale_data(self):
+        self.write_book(int(time.time()))
+        for exists, error in ((False, "AppData.lua"), (True, "no auction items")):
+            with self.subTest(exists=exists):
+                if exists:
+                    self.appdata.touch()
+                    self.settle_appdata()
+                result = self.package(str(self.appdata))
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(error, result.stderr)
+                self.assertFalse(self.archive.exists())
+                self.assertEqual(self.data.read_bytes(), STALE)
+
+    def test_missing_or_empty_savedvariables_does_not_ship_stale_data(self):
+        self.write_appdata(int(time.time()))
+        for exists in (False, True):
+            with self.subTest(exists=exists):
+                if exists:
+                    self.sv.touch()
+                result = self.package(str(self.appdata))
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("no auction items in the GoblinMind SavedVariables",
+                              result.stderr)
+                self.assertFalse(self.archive.exists())
+                self.assertEqual(self.data.read_bytes(), STALE)
+
+    def test_recent_appdata_with_unfinished_chunk_is_rejected(self):
+        started = int(time.time())
+        self.write_book(started)
+        self.write_appdata(started - 60)
+        with self.appdata.open("a", encoding="utf-8") as appdata:
+            appdata.write('select(2, ...).LoadData("AUCTIONDB_COMMODITY",')
+
+        result = self.package(str(self.appdata))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("AppData.lua is still settling", result.stderr)
+        self.assertFalse(self.archive.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

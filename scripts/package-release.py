@@ -11,15 +11,19 @@ Canonical layout (must match scripts/sync-addons.bat):
                            hard dependency since the design-system
                            rebuild; ships beside the two above)
 
-Usage: python scripts/package-release.py <version>
-       e.g.  python scripts/package-release.py 0.2.0-alpha
+Usage: python scripts/package-release.py <version> [<feed-or-AppData.lua>]
+       The source defaults to the "forever" feed in brain/feeds.json.
+       Both AppData.lua and the WoW install's SavedVariables book are required.
 """
+import argparse
 import os
 import sys
+import tempfile
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ADDONS = ("GoblinMind", "GoblinMind_Data", "GoblinUI")
+DATA_PATH = os.path.join("GoblinMind_Data", "Data.lua")
 BRAIN_FILES = ("goblin_brain.py", "vendor_buy.json",
                "vendor_inf.json",
                "recipe_sources.json", "recipe_bands.json",
@@ -29,22 +33,51 @@ BRAIN_FILES = ("goblin_brain.py", "vendor_buy.json",
                "feeds.example.json", "goblin_server.example.json")
 
 
+def emit_release_data(source, destination):
+    sys.path.insert(0, ROOT)
+    from brain import goblin_brain
+
+    goblin_brain.setup_logging()
+    try:
+        appdata, _, feed, root, realm = goblin_brain.resolve_feed(source, [])
+        if source == "forever" and feed is None:
+            sys.exit('Data.lua generation needs a "forever" feed in brain/feeds.json '
+                     'or an explicit AppData.lua path.')
+        if not os.path.isfile(appdata):
+            sys.exit(f"Could not generate Data.lua: AppData.lua not found: {appdata}")
+        goblin_brain.cmd_book(appdata, [destination], root, feed, realm,
+                              for_release=True)
+        if not os.path.isfile(destination):
+            sys.exit("Could not generate Data.lua: book emit did not write an output")
+    except (OSError, ValueError) as exc:
+        sys.exit(f"Could not generate Data.lua: {exc}")
+
+
 def main():
-    if len(sys.argv) != 2:
-        sys.exit("usage: package-release.py <version>")
-    version = sys.argv[1]
-    out = os.path.join(ROOT, "dist", f"GoblinMind-{version}.zip")
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        for addon in ADDONS:
-            root = os.path.join(ROOT, "addons", addon)
-            for dp, _, fns in os.walk(root):
-                for fn in sorted(fns):
-                    p = os.path.join(dp, fn)
-                    z.write(p, os.path.relpath(p, os.path.join(ROOT, "addons")))
-        for fn in BRAIN_FILES:
-            z.write(os.path.join(ROOT, "brain", fn), f"GoblinMind/brain/{fn}")
-    print(f"{out} — {len(zipfile.ZipFile(out).namelist())} entries")
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("version")
+    parser.add_argument("appdata", nargs="?", default="forever",
+                        help="feed name or AppData.lua path (default: forever feed)")
+    args = parser.parse_args()
+    out = os.path.join(ROOT, "dist", f"GoblinMind-{args.version}.zip")
+    addons = os.path.join(ROOT, "addons")
+    with tempfile.TemporaryDirectory() as staging:
+        generated = os.path.join(staging, "Data.lua")
+        emit_release_data(args.appdata, generated)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            for addon in ADDONS:
+                for dp, _, fns in os.walk(os.path.join(addons, addon)):
+                    for fn in sorted(fns):
+                        p = os.path.join(dp, fn)
+                        relative = os.path.relpath(p, addons)
+                        if relative != DATA_PATH:
+                            z.write(p, relative)
+            z.write(generated, DATA_PATH)
+            for fn in BRAIN_FILES:
+                z.write(os.path.join(ROOT, "brain", fn), f"GoblinMind/brain/{fn}")
+            count = len(z.namelist())
+    print(f"{out} — {count} entries")
 
 
 if __name__ == "__main__":
