@@ -48,15 +48,6 @@ local function BuildRow(parent, i)
 	row.seller:SetWidth(190)
 	row.seller:SetJustifyH("LEFT")
 	row.seller:SetWordWrap(false)
-	row.buy = CreateFrame("Button", nil, row)
-	row.buy:SetSize(60, 18)
-	row.buy:SetPoint("RIGHT", -6, 0)
-	GM.Panel(row.buy, "contHigh")
-	row.buy.text = GM.MakeFontString(row.buy, GM.FONT_MED, 9, "textDim")
-	row.buy.text:SetAllPoints()
-	row.buy:SetScript("OnClick", function() S.BuyRow(row) end)
-	row.buy:SetScript("OnEnter", function() GM.Panel(row.buy, "contHighest") end)
-	row.buy:SetScript("OnLeave", function() GM.Panel(row.buy, "contHigh") end)
 	-- row hover → native item tooltip + our price context; the buy
 	-- button forwards it too so coverage is seamless
 	row:EnableMouse(true)
@@ -113,14 +104,10 @@ local function BuildRow(parent, i)
 			S.Refresh()
 		end
 	end)
-	row.buy:SetScript("OnEnter", function()
-		GM.Panel(row.buy, "contHighest")
-		ShowTip()
-	end)
-	row.buy:SetScript("OnLeave", function()
-		GM.Panel(row.buy, "contHigh")
-		HideTip()
-	end)
+	row.buy = GM.Widgets.Button(row, { w = 60, h = 18, font = GM.FONT_MED,
+		fill = "contHigh", hoverFill = "contHighest", fillLabel = true,
+		onClick = function() S.BuyRow(row) end, onEnter = ShowTip, onLeave = HideTip })
+	row.buy:SetPoint("RIGHT", -6, 0)
 	return row
 end
 

@@ -246,17 +246,14 @@ local function FillTabs()
 	for i = 1, n do
 		local b = ui.tabBtns[i]
 		if not b then
-			b = CreateFrame("Button", nil, ui.tabs)
-			b:SetSize(46, 18)
-			GM.Panel(b, "contHigh")
+			b = W.Button(ui.tabs, { w = 46, h = 18, fill = "contHigh",
+				size = 8, textPoint = { "RIGHT", -4, 0 }, selectedColor = "accent" })
 			b.icon = b:CreateTexture(nil, "ARTWORK")
 			b.icon:SetSize(14, 14)
 			b.icon:SetPoint("LEFT", 3, 0)
-			b.text = GM.MakeFontString(b, GM.FONT_BOLD, 8, "textDim")
-			b.text:SetPoint("RIGHT", -4, 0)
 			b:SetPoint("TOPLEFT", -((i - 1) * 50), 0)
 			local t = i
-			b:SetScript("OnClick", function()
+			b:SetAction(function()
 				pcall(SetCurrentGuildBankTab, t)
 				pcall(QueryGuildBankTab, t)
 				GM.Time.After(0.3, GU.Refresh)
@@ -275,7 +272,7 @@ local function FillTabs()
 			local _, icon = GetGuildBankTabInfo(i)
 			if icon then b.icon:SetTexture(icon) end
 		end
-		b.text:SetTextColor(GM.RGB(i == cur and "accent" or "textDim"))
+		b:SetControlSelected(i == cur)
 		b.icon:SetDesaturated(i ~= cur)
 	end
 end

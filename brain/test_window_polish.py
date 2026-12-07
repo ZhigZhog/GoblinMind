@@ -66,7 +66,7 @@ def window_runtime(runtime, ref=None):
         lua.execute(source, *args, name=f"@{path}")
 
     for module in ("Libs/LibStub", "Core/Core", "Core/Theme", "Layout/Layout", "Text/Text",
-                   "Widgets/Lists", "Widgets/Panels", "Widgets/Controls"):
+                   "Widgets/Lists", "Widgets/Panels", "Widgets/Controls", "Widgets/Overlays"):
         load(f"addons/GoblinUI/{module}.lua")
     for module in ("Theme", "Time", "GoblinUIHost", "ViewMgr", "Model", "Widgets",
                    "Dashboard", "ResetUI", "AHUI", "Shopping", "MyAuctions", "WritsUI"):
@@ -76,6 +76,24 @@ def window_runtime(runtime, ref=None):
 
 SCENARIO = r"""
 local W = GM.Widgets
+check("GoblinUI popups and hover tint delegate to canonical widget behavior",
+    W.OverlayMenu ~= nil and (function()
+        local anchor = CreateFrame("Frame", nil, UIParent)
+        local picked = 0
+        local menu = GM.ui:PopupMenu(anchor, {
+            { label = "Disabled", disabled = true, onClick = function() picked = -1 end },
+            { label = "Pick", onClick = function() picked = picked + 1 end },
+        })
+        local disabled, enabled = menu._items[1], menu._items[2]
+        disabled:Click()
+        if picked ~= 0 or not menu:IsShown() then return false end
+        enabled:Click()
+        local tint = GM.ui:HoverTint(anchor, { a = 0.07 })
+        anchor._scripts.OnEnter(anchor)
+        local lit = tint:IsShown()
+        anchor._scripts.OnLeave(anchor)
+        return picked == 1 and not menu:IsShown() and lit and not tint:IsShown()
+    end)())
 check("Interactive rows share native geometry, highlight and synchronous click dispatch",
     W.RowButton ~= nil and (function()
         local clicked

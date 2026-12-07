@@ -172,7 +172,9 @@ function W.Button(parent, opts)
 		text = opts.makeLabel and opts.makeLabel(b)
 			or GM.MakeFontString(b, opts.font or GM.FONT_BOLD, opts.size or 9, baseText)
 		b.text = text
-		if opts.fillLabel then text:SetAllPoints() else text:SetPoint("CENTER") end
+		if opts.fillLabel then text:SetAllPoints()
+		elseif opts.textPoint then text:SetPoint(unpack(opts.textPoint))
+		else text:SetPoint("CENTER") end
 		if opts.textWidth then text:SetWidth(opts.textWidth) end
 		if opts.wrap == false then text:SetWordWrap(false) end
 		if label ~= nil then text:SetText(label) end
@@ -203,6 +205,7 @@ function W.Button(parent, opts)
 		if text then text:SetText((busy and not opts.stickyBusyText and busyText) or label or "") end
 	end
 	function b:SetAction(fn) action = fn end
+	function b:SetControlTextColor(key) baseText = key Paint() end
 	function b:IsControlEnabled() return enabled end
 	function b:IsControlSelected() return not not selected end
 	function b:SetControlEnabled(value)
@@ -1249,7 +1252,20 @@ function W.EnsureSwitchBtn(ui, frame, onOpen, onPark)
 	end)
 end
 
-function W.HoverTint(row)
+function W.HoverTint(row, opts)
+	if opts then
+		if not row._guiuHoverT then
+			local tint = row:CreateTexture(nil, "OVERLAY")
+			tint:SetAllPoints()
+			tint:Hide()
+			row._guiuHoverT = tint
+			row:HookScript("OnEnter", function() tint:Show() end)
+			row:HookScript("OnLeave", function() tint:Hide() end)
+		end
+		row._guiuHoverT:SetColorTexture(opts.r or 1, opts.g or 1,
+			opts.b or 1, opts.a or 0.08)
+		return row._guiuHoverT
+	end
 	if not HL_R then HL_R, HL_G, HL_B = GM.RGB("contHighest") end
 	row.hl = row:CreateTexture(nil, "HIGHLIGHT")
 	row.hl:SetAllPoints()
@@ -1284,7 +1300,8 @@ end
 
 function W.RowButton(parent, opts)
 	local row = W.Button(parent, { w = opts.w, h = opts.h, fill = opts.fill,
-		onClick = opts.onClick, noLabel = true, onEnter = opts.onEnter, onLeave = opts.onLeave })
+		border = opts.border, onClick = opts.onClick, noLabel = true,
+		onEnter = opts.onEnter, onLeave = opts.onLeave })
 	if opts.stripe then W.Zebra(row, opts.stripe) end
 	if opts.highlight then W.HoverTint(row) end
 	if opts.clicks then row:RegisterForClicks(unpack(opts.clicks)) end
@@ -1296,6 +1313,49 @@ function W.RowButton(parent, opts)
 		W.ItemTooltip(row, function(self) return self[opts.itemField] end)
 	end
 	return row
+end
+
+function W.MenuEntry(parent, opts)
+	local hover
+	local b = W.Button(parent, { h = opts.h or 18, font = GM.FONT, size = 10,
+		textColor = "text", selectedColor = "accent", wrap = false,
+		textPoint = { "LEFT", 6, 0 },
+		onEnter = function() hover:Show() end, onLeave = function() hover:Hide() end })
+	hover = b:CreateTexture(nil, "ARTWORK")
+	hover:SetAllPoints()
+	hover:SetColorTexture(GM.RGB("contHigh"))
+	hover:Hide()
+	if opts.wheel then
+		b:EnableMouseWheel(true)
+		b:SetScript("OnMouseWheel", opts.wheel)
+	end
+	function b:SetEntry(text, checked, heading, width, justify, action)
+		self:SetWidth(width)
+		self.text:SetWidth(width - 12)
+		self.text:SetJustifyH(justify)
+		self:SetControlText(text)
+		self:SetControlTextColor(heading and "textDim" or "text")
+		self:SetControlSelected(checked)
+		self:SetAction(action)
+	end
+	return b
+end
+
+function W.DismissLayer(parent, bounds, level, dismiss)
+	local button = W.RowButton(parent, { onClick = dismiss })
+	button:SetAllPoints(bounds)
+	button:SetFrameLevel(parent:GetFrameLevel() + level)
+	return button
+end
+
+function W.TickButton(parent, size)
+	local button = W.RowButton(parent, { w = size, h = size, fill = "contHigh" })
+	local tick = button:CreateTexture(nil, "OVERLAY")
+	tick:SetSize(size / 2, size / 2)
+	tick:SetPoint("CENTER")
+	tick:SetColorTexture(GM.RGB("accent"))
+	function button:SetChecked(checked) tick:SetShown(checked) end
+	return button
 end
 
 -- resolved-name painter: writes the full "First Last" (surname
@@ -1414,6 +1474,62 @@ function W.ScrollText(fs, off, visible, total)
 	end
 end
 
+function W.OverlayMenu(owner, anchor, entries, opts)
+	if not owner._popup then
+		local p = W.Panel(UIParent, { fill = "contMedium", border = "outline",
+			template = "BackdropTemplate", paint = opts.paint })
+		p:SetFrameStrata("TOOLTIP")
+		p:SetClampedToScreen(true)
+		p:EnableMouse(true)
+		p._items = {}
+		p:Hide()
+		-- close on outside click
+		p:SetScript("OnShow", function()
+			p._closeTimer = p._closeTimer
+				or CreateFrame("Frame", nil, p)
+			p._closeTimer:SetScript("OnUpdate", function()
+				if not p:IsMouseOver() and IsMouseButtonDown() then
+					p:Hide()
+				end
+			end)
+		end)
+		p:SetScript("OnHide", function()
+			if p._closeTimer then
+				p._closeTimer:SetScript("OnUpdate", nil)
+			end
+		end)
+		owner._popup = p
+	end
+	local p = owner._popup
+	-- rebuild item rows
+	for _, it in ipairs(p._items) do it:Hide() end
+	wipe(p._items)
+	local y = -opts.inset
+	local w = 120
+	for i, e in ipairs(entries) do
+		local b = W.Button(p, { h = opts.rowHeight, raw = true, label = e.label,
+			textPoint = { "LEFT", opts.textInset, 0 }, makeLabel = opts.makeLabel,
+			color = opts.color, paintFill = opts.paint,
+			fill = "contMedium", hoverFill = "contHighest",
+			textColor = e.disabled and "textDim" or "text",
+			onClick = not e.disabled and function()
+				p:Hide()
+				if opts.onPick then opts.onPick(e) end
+				if e.onClick then e.onClick(e) end
+			end or nil })
+		b:SetPoint("TOPLEFT", opts.inset, y)
+		w = math.max(w, b.text:GetStringWidth() + opts.textPadding * 2)
+		y = y - opts.rowHeight
+		p._items[i] = b
+	end
+	for _, it in ipairs(p._items) do it:SetWidth(w - opts.inset * 2) end
+	p:SetSize(w, -y + opts.inset)
+	p:ClearAllPoints()
+	p:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+	p:Show()
+	return p
+end
+
 -- dropdown popover anchored under a button: entries are
 -- { label, checked, cb } rows; wheel-pages long lists, a
 -- screen-wide catcher dismisses it. One menu per host frame —
@@ -1428,16 +1544,12 @@ function W.PopupMenu(btn, entries, opts)
 		return
 	end
 	if not m then
-		local catcher = CreateFrame("Button", nil, host)
-		catcher:SetAllPoints(UIParent)
-		catcher:SetFrameLevel(host:GetFrameLevel() + 39)
-		catcher:SetScript("OnClick", function()
+		local catcher = W.DismissLayer(host, UIParent, (opts.level or 40) - 1, function(catcher)
 			host._gmMenu:Hide()
 			catcher:Hide()
 		end)
-		m = CreateFrame("Frame", nil, host)
-		m:SetFrameLevel(host:GetFrameLevel() + 40)
-		GM.Panel(m, "contLow", "outline")
+		m = W.Panel(host, { fill = "contLow", border = "outline" })
+		m:SetFrameLevel(host:GetFrameLevel() + (opts.level or 40))
 		m.catcher = catcher
 		host._gmMenu = m
 	end
@@ -1471,29 +1583,15 @@ function W.PopupMenu(btn, entries, opts)
 			if not e then break end
 			local b = m.btns[i]
 			if not b then
-				b = CreateFrame("Button", nil, m)
-				b:SetHeight(18)
-				b.text = GM.MakeFontString(b, GM.FONT, 10, "text")
-				b.text:SetPoint("LEFT", 6, 0)
-				b.text:SetWidth(w - 12)
-				b.text:SetWordWrap(false)
-				local hov = b:CreateTexture(nil, "ARTWORK")
-				hov:SetAllPoints()
-				hov:SetColorTexture(GM.RGB("contHigh"))
-				hov:Hide()
-				b:SetScript("OnEnter", function() hov:Show() end)
-				b:SetScript("OnLeave", function() hov:Hide() end)
+				b = W.MenuEntry(m, {})
 				m.btns[i] = b
 			end
-			b:SetWidth(w)
 			b:SetPoint("TOPLEFT", 2, -2 - (i - 1) * 18)
-			b.text:SetJustifyH(opts.justify or "LEFT")
 			-- raw: dynamic data (group paths, zone names) — LT on
 			-- those logs "unregistered L key" against the strict
 			-- localizer for every entry, every open
-			b.text:SetText((opts.raw or e.raw) and e.label or LT(e.label))
-			b.text:SetTextColor(GM.RGB(e.checked and "accent" or "text"))
-			b:SetScript("OnClick", function()
+			local label = (opts.raw or e.raw) and e.label or LT(e.label)
+			b:SetEntry(label, e.checked, false, w, opts.justify or "LEFT", function()
 				m:Hide()
 				m.catcher:Hide()
 				e.cb()
@@ -1512,13 +1610,13 @@ function W.PopupMenu(btn, entries, opts)
 	-- TOPRIGHT grows the menu left of the button — flip when that
 	-- would underflow the screen edge; the clamp is the hard guard
 	m:ClearAllPoints()
-	local br = btn and btn:GetRight() or 0
-	if br - (w + 4) < 0 then
+	local br = not opts.fixedRight and btn and btn:GetRight() or 0
+	if not opts.fixedRight and br - (w + 4) < 0 then
 		m:SetPoint("TOPLEFT", btn, "BOTTOMLEFT", 0, -2)
 	else
 		m:SetPoint("TOPRIGHT", btn, "BOTTOMRIGHT", 0, -2)
 	end
-	m:SetClampedToScreen(true)
+	if not opts.fixedRight then m:SetClampedToScreen(true) end
 	m.btn = btn
 	m:Show()
 	m.catcher:Show()

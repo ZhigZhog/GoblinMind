@@ -68,6 +68,9 @@ GM.Widgets = {
         local b = Widget(parent)
         b.text = Widget(b)
         b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+        b.SetControlSelected = function(self, selected)
+            self.text:SetTextColor(GM.RGB(selected and "accent" or "textDim"))
+        end
         return b
     end,
     Window = function() return Widget() end,

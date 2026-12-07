@@ -673,16 +673,12 @@ local function OpenZoneMenu(btn)
 		return
 	end
 	if not m then
-		local catcher = CreateFrame("Button", nil, ui)
-		catcher:SetAllPoints(UIParent)
-		catcher:SetFrameLevel(ui:GetFrameLevel() + 39)
-		catcher:SetScript("OnClick", function()
+		local catcher = W.DismissLayer(ui, UIParent, 39, function(catcher)
 			ui.zmenu:Hide()
 			catcher:Hide()
 		end)
-		m = CreateFrame("Frame", nil, ui)
+		m = W.Panel(ui, { fill = "contLow", border = "outline" })
 		m:SetFrameLevel(ui:GetFrameLevel() + 40)
-		GM.Panel(m, "contLow", "outline")
 		m.catcher = catcher
 		m.rows = {}
 		ui.zmenu = m
@@ -703,35 +699,15 @@ local function OpenZoneMenu(btn)
 			rowIx = rowIx + 1
 			local b = m.rows[rowIx]
 			if not b then
-				b = CreateFrame("Button", nil, m)
-				b:SetHeight(RH)
-				b.text = GM.MakeFontString(b, GM.FONT, 10, "text")
-				b.text:SetPoint("LEFT", 6, 0)
-				b.text:SetWordWrap(false)
-				b.text:SetJustifyH("LEFT")
-				local hov = b:CreateTexture(nil, "ARTWORK")
-				hov:SetAllPoints()
-				hov:SetColorTexture(GM.RGB("contHigh"))
-				hov:Hide()
-				b:SetScript("OnEnter", function() hov:Show() end)
-				b:SetScript("OnLeave", function() hov:Hide() end)
-				-- buttons eat wheel events — forward to the menu's
-				-- pager or scrolling only works over the 2px gaps
-				b:EnableMouseWheel(true)
-				b:SetScript("OnMouseWheel", function(_, d)
+				b = W.MenuEntry(m, { h = RH, wheel = function(_, d)
 					local f = m:GetScript("OnMouseWheel")
 					if f then f(m, d) end
-				end)
+				end })
 				m.rows[rowIx] = b
 			end
-			b.text:SetWidth(w - 12)
-			b:SetWidth(w)
 			b:ClearAllPoints()
 			b:SetPoint("TOPLEFT", x, y)
-			b.text:SetText(label)
-			b.text:SetTextColor(GM.RGB(
-				checked and "accent" or head and "textDim" or "text"))
-			b:SetScript("OnClick", cb and function()
+			b:SetEntry(label, checked, head, w, "LEFT", cb and function()
 				m:Hide()
 				m.catcher:Hide()
 				cb()

@@ -549,22 +549,11 @@ local function BuildUI()
 	ui.detIcon:SetSize(22, 22)
 	ui.detIcon:SetPoint("TOPLEFT", 10, -8)
 	-- hover → the real item tooltip (textures can't take scripts)
-	ui.detIconBtn = CreateFrame("Button", nil, det)
+	ui.detIconBtn = W.RowButton(det, { itemField = "itemID" })
 	ui.detIconBtn:SetAllPoints(ui.detIcon)
-	ui.detIconBtn:SetScript("OnEnter", function(self)
-		if not self.itemID then return end
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		if GameTooltip.SetItemByID then
-			GameTooltip:SetItemByID(self.itemID)
-		else
-			GameTooltip:SetHyperlink("item:" .. self.itemID)
-		end
-		GameTooltip:Show()
-	end)
-	ui.detIconBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	-- ctrl+click = dress-up preview, shift+click = chat link —
 	-- Blizzard's modified-click chain via the shared helper
-	ui.detIconBtn:SetScript("OnClick", function(self)
+	ui.detIconBtn:SetAction(function(self)
 		if IsModifiedClick() and self.itemID then
 			GM.Ops.Click(self.itemID)
 		end
@@ -598,11 +587,10 @@ local function BuildUI()
 		-- top+height, NOT top+bottom-right: the latter stretches each
 		-- box to the pane's lower edge and swallows clicks meant for
 		-- the buttons below
-		m.hit = CreateFrame("Button", nil, det)
+		m.hit = W.RowButton(det, { h = 14 })
 		m.hit:SetPoint("TOPLEFT", det, "TOPLEFT", 6, -52 - (i - 1) * 15)
 		m.hit:SetPoint("RIGHT", det, "RIGHT", -6, 0)
-		m.hit:SetHeight(14)
-		m.hit:SetScript("OnClick", function(self)
+		m.hit:SetAction(function(self)
 			if IsModifiedClick() and self.itemID then
 				GM.Ops.Click(self.itemID)
 			end

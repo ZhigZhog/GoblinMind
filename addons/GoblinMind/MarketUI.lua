@@ -956,15 +956,15 @@ function MU.Build(f, ahui)
 			row.c4:SetPoint("LEFT", 300, 0) row.c4:SetWidth(46)
 			row.c4:SetJustifyH("LEFT") row.c4:SetWordWrap(false)
 			local act = W.Button(rf, { w = 44, h = 14,
-				size = 8, textColor = "accent", fill = "contHigh" })
+				size = 8, textColor = "accent", fill = "contHigh",
+				onEnter = function(self)
+					GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+					GameTooltip:SetText(GM.L("Buy this lot"))
+					GameTooltip:AddLine(GM.L("Shift-click: buy out every lot up to this price"), 1, 1, 1)
+					GameTooltip:Show()
+				end,
+				onLeave = function() GameTooltip:Hide() end })
 			act:SetPoint("RIGHT", -2, 0)
-			act:SetScript("OnEnter", function(self)
-				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-				GameTooltip:SetText(GM.L("Buy this lot"))
-				GameTooltip:AddLine(GM.L("Shift-click: buy out every lot up to this price"), 1, 1, 1)
-				GameTooltip:Show()
-			end)
-			act:SetScript("OnLeave", function() GameTooltip:Hide() end)
 			row.act = act
 			GM.ui:HoverTint(rf, { a = 0.07 })
 		end,

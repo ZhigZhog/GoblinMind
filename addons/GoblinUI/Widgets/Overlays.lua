@@ -103,96 +103,25 @@ end
 -- ctx:PopupMenu(anchor, entries, {onPick=fn(entry)}) — entries =
 -- {{label=, value=, disabled=}, ...}; one shared frame
 function ctxMT:PopupMenu(anchor, entries, opts)
-	opts = opts or {}
-	if not self._popup then
-		local p = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
-		p:SetFrameStrata("TOOLTIP")
-		p:SetClampedToScreen(true)
-		p:EnableMouse(true)
-		self:Fill(p, "contMedium")
-		self:Border(p, "outline")
-		p._items = {}
-		p:Hide()
-		-- close on outside click
-		p:SetScript("OnShow", function()
-			p._closeTimer = p._closeTimer
-				or CreateFrame("Frame", nil, p)
-			p._closeTimer:SetScript("OnUpdate", function()
-				if not p:IsMouseOver() and IsMouseButtonDown() then
-					p:Hide()
-				end
-			end)
-		end)
-		p:SetScript("OnHide", function()
-			if p._closeTimer then
-				p._closeTimer:SetScript("OnUpdate", nil)
-			end
-		end)
-		self._popup = p
-	end
-	local p = self._popup
-	-- rebuild item rows
-	for _, it in ipairs(p._items) do it:Hide() end
-	wipe(p._items)
-	local y = -SP.xs
-	local w = 120
-	for i, e in ipairs(entries) do
-		local b = CreateFrame("Button", nil, p)
-		b:SetPoint("TOPLEFT", SP.xs, y)
-		b:SetHeight(internal.ROW_RO_H)
-		local lbl = b:CreateFontString(nil, "OVERLAY")
-		lbl:SetPoint("LEFT", SP.sm, 0)
-		lbl:SetFont(self:Font("regular"), 14 * self.textScale, "")
-		lbl:SetText(e.label)
-		lbl:SetTextColor(self:Color(e.disabled and "textDim" or "text"))
-		w = math.max(w, lbl:GetStringWidth() + SP.lg * 2)
-		self:Fill(b, "contMedium")
-		b:SetScript("OnEnter", function()
-			self:Fill(b, "contHighest")
-		end)
-		b:SetScript("OnLeave", function()
-			self:Fill(b, "contMedium")
-		end)
-		if not e.disabled then
-			b:SetScript("OnClick", function()
-				p:Hide()
-				if opts.onPick then opts.onPick(e) end
-				if e.onClick then e.onClick(e) end
-			end)
-		end
-		y = y - internal.ROW_RO_H
-		p._items[i] = b
-	end
-	for _, it in ipairs(p._items) do it:SetWidth(w - SP.xs * 2) end
-	p:SetSize(w, -y + SP.xs)
-	p:ClearAllPoints()
-	p:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
-	p:Show()
-	return p
+	return self.widgets.OverlayMenu(self, anchor, entries, {
+		inset = SP.xs, rowHeight = internal.ROW_RO_H, textInset = SP.sm,
+		textPadding = SP.lg, onPick = opts and opts.onPick,
+		color = function(key) return self:Color(key) end,
+		paint = function(frame, key, border)
+			self:Fill(frame, key)
+			if border then self:Border(frame, border) end
+		end,
+		makeLabel = function(button)
+			local label = button:CreateFontString(nil, "OVERLAY")
+			label:SetFont(self:Font("regular"), 14 * self.textScale, "")
+			return label
+		end,
+	})
 end
 
 -- ============ HoverTint ============
 -- ctx:HoverTint(node, {r=,g=,b=,a=}) — overlay tint on hover
 function ctxMT:HoverTint(node, opts)
-	opts = opts or {}
 	local f = type(node) == "table" and node.frame or node
-	if not f._guiuHoverT then
-		local t = f:CreateTexture(nil, "OVERLAY")
-		t:SetAllPoints()
-		t:Hide()
-		f._guiuHoverT = t
-		local prev = f:GetScript("OnEnter")
-		f:SetScript("OnEnter", function(...)
-			if prev then prev(...) end
-			f._guiuHoverT:Show()
-		end)
-		local prevL = f:GetScript("OnLeave")
-		f:SetScript("OnLeave", function(...)
-			if prevL then prevL(...) end
-			f._guiuHoverT:Hide()
-		end)
-	end
-	f._guiuHoverT:SetColorTexture(opts.r or 1, opts.g or 1,
-		opts.b or 1, opts.a or 0.08)
-	return f._guiuHoverT
+	return self.widgets.HoverTint(f, opts or {})
 end

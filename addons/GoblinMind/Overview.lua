@@ -1006,17 +1006,14 @@ local function Build()
 	local nav = W.TitledPanel(f, "PAGES", 10, -34, 110, 516)
 	ui.navBtns = {}
 	for i, p in ipairs(PAGES) do
-		local b = CreateFrame("Button", nil, nav)
-		b:SetSize(96, 20)
-		b:SetPoint("TOPLEFT", 7, -22 - (i - 1) * 24)
-		b.text = GM.MakeFontString(b, GM.FONT_BOLD, 10, "textDim")
-		b.text:SetPoint("LEFT", 8, 0)
-		b.text:SetText(p[1])
 		local key = p[2]
-		b:SetScript("OnClick", function()
-			ui.page = key
-			OV.Refresh()
-		end)
+		local b = W.Button(nav, { w = 96, h = 20, size = 10,
+			textPoint = { "LEFT", 8, 0 }, selectedColor = "accent",
+			label = p[1], raw = true, onClick = function()
+				ui.page = key
+				OV.Refresh()
+			end })
+		b:SetPoint("TOPLEFT", 7, -22 - (i - 1) * 24)
 		ui.navBtns[i] = { btn = b, key = key }
 	end
 
@@ -1258,20 +1255,10 @@ local function Build()
 	itP.icon:SetPoint("TOPLEFT", 12, -26)
 	-- icon cover: hover = item tooltip, modified click = Blizzard's
 	-- item action (ctrl+click dress-up, shift+click chat link)
-	itP.iconBtn = CreateFrame("Button", nil, itP)
+	itP.iconBtn = W.RowButton(itP, {})
 	itP.iconBtn:SetAllPoints(itP.icon)
-	itP.iconBtn:SetScript("OnEnter", function(self)
-		if not ui.itemID then return end
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		if GameTooltip.SetItemByID then
-			GameTooltip:SetItemByID(ui.itemID)
-		else
-			GameTooltip:SetHyperlink("item:" .. ui.itemID)
-		end
-		GameTooltip:Show()
-	end)
-	itP.iconBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	itP.iconBtn:SetScript("OnClick", function()
+	W.ItemTooltip(itP.iconBtn, function() return ui.itemID end)
+	itP.iconBtn:SetAction(function()
 		if IsModifiedClick() and ui.itemID then
 			GM.Ops.Click(ui.itemID)
 		end
@@ -1432,8 +1419,7 @@ function OV.Refresh(vm)
 	ui.charBtn.text:SetText(
 		(vm.char or "?"):match("^[^-]+") or vm.char or "?")
 	for _, nb in ipairs(ui.navBtns) do
-		nb.btn.text:SetTextColor(GM.RGB(
-			nb.key == ui.page and "accent" or "textDim"))
+		nb.btn:SetControlSelected(nb.key == ui.page)
 	end
 	ui.pageActivity:SetShown(ui.page == "activity")
 	ui.pageInventory:SetShown(ui.page == "inventory")

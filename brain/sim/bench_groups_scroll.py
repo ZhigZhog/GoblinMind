@@ -53,6 +53,7 @@ GM.Widgets = {
         local b = CreateFrame("Button", nil, parent)
         b.text = Widget()
         b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+        b.SetControlSelected = noop
         return b
     end,
     Window = Widget, XBtn = Widget, Tip = noop, HoverTint = noop,

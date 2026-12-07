@@ -440,8 +440,7 @@ function WU.Build(f)
 
 	ui.sRows = {}
 	for i = 1, ROWS do
-		local r = CreateFrame("Button", nil, sp)
-		r:SetSize(684, 21)
+		local r = GM.Widgets.RowButton(sp, { w = 684, h = 21 })
 		r:SetPoint("TOPLEFT", 8, -62 - (i - 1) * 21)
 		r.icon = r:CreateTexture(nil, "ARTWORK")
 		r.icon:SetSize(13, 13)
@@ -531,10 +530,7 @@ function WU.Build(f)
 	pop:Hide()
 	-- click-outside dismissal: a full-pane catcher under the pop
 	-- swallows clicks that aren't on the pop itself
-	local catch = CreateFrame("Button", nil, sp)
-	catch:SetAllPoints(sp)
-	catch:SetFrameLevel(sp:GetFrameLevel() + 9)
-	catch:SetScript("OnClick", function() pop:Hide() end)
+	local catch = GM.Widgets.DismissLayer(sp, sp, 9, function() pop:Hide() end)
 	catch:Hide()
 	pop:HookScript("OnShow", function() catch:Show() end)
 	pop:HookScript("OnHide", function() catch:Hide() end)
@@ -681,7 +677,7 @@ local function layoutRow(r, mode, ind)
 	-- and bleeds through the next mode's rows
 	if r.chip then r.chip:Hide() end
 	if r.tail then r.tail:Hide() end
-	r:SetScript("OnClick", nil)
+	r:SetAction(nil)
 	r.offerLink = nil
 	r.name:SetWidth(204 - ind * 14)
 	r.prof:SetWidth(74)
@@ -879,7 +875,7 @@ local function ShopsPaint(vm)
 			r.offerLink = o._link and o._link.link or nil
 			if r.chip then r.chip:Hide() end
 			if r.tail then r.tail:Hide() end
-			r:SetScript("OnClick", nil)
+			r:SetAction(nil)
 			local ic = offerIcon(o)
 			if ic then r.icon:SetTexture(ic) r.icon:Show()
 			else r.icon:Hide() end
@@ -905,7 +901,7 @@ local function ShopsPaint(vm)
 				r.act:Hide()
 				r.act2:Hide()
 				local fk = o._folder
-				r:SetScript("OnClick", function()
+				r:SetAction(function()
 					ui.yellF = ui.yellF or {}
 					ui.yellF[fk] = not ui.yellF[fk] or nil
 					WU.Paint("shops")
@@ -991,7 +987,7 @@ local function ShopsPaint(vm)
 				-- splicing a chip mid-text needs pixel widths and
 				-- GetStringWidth under-measures Montserrat on this
 				-- client, which painted text on text
-				r:SetScript("OnClick", function()
+				r:SetAction(function()
 					y._expanded = not y._expanded
 					WU.Paint("shops")
 				end)

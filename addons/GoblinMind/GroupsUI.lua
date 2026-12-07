@@ -137,14 +137,11 @@ local function BuildUI()
 		-- real expander (was a decorative ▼ in the row text — it
 		-- collapsed nothing and its clicks fell through to the
 		-- move-drag handler → "Base Group can't be moved")
-		row.collapse = CreateFrame("Button", nil, row)
-		row.collapse:SetSize(14, 18)
+		row.collapse = W.Button(row, { w = 14, h = 18, font = GM.FONT,
+			size = 10, textColor = "secondary" })
 		row.collapse:SetPoint("LEFT", 0, 0)
 		row.collapse:SetFrameLevel(row:GetFrameLevel() + 1)
-		row.collapse.text = GM.MakeFontString(row.collapse, GM.FONT,
-			10, "secondary")
-		row.collapse.text:SetPoint("CENTER", 0, 0)
-		row.collapse:SetScript("OnClick", function(self)
+		row.collapse:SetAction(function(self)
 			local p = self:GetParent().path
 			if not p then return end
 			ui.collapsed[p] = not ui.collapsed[p] or nil
@@ -316,24 +313,25 @@ local function BuildUI()
 	ui.catHint:SetPoint("BOTTOMLEFT", 8, 4)
 	ui.catHint:SetText("click adds to selected group")
 	-- OWNED toggle: bags-only view vs the full DB catalogue
-	local own = CreateFrame("Button", nil, catP)
-	own:SetSize(54, 14)
+	local own = W.Button(catP, { w = 54, h = 14, label = "OWNED", raw = true,
+		fill = "contHigh", selectedFill = "accentDark", selectedColor = "accent",
+		paintFill = function(button, color)
+			if not button.bg then
+				button.bg = button:CreateTexture(nil, "BACKGROUND")
+				button.bg:SetAllPoints()
+			end
+			button.bg:SetColorTexture(GM.RGB(color))
+		end })
 	own:SetPoint("BOTTOMRIGHT", -6, 4)
 	ui.catHint:SetWidth(220)
 	ui.catHint:SetJustifyH("LEFT")
 	ui.catHint:SetWordWrap(false)
-	own.bg = own:CreateTexture(nil, "BACKGROUND")
-	own.bg:SetAllPoints()
-	own.text = GM.MakeFontString(own, GM.FONT_BOLD, 9, "textDim")
-	own.text:SetPoint("CENTER")
-	own.text:SetText("OWNED")
 	ui.ownBtn = own
 	local function PaintOwn()
-		own.bg:SetColorTexture(GM.RGB(ui.ownedOnly and "accentDark" or "contHigh"))
-		own.text:SetTextColor(GM.RGB(ui.ownedOnly and "accent" or "textDim"))
+		own:SetControlSelected(ui.ownedOnly)
 	end
 	PaintOwn()
-	own:SetScript("OnClick", function()
+	own:SetAction(function()
 		ui.ownedOnly = not ui.ownedOnly
 		ui.catDirty = true
 		ui.catOff = 0

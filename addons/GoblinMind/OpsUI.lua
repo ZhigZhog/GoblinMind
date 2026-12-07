@@ -112,81 +112,6 @@ end
 
 -- ============ menus ============
 
--- generic dropdown: rows of {label, checked, cb}; anchored under btn
-local function PopupMenu(btn, entries)
-	if ui.menu and ui.menu:IsShown() and ui.menu.btn == btn then
-		ui.menu:Hide() ui.catcher:Hide() return
-	end
-	local m = ui.menu
-	if not m then
-		local catcher = CreateFrame("Button", nil, ui.frame)
-		catcher:SetAllPoints(UIParent)
-		catcher:SetFrameLevel(ui.frame:GetFrameLevel() + 19)
-		catcher:SetScript("OnClick", function()
-			ui.menu:Hide() catcher:Hide()
-		end)
-		m = CreateFrame("Frame", nil, ui.frame)
-		m:SetFrameLevel(ui.frame:GetFrameLevel() + 20)
-		GM.Panel(m, "contLow", "outline")
-		ui.menu, ui.catcher = m, catcher
-	end
-	m.btns = m.btns or {}
-	local w = 220
-	-- unbounded lists blow off the screen (a 194-group import); cap
-	-- the window and mousewheel-page through the rest
-	local MAX_ROWS = 14
-	local vis = math.min(#entries, MAX_ROWS)
-	m.off = 0
-	local function Paint()
-		for _, b in ipairs(m.btns) do b:Hide() end
-		for i = 1, vis do
-			local e = entries[m.off + i]
-			if not e then break end
-			local b = m.btns[i]
-			if not b then
-				b = CreateFrame("Button", nil, m)
-				b:SetHeight(18)
-				b.text = GM.MakeFontString(b, GM.FONT, 10, "text")
-				b.text:SetPoint("LEFT", 6, 0)
-				b.text:SetWidth(w - 12)
-				b.text:SetWordWrap(false)
-				-- RIGHT justify: long paths clip the shared PREFIX
-				-- and keep the leaf that tells them apart
-				b.text:SetJustifyH("RIGHT")
-				local hov = b:CreateTexture(nil, "ARTWORK")
-				hov:SetAllPoints()
-				hov:SetColorTexture(GM.RGB("contHigh"))
-				hov:Hide()
-				b:SetScript("OnEnter", function() hov:Show() end)
-				b:SetScript("OnLeave", function() hov:Hide() end)
-				m.btns[i] = b
-			end
-			b:SetWidth(w)
-			b:SetPoint("TOPLEFT", 2, -2 - (i - 1) * 18)
-			b.text:SetText(e.label)
-			b.text:SetTextColor(GM.RGB(e.checked and "accent" or "text"))
-			b:SetScript("OnClick", function()
-				ui.menu:Hide() ui.catcher:Hide()
-				e.cb()
-			end)
-			b:Show()
-		end
-	end
-	m:EnableMouseWheel(true)
-	m:SetScript("OnMouseWheel", function(_, d)
-		m.off = math.min(math.max(0, #entries - vis),
-			math.max(0, m.off - d))
-		Paint()
-	end)
-	Paint()
-	m:SetSize(w + 4, 4 + vis * 18)
-	m:ClearAllPoints()
-	m:SetPoint("TOPRIGHT", btn, "BOTTOMRIGHT", 0, -2)
-	m.btn = btn
-	m:Show()
-	ui.catcher:Show()
-end
-
 -- ============ window ============
 
 local WIN_W, WIN_H = 860, 560
@@ -310,7 +235,8 @@ local function BuildUI()
 				end,
 			}
 		end
-		PopupMenu(self, entries)
+		W.PopupMenu(self, entries, { host = ui.frame, w = 220, level = 20,
+			fixedRight = true, justify = "RIGHT", raw = true })
 	end)
 	Tip(assignBtn, function()
 		return { "Assign to groups",
@@ -333,7 +259,8 @@ local function BuildUI()
 				cb = function() ui.selGroup = path OU.Refresh() end,
 			}
 		end
-		PopupMenu(self, entries)
+		W.PopupMenu(self, entries, { host = ui.frame, w = 220, level = 20,
+			fixedRight = true, justify = "RIGHT", raw = true })
 	end)
 	ui.grpBtn:Hide()
 
@@ -427,8 +354,7 @@ local function BuildFieldRow(fldP, fd, idx)
 	row.lab:SetText(fd[1])
 	row.lab:SetJustifyH("LEFT")
 	if fd[6] and fd[6].tip then
-		local lb = CreateFrame("Button", nil, host)
-		lb:SetSize(LABEL_W, ROW_H)
+		local lb = W.RowButton(host, { w = LABEL_W, h = ROW_H })
 		lb:SetPoint("TOPLEFT", 0, 0)
 		Tip(lb, function() return { fd[1], fd[6].tip } end)
 	end
@@ -512,7 +438,8 @@ local function BuildFieldRow(fldP, fd, idx)
 					row.eb:SetFocus()
 				end }
 			end
-			PopupMenu(self, entries)
+			W.PopupMenu(self, entries, { host = ui.frame, w = 220, level = 20,
+				fixedRight = true, justify = "RIGHT", raw = true })
 		end)
 		Tip(row.aux, function()
 			return { "Insert a price source",

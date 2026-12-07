@@ -889,13 +889,10 @@ local function Build()
 		local pitch = #kinds > 6 and floor(470 / #kinds) or 82
 		for i, k in ipairs(kinds) do
 			local x = 116 + (i - 1) * pitch
-			local sw = CreateFrame("Button", nil, ov)
-			sw:SetSize(16, 16)
+			local sw = W.RowButton(ov, { w = 16, h = 16, fill = "contHigh",
+				clicks = { "LeftButtonUp", "RightButtonUp" } })
 			sw:SetPoint("TOPLEFT", x, -102)
-			GM.Panel(sw, "contHigh")
-			sw:RegisterForClicks("LeftButtonUp",
-				"RightButtonUp")
-			sw:SetScript("OnClick", function(_, btn)
+			sw:SetAction(function(_, btn)
 				if btn == "RightButton" then
 					GM.GatherMinimap.SetColor(k)
 					paintSwatch(k)
@@ -1046,7 +1043,7 @@ local function Build()
 		local cr, cg, cb = GM.Budget.CharRGB(r.ck)
 		r.sw._gmBg:SetColorTexture(cr, cg, cb)
 		local cls = GM.Budget.CharColorMode(r.ck) ~= "custom"
-		r.chk._gmTick:SetShown(cls)
+		r.chk:SetChecked(cls)
 		r.sw:SetAlpha(cls and 0.45 or 1)
 	end
 	local function pickCharColor(r)
@@ -1085,12 +1082,10 @@ local function Build()
 		r.name:SetWidth(220)
 		r.name:SetJustifyH("LEFT")
 		r.name:SetWordWrap(false)
-		r.sw = CreateFrame("Button", nil, cp)
-		r.sw:SetSize(16, 16)
+		r.sw = W.RowButton(cp, { w = 16, h = 16, fill = "contHigh",
+			clicks = { "LeftButtonUp", "RightButtonUp" } })
 		r.sw:SetPoint("TOPLEFT", 244, -22 - (i - 1) * 22)
-		GM.Panel(r.sw, "contHigh")
-		r.sw:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-		r.sw:SetScript("OnClick", function(_, btn)
+		r.sw:SetAction(function(_, btn)
 			if btn == "RightButton" then
 				GM.Budget.SetCharColor(r.ck)
 				paintCharRow(r)
@@ -1108,19 +1103,13 @@ local function Build()
 		-- class-default checkbox: checked = Blizzard class color
 		-- wins over the box; unchecking pins the current color as
 		-- custom so the box becomes editable in place
-		r.chk = CreateFrame("Button", nil, cp)
-		r.chk:SetSize(12, 12)
+		r.chk = W.TickButton(cp, 12)
 		r.chk:SetPoint("LEFT", r.sw, "RIGHT", 8, 0)
-		GM.Panel(r.chk, "contHigh")
-		r.chk._gmTick = r.chk:CreateTexture(nil, "OVERLAY")
-		r.chk._gmTick:SetSize(6, 6)
-		r.chk._gmTick:SetPoint("CENTER")
-		r.chk._gmTick:SetColorTexture(GM.RGB("accent"))
 		r.chkLab = GM.MakeFontString(cp, GM.FONT, 9, "textDim")
 		r.chkLab:SetPoint("LEFT", r.chk, "RIGHT", 5, 0)
 		r.chkLab:SetJustifyH("LEFT")
 		r.chkLab:SetText("class default")
-		r.chk:SetScript("OnClick", function()
+		r.chk:SetAction(function()
 			if GM.Budget.CharColorMode(r.ck) == "custom" then
 				GM.Budget.SetCharColor(r.ck)
 			else
@@ -1138,17 +1127,10 @@ local function Build()
 	ui.paintCharRow = paintCharRow
 
 	local imp = W.Panel(f, { w = 600, h = 60, title = "IMPORT FROM OTHER ADDONS" })
-	ui.impScan = CreateFrame("Button", nil, imp)
-	ui.impScan:SetSize(110, 22)
+	ui.impScan = W.Button(imp, { w = 110, h = 22, size = 10, fill = "accent",
+		textColor = "contLowest", label = "OPEN IMPORTER", raw = true,
+		onClick = function() if GM.Import then GM.Import.Show() end end })
 	ui.impScan:SetPoint("TOPLEFT", 12, -24)
-	GM.Panel(ui.impScan, "accent")
-	ui.impScan.text = GM.MakeFontString(ui.impScan, GM.FONT_BOLD,
-		10, "contLowest")
-	ui.impScan.text:SetPoint("CENTER")
-	ui.impScan.text:SetText("OPEN IMPORTER")
-	ui.impScan:SetScript("OnClick", function()
-		if GM.Import then GM.Import.Show() end
-	end)
 	ui.impCount = GM.MakeFontString(imp, GM.FONT, 9, "textDim")
 	ui.impCount:SetPoint("TOPLEFT", ui.impScan, "TOPRIGHT", 10, -6)
 	ui.impCount:SetWidth(300)
@@ -1227,16 +1209,11 @@ local function BuildTooltipRows()
 			fs:SetText(Label(d))
 			-- invisible hover surface over the label — the ONLY place
 			-- the entry's gloss can live (F10): GameTooltip on hover
-			local hov = CreateFrame("Button", nil, ui.ttHost)
+			local hov = W.RowButton(ui.ttHost, { w = 468, h = rowH,
+				onEnter = function(self)
+					if d.gloss then W.HintShow(self, { Label(d), d.gloss }) end
+				end, onLeave = W.HintHide })
 			hov:SetPoint("TOPLEFT", 20, y + 4)
-			hov:SetSize(468, rowH)
-			hov.d = d
-			hov:SetScript("OnEnter", function(self)
-				local dd = self.d
-				if not dd.gloss then return end
-				GM.Widgets.HintShow(self, { Label(dd), dd.gloss })
-			end)
-			hov:SetScript("OnLeave", GM.Widgets.HintHide)
 			local ctl
 			if d.kind == "bool" then
 				ctl = W.BoolSegments(ui.ttHost, Refresh, d.get, d.set)

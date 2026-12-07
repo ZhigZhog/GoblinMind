@@ -113,7 +113,7 @@ local function Build()
 	-- covers the viewport so the wrap seam never shows a bare stretch
 	for pass = 1, 60 do
 		for _, id in ipairs(ids) do
-			local cell = CreateFrame("Button", nil, child)
+			local cell = W.RowButton(child, { clicks = { "LeftButtonUp", "RightButtonUp" } })
 			cell.id = id
 			local fs = GM.MakeFontString(cell, GM.FONT, FS(), "text")
 			fs:SetPoint("LEFT", 5, 0)
@@ -125,8 +125,7 @@ local function Build()
 			cell:SetPoint("LEFT", totalW, 0)
 			totalW = totalW + cell:GetWidth() + GAP
 			cell:EnableMouse(not Store().click)
-			cell:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-			cell:SetScript("OnClick", function(_, btn)
+			cell:SetAction(function(_, btn)
 				if btn == "RightButton" then
 					T.Del(id)
 				else
