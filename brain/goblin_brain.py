@@ -2766,9 +2766,6 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 if q and (not anchor or anchor / 25 <= q['p10']
                           <= q['p90'] <= anchor * 25):
                     m.update(q)
-                    for k in ('p', 'mkt', 'hist', 'recent'):
-                        if book_fresh or prior.get(k) is None:
-                            m[k] = q['p50']
             # vel divergence bound: TSM's regionSoldPerDay is a REGION
             # figure — it can sit orders of magnitude from a realm-
             # measured delta vel (ammo showed 22M/day feed vs ~30k/day

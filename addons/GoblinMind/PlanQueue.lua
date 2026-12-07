@@ -925,7 +925,7 @@ function PQ.Solve(asks, workID)
 	PQ.scan = { n = #asks, cheapest = asks[1] and asks[1].unit,
 		postRef = GM.Auctioning.Cheapest(asks) }
 	local entry = workID and GM.ItemEntry(workID)
-	local p50 = entry and entry.p or (workID and GM.TSMMarket(workID))
+	local p50 = entry and (entry.p50 or entry.p) or (workID and GM.TSMMarket(workID))
 	if not p50 then
 		ui.summary:SetText(GM.CC("err") .. "no price estimate for this item yet|r")
 		PQ.Refresh()

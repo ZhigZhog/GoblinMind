@@ -68,11 +68,12 @@ class ValueEmitTests(unittest.TestCase):
         db = gb.load_sv_tables(self.out, ['GoblinMindDB'])['GoblinMindDB']
         return db['realms'][scope]['items'][ITEM]
 
-    def test_quantiles_and_legacy_value_fields(self):
+    def test_quantiles_do_not_replace_legacy_prices_or_reset_anchor(self):
         row = self.emit()
         self.assertEqual([row[k] for k in ('p10', 'p50', 'p90')], [80, 110, 140])
         self.assertEqual([row[k] for k in ('p', 'mkt', 'hist', 'recent')],
-                         [110] * 4)
+                         [100] * 4)
+        self.assertEqual((row['reset']['a'], row['reset']['as']), (100, 'hist'))
         self.assertEqual((row['mb'], row['sup']), (100, 4))
 
     def test_calibrated_interval_keeps_the_median(self):
@@ -80,7 +81,7 @@ class ValueEmitTests(unittest.TestCase):
         model['calibration']['offsets'] = [math.log(1.1), math.log(1.2)]
         row = self.emit(model=model)
         self.assertEqual([row[k] for k in ('p10', 'p50', 'p90')], [73, 110, 168])
-        self.assertEqual(row['p'], 110)
+        self.assertEqual(row['p'], 100)
 
     def test_persistence_is_on_interval_boundary_when_model_expects_a_drop(self):
         model = weights()
