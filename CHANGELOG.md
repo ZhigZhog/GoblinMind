@@ -1,6 +1,6 @@
 # GoblinMind changelog
 
-## [Unreleased]
+## 1.0.0-rc1 — Unreleased
 
 ### Auctions and market resets
 
@@ -15,6 +15,7 @@
 - Buy out an ask ladder without starting a reset: shift-click **BUY** in the Market Ask Book, or run `/goblin ladder <price> [qty]`, to buy the cheapest lots up to your price and quantity limits, within your gold and bag space. (#138)
 - Sniper rows have separate **Buy** and **Bid +1c** buttons. Clicking the row only selects it. (#141)
 - See whether **POST SCAN** and **CANCEL SCAN** cover all items or selected groups before you run them. (#143)
+- The Auction House **GROUPS** tooltip now explains that **SHOPPING SCAN** needs at least one checked group. With none checked, **POST SCAN** and **CANCEL SCAN** still scan all items. (#148)
 - See how much a buy exceeds its budget in the Market plan before confirming the override. (#144)
 - The Reset panel collapses when empty, Shopping explains why **SCAN** is unavailable, and My Auctions keeps a steady height and shows when its data was refreshed. (#145)
 
