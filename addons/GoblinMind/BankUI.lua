@@ -91,12 +91,9 @@ local function MakeRow(parent, i, arrow)
 	row.wh = GM.MakeFontString(row, GM.FONT, 9, "textDim")
 	row.wh:SetPoint("LEFT", 212, 0)
 	row.name:SetWordWrap(false)
-	local act = CreateFrame("Button", nil, row)
-	act:SetSize(36, 16)
+	local act = W.Button(row, { w = 36, h = 16,
+		size = 10, textColor = "accent", fill = "contHigh" })
 	act:SetPoint("RIGHT", -4, 0)
-	GM.Panel(act, "contHigh")
-	act.text = GM.MakeFontString(act, GM.FONT_BOLD, 10, "accent")
-	act.text:SetPoint("CENTER")
 	act.text:SetText(arrow)
 	row.act = act
 	row:SetScript("OnEnter", function(self)
@@ -217,7 +214,7 @@ local function Fill(rows, vis, scrollKey, toScope)
 			row.qty:SetText("×" .. r.qty)
 			row.wh:SetText(r.wh or "")
 			local src = { bag = r.bag, slot = r.slot, itemID = r.id, count = r.qty }
-			row.act:SetScript("OnClick", function()
+			row.act:SetAction(function()
 				if GM.Banking.MoveTo(src, toScope) then
 					GM.Time.After(0.2, BU.Refresh)
 				end

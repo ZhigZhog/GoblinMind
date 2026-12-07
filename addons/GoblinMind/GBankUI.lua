@@ -115,13 +115,10 @@ local function MakeRow(parent, i, arrow)
 	row.qty:SetWidth(40)
 	row.qty:SetJustifyH("LEFT")
 	row.qty:SetWordWrap(false)
-	local act = CreateFrame("Button", nil, row)
-	act:SetSize(36, 16)
+	local act = W.Button(row, { w = 36, h = 16,
+		size = 10, textColor = "accent", fill = "contHigh" })
 	act:SetPoint("RIGHT", -4, 0)
 	row.name:SetWordWrap(false)
-	GM.Panel(act, "contHigh")
-	act.text = GM.MakeFontString(act, GM.FONT_BOLD, 10, "accent")
-	act.text:SetPoint("CENTER")
 	act.text:SetText(arrow)
 	row.act = act
 	-- disabled moves explain themselves on hover — a dead arrow with
@@ -308,13 +305,13 @@ local function Fill(rows, vis, scrollKey, onAct, actEnabled, disabledWhy)
 			row.qty:SetText("×" .. r.qty)
 			if actEnabled == false then
 				row.act.text:SetTextColor(GM.RGB("textDim"))
-				row.act:SetScript("OnClick", nil)
+				row.act:SetAction(nil)
 				row.actWhy = disabledWhy
 			else
 				row.act.text:SetTextColor(GM.RGB("accent"))
 				row.actWhy = nil
 				local item = r
-				row.act:SetScript("OnClick", function() onAct(item) end)
+				row.act:SetAction(function() onAct(item) end)
 			end
 		else
 			row:Hide()

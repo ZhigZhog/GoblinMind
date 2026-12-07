@@ -431,12 +431,9 @@ local function Build()
 		row.c3:SetWordWrap(false)
 		row.c5:SetWidth(24) -- keep clear of the row action button
 		row.c5:SetWordWrap(false)
-		local act = CreateFrame("Button", nil, row)
-		act:SetSize(46, 16)
+		local act = W.Button(row, { w = 46, h = 16,
+			size = 8, textColor = "accent", fill = "contHigh" })
 		act:SetPoint("RIGHT", -4, 0)
-		GM.Panel(act, "contHigh")
-		act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "accent")
-		act.text:SetPoint("CENTER")
 		row.act = act
 		W.ModifiedClick(row, function() return row.tipID end)
 		ui.rows[i] = row
@@ -711,7 +708,7 @@ local function PaintDeliver()
 				.. ((GM.MoneyShort and GM.MoneyShort(e.total))
 					or tostring(e.total)) .. " due")
 			local ee = e
-			r.act:SetScript("OnClick", function()
+			r.act:SetAction(function()
 				MU.ComposeWrit(ee)
 			end)
 		else r:Hide() end
@@ -939,7 +936,7 @@ function MU.Refresh(vm)
 						or (r.money > 0 or r.items > 0) and "accent" or "err"))
 				end
 				local mail = r
-				row.act:SetScript("OnClick", function(act)
+				row.act:SetAction(function(act)
 					if flag == "RECV" then
 						-- matched writ COD: the take pays + stages wrecv
 						GM.Writs.AcceptMail(GM.Writs.MailHit(mail.index))
@@ -1022,7 +1019,7 @@ function MU.Refresh(vm)
 				row.act.text:SetText("SCAN")
 				row.act.text:SetTextColor(GM.RGB(r.pend > 0 and "accent" or "textDim"))
 				local path = r.path
-				row.act:SetScript("OnClick", function()
+				row.act:SetAction(function()
 					GM.Banking.MailingScan(path)
 				end)
 				row:SetScript("OnEnter", function(self)
@@ -1080,7 +1077,7 @@ function MU.Refresh(vm)
 				row.act.text:SetTextColor(GM.RGB(r.attached and "warn" or "accent"))
 				local item = r
 				row.tipID = item.id
-				row.act:SetScript("OnClick", function()
+				row.act:SetAction(function()
 					if item.attached then Detach(item) else Attach(item) end
 				end)
 				row:SetScript("OnEnter", function(self)

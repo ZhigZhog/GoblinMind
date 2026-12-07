@@ -103,12 +103,9 @@ local function BuildUI()
 	-- page segments: ITEMS | OPS
 	ui.pageSegs = {}
 	for i, p in ipairs({ { "ITEMS", "items" }, { "OPS", "ops" } }) do
-		local b = CreateFrame("Button", nil, f)
-		b:SetSize(50, 18)
+		local b = W.Button(f, { w = 50, h = 18,
+			font = GM.FONT_MED, size = 9, textColor = "textDim", fill = "contHigh" })
 		b:SetPoint("TOPRIGHT", -30 - (2 - i) * 54, -8)
-		GM.Panel(b, "contHigh")
-		b.text = GM.MakeFontString(b, GM.FONT_MED, 9, "textDim")
-		b.text:SetPoint("CENTER")
 		b.text:SetWidth(130)
 		b.text:SetWordWrap(false)
 		b.text:SetText(p[1])

@@ -57,6 +57,12 @@ end
 
 GM.MakeFontString = function() return CreateFrame("FontString") end
 GM.Widgets = {
+    Button = function(parent)
+        local b = CreateFrame("Button", nil, parent)
+        b.text = GM.MakeFontString()
+        b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+        return b
+    end,
     Window = function() return CreateFrame("Frame") end,
     TitledPanel = function(_, title)
         local panel = CreateFrame("Frame")

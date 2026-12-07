@@ -370,12 +370,9 @@ local function Build()
 			row.alt[k] = { tex = t, fs = fs }
 		end
 		-- per-row action (BUY/SELL/BUYBACK) — one call per click
-		local act = CreateFrame("Button", nil, row)
-		act:SetSize(46, 16)
+		local act = W.Button(row, { w = 46, h = 16,
+			size = 8, textColor = "accent", fill = "contHigh" })
 		act:SetPoint("RIGHT", -4, 0)
-		GM.Panel(act, "contHigh")
-		act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "accent")
-		act.text:SetPoint("CENTER")
 		row.act = act
 		-- shift-click swaps the action button for a qty prompt:
 		-- Enter buys N items, Escape / click-away restores the button
@@ -591,7 +588,7 @@ function VU.Refresh(vm)
 				local idx = r.index
 				-- Blizzard merchant parity: modified clicks on the
 				-- row (or its BUY button) preview/link, never buy
-				row.act:SetScript("OnClick", function()
+				row.act:SetAction(function()
 					if r.out then return end
 					if IsShiftKeyDown() then
 						row.act:Hide()
@@ -621,7 +618,7 @@ function VU.Refresh(vm)
 				row.act.text:SetTextColor(GM.RGB("warn"))
 				row.tipID = r.id
 				local bag, slot = r.bag, r.slot
-				row.act:SetScript("OnClick", function()
+				row.act:SetAction(function()
 					if IsModifiedClick() and r.id then
 						GM.Ops.Click(r)
 						return
@@ -647,7 +644,7 @@ function VU.Refresh(vm)
 				row.act.text:SetTextColor(GM.RGB("accent"))
 				row.tip, row.tipIdx = "back", r.index
 				local idx = r.index
-				row.act:SetScript("OnClick", function()
+				row.act:SetAction(function()
 					if IsModifiedClick() and r.id then
 						GM.Ops.Click(r)
 						return

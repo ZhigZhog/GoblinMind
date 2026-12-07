@@ -446,14 +446,11 @@ local function BuildFieldRow(fldP, fd, idx)
 	-- I/O chip rides the value column's left edge — group mode only:
 	-- O = local override (click clears back to inherited), I = the
 	-- resolved value comes from the cascade (tooltip names the source)
-	row.io = CreateFrame("Button", nil, host)
-	row.io:SetSize(16, ROW_H)
+	row.io = W.Button(host, { w = 16, h = ROW_H,
+		size = 9, textColor = "textDim", fill = "contLowest", border = "outlineVar" })
 	row.io:SetPoint("TOPLEFT", VAL_X - 18, 0)
-	GM.Panel(row.io, "contLowest", "outlineVar")
-	row.io.text = GM.MakeFontString(row.io, GM.FONT_BOLD, 9, "textDim")
-	row.io.text:SetPoint("CENTER")
 	row.io:Hide()
-	row.io:SetScript("OnClick", function()
+	row.io:SetAction(function()
 		if not (ui.groupMode and ui.selGroup) then return end
 		if GM.Groups.OpRawLocal(ui.selGroup, fd[2], fd[3]) == nil then return end
 		GM.Groups.OpSetLocal(ui.selGroup, fd[2], fd[3], nil)

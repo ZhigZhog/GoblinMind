@@ -544,6 +544,16 @@ def run(runtime, label, ref):
 
     lua.globals().check = check
     lua.execute(SCENARIO)
+    paths = ("BankUI", "MailUI", "MarketUI", "VendoringUI")
+    sources = []
+    for name in paths:
+        path = f"addons/GoblinMind/{name}.lua"
+        sources.append(subprocess.check_output(
+            ["git", "show", f"{ref}:{path}"], cwd=ROOT, text=True, encoding="utf-8")
+            if ref else (ROOT / path).read_text(encoding="utf-8"))
+    check("Row action buttons use the canonical factory and action binding",
+          all('local act = W.Button(' in source and '.act:SetAction(' in source
+              and 'local act = CreateFrame("Button"' not in source for source in sources))
     print(f"{label}: {sum(passed)}/{len(passed)} checks passed")
     return all(passed)
 

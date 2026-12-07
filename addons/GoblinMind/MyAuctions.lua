@@ -37,14 +37,11 @@ local function Build()
 	ui.page = "posted"
 	ui.segs = {}
 	for i, p in ipairs({ { "POSTED", "posted" }, { "BAGS", "bags" } }) do
-		local b = CreateFrame("Button", nil, f)
-		b:SetSize(58, 16)
-		GM.Panel(b, "contLowest")
-		b.text = GM.MakeFontString(b, GM.FONT_BOLD, 9, "textDim")
-		b.text:SetPoint("CENTER")
-		b.text:SetText(p[1])
+		local b = W.Button(f, { w = 58, h = 16,
+			label = p[1], raw = true, fill = "contLowest",
+			selectedFill = "contHighest", selectedColor = "accent" })
 		b.key = p[2]
-		b:SetScript("OnClick", function()
+		b:SetAction(function()
 			ui.page = p[2]
 			ui.scroll, ui.bidScroll, ui.bagScroll = 0, 0, 0
 			MA.Refresh()
@@ -235,12 +232,9 @@ local function Build()
 		row.stat:SetWidth(40)
 		row.stat:SetJustifyH("LEFT")
 		row.stat:SetWordWrap(false)
-		local act = CreateFrame("Button", nil, row)
-		act:SetSize(56, 16)
+		local act = W.Button(row, { w = 56, h = 16,
+			size = 8, textColor = "accent", fill = "contHigh" })
 		act:SetPoint("RIGHT", -4, 0)
-		GM.Panel(act, "contHigh")
-		act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "accent")
-		act.text:SetPoint("CENTER")
 		act.text:SetText("REBID")
 		row.act = act
 		row:SetScript("OnEnter", function(self)
@@ -267,12 +261,9 @@ local function Build()
 		row:SetScript("OnMouseWheel", BagWheel)
 		W.Zebra(row, i)
 		W.HoverTint(row)
-		row.chk = CreateFrame("Button", nil, row)
-		row.chk:SetSize(14, 14)
+		row.chk = W.Button(row, { w = 14, h = 14,
+			size = 10, textColor = "accent", fill = "contLowest", border = "outlineVar" })
 		row.chk:SetPoint("LEFT", 4, 0)
-		GM.Panel(row.chk, "contLowest", "outlineVar")
-		row.chk.text = GM.MakeFontString(row.chk, GM.FONT_BOLD, 10, "accent")
-		row.chk.text:SetPoint("CENTER")
 		row.icon = row:CreateTexture(nil, "ARTWORK")
 		row.icon:SetSize(18, 18)
 		row.icon:SetPoint("LEFT", 24, 0)
@@ -430,9 +421,7 @@ function MA.Refresh(vm)
 	if not ui then return end
 	vm = vm or Data()
 	for _, b in ipairs(ui.segs) do
-		local sel = b.key == ui.page
-		b._gmBg:SetColorTexture(GM.RGB(sel and "contHighest" or "contLowest"))
-		b.text:SetTextColor(GM.RGB(sel and "accent" or "textDim"))
+		b:SetControlSelected(b.key == ui.page)
 	end
 	local posted = ui.page == "posted"
 	ui.freshness:SetText(vm.freshness)
@@ -545,7 +534,7 @@ function MA.RefreshPosted(vm)
 			-- AH is open (PlaceBid needs the session anyway)
 			if st == "outbid" and cur and GM.AH.open then
 				row.act:Show()
-				row.act:SetScript("OnClick", function()
+				row.act:SetAction(function()
 					GM.Ops.Bid(r.ctx or id,
 						{ aid = aid, qty = r.qty, total = cur + 1, buyout = r.buyout })
 					GM.Time.After(0.5, MA.Refresh)
@@ -611,7 +600,7 @@ function MA.RefreshBags(vm)
 			row.verdict:SetTextColor(GM.RGB(vc))
 			row.chk.text:SetText(r.checked and "×" or "")
 			local id = r.id
-			row.chk:SetScript("OnClick", function()
+			row.chk:SetAction(function()
 				ui.excl[id] = not ui.excl[id] and true or nil
 				MA.Refresh()
 			end)

@@ -48,6 +48,12 @@ function CreateFrame(_, _, parent)
 end
 
 GM.Widgets = {
+    Button = function(parent)
+        local b = CreateFrame("Button", nil, parent)
+        b.text = Widget()
+        b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+        return b
+    end,
     Window = Widget, XBtn = Widget, Tip = noop, HoverTint = noop,
     ActionBtn = function()
         local b = Widget()

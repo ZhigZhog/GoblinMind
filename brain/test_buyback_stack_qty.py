@@ -32,6 +32,12 @@ end
 
 local pickPage
 GM.Widgets = {
+	Button = function(parent)
+		local b = CreateFrame("Button", nil, parent)
+		b.text = CreateFrame()
+		b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+		return b
+	end,
 	Window = CreateFrame, EditBox = CreateFrame,
 	Btn = function()
 		local b = CreateFrame("Button")

@@ -63,6 +63,12 @@ end
 function IsModifiedClick() return modified end
 GM = {
     Widgets = {
+        Button = function(parent)
+            local b = CreateFrame("Button", nil, parent)
+            b.text = widget()
+            b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+            return b
+        end,
         Window = widget, GoldEdit = widget, PageTabs = function() return {set = noop} end,
         TitledPanel = function(_, text, _, _, _, h)
             local w = widget()

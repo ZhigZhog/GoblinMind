@@ -492,8 +492,8 @@ local function BindAskRow(row, a, idx)
 		local active = pc and pc.marketAsk == a
 		local blocked = pc and (pc.marketAsk or not a.id)
 		row.act.text:SetText(active and "…" or "BUY")
-		row.act:SetEnabled(GM.AH.open and not blocked)
-		row.act:SetScript("OnClick", function()
+		row.act:SetControlEnabled(GM.AH.open and not blocked)
+		row.act:SetAction(function()
 			if not mp:IsVisible() or a ~= row.a then return end
 			-- shift: buy out every lot from the cheapest up to this one
 			if IsShiftKeyDown() then
@@ -955,12 +955,9 @@ function MU.Build(f, ahui)
 			row.c4 = GM.MakeFontString(rf, GM.FONT, 9, "textDim")
 			row.c4:SetPoint("LEFT", 300, 0) row.c4:SetWidth(46)
 			row.c4:SetJustifyH("LEFT") row.c4:SetWordWrap(false)
-			local act = CreateFrame("Button", nil, rf)
-			act:SetSize(44, 14)
+			local act = W.Button(rf, { w = 44, h = 14,
+				size = 8, textColor = "accent", fill = "contHigh" })
 			act:SetPoint("RIGHT", -2, 0)
-			GM.Panel(act, "contHigh")
-			act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "accent")
-			act.text:SetPoint("CENTER")
 			act:SetScript("OnEnter", function(self)
 				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 				GameTooltip:SetText(GM.L("Buy this lot"))

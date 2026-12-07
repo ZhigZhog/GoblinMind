@@ -986,12 +986,9 @@ local function Build()
 	-- char switcher: cycles the char whose tx stream drives the views.
 	-- Shows the name part only — full Name-Realm-Region keys are
 	-- long enough to blow past the button edge
-	local char = CreateFrame("Button", nil, f)
-	char:SetSize(150, 16)
+	local char = W.Button(f, { w = 150, h = 16,
+		font = GM.FONT_MED, size = 9, textColor = "secondary", fill = "contMedium" })
 	char:SetPoint("TOPRIGHT", close, "TOPLEFT", -8, -1)
-	GM.Panel(char, "contMedium")
-	char.text = GM.MakeFontString(char, GM.FONT_MED, 9, "secondary")
-	char.text:SetPoint("CENTER")
 	char.text:SetWidth(140)
 	char:SetScript("OnClick", function()
 		local chars = GM.Ledger.Chars()
@@ -1291,23 +1288,17 @@ local function Build()
 	itP.mkt:SetWidth(560)
 	itP.mkt:SetJustifyH("LEFT")
 	itP.mkt:SetWordWrap(false)
-	itP.back = CreateFrame("Button", nil, itP)
-	itP.back:SetSize(56, 18)
+	itP.back = W.Button(itP, { w = 56, h = 18,
+		font = GM.FONT_MED, size = 9, textColor = "textDim", fill = "contHigh" })
 	itP.back:SetPoint("TOPRIGHT", -10, -22)
-	GM.Panel(itP.back, "contHigh")
-	itP.back.text = GM.MakeFontString(itP.back, GM.FONT_MED, 9, "textDim")
-	itP.back.text:SetPoint("CENTER")
 	itP.back.text:SetText("« BACK")
 	itP.back:SetScript("OnClick", function()
 		ui.page = ui.prevPage or "activity"
 		OV.Refresh()
 	end)
-	itP.target = CreateFrame("Button", nil, itP)
-	itP.target:SetSize(70, 18)
+	itP.target = W.Button(itP, { w = 70, h = 18,
+		font = GM.FONT_MED, size = 9, textColor = "textDim", fill = "contHigh" })
 	itP.target:SetPoint("RIGHT", itP.back, "LEFT", -6, 0)
-	GM.Panel(itP.target, "contHigh")
-	itP.target.text = GM.MakeFontString(itP.target, GM.FONT_MED, 9, "textDim")
-	itP.target.text:SetPoint("CENTER")
 	itP.target.text:SetText("TARGET")
 	itP.target:SetScript("OnClick", function()
 		if ui.itemID then

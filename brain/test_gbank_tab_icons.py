@@ -63,6 +63,12 @@ GM.ui = {
     Adopt = noop,
 }
 GM.Widgets = {
+    Button = function(parent)
+        local b = Widget(parent)
+        b.text = Widget(b)
+        b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+        return b
+    end,
     Window = function() return Widget() end,
     Btn = function(parent) return Widget(parent) end,
     Tip = function(frame, tip)

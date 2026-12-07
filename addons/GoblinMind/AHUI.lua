@@ -411,12 +411,9 @@ local function Build()
 		row.c2:SetJustifyH("LEFT")
 		row.c2:SetWordWrap(false)
 		row.name:SetWordWrap(false)
-		local act = CreateFrame("Button", nil, row)
-		act:SetSize(50, 16)
+		local act = W.Button(row, { w = 50, h = 16,
+			size = 8, textColor = "warn", fill = "contHigh" })
 		act:SetPoint("RIGHT", -4, 0)
-		GM.Panel(act, "contHigh")
-		act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "warn")
-		act.text:SetPoint("CENTER")
 		row.act = act
 		row:SetScript("OnEnter", function(self)
 			if self.tipID then
@@ -483,12 +480,9 @@ local function Build()
 		row.c3:SetWidth(104)
 		row.c3:SetJustifyH("LEFT")
 		row.c3:SetWordWrap(false)
-		local act = CreateFrame("Button", nil, row)
-		act:SetSize(52, 16)
+		local act = W.Button(row, { w = 52, h = 16,
+			size = 8, textColor = "accent", fill = "contHigh" })
 		act:SetPoint("RIGHT", -4, 0)
-		GM.Panel(act, "contHigh")
-		act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "accent")
-		act.text:SetPoint("CENTER")
 		row.act = act
 		ui.askRows[i] = row
 	end
@@ -581,12 +575,9 @@ local function Build()
 		row.stat:SetWordWrap(false)
 		row.time = GM.MakeFontString(row, GM.FONT, 9, "textDim")
 		row.time:SetPoint("LEFT", 640, 0)
-		local act = CreateFrame("Button", nil, row)
-		act:SetSize(56, 16)
+		local act = W.Button(row, { w = 56, h = 16,
+			size = 8, textColor = "warn", fill = "contHigh" })
 		act:SetPoint("RIGHT", -4, 0)
-		GM.Panel(act, "contHigh")
-		act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "warn")
-		act.text:SetPoint("CENTER")
 		act.text:SetText("CANCEL")
 		row.act = act
 		row:SetScript("OnEnter", function(self)
@@ -653,12 +644,9 @@ local function Build()
 		row.stat:SetWidth(40)
 		row.stat:SetJustifyH("LEFT")
 		row.stat:SetWordWrap(false)
-		local act = CreateFrame("Button", nil, row)
-		act:SetSize(56, 16)
+		local act = W.Button(row, { w = 56, h = 16,
+			size = 8, textColor = "accent", fill = "contHigh" })
 		act:SetPoint("RIGHT", -4, 0)
-		GM.Panel(act, "contHigh")
-		act.text = GM.MakeFontString(act, GM.FONT_BOLD, 8, "accent")
-		act.text:SetPoint("CENTER")
 		act.text:SetText("REBID")
 		row.act = act
 		row:SetScript("OnEnter", function(self)
@@ -1419,7 +1407,7 @@ function AU.Refresh(vm)
 					row.act.text:SetText("POST")
 					row.act.text:SetTextColor(GM.RGB("accent"))
 					local pctx = r.ctx or r.id
-					row.act:SetScript("OnClick", function()
+					row.act:SetAction(function()
 						AU.OpenPost(pctx)
 					end)
 				else
@@ -1495,7 +1483,7 @@ function AU.Refresh(vm)
 					or confirming and "warn"
 					or a.bidOnly and "secondary" or "accent"))
 				local ask = a
-				row.act:SetScript("OnClick", function()
+				row.act:SetAction(function()
 					if confirming then
 						local pc = GM.AH.pendingConfirm
 						if pc and not pc.marketAsk and ui.sel and pc.itemID == ui.sel.id then
@@ -1564,7 +1552,7 @@ function AU.Refresh(vm)
 					or "<1m") or "—")
 				row.act:SetShown(not r.paidOut) -- sold can't be canceled
 				local aid = r.aid
-				row.act:SetScript("OnClick", function()
+				row.act:SetAction(function()
 					GM.Ops.Cancel(r.ctx or r.id,
 						{ aid = aid, qty = r.qty })
 					AU.Refresh()
@@ -1611,7 +1599,7 @@ function AU.Refresh(vm)
 				local aid, id, cur = r.aid, r.id, r.curBid
 				if st == "outbid" and cur then
 					row.act:Show()
-					row.act:SetScript("OnClick", function()
+					row.act:SetAction(function()
 						GM.Ops.Bid(r.ctx or id,
 							{ aid = aid, qty = r.qty, total = cur + 1, buyout = r.buyout })
 						GM.Time.After(0.5, AU.Refresh)

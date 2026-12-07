@@ -86,6 +86,16 @@ GM.Widgets = {
         return frame, title
     end,
     Btn = function(_, _, text, click) return button(nil, text, nil, click) end,
+    Button = function(parent, opts)
+        local b = CreateFrame("Button", nil, parent)
+        if opts.fill then GM.Panel(b, opts.fill) end
+        b.text = b:CreateFontString()
+        b.text:SetText(opts.label)
+        b:SetScript("OnClick", opts.onClick)
+        b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+        b.SetControlSelected = noop
+        return b
+    end,
     EditBox = CreateFrame, TitledPanel = panel, ColPanel = panel, ActionBtn = button,
     Segment = button, PaintSeg = noop, AcctAdd = CreateFrame, AcctRow = CreateFrame,
     Tip = noop, Zebra = noop, HoverTint = noop, ModifiedClick = noop,
