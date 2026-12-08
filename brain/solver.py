@@ -65,11 +65,15 @@ def exposure_from_positions(resets):
     for p in (resets or {}).values():
         if not isinstance(p, dict):
             continue
-        # basis < 0 is corrupt, not a credit — clamp rather than let
-        # it lower exposure and overstate the budget
-        held = (p.get('bought') or 0) - (p.get('sold') or 0)
+        # basis < 0 or non-numeric fields are corrupt, not a credit —
+        # clamp/skip rather than let them move the budget
+        bought, sold, basis = (p.get(k) for k in ('bought', 'sold', 'basis'))
+        if not all(isinstance(v, (int, float)) for v in
+                   (bought or 0, sold or 0, basis or 0)):
+            continue
+        held = (bought or 0) - (sold or 0)
         if held > 0:
-            total += max(0, p.get('basis') or 0) * held
+            total += max(0, basis or 0) * held
     return int(total)
 
 

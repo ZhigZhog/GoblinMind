@@ -678,6 +678,8 @@ def _encode_db(db):
                 or not isinstance(plan.get('p'), list)):
             invalid(where, 'a table with numeric b and list p')
         for pick in plan['p']:
+            if not isinstance(pick, dict):
+                invalid(f'{where}.p[]', 'a table')
             for key in ('i', 'q', 'c', 'e', 'u', 'r'):
                 if not number(pick.get(key)):
                     invalid(f'{where}.p[].{key}', 'numeric')
@@ -2627,8 +2629,9 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                               ['GoblinMindSettings', 'GoblinMindLedger',
                                'GoblinMindHistory'])
         gms = sv.get('GoblinMindSettings') or {}
-        if gms.get('riskBudget') is not None:
-            risk_budget = gms['riskBudget']
+        rb = gms.get('riskBudget')
+        if isinstance(rb, (int, float)) and math.isfinite(rb):
+            risk_budget = rb
         w = gms.get('wealthHist')
         if w:
             wealth_samples.extend(

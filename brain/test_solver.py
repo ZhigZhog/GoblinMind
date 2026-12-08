@@ -59,6 +59,11 @@ class ExposureTests(unittest.TestCase):
                   2: {'basis': 100, 'bought': 2, 'sold': 0}}
         self.assertEqual(solver.exposure_from_positions(resets), 200)
 
+    def test_non_numeric_fields_skip_the_position(self):
+        resets = {1: {'basis': 'many', 'bought': 3, 'sold': 0},
+                  2: {'basis': 100, 'bought': 2, 'sold': 0}}
+        self.assertEqual(solver.exposure_from_positions(resets), 200)
+
 
 class SolveTests(unittest.TestCase):
     C = staticmethod(lambda iid, qty, cost, ev, uc=0.1:
