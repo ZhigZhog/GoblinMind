@@ -155,27 +155,56 @@ end
 local Now = debugprofilestop
 	or function() return GetTime() * 1000 end
 local WARM_MS = 12         -- per-tick budget — under a frame at 60fps
+local FRAME_MS = 2         -- active draws' share of that budget
+local warmQ, frame, jobs = {}, nil, {}
+local first, last = 1, 0
 
-local warmQ, warmF = {}, nil
-local function WarmTick()
+local function Tick()
 	local t0 = Now()
-	while warmQ[1] do
+	local stop = last
+	local stamp = GetTime()
+	while first <= stop and Now() - t0 < FRAME_MS do
+		local job = jobs[first]
+		jobs[first] = nil
+		first = first + 1
+		if job.run then
+			local ok, more = pcall(job.run, stamp)
+			if not ok then
+				if GM.Print then pcall(GM.Print, more) end
+			elseif more and job.run then
+				last = last + 1
+				jobs[last] = job
+			end
+		end
+	end
+	if first > last then first, last = 1, 0 end
+	while warmQ[1] and Now() - t0 < WARM_MS do
 		local ok, more = pcall(warmQ[1])
 		if not (ok and more) then tremove(warmQ, 1) end
-		if Now() - t0 > WARM_MS then break end
 	end
-	if not warmQ[1] and warmF then
-		warmF:SetScript("OnUpdate", nil)
-		warmF = nil
+	if not warmQ[1] and first > last then
+		frame:SetScript("OnUpdate", nil)
 	end
+end
+
+local function Arm()
+	if not frame then frame = CreateFrame("Frame") end
+	frame:SetScript("OnUpdate", Tick)
 end
 
 function T.Warm(fn)
 	warmQ[#warmQ + 1] = fn
-	if not warmF then
-		warmF = CreateFrame("Frame")
-		warmF:SetScript("OnUpdate", WarmTick)
-	end
+	Arm()
+end
+
+function T.Monotonic() return GetTime() end
+
+function T.FrameJob(fn)
+	local job = { run = fn }
+	last = last + 1
+	jobs[last] = job
+	Arm()
+	return function() job.run = nil end
 end
 
 -- pending-task count — /goblin perf surfaces queue depth

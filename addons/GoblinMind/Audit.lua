@@ -231,6 +231,7 @@ check("spine coverage", function()
 		{ "Ledger", "Flow" }, { "Ledger", "Cashflow" },
 		{ "Gather", "ZoneValueNow" }, { "Intel", "Mark" },
 		{ "Intel", "AnalyzeItem" }, { "Banking", "Execute" },
+		{ "Model", "Resets" }, { "Reset", "SyncAll" },
 	}
 	local verbs = { "Check", "Can", "Post", "Buy", "Bid",
 		"Cancel", "Mail", "SendMail", "Vendor", "VendorBuy",
@@ -244,6 +245,10 @@ check("spine coverage", function()
 		if not (m and type(m[p[2]]) == "function") then
 			missing[#missing + 1] = "GM." .. p[1] .. "." .. p[2]
 		end
+	end
+	local ah = GM.View and GM.View.Def and GM.View.Def("ah")
+	if not (ah and type(ah.Prepare) == "function") then
+		missing[#missing + 1] = "View.ah.Prepare"
 	end
 	if type(GM.Ctx) ~= "function" then
 		missing[#missing + 1] = "GM.Ctx" end

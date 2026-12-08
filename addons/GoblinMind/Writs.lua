@@ -940,7 +940,7 @@ end
 
 function W.MeshEvent(rec)
 	local f = {}
-	for x in rec:gmatch("[^;]*") do f[#f + 1] = x end
+	for x in (rec .. ";"):gmatch("(.-);") do f[#f + 1] = x end
 	if f[1] ~= "V" then return end
 	local def = WVERBS[f[3]]
 	local ev = def and def.parse and def.parse(f)
@@ -977,6 +977,21 @@ local function evDrop(ev, byId, res, pullT, liveIds)
 	end
 	if evConfirmed(ev, byId, liveIds) then return true end
 	return (ev.t or 0) < time() - LIVE_TTL
+end
+
+-- relayed writ op left the overlay — close its meshprobe round
+-- trip. The host whispers only failures (X) back and the tunneled
+-- inbox never pulls our writ, so TTL with no X = "quiet"
+local function tripDrop(ev, byId, res)
+	if not (ev.rid and GM.Mesh and GM.Mesh.TripClose) then return end
+	local r = res and res[ev.rid]
+	local out
+	if r and not r.ok then out = "fail"
+	elseif not evConfirmed(ev, byId)
+		and (ev.t or 0) < time() - LIVE_TTL then
+		out = "quiet"
+	end
+	GM.Mesh.TripClose("wop", ev.rid, out)
 end
 
 local function shallow(o)
@@ -1089,6 +1104,9 @@ function W.Op(verb, board, fields, evFields)
 			end
 		end
 		W.LiveEvent(board, ev)
+		if remote and GM.Mesh and GM.Mesh.TripOpen then
+			GM.Mesh.TripOpen("wop", rid)
+		end
 		-- remote ops skip the channel record — a same-named board
 		-- on a peer's tracker is a different swarm's data
 		if def.wire and not remote then
@@ -1167,7 +1185,10 @@ function W.Writs()
 	for _, L in pairs(W.live) do
 		for i = #L, 1, -1 do
 			if evDrop(L[i], byId, res, pullT) then
-				if L[i].rly then W.Unstage(L[i].rid) end
+				if L[i].rly then
+					W.Unstage(L[i].rid)
+					tripDrop(L[i], byId, res)
+				end
 				table.remove(L, i)
 			end
 		end
@@ -1338,7 +1359,7 @@ function W.MailParse(subject, body)
 	local line = body:match("(" .. W.MAIL_TAG .. ";[^\n]+)")
 	if not line then return nil end
 	local f = {}
-	for x in line:gmatch("[^;]*") do f[#f + 1] = x end
+	for x in (line .. ";"):gmatch("(.-);") do f[#f + 1] = x end
 	if #f < 7 then return nil end
 	return {
 		wid = f[2] ~= "-" and f[2] or nil,
@@ -1360,7 +1381,7 @@ function W.MailParseReply(body)
 	local verb, rest = body:match("GMW1([RADSCM]);([^\n]+)")
 	if not verb then return nil end
 	local f = {}
-	for x in rest:gmatch("[^;]*") do f[#f + 1] = x end
+	for x in (rest .. ";"):gmatch("(.-);") do f[#f + 1] = x end
 	return { verb = verb, wid = f[1] ~= "-" and f[1] or nil,
 		price = tonumber(f[2]),
 		fromChar = f[3] ~= "-" and f[3] or nil }
@@ -1640,6 +1661,21 @@ end
 W.MatsFp = matsFp
 W.SendItemCSV = sendItemCSV
 
+local function mailCounterparty(sender, expected)
+	if not (sender and sender ~= "" and expected and expected ~= "") then
+		return false
+	end
+	local function full(name)
+		if Ambiguate then name = Ambiguate(name, "mail") end
+		return strtrim(name:match("^([^%-]+)") or name)
+	end
+	local actualName, expectedName = full(sender), full(expected)
+	if actualName:find("%s") and expectedName:find("%s") then
+		return actualName:lower() == expectedName:lower()
+	end
+	return GM.SameChar(sender, expected)
+end
+
 -- a parsed reply wire lands on whichever store owns the wid:
 -- seller-side writIn (buyer confirmed my quote / declined it) or
 -- buyer-side writMail (seller quoted / accepted / declined / the
@@ -1648,9 +1684,10 @@ local function routeReply(rep, sender)
 	if not (rep and rep.wid) then return end
 	-- letters persist until collected — the same reply re-routes on
 	-- every scan; prints fire on the transition only
-	local dirty
+	local matched, dirty
 	for _, rec in pairs(mailDB("writIn")) do
-		if rec.wid == rep.wid then
+		if rec.wid == rep.wid and mailCounterparty(sender, rec.sender) then
+			matched = true
 			if rep.verb == "A" and rec.state ~= "agreed" then
 				rec.state, rec.price = "agreed",
 					rep.price or rec.offer
@@ -1660,27 +1697,20 @@ local function routeReply(rep, sender)
 			elseif rep.verb == "D" and rec.state ~= "declined" then
 				rec.state = "declined"
 				dirty = true
+			elseif rep.verb == "M" and not rec.matsTransit then
+				rec.matsTransit = time()
+				GM.Print(GM.CC("accent")
+					.. "writ mats on the way — " .. (rec.name
+						or rec.subject or "?") .. "|r")
+				dirty = true
 			end
 			rec.updated = time()
 			break
 		end
 	end
-	if rep.verb == "M" then
-		for _, rec in pairs(mailDB("writIn")) do
-			if rec.wid == rep.wid then
-				if not rec.matsTransit then
-					rec.matsTransit = time()
-					GM.Print(GM.CC("accent")
-						.. "writ mats on the way — " .. (rec.name
-							or rec.subject or "?") .. "|r")
-					dirty = true
-				end
-				break
-			end
-		end
-	end
 	local m = mailDB("writMail")[rep.wid]
-	if m then
+	if m and mailCounterparty(sender, m.toChar) then
+		matched = true
 		if rep.verb == "R" and (m.state ~= "quoted"
 				or m.quote ~= rep.price) then
 			m.state, m.quote = "quoted", rep.price
@@ -1715,6 +1745,7 @@ local function routeReply(rep, sender)
 			GM.View.Refresh("orders")
 		end
 	end
+	return matched
 end
 
 function W.ScanInbox(force)
@@ -1780,11 +1811,12 @@ function W.ScanInbox(force)
 	-- fallback when the subject guess misses
 	local matsWantsMail
 	for _, rec in pairs(box) do
-		if rec.mats == "prepaid" and not rec.matsGot
+		if rec.sender and rec.sender ~= ""
+				and rec.mats == "prepaid" and not rec.matsGot
 				and rec.state ~= "declined"
 				and rec.state ~= "done" then
 			matsWantsMail = matsWantsMail or {}
-			matsWantsMail[FN(rec.fromChar or rec.sender)
+			matsWantsMail[FN(rec.sender)
 				.. "|[GM Writ] mats " .. (rec.name or "?")] = rec
 		end
 	end
@@ -1811,7 +1843,8 @@ function W.ScanInbox(force)
 					local rep = ok and W.MailParseReply(body)
 					if rep and rep.verb == "M" and rep.wid then
 						for _, rec in pairs(box) do
-							if rec.wid == rep.wid then
+							if rec.wid == rep.wid
+									and mailCounterparty(sender, rec.sender) then
 								w = rec break
 							end
 						end
@@ -1854,7 +1887,7 @@ function W.ScanInbox(force)
 					and body:match("GMO1M;([^\n]+)")
 				if wire then
 					local f = {}
-					for x in wire:gmatch("[^;]*") do
+					for x in (wire .. ";"):gmatch("(.-);") do
 						f[#f + 1] = x
 					end
 					local oid, cid =
@@ -1906,10 +1939,9 @@ function W.ScanInbox(force)
 				bodyReads = bodyReads + 1
 				local ok, body = pcall(GetInboxText, i)
 				local rep = ok and W.MailParseReply(body)
-				if rep then
+				if rep and routeReply(rep, sender) then
 					inIdx[i] = { kind = "gmr", sender = sender,
 						subject = subject, rep = rep }
-					routeReply(rep, sender)
 				end
 			end
 		elseif (items or 0) > 0 and matsWants then

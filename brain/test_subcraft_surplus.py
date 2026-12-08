@@ -1,6 +1,8 @@
 #!/usr/bin/env python
-"""Sub-craft batch surplus feeds later queued recipes (real ResolveSources)."""
+"""Exercise the real crafting queue's material allocation and level itinerary."""
 
+import argparse
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -8,12 +10,12 @@ from lupa import lua51, luajit21
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ADDON = ROOT / "addons/GoblinMind"
+REF = None
 SETUP = r'''
 local market = { [99] = 200, [98] = 200, [97] = 200, [11] = 100, [10] = 10 }
 GM.ItemEntry = function(id) return market[id] and { mkt = market[id] } end
 GM.TSMMarket = function() end
-GM.BagCount = function() return 0 end
+GM.BagCount = function(id) return (stock[id] or {}).bags or 0 end
 GM.BankCount = function() return 0 end
 GM.ItemName = function(id) return "item " .. id end
 GM.Money = tostring
@@ -93,12 +95,20 @@ end
 '''
 
 
+def source(path):
+    if REF:
+        return subprocess.check_output(
+            ["git", "show", f"{REF}:{path}"], cwd=ROOT, encoding="utf-8"
+        )
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
 def plan_for(runtime, fixture=FIXTURE):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
-    lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
+    lua.execute(source("brain/sim/wow_stub.lua"))
     lua.execute(SETUP)
     for name in ("Pricing", "Tradeskill", "TradePlan", "Crafting"):
-        lua.execute((ADDON / f"{name}.lua").read_text(encoding="utf-8"),
+        lua.execute(source(f"addons/GoblinMind/{name}.lua"),
                     "GoblinMind", lua.globals().GM)
     return lua.execute(fixture)
 
@@ -193,6 +203,124 @@ class SubcraftSurplusTest(unittest.TestCase):
         for runtime in (lua51, luajit21):
             self.assertEqual(plan_for(runtime, fixture), "102:2,101:4,103:7")
 
+    def test_level_itinerary_spends_shared_stock_only_once(self):
+        fixture = r"""
+        return function(bags, bank, queuedTail, bankOpen)
+            stock = { [10] = { bags = bags, bank = bank } }
+            BankFrame = bankOpen and { IsShown = function() return true end } or nil
+            GoblinMindCrafting = {
+                queue = queuedTail and { [102] = 1 } or {},
+                queueOrder = queuedTail and { 102 } or {},
+                recipes = {
+                    [101] = { itemID = 99, mats = { { id = 10, qty = 2 } } },
+                    [102] = { itemID = 98, mats = { { id = 10, qty = 2 } } },
+                },
+            }
+            local batches = { { recipeID = 101, qty = 1 } }
+            if not queuedTail then batches[2] = { recipeID = 102, qty = 1 } end
+            GM.Trade.QueuePlan({ steps = batches })
+            assert(GM.Crafting.QueueEmit())
+            local steps, buys = {}, 0
+            for _, s in ipairs(plan.steps) do
+                if s.itemID == 10 then
+                    steps[#steps + 1] = s.kind .. ":" .. s.qty .. "@" .. s.bagBase
+                    if s.kind == "buy" then buys = buys + s.qty end
+                else
+                    steps[#steps + 1] = s.verb and s.verb .. ":" .. s.recipeID
+                        or s.kind .. ":" .. s.itemID
+                end
+            end
+            return buys, table.concat(steps, " ")
+        end
+        """
+        first = "CRAFT:101 post:99"
+        second = "CRAFT:102 post:98"
+        for runtime in (lua51, luajit21):
+            build = plan_for(runtime, fixture)
+            cases = (
+                ("bags", 2, 0, False, False, 2,
+                 f"{first} buy:2@0 mailcollect:2@0 {second}"),
+                ("bank", 1, 2, False, False, 1,
+                 f"fetch:1@1 {first} buy:1@0 fetch:1@0 mailcollect:1@1 {second}"),
+                ("bank open", 1, 2, False, True, 1,
+                 f"fetch:1@1 {first} fetch:1@0 buy:1@1 mailcollect:1@1 {second}"),
+                ("queued tail", 2, 0, True, False, 2,
+                 f"{first} buy:2@0 mailcollect:2@0 CRAFT:102"),
+            )
+            for label, bags, bank, tail, bank_open, buys, steps in cases:
+                with self.subTest(runtime=runtime.__name__, case=label):
+                    got = build(bags, bank, tail, bank_open)
+                    print(f"{runtime.__name__} {label}: buys={got[0]} "
+                          f"(expected {buys}); {got[1]}")
+                    self.assertEqual(got, (buys, steps))
+
+    def test_level_itinerary_does_not_reuse_posted_output(self):
+        fixture = r"""
+        return function(postOutput)
+            if not postOutput then
+                local price = GM.ItemEntry
+                GM.ItemEntry = function(id) if id ~= 11 then return price(id) end end
+            end
+            GoblinMindCrafting = { queue = {}, recipes = {
+                [101] = { itemID = 11, mats = { { id = 10, qty = 20 } } },
+                [102] = { itemID = 98, mats = { { id = 11, qty = 1 } } },
+            } }
+            GM.Trade.QueuePlan({ steps = {
+                { recipeID = 101, qty = 1 }, { recipeID = 102, qty = 1 },
+            } })
+            assert(GM.Crafting.QueueEmit())
+            local steps = {}
+            for _, s in ipairs(plan.steps) do
+                if s.itemID == 11 then steps[#steps + 1] = s.verb or s.kind end
+            end
+            return table.concat(steps, " ")
+        end
+        """
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                self.assertEqual(plan_for(runtime, fixture)(True), "CRAFT post buy mailcollect")
+                self.assertEqual(plan_for(runtime, fixture)(False), "CRAFT")
+
+    def test_open_mailbox_does_not_route_collection_before_purchase(self):
+        fixture = r"""
+        return function(itinerary)
+            MailFrame = { IsShown = function() return true end }
+            stock = { [10] = { bags = 2 } }
+            GoblinMindCrafting = { queue = {}, recipes = {
+                [101] = { itemID = 99, mats = { { id = 10, qty = 2 } } },
+                [102] = { itemID = 98, mats = { { id = 10, qty = 2 } } },
+            } }
+            if itinerary then
+                GM.Trade.QueuePlan({ steps = {
+                    { recipeID = 101, qty = 1 }, { recipeID = 102, qty = 1 },
+                } })
+                assert(GM.Crafting.QueueEmit())
+            else
+                GM.Crafting.Queue(102, 2)
+            end
+            local order = {}
+            for _, s in ipairs(plan.steps) do
+                order[#order + 1] = s.verb and s.verb .. ":" .. s.recipeID
+                    or s.kind .. ":" .. s.qty
+            end
+            return table.concat(order, " ")
+        end
+        """
+        for runtime in (lua51, luajit21):
+            build = plan_for(runtime, fixture)
+            for itinerary, label, expected in (
+                (False, "single recipe", "buy:2 mailcollect:2 CRAFT:102"),
+                (True, "itinerary", "CRAFT:101 post:1 buy:2 mailcollect:2 CRAFT:102 post:1"),
+            ):
+                with self.subTest(runtime=runtime.__name__, plan=label):
+                    actual = build(itinerary)
+                    print(f"{runtime.__name__} open mailbox ({label}): {actual}")
+                    self.assertEqual(actual, expected)
+
 
 if __name__ == "__main__":
-    unittest.main()
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--ref", help="Read the addon and stub from this Git ref")
+    args, unittest_args = parser.parse_known_args()
+    REF = args.ref
+    unittest.main(argv=[__file__, *unittest_args])

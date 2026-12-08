@@ -412,6 +412,16 @@ function GM.Inventory.PostedQty(itemID)
 	return auctionCounts[itemID] or 0
 end
 
+-- true when one of our live lots of the item lists at this per-item
+-- unit — lets a raw market min (mesh beacons carry mb, ownership
+-- unknown) be recognised as our own listing
+function GM.Inventory.ListedAt(itemID, unit)
+	for _, a in pairs(auctionCache) do
+		if a.itemID == itemID and a.buyout == unit then return true end
+	end
+	return false
+end
+
 -- cost basis of bought stock still held in bags — the third wealth
 -- term. The ledger's paidQ/paidT counts bought-minus-sold stock at
 -- average cost, but posted units still sit inside it and the chart

@@ -515,8 +515,7 @@ local function Refresh(lite, vm)
 	end
 	-- routes only exist for HERB/MINE — grey out otherwise
 	local routeable = Routeable(ui.kindFilter)
-	ui.build:SetEnabled(routeable)
-	ui.build:SetAlpha(routeable and 1 or 0.4)
+	ui.build:SetControlEnabled(routeable)
 	ui.zoneBtn.text:SetText("ZONE: " .. (ui.contFilter
 		and ui.contFilter.label or ui.zoneFilter
 		and GM.Gather.ZoneName(ui.zoneFilter) or "all"))
@@ -673,16 +672,12 @@ local function OpenZoneMenu(btn)
 		return
 	end
 	if not m then
-		local catcher = CreateFrame("Button", nil, ui)
-		catcher:SetAllPoints(UIParent)
-		catcher:SetFrameLevel(ui:GetFrameLevel() + 39)
-		catcher:SetScript("OnClick", function()
+		local catcher = W.DismissLayer(ui, UIParent, 39, function(catcher)
 			ui.zmenu:Hide()
 			catcher:Hide()
 		end)
-		m = CreateFrame("Frame", nil, ui)
+		m = W.Panel(ui, { fill = "contLow", border = "outline" })
 		m:SetFrameLevel(ui:GetFrameLevel() + 40)
-		GM.Panel(m, "contLow", "outline")
 		m.catcher = catcher
 		m.rows = {}
 		ui.zmenu = m
@@ -703,35 +698,15 @@ local function OpenZoneMenu(btn)
 			rowIx = rowIx + 1
 			local b = m.rows[rowIx]
 			if not b then
-				b = CreateFrame("Button", nil, m)
-				b:SetHeight(RH)
-				b.text = GM.MakeFontString(b, GM.FONT, 10, "text")
-				b.text:SetPoint("LEFT", 6, 0)
-				b.text:SetWordWrap(false)
-				b.text:SetJustifyH("LEFT")
-				local hov = b:CreateTexture(nil, "ARTWORK")
-				hov:SetAllPoints()
-				hov:SetColorTexture(GM.RGB("contHigh"))
-				hov:Hide()
-				b:SetScript("OnEnter", function() hov:Show() end)
-				b:SetScript("OnLeave", function() hov:Hide() end)
-				-- buttons eat wheel events — forward to the menu's
-				-- pager or scrolling only works over the 2px gaps
-				b:EnableMouseWheel(true)
-				b:SetScript("OnMouseWheel", function(_, d)
+				b = W.MenuEntry(m, { h = RH, wheel = function(_, d)
 					local f = m:GetScript("OnMouseWheel")
 					if f then f(m, d) end
-				end)
+				end })
 				m.rows[rowIx] = b
 			end
-			b.text:SetWidth(w - 12)
-			b:SetWidth(w)
 			b:ClearAllPoints()
 			b:SetPoint("TOPLEFT", x, y)
-			b.text:SetText(label)
-			b.text:SetTextColor(GM.RGB(
-				checked and "accent" or head and "textDim" or "text"))
-			b:SetScript("OnClick", cb and function()
+			b:SetEntry(label, checked, head, w, "LEFT", cb and function()
 				m:Hide()
 				m.catcher:Hide()
 				cb()
@@ -916,7 +891,7 @@ local function Toggle()
 			W.PopupMenu(s, FilterEntries(), { host = ui, w = 150 })
 		end)
 		ui.filterBtn:SetPoint("LEFT", ui.zoneBtn, "RIGHT", 6, 0)
-		ui.build = Btn(ui, 70, "BUILD", Build)
+		ui.build = Btn(ui, 70, "BUILD", Build, { disabledAlpha = 0.4 })
 		ui.build:SetPoint("LEFT", ui.filterBtn, "RIGHT", 12, 0)
 		-- the herb/mine gate is invisible otherwise — the tip
 		-- explains why the button sits grey
@@ -1017,7 +992,7 @@ local function Toggle()
 		tlbl:SetText("target:")
 		ui.target = W.EditBox(ui, 190, "item name, link or id...")
 		ui.target:SetPoint("TOPLEFT", 56, y - 26)
-		ui.target:SetScript("OnEnterPressed", function(s)
+		GM.Widgets.BindCommit(ui.target, function(s)
 			local id = ResolveTarget(s:GetText())
 			if id then
 				SetTarget(id)
@@ -1101,10 +1076,9 @@ local function Toggle()
 
 		ui.rowFs, ui.gpmFs, ui.rowBtn = {}, {}, {}
 		for i = 1, ROWS do
-			local rb = CreateFrame("Button", nil, ui.inner)
-			rb:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+			local rb = W.RowButton(ui.inner, { w = 560, h = 19,
+				clicks = { "LeftButtonUp", "RightButtonUp" } })
 			rb:SetPoint("TOPLEFT", 0, -(i - 1) * 20)
-			rb:SetSize(560, 19)
 			-- zebra striping — SniperUI's list convention; the
 			-- pool indexes visible rows so Refresh decides parity
 			rb.zb = rb:CreateTexture(nil, "BACKGROUND")
@@ -1122,7 +1096,7 @@ local function Toggle()
 			fs:SetPoint("RIGHT", gpm, "LEFT", -8, 0)
 			fs:SetJustifyH("LEFT")
 			fs:SetWordWrap(false)
-			rb:SetScript("OnClick", function(s, btn)
+			rb:SetAction(function(s, btn)
 				local r = s._row
 				if not r then return end
 				-- share: right-click (or shift-left) links the spot

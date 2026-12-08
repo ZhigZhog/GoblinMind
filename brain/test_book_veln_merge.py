@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""veln rides with the delta-engine vel through the TSM backend merge.
+
+    python brain/test_book_veln_merge.py
+"""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import goblin_brain as gb
+
+SCOPE = 'Normal-Alliance'
+ITEM = 2008
+BOOK_T = 1000
+
+
+class BookVelnMergeTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.out = self.root / 'Data.lua'
+        (self.root / 'AppData.lua').write_text('', encoding='utf-8')
+        sv = self.root / 'WTF' / 'Account' / '1' / 'SavedVariables'
+        sv.mkdir(parents=True)
+        (sv / 'GoblinMind.lua').write_text(
+            f'GoblinMindSettings = {{ books = {{ ["{SCOPE}"] = '
+            f'{{ t = {BOOK_T}, items = {{ [{ITEM}] = {{ mb = 100 }} }} }} }} }}',
+            encoding='utf-8')
+        fixtures = patch.multiple(
+            gb, _backend_cfg=lambda: {}, _backend_req=Mock(),
+            _install_uuid=lambda: 'test-install',
+            API_STATE_PATH=str(self.root / 'state.json'),
+            API_BOOK_PATH=str(self.root / 'book.json'),
+            HIST_PATH=str(self.root / 'history.json'),
+            SALES_PATH=str(self.root / 'sales.json'),
+            HIST_DAILY_PATH=str(self.root / 'daily.json'),
+            FILED_PATH=str(self.root / 'filed.json'),
+            read_chunks=lambda path: {},
+            delta_stats=lambda scope, sales=None, scopes=(): {ITEM: {'vel': 234, 'veln': 1}})
+        fixtures.start()
+        self.addCleanup(fixtures.stop)
+
+    def emitted(self, feed_row, feed_age, scope=SCOPE):
+        tsm = ({SCOPE: {ITEM: feed_row}}, feed_age, feed_age, 0)
+        with patch.object(gb, 'tsm_items', lambda chunks, realm=None: tsm):
+            gb.cmd_book(str(self.root / 'AppData.lua'), [str(self.out)],
+                        root=str(self.root), realm=SCOPE)
+        db = gb._parse_sv_tables(self.out.read_text(encoding='utf-8'),
+                                 ['GoblinMindDB'])['GoblinMindDB']
+        return db['realms'][scope]['items'][ITEM]
+
+    def test_fresher_feed_without_vel_keeps_measured_veln(self):
+        row = self.emitted({'mkt': 500}, BOOK_T + 100)
+        self.assertEqual((row.get('vel'), row.get('veln')), (234, 1))
+
+    def test_fresher_feed_vel_drops_measured_veln(self):
+        row = self.emitted({'mkt': 500, 'vel': 200}, BOOK_T + 100)
+        self.assertEqual((row.get('vel'), row.get('veln')), (200, None))
+
+    def test_fresher_book_vel_keeps_measured_veln(self):
+        row = self.emitted({'mkt': 500, 'vel': 200}, BOOK_T - 100)
+        self.assertEqual((row.get('vel'), row.get('veln')), (234, 1))
+
+    def test_same_faction_realm_does_not_inherit_measured_fields(self):
+        sv = self.root / 'WTF' / 'Account' / '2' / 'SavedVariables'
+        sv.mkdir(parents=True)
+        (sv / 'GoblinMind.lua').write_text(
+            'GoblinMindSettings = { books = { ["Other-Alliance"] = '
+            f'{{ t = {BOOK_T}, items = {{ [101] = {{ mb = 100 }} }} }} }} }}',
+            encoding='utf-8')
+        row = self.emitted({'mkt': 500}, BOOK_T + 100, 'Other-Alliance')
+        self.assertEqual((row.get('vel'), row.get('veln'), row.get('mb')),
+                         (None, None, None))
+
+
+if __name__ == '__main__':
+    unittest.main()

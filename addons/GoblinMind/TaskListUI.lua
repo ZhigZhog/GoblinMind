@@ -88,6 +88,19 @@ local function Tasks()
 			fn = function() PQ.Show() end,
 		}
 	end
+	-- reset positions under attack or stale, then fresh opportunities
+	local alerts = GM.Reset and GM.Reset.Alerts() or 0
+	local opps = GM.Reset and next(GM.Reset.opps) and true
+	if alerts > 0 or opps then
+		t[#t + 1] = {
+			text = alerts > 0 and format("%d reset position%s need%s you",
+				alerts, alerts == 1 and "" or "s", alerts == 1 and "s" or "")
+				or "reset opportunities qualified",
+			key = alerts > 0 and "warn" or "pos",
+			go = "RESETS",
+			fn = function() GM.View.Show("ah") end,
+		}
+	end
 	-- mail waiting
 	local mail = GM.MailCount()
 	if mail > 0 then
@@ -125,7 +138,7 @@ local function Tasks()
 			text = format("%d profitable recipe%s craftable", crafts,
 				crafts == 1 and "" or "s"),
 			key = "pos",
-			go = "MARKET",
+			go = "SHOPPING",
 			fn = function()
 				GM.View.Show("market")
 				GM.Shopping.SetMode("craft")
@@ -154,7 +167,7 @@ local function Build()
 		pollT = pollT + e
 		if pollT >= 1 then pollT = 0; TU.Refresh() end
 	end)
-	f:SetScript("OnShow", function() TU.Refresh() end)
+	f:HookScript("OnShow", function() TU.Refresh() end)
 end
 
 function TU.Refresh(vm)
@@ -169,8 +182,7 @@ function TU.Refresh(vm)
 	for i, task in ipairs(tasks) do
 		local row = ui.rows[i]
 		if not row then
-			row = CreateFrame("Frame", nil, ui.body)
-			row:SetSize(300, 22)
+			row = W.Row(ui.body, { w = 300, h = 22 })
 			row.txt = GM.MakeFontString(row, GM.FONT, 11, "text")
 			row.txt:SetPoint("LEFT", 8, 0)
 			row.txt:SetWidth(210)
@@ -184,7 +196,7 @@ function TU.Refresh(vm)
 		row.txt:SetText(GM.CC(task.key or "text") .. task.text .. "|r")
 		if task.go then
 			row.go.text:SetText(task.go)
-			row.go:SetScript("OnClick", task.fn)
+			row.go:SetAction(task.fn)
 			row.go:Show()
 			row.txt:SetWidth(210)
 		else
@@ -199,8 +211,7 @@ function TU.Refresh(vm)
 	if #tasks == 0 then
 		local row = ui.rows[1]
 		if not row then
-			row = CreateFrame("Frame", nil, ui.body)
-			row:SetSize(300, 22)
+			row = W.Row(ui.body, { w = 300, h = 22 })
 			row.txt = GM.MakeFontString(row, GM.FONT, 11, "textDim")
 			row.txt:SetPoint("LEFT", 8, 0)
 			row.go = Btn(row, 76, "", function() end)

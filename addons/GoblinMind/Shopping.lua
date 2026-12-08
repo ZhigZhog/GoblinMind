@@ -1,6 +1,6 @@
 local _, GM = ...
 
--- Part 6a: the market window. SHOP mode lists the targeted item's asks
+-- Part 6a: the Shopping window. SHOP mode lists the targeted item's asks
 -- (unit price, % of market, seller, own rows dimmed); the sniper feed
 -- lives in SniperUI.lua — the SNIPER button here just launches it.
 -- Every buy is one protected call
@@ -12,15 +12,15 @@ local S = GM.Shopping
 local ui
 local ROWS = 13 -- 14 rows ended 4px from the frame bottom and clipped the footer
 local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
+local BUY_HINT = "one protected call per click · items = PlaceBid · commodities = quote → CONFIRM"
 
 -- ============ window ============
 
 local function BuildRow(parent, i)
-	local row = CreateFrame("Frame", nil, parent)
-	row:SetHeight(24)
+	local row = GM.Widgets.Row(parent, { h = 24, fill = i % 2 == 0 and "contLow" or "contLowest",
+		border = "contLowest" })
 	row:SetPoint("TOPLEFT", 4, -4 - (i - 1) * 24)
 	row:SetPoint("TOPRIGHT", -4, -4 - (i - 1) * 24)
-	GM.Panel(row, i % 2 == 0 and "contLow" or "contLowest", "contLowest")
 	row.icon = row:CreateTexture(nil, "ARTWORK")
 	row.icon:SetSize(18, 18)
 	row.icon:SetPoint("LEFT", 4, 0)
@@ -47,15 +47,6 @@ local function BuildRow(parent, i)
 	row.seller:SetWidth(190)
 	row.seller:SetJustifyH("LEFT")
 	row.seller:SetWordWrap(false)
-	row.buy = CreateFrame("Button", nil, row)
-	row.buy:SetSize(60, 18)
-	row.buy:SetPoint("RIGHT", -6, 0)
-	GM.Panel(row.buy, "contHigh")
-	row.buy.text = GM.MakeFontString(row.buy, GM.FONT_MED, 9, "textDim")
-	row.buy.text:SetAllPoints()
-	row.buy:SetScript("OnClick", function() S.BuyRow(row) end)
-	row.buy:SetScript("OnEnter", function() GM.Panel(row.buy, "contHighest") end)
-	row.buy:SetScript("OnLeave", function() GM.Panel(row.buy, "contHigh") end)
 	-- row hover → native item tooltip + our price context; the buy
 	-- button forwards it too so coverage is seamless
 	row:EnableMouse(true)
@@ -97,8 +88,10 @@ local function BuildRow(parent, i)
 	local function HideTip()
 		if GameTooltip then GameTooltip:Hide() end
 	end
-	row:SetScript("OnEnter", ShowTip)
-	row:SetScript("OnLeave", HideTip)
+	GM.Widgets.Tooltip(row, {
+		show = ShowTip,
+		hide = HideTip,
+	})
 	-- header rows collapse/expand their group on click; child rows
 	-- keep mouse free for the buy button and tooltip only
 	row:SetScript("OnMouseUp", function()
@@ -112,52 +105,36 @@ local function BuildRow(parent, i)
 			S.Refresh()
 		end
 	end)
-	row.buy:SetScript("OnEnter", function()
-		GM.Panel(row.buy, "contHighest")
-		ShowTip()
-	end)
-	row.buy:SetScript("OnLeave", function()
-		GM.Panel(row.buy, "contHigh")
-		HideTip()
-	end)
+	row.buy = GM.Widgets.Button(row, { w = 60, h = 18, font = GM.FONT_MED,
+		fill = "contHigh", hoverFill = "contHighest", fillLabel = true,
+		onClick = function() S.BuyRow(row) end, onEnter = ShowTip, onLeave = HideTip })
+	row.buy:SetPoint("RIGHT", -6, 0)
 	return row
 end
 
 local function Build()
 	if ui then return end
-	ui = { mode = S.mode } -- nil → shop labels over craft rows
-	local f, title = GM.Widgets.Window({
-		name = "GoblinMindMarketUI", title = "GOBLINMIND MARKET",
+	local W = GM.Widgets
+	ui = { mode = S.mode }
+	local f = W.Window({
+		name = "GoblinMindMarketUI", title = "GOBLINMIND SHOPPING",
 		w = 680, h = 436, x = 100, tab = "market",
 	})
 	ui.frame = f
 
-	-- mode + action buttons ride the title row
-	local function TitleBtn(label, w, onclick)
-		local b = CreateFrame("Button", nil, f)
-		b:SetSize(w, 16)
-		GM.Panel(b, "contMedium")
-		b.text = GM.MakeFontString(b, GM.FONT_MED, 9, "secondary")
-		b.text:SetAllPoints()
-		b.text:SetText(label)
-		b:SetScript("OnClick", onclick)
-		return b
-	end
-	-- mode buttons ride a second row under the title (like the main
-	-- window's action strip) — the title row is title + module tabs
-	ui.shopBtn = TitleBtn("SHOP", 52, function() S.SetMode("shop") end)
-	ui.snipeBtn = TitleBtn("SNIPER", 60, function()
+	local modeHost = CreateFrame("Frame", nil, f)
+	ui.modeTabs = W.PageTabs(modeHost,
+		{ { "shop", "SHOP" }, { "craft", "CRAFT" } }, S.SetMode)
+	local snipeBtn = W.Btn(f, 60, "SNIPER", function()
 		GM.View.Toggle("sniper")
 	end)
-	ui.craftBtn = TitleBtn("CRAFT", 52, function() S.SetMode("craft") end)
-	-- primary action lives at the bottom-right — the title row is
-	-- title + mode buttons + module tabs, no room for it up there
-	ui.action = TitleBtn("SCAN", 80, function() S.Action() end)
+	W.Tip(snipeBtn, "Open the Sniper deal panel.")
+	ui.action = W.Btn(f, 80, "SCAN", function() S.Action() end,
+		{ disabledAlpha = 0.55, disabledColor = "textDim", textColor = "text" })
 
 	ui.status = GM.MakeFontString(f, GM.FONT, 10, "textDim")
 
-	local header = CreateFrame("Frame", nil, f)
-	GM.Panel(header, "contHigh")
+	local header = GM.Widgets.Panel(f, { fill = "contHigh" })
 	ui.hdrFs = {}
 	for _, h in ipairs({
 		{ "ITEM", "LEFT", 8 }, { "QTY", "LEFT", 182 }, { "UNIT", "LEFT", 240 },
@@ -169,8 +146,7 @@ local function Build()
 		ui.hdrFs[#ui.hdrFs + 1] = fs
 	end
 
-	ui.list = CreateFrame("Frame", nil, f)
-	GM.Panel(ui.list, "contLowest")
+	ui.list = GM.Widgets.Panel(f, { fill = "contLowest" })
 	ui.rows = {}
 	for i = 1, ROWS do ui.rows[i] = BuildRow(ui.list, i) end
 	-- the fill slot can run shorter than the row pool — clip the
@@ -185,8 +161,7 @@ local function Build()
 	ui.listCount = GM.MakeFontString(header, GM.FONT, 9, "textDim")
 	ui.listCount:SetPoint("TOPRIGHT", -8, -4)
 
-	local foot = GM.MakeFontString(f, GM.FONT, 9, "secondary")
-	foot:SetText("one protected call per click · items = PlaceBid · commodities = quote → CONFIRM")
+	ui.scanHint = GM.MakeFontString(f, GM.FONT, 9, "secondary")
 
 	-- ============ layout wiring ============
 	-- mode buttons / status / column header / row list / foot, with
@@ -198,22 +173,20 @@ local function Build()
 		pad = { top = 32, right = 10, bottom = 4, left = 10 },
 	})
 	local modes = u:Row(root, { gap = "sm" })
-	root:Add(modes, { height = 18 })
-	local function ModeBtn(b, w)
-		modes:Add(u:Adopt(b, { width = w, height = 16 }),
-			{ width = w, height = 16 })
-	end
-	ModeBtn(ui.shopBtn, 52) ModeBtn(ui.snipeBtn, 60)
-	ModeBtn(ui.craftBtn, 52)
+	root:Add(modes, { height = 20 })
+	modes:Add(u:Adopt(modeHost, { width = 124, height = 20 }),
+		{ width = 124, height = 20 })
+	modes:Add(u:Adopt(snipeBtn, { width = 60, height = 18 }),
+		{ width = 60, height = 18, align = "center" })
 	root:Add(u:Adopt(ui.status, { width = 640, height = 14 }),
 		{ height = 14 })
 	root:Add(u:Adopt(header, { width = 660, height = 18 }),
 		{ height = 18 })
 	root:Add(u:Adopt(ui.list, { width = 660, height = ROWS * 24 + 8 }),
 		{ height = "fill" })
-	local footRow = u:Row(root, {})
+	local footRow = u:Row(root, { gap = "sm" })
 	root:Add(footRow, { height = 18 })
-	footRow:Add(u:Adopt(foot, { width = 560, height = 12 }),
+	footRow:Add(u:Adopt(ui.scanHint, { height = 12 }),
 		{ width = "fill", height = 12, align = "center" })
 	footRow:Add(u:Adopt(ui.action, { width = 80, height = 16 }),
 		{ width = 80, height = 16, align = "center" })
@@ -250,8 +223,9 @@ function S.Hide()
 end
 
 function S.SetMode(mode)
+	if ui.mode ~= mode then S.Status("") end
 	ui.mode = mode
-	if ui then ui.scroll = 0 end
+	ui.scroll = 0
 	S.Refresh()
 end
 
@@ -270,18 +244,22 @@ end
 
 -- ============ shop scan ============
 
-function S.ShopScan()
-	-- the plan window targets items two ways: SetItem puts it on
-	-- PQ.itemID, SetScanPlan (post/cancel/craft plans) carries it on
-	-- plan.itemID — accept either or the scan looks dead
-	local id = GM.PlanQueue.itemID
-		or (GM.PlanQueue.plan and GM.PlanQueue.plan.itemID)
-	if not id then
-		S.Status(GM.CC("warn") .. "target an item first — /goblin [item]|r")
-		return
-	end
+local function ScanTarget()
 	if not GM.AH.open then
-		S.Status(GM.CC("warn") .. "auction house is not open|r")
+		return nil, GM.L("Open the Auction House")
+	end
+	local pq = GM.PlanQueue
+	local id = pq.itemID or (pq.plan and pq.plan.itemID)
+	if not id then
+		return nil, GM.L("Target an item in PLAN to scan")
+	end
+	return id
+end
+
+function S.ShopScan()
+	local id, reason = ScanTarget()
+	if not id then
+		S.Status(GM.CC("warn") .. reason .. "|r")
 		return
 	end
 	S.itemID = id
@@ -309,6 +287,7 @@ function S.BuyRow(row)
 	-- confirm — but only once the quote actually landed; firing
 	-- ConfirmCommoditiesPurchase at nothing gets refused
 	local pc = GM.AH.pendingConfirm
+	if pc and pc.marketAsk then return end
 	if pc and pc.itemID == d.itemID then
 		if pc.quote then GM.AH.Execute({ kind = "confirm" })
 		else GM.Print(GM.CC("textDim") .. "quote still in flight…|r") end
@@ -346,9 +325,9 @@ local function ArmBid(h, asks)
 	h.state = h.live and "ready" or nil
 	h.wantBid = match and true or nil
 	if match then
-		GM.Print(GM.CC("textDim") .. "bid armed — click the BID cell to place +1c|r")
+		GM.Print(GM.CC("textDim") .. "bid armed — click Bid +1c again to place it|r")
 	elseif aggregate then
-		GM.Print(GM.CC("textDim") .. "aggregate row — no bid path, click buys out|r")
+		GM.Print(GM.CC("textDim") .. "aggregate row — no bid path, use Buy instead|r")
 	elseif available then
 		GM.Print(format("sniper: cannot identify the selected %s lot", h.name or h.itemID))
 	else
@@ -359,7 +338,7 @@ end
 
 -- sniper hit: click 1 re-queries the item's book; click 2 buys the
 -- matching listing — the two clicks keep purchases hardware-driven.
--- The row click fires this directly (no defer): PlaceBid is a
+-- The Buy button fires this directly (no defer): PlaceBid is a
 -- protected call and a timer callback isn't a hardware event
 local stagedHit
 function S.BuyHit(h)
@@ -376,7 +355,7 @@ function S.BuyHit(h)
 	if h.state == "staged" then
 		local pc = GM.AH.pendingConfirm
 		if pc and pc.itemID == h.itemID and pc.quote then
-			GM.AH.Execute({ kind = "confirm" })
+			if not GM.AH.Execute({ kind = "confirm" }) then return end
 			-- done when the server confirms — PURCHASE_FAILED and
 			-- PRICE_UNAVAILABLE revive the row via QuoteDied
 			h.done = true
@@ -405,6 +384,7 @@ function S.BuyHit(h)
 			h.done = true
 			h.state = nil
 		else
+			if GM.AH.CommodityQuoteBusy() then return end
 			local r = GM.AH.Execute({ kind = "buy", itemID = h.itemID, qty = h.qty,
 				unit = h.live.unit, commodity = true })
 			-- "confirm" = quote staged, NOT purchased — mark staged so
@@ -428,32 +408,42 @@ function S.BuyHit(h)
 	GM.Auctioning.QueueScan(h.itemID, function(asks)
 		if h.wantBid then
 			ArmBid(h, asks)
-			S.Refresh()
+			GM.View.Refresh("sniper")
 			return
 		end
 		h.state = nil
-		local cheapest
+		local cheapest, outsideSoon
 		for _, a in ipairs(asks) do
-			if not a.own and not a.bidOnly then cheapest = a break end
+			if not a.own and not a.bidOnly then
+				if not GM.Sniper or GM.Sniper.PassSoon(h, a) then
+					cheapest = a
+					break
+				end
+				outsideSoon = outsideSoon or a
+			end
 		end
-		if cheapest and cheapest.unit <= ceil(h.unit * 1.02) then
+		local limit = ceil(h.unit * 1.02)
+		if cheapest and cheapest.unit <= limit then
 			h.live = { id = cheapest.id, qty = cheapest.qty,
 				unit = cheapest.unit, total = cheapest.total or cheapest.unit * cheapest.qty,
 				bid = cheapest.bid, minBid = cheapest.minBid,
 				tl = cheapest.tl }
 			h.state = "ready"
+		elseif outsideSoon and outsideSoon.unit <= limit then
+			GM.Print(format("sniper: no %s buyout in the SOON window — toggle SOON to widen",
+				h.name or h.itemID))
 		else
 			GM.Print(format("sniper: %s gone — cheapest now %s",
 				h.name, GM.Money(cheapest and cheapest.unit or 0)))
 			h.done = true
 		end
-		S.Refresh()
+		GM.View.Refresh("sniper")
 	end, GM.AH.ItemKeyFromLink(h.link))
 end
 
--- sniper bid: the BID cell places a +1c bid over the current bid (or
+-- sniper bid: the Bid +1c button bids 1c over the current bid (or
 -- the listing's minimum when nobody's bid yet). auctionID needs the
--- live re-query — the first cell click arms the row and scans;
+-- live re-query — the first click arms the row and scans;
 -- the next fires PlaceBid (protected calls stay on
 -- hardware clicks).
 function S.BidHit(h)
@@ -462,9 +452,7 @@ function S.BidHit(h)
 		GM.Print(GM.CC("warn") .. "sniper needs the auction house open|r")
 		return
 	end
-	-- a staged commodity quote keeps its confirm path — a double-click
-	-- here confirms, it doesn't arm a bid that could never fire
-	if h.state == "staged" then S.BuyHit(h) return end
+	if h.state == "staged" then return end
 	if h.state == "ready" and h.wantBid and h.live and h.live.id then
 		local a = h.live
 		-- +1c above the current lot bid; no bids yet → the server's
@@ -480,13 +468,8 @@ function S.BidHit(h)
 		return
 	end
 	-- a scanned hit with no auctionID is an aggregate row — there is
-	-- no bid endpoint for it. An armed wantBid would dead-end every
-	-- click from here: drop the intent and take the buyout path.
-	if h.state == "ready" and h.live and not h.live.id then
-		h.wantBid = nil
-		S.BuyHit(h)
-		return
-	end
+	-- no bid endpoint for it.
+	if h.state == "ready" and h.live and not h.live.id then return end
 	-- An in-flight buy scan can arm a bid with its results; a buy
 	-- already armed on the cheapest lot must not supply the bid ID.
 	h.wantBid = true
@@ -496,7 +479,7 @@ function S.BidHit(h)
 	S.Refresh()
 	GM.Auctioning.QueueScan(h.itemID, function(asks)
 		ArmBid(h, asks)
-		S.Refresh()
+		GM.View.Refresh("sniper")
 	end, GM.AH.ItemKeyFromLink(h.link))
 end
 
@@ -515,6 +498,7 @@ function S.QuoteDied(itemID, alive)
 		-- alive = drifted quote, not a dead API — keep the buy
 		-- path open for the next click
 		if not alive then h.quoteDead = true end
+		GM.View.Refresh("sniper")
 	end
 end
 
@@ -570,8 +554,7 @@ local function Data()
 		PushGroup(asks, function(a) return a.itemID end)
 		return {
 			display = display, mode = "shop",
-			empty = #asks == 0 and (S.itemID and "no asks listed"
-				or "SHOP — SCAN the targeted item's book|r"),
+			empty = #asks == 0 and S.itemID and "No listings found for this item.",
 		}
 	end
 	-- CRAFT mode: flat recipe rows sorted by profit
@@ -589,13 +572,14 @@ function S.Refresh(vm)
 	vm = vm or Data()
 	local labels = HDR_LABELS[ui.mode] or HDR_LABELS.shop
 	for i, fs in ipairs(ui.hdrFs or {}) do fs:SetText(labels[i] or "") end
-	GM.Panel(ui.shopBtn, ui.mode == "shop" and "accent" or "contMedium")
-	GM.Panel(ui.snipeBtn,
-		GM.View.IsShown("sniper")
-		and "accent" or "contMedium")
-	GM.Panel(ui.craftBtn, ui.mode == "craft" and "accent" or "contMedium")
-	ui.action.text:SetText("SCAN")
-	ui.action:SetEnabled(GM.AH.open and ui.mode ~= "craft")
+	ui.modeTabs.set(ui.mode)
+	local shop = ui.mode == "shop"
+	ui.action:SetShown(shop)
+	local target, reason = ScanTarget()
+	ui.action:SetControlEnabled(target ~= nil)
+	local blocked = shop and reason
+	ui.scanHint:SetText(blocked or BUY_HINT)
+	ui.scanHint:SetJustifyH(blocked and "RIGHT" or "LEFT")
 
 	local pc = GM.AH.pendingConfirm
 	-- ============ tree display from the vm ============
@@ -605,7 +589,7 @@ function S.Refresh(vm)
 	end
 
 	local maxScroll = math.max(0, #display - ROWS)
-	ui.scroll = math.min(ui.scroll or 0, maxScroll)
+	ui.scroll = math.max(0, math.min(ui.scroll or 0, maxScroll))
 	GM.Widgets.ScrollText(ui.listCount, ui.scroll, ROWS, #display)
 	for i = 1, ROWS do
 		local row, e = ui.rows[i], display[i + ui.scroll]
@@ -638,7 +622,7 @@ function S.Refresh(vm)
 			row.buy:Show()
 			row.buy.text:SetText(r.suggest and r.suggest > 0
 				and ("QUEUE ×" .. r.suggest) or "QUEUE")
-			row.buy:SetEnabled(true)
+			row.buy:SetControlEnabled(true)
 		elseif e.header then
 			local g = e.g
 			row:Show()
@@ -674,13 +658,15 @@ function S.Refresh(vm)
 			row.pct:SetText(m and format("%.0f%%", d.unit / m * 100) or "—")
 			row.pct:SetTextColor(GM.RGB(cap and d.unit <= cap and "pos" or "textDim"))
 			row.seller:SetText(d.own and (GM.CC("accent") .. "OWN|r") or (d.seller or "—"))
-			row.buy.text:SetText(pc and pc.itemID == d.itemID and "CONFIRM" or "BUY")
-			row.buy:SetEnabled(GM.AH.open and not d.own)
+			row.buy.text:SetText(pc and not pc.marketAsk
+				and pc.itemID == d.itemID and "CONFIRM" or "BUY")
+			row.buy:SetControlEnabled(GM.AH.open and not d.own and not (pc and pc.marketAsk))
 		end
 	end
 end
 
 GM.View.Register("market", {
+	events = { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED" },
 	Show = S.Show, Hide = S.Hide, Toggle = S.Toggle,
 	Data = Data,
 	Refresh = S.Refresh,

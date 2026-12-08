@@ -179,7 +179,7 @@ GM.Gathering.ItemVetoed = function(id)
 end
 ''')
 src = open('addons/GoblinMind/PlanQueue.lua', encoding='utf-8').read()
-loader = lua.eval('function(src) return load(src, "PlanQueue") end')(src)
+loader = lua.eval('function(src) return (loadstring or load)(src, "PlanQueue") end')(src)
 lua.execute('GM.Print = GM.Print or function() end GM.View = GM.View or {} GM.View.Register = GM.View.Register or function() end')
 lua.execute(r'''
 local function frameish()
@@ -277,6 +277,34 @@ craft_qty, craft_index, trade_qty, trade_index = lua.execute("""
 """)
 check('skipping reagents keeps the craft output quantity', (craft_qty, craft_index) == (3, 2))
 check('skipping trade stock still reduces its listing', (trade_qty, trade_index) == (0, 2))
+
+print('== solver value inputs ==')
+learned, upper, fallback, fallback_upper = lua.execute("""
+    GM.Auctioning = { Cheapest = function() end }
+    GM.AH.IsCommodity = function() return false end
+    GM.Groups = { GetOps = function() return {} end, EvalOp = function() return nil end }
+    GM.Inventory = {}
+    GM.Model = { Pref = function() end }
+    GM.BagCount = function() return 0 end
+    GetMoney = function() return 1000 end
+    local p50, p90
+    GM.Solver = { Plan = function(_, point, ceiling)
+        p50, p90 = point, ceiling
+        error('captured')
+    end }
+    local function solve(entry)
+        GM.ItemEntry = function() return entry end
+        local ok, err = pcall(GM.PlanQueue.Solve, {}, 1)
+        assert(not ok and err:find('captured', 1, true), err)
+        return p50, p90
+    end
+    local model, modelUpper = solve({ p = 200, p50 = 110, p90 = 140 })
+    local base, baseUpper = solve({ p = 200, p90 = 115 })
+    return model, modelUpper, base, baseUpper
+""")
+check('solver prefers explicit learned quantiles', (learned, upper) == (110, 140))
+check('solver falls back to the legacy point and ceiling',
+      (fallback, fallback_upper) == (200, 115))
 
 print()
 fails = [n for n, ok in CHECKS if not ok]

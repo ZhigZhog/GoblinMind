@@ -26,9 +26,13 @@ for _, name in ipairs({
     "SetTexture", "SetWidth", "SetWordWrap", "SetClipsChildren", "SetSpacing",
 }) do widget[name] = noop end
 local create = CreateFrame
-function CreateFrame(_, _, parent)
+function CreateFrame(kind, _, parent)
     local frame = create()
     frame.parent = parent
+    frame.Hide = widget.Hide
+    if kind == "ScrollFrame" then
+        function frame:SetScrollChild(child) self.scrollChild = child end
+    end
     return setmetatable(frame, { __index = widget })
 end
 function widget:CreateTexture() return CreateFrame(nil, nil, self) end
@@ -67,14 +71,20 @@ local function button(_, text, _, click)
     frame.text = CreateFrame()
     frame.text:SetText(text)
     frame:SetScript("OnClick", click)
+    frame.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
     return frame
 end
 local function panel()
     local frame, title = CreateFrame(), CreateFrame()
-    frame.title, frame.count = title, CreateFrame()
+    frame.title, frame.titleFs, frame.count = title, title, CreateFrame()
     return frame, title
 end
 GM.Widgets = {
+    Tooltip = function(frame, opts)
+        frame:HookScript("OnEnter", opts.show)
+        frame:HookScript("OnLeave", opts.hide)
+    end,
+    BindCommit = function(edit, fn) edit:SetScript("OnEnterPressed", fn) end,
     Window = function(opts)
         local frame, title = panel()
         frame:Hide()
@@ -82,15 +92,37 @@ GM.Widgets = {
         return frame, title
     end,
     Btn = function(_, _, text, click) return button(nil, text, nil, click) end,
+    Button = function(parent, opts)
+        local b = CreateFrame("Button", nil, parent)
+        if opts.fill and GM.Panel then GM.Panel(b, opts.fill) end
+        b.text = b:CreateFontString()
+        b.text:SetText(opts.label)
+        b:SetScript("OnClick", opts.onClick)
+        b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+        b.SetControlSelected = noop
+        return b
+    end,
+    Panel = function(parent, opts)
+        local frame = CreateFrame("Frame", nil, parent)
+        if GM.Panel then GM.Panel(frame, opts.fill, opts.border) end
+        return frame
+    end,
+    Edit = function(parent) return CreateFrame("EditBox", nil, parent) end,
     EditBox = CreateFrame, TitledPanel = panel, ColPanel = panel, ActionBtn = button,
     Segment = button, PaintSeg = noop, AcctAdd = CreateFrame, AcctRow = CreateFrame,
-    Tip = noop, Zebra = noop, HoverTint = noop, ModifiedClick = noop,
+    Tip = noop, ItemTooltip = noop, Zebra = noop, HoverTint = noop, ModifiedClick = noop,
     ScrollText = function(label, off, rows, total)
         label:SetText(format("%d-%d/%d", off + 1, min(off + rows, total), total))
     end,
     Footer = function(label, text) label:SetText(text) end,
     EnsureSwitchBtn = noop,
 }
+function GM.Widgets.RowButton(parent, opts) return GM.Widgets.Button(parent, opts) end
+function GM.Widgets.TextRow(parent, opts)
+    local row = GM.Widgets.RowButton(parent, opts)
+    for _, col in ipairs(opts.cols) do row[col.key] = row:CreateFontString() end
+    return row
+end
 GM.ui = { AttachRoot = CreateFrame, Row = CreateFrame, Text = CreateFrame,
     Adopt = function(_, frame) return frame end }
 GM.FramePark = { Park = noop, Restore = noop }

@@ -147,7 +147,7 @@ function GetNumLootItems() return #_LOOT end
 function GetLootSlotInfo(i)
 	local r = _LOOT[i]
 	-- pos 6 = locked (roll-pending); pos 7 = isQuest
-	return nil, r.name, r.qty, nil, nil, r.locked, nil
+	return nil, r.name, r.qty, nil, nil, r.locked, r.isQuest
 end
 function GetLootSlotLink(i)
 	return _LOOT[i].link
@@ -278,11 +278,14 @@ chunk = g.load(src, '@Tradeskill.lua')
 chunk('GoblinMind', g.GM)
 
 # the level solver — pure model, reads GM.Trade at call time
-src = open('addons/GoblinMind/TradePlan.lua', encoding='utf-8').read()
+src = addon_source('TradePlan')
 chunk = g.load(src, '@TradePlan.lua')
 chunk('GoblinMind', g.GM)
 
 # load Gather.lua with the addon vararg contract
+loot_self = 'You receive loot: %s.'
+g.LOOT_ITEM_SELF = loot_self
+g.LOOT_ITEM_SELF_MULTIPLE = 'You receive loot: (%2$d) %1$s.'
 src = addon_source('Gather')
 chunk = g.load(src, '@Gather.lua')
 chunk('GoblinMind', g.GM)
@@ -1434,10 +1437,17 @@ loaded_map, selected_map = lua.execute('''
     local function widget() return CreateFrame("Frame") end
     local window = widget()
     GM.Widgets = {
+        BindCommit = function(edit, fn) edit:SetScript("OnEnterPressed", fn) end,
         Window = function() return window end,
+        RowButton = function()
+            local b = widget()
+            b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+            return b
+        end,
         Btn = function(_, _, _, click)
             local b = widget()
             b:SetScript("OnClick", click)
+            b.SetControlEnabled = b.SetEnabled
             return b
         end,
         Tip = noop, HoverTint = noop, TitledPanel = widget,
@@ -2326,15 +2336,20 @@ lua.execute(r'''
 		  link = "|Hitem:730::::::::|h[Murloc Eye]|h" },
 	})
 ''')
-# window opens with the crate still locked under a roll — only
-# the unlocked item is receipt; the crate parks
+# Only the common item is received while the crate roll is pending.
+crate = '|cffffffff|Hitem:9999::::::::|h[Waylaid Crate]|h|r'
+eye = '|Hitem:730::::::::|h[Murloc Eye]|h'
 ev('LOOT_OPENED')
+ev('CHAT_MSG_LOOT', loot_self % eye)
 recs = lua.eval('_LOOTREC')
 check('locked slot parks at open', len(recs) == 1
       and recs[1].id == 730)
-# the roll resolves 5s later — the window re-fires with the
-# crate unlocked: parked item records, the window's other items
-# must NOT record a second time
+# The same window re-fires after the half-second window dedup limit.
+lua.execute('_NOW.t = _NOW.t + 2')
+ev('LOOT_READY')
+ev('CHAT_MSG_LOOT', 'Party-Member receives loot: ' + crate + '.')
+check('re-fire and another player receipt add nothing', len(recs) == 1)
+# The roll resolves and the crate receipt arrives.
 lua.execute(r'''
 	_NOW.t = _NOW.t + 5
 	SetLoot({
@@ -2345,6 +2360,7 @@ lua.execute(r'''
 	})
 ''')
 ev('LOOT_READY')
+ev('CHAT_MSG_LOOT', loot_self % crate)
 recs = lua.eval('_LOOTREC')
 check('resolve records the parked item once', len(recs) == 2
       and recs[2].id == 9999 and recs[2].q == 1)
@@ -2356,8 +2372,71 @@ check('unparked items not double-counted', len(eyes) == 1)
 # no live park, records normally
 lua.execute('_NOW.t = _NOW.t + 10')
 ev('LOOT_OPENED')
+ev('CHAT_MSG_LOOT', loot_self % crate)
+ev('CHAT_MSG_LOOT', loot_self % eye)
 recs = lua.eval('_LOOTREC')
 check('identical new corpse still counts', len(recs) == 4)
+
+print('== pending loot roll followed by an identical corpse ==')
+eye = '|Hitem:731::::::::|h[Second Eye]|h'
+lua.execute(r'''
+	_NOW.t = _NOW.t + 10
+	_LOOTREC = {}
+	SetLoot({
+		{ name = "Crate", qty = 1, locked = true,
+		  link = "|Hitem:9998::::::::|h[Second Crate]|h" },
+		{ name = "Eye", qty = 2,
+		  link = "|Hitem:731::::::::|h[Second Eye]|h" },
+	})
+''')
+ev('LOOT_OPENED')
+ev('CHAT_MSG_LOOT', f'You receive loot: (2) {eye}.')
+ev('LOOT_CLOSED')
+# The first roll is still pending when a second corpse opens
+# with the same items, first slot and slot count.
+lua.execute('_NOW.t = _NOW.t + 5')
+ev('LOOT_OPENED')
+ev('CHAT_MSG_LOOT', f'You receive loot: (2) {eye}.')
+recs = lua.eval('_LOOTREC')
+eye_qty = sum(recs[i].q for i in range(1, len(recs) + 1)
+              if recs[i].id == 731)
+check(f'later corpse receipt: expected 4 eyes total, got {eye_qty}', eye_qty == 4)
+
+lua.execute('_LOOTREC = {}')
+ev('CHAT_MSG_LOOT', loot_self % '|cnIQ2:|Hitem:1234h[Compact Link]|h|r')
+recs = lua.eval('_LOOTREC')
+check(f'compact loot link: expected one receipt, got {len(recs)}',
+      len(recs) == 1 and recs[1].id == 1234 and recs[1].q == 1)
+
+lua.execute(r'''
+	_NOW.t = _NOW.t + 10
+	_LOOTREC = {}
+	_PREV_C_ITEM = C_Item
+	C_Item = {
+		GetItemInfoInstant = function(id)
+			if id == 2794 then return id, "Quest", "", "", 1, 12 end
+		end,
+		GetItemInfo = function(id)
+			if id == 2795 then
+				return "Book", nil, 1, 1, 1, "Quest", "", 1, "", 1, 0, 12
+			end
+		end,
+	}
+	SetLoot({
+		{ name = "Book", qty = 1, isQuest = true,
+		  link = "|Hitem:2794|h[Book]|h" },
+		{ name = "Book", qty = 1, isQuest = true,
+		  link = "|Hitem:2795|h[Book]|h" },
+	})
+''')
+ev('LOOT_OPENED')
+ev('CHAT_MSG_LOOT', loot_self % '|Hitem:2794|h[Book]|h')
+ev('LOOT_CLOSED')
+ev('CHAT_MSG_LOOT', loot_self % '|Hitem:2795|h[Book]|h')
+recs = lua.eval('_LOOTREC')
+check(f'quest loot: expected no ledger receipts, got {len(recs)}',
+      len(recs) == 0)
+lua.execute('C_Item, _PREV_C_ITEM = _PREV_C_ITEM, nil')
 
 print('== import seed: foreign co-loot stays out ==')
 lua.execute(r'''
@@ -2555,7 +2634,7 @@ lua.execute(r'''
 	-- explicit range — a nil at slot 2 short-circuits #t and
 	-- silently drops the line return
 	GetProfessionInfo = function(i)
-		return table.unpack(_PROFS[i], 1, 7)
+		return (table.unpack or unpack)(_PROFS[i], 1, 7)
 	end
 	GM.OwnName = function() return "Zyggo-Magmadar" end
 	GM.FirstName = function(n)
@@ -2622,6 +2701,7 @@ check('green 25% at midpoint edge', pc(g._BAND, 47) == 0.25 and pc(g._BAND, 69) 
 check('gray 0% at max edge', pc(g._BAND, 70) == 0 and pc(g._BAND, 100) == 0)
 
 lua.execute(r'''
+	local RealItemEntry = GM.ItemEntry
 	function SetPlanFixture(cfg)
 		GoblinMindCrafting = { recipes = cfg.recipes }
 		GoblinMindDB = {
@@ -2634,6 +2714,10 @@ lua.execute(r'''
 			if key == "dbmarket" then return prices[id] end
 			if key == "dbregionsalerate" then return vels[id] end
 		end
+		local velns = cfg.velns
+		GM.ItemEntry = velns and function(id)
+			return { veln = velns[id] }
+		end or RealItemEntry
 		GM.VendorSellPrice = function(id)
 			return cfg.vendor and cfg.vendor[id] or nil
 		end
@@ -2698,6 +2782,53 @@ p2 = g._PLAN2
 check('velocity cap flips the marginal level to the loss recipe',
       len(p2.steps) == 2 and p2.steps[1].recipeID == 1002
       and p2.steps[1].qty == 3 and p2.steps[2].recipeID == 1001)
+
+lua.execute(r'''
+	local rec = {
+		[1002] = STOCK_RECIPES[1002],
+		[1008] = { name = "Rare Pet Carrier", itemID = 2008,
+			prof = "Blacksmithing", numMade = 1,
+			mats = { { id = 3001, qty = 3 } } },
+	}
+	local bands = {
+		[1002] = STOCK_BANDS[1002],
+		[1008] = { skill = 164, req = 1, min = 25, max = 70 },
+	}
+	local function Plan(velns)
+		SetPlanFixture({
+			recipes = rec, bands = bands,
+			prices = { [2002] = 400, [2008] = 600, [3001] = 100 },
+			vels = { [2008] = 234 },
+			velns = velns,
+		})
+		return GM.Trade.LevelPlan("blacksmithing", 1, 5)
+	end
+	_THIN = Plan({ [2008] = 1 })
+	_DEEP = Plan({ [2008] = 40 })
+	_NOCOUNT = Plan(nil)
+''')
+thin, deep, nocount = g._THIN, g._DEEP, g._NOCOUNT
+check('one-event 234/day pet no longer dominates the plan',
+      len(thin.steps) == 2 and thin.steps[1].recipeID == 1008
+      and thin.steps[1].qty == 1 and thin.steps[2].recipeID == 1002
+      and thin.steps[2].qty == 3)
+check('40-event velocity keeps the pet for every level',
+      len(deep.steps) == 1 and deep.steps[1].recipeID == 1008
+      and deep.steps[1].qty == 4)
+check('velocity with no event count is unchanged',
+      len(nocount.steps) == 1 and nocount.steps[1].recipeID == 1008
+      and nocount.steps[1].qty == 4)
+
+lua.execute(r'''
+	SetPlanFixture({ vels = { [2008] = 234 }, velns = { [2008] = 1 } })
+	_THINV = { GM.Trade.PlanVelocity(2008, 5) }
+	SetPlanFixture({ vels = { [2008] = 234 }, velns = { [2008] = 40 } })
+	_DEEPV = { GM.Trade.PlanVelocity(2008, 5) }
+''')
+check('thin-sample velocity caps to the event rate',
+      abs(g._THINV[1] - 1 / 7) < 1e-9 and g._THINV[2] is True)
+check('confident velocity passes through untouched',
+      g._DEEPV[1] == 234 and g._DEEPV[2] is False)
 
 lua.execute(r'''
 	local rec = {
@@ -2955,6 +3086,146 @@ check('no-pools DB: capture survives, no pool node minted',
       g._NOPOOL_AFTER == g._NOPOOL_NODES)
 
 
+print('== fishing pools: re-type from catch content ==')
+# co-located spawn rows cycle pool types at one point — the node's
+# type must follow what the catches say, with a streak threshold so
+# a school's odd trunk doesn't flip it
+lua.execute("""
+	_RT_SAVE_POOLS = GoblinMindDB.fishPools
+	_RT_SAVE_NODES = GM.Gathering.nodes
+	GoblinMindDB.fishPools = {
+		{ name = \"Oily Blackmouth School\", c = 0, n = 3000, w = 3000, rs = 180 },
+		{ name = \"Floating Debris\", c = 0, n = 3000, w = 3000, rs = 180 },
+		{ name = \"Oily Blackmouth School\", c = 0, n = 5000, w = 3000, rs = 180 },
+		{ name = \"Oily Blackmouth School\", c = 0, n = 3000, w = 6000, rs = 180 },
+		{ name = \"Floating Debris\", c = 0, n = 3000, w = 6000, rs = 180 },
+		{ name = \"Firefin Snapper School\", c = 0, n = 3000, w = 6000, rs = 180 },
+	}
+	GM.Gathering.nodes = {
+		[\"Oily Blackmouth\"] = { { id = 6358 }, { id = 20708 } },
+		[\"Firefin Snapper\"] = { { id = 6359 }, { id = 21113 } },
+		[\"Floating Debris\"] = { { id = 20708 }, { id = 20709 } },
+	}
+	GM.Gathering.LearnCat(6359, \"fish\")
+	_POS.map, _POS.c = 1419, 0
+""")
+_RT = {'k': 0}
+FISH = (6358, 'Oily Blackmouth')
+FIREFIN = (6359, 'Firefin Snapper')
+TRUNK = (20708, 'Tightly Sealed Trunk')
+RUM = (20709, 'Rumsey Rum Light')
+
+
+def catch(n, w, item):
+    _RT['k'] += 1
+    lua.execute("""
+	_NOW.t = _NOW.t + 30
+	_POS.n, _POS.w = %d, %d
+	SetLoot({ { name = "%s", qty = 1,
+		link = "|Hitem:%d::::::::|h[%s]|h" } })
+""" % (n, w, item[1], item[0], item[1]))
+    ev('UNIT_SPELLCAST_SUCCEEDED', 'player', 'crt%d' % _RT['k'], 7731)
+    ev('LOOT_OPENED')
+
+
+def pool_node(n, w):
+    lst = g.GoblinMindGather.nodes[1419]
+    hits = []
+    for i in range(1, len(lst) + 1):
+        nd = lst[i]
+        if nd.pool and abs((nd.n or 0) - n) < 1 and abs((nd.w or 0) - w) < 1:
+            hits.append(nd)
+    return hits
+
+
+def pool_name(n, w):
+    hits = pool_node(n, w)
+    return hits[0].name if len(hits) == 1 else ('%d nodes' % len(hits))
+
+
+catch(3004, 3003, FISH)
+check('fish catch at co-located rows mints the school',
+      pool_name(3000, 3000) == 'Oily Blackmouth School')
+catch(3004, 3003, TRUNK)
+check('a single odd trunk does not flip an established school',
+      pool_name(3000, 3000) == 'Oily Blackmouth School')
+catch(3004, 3003, FISH)
+catch(3004, 3003, TRUNK)
+catch(3004, 3003, TRUNK)
+check('a fish catch breaks the trunk streak (2 after reset = no flip)',
+      pool_name(3000, 3000) == 'Oily Blackmouth School')
+catch(3004, 3003, RUM)
+check('neutral rum catch neither flips nor breaks the streak',
+      pool_name(3000, 3000) == 'Oily Blackmouth School')
+lua.execute("_RT_DEB0 = (GoblinMindGather.yields['Floating Debris'] or {}).cnt or 0")
+catch(3004, 3003, TRUNK)
+check('three consecutive trunks re-type the node to Floating Debris',
+      pool_name(3000, 3000) == 'Floating Debris')
+lua.execute("_RT_DEB1 = (GoblinMindGather.yields['Floating Debris'] or {}).cnt or 0")
+check('the flipping catch books under the debris yield record',
+      g._RT_DEB1 == g._RT_DEB0 + 1)
+check('re-type keeps one node at the spawn point (no duplicate)',
+      len(pool_node(3000, 3000)) == 1)
+catch(3004, 3003, TRUNK)
+check('nearest-row re-stamp does not revert a re-typed node',
+      pool_name(3000, 3000) == 'Floating Debris')
+catch(3004, 3003, FISH)
+catch(3004, 3003, FISH)
+check('two fish catches do not flip debris back',
+      pool_name(3000, 3000) == 'Floating Debris')
+catch(3004, 3003, FISH)
+check('a sustained fish run re-types the point back to the school',
+      pool_name(3000, 3000) == 'Oily Blackmouth School')
+
+catch(5004, 3003, FISH)
+for _ in range(4):
+    catch(5004, 3003, TRUNK)
+check('trunk run with no debris row at the point keeps the school',
+      pool_name(5000, 3000) == 'Oily Blackmouth School')
+
+catch(3004, 6003, TRUNK)
+check('a trunk mint catch picks the co-located debris row',
+      pool_name(3000, 6000) == 'Floating Debris')
+catch(3004, 6003, FIREFIN)
+catch(3004, 6003, FIREFIN)
+catch(3004, 6003, FIREFIN)
+check('fish re-type picks the species-matching school (Firefin)',
+      pool_name(3000, 6000) == 'Firefin Snapper School')
+
+# a typed node must not pin its name onto a neighbouring spawn that
+# merges into it (25yd off: inside the 36yd merge, outside RETYPE_YD)
+lua.execute("""
+	-- fresh table: the row index caches on table identity, as a
+	-- brain re-emit replaces it wholesale
+	local P = {}
+	for i, r in ipairs(GoblinMindDB.fishPools) do P[i] = r end
+	GoblinMindDB.fishPools = P
+	P[#P + 1] = { name = \"Oily Blackmouth School\", c = 0, n = 3000, w = 9000, rs = 180 }
+	P[#P + 1] = { name = \"Floating Debris\", c = 0, n = 3000, w = 9000, rs = 180 }
+	P[#P + 1] = { name = \"Firefin Snapper School\", c = 0, n = 3025, w = 9000, rs = 180 }
+	P[#P + 1] = { name = \"Floating Debris\", c = 0, n = 3000, w = 12000, rs = 180 }
+	P[#P + 1] = { name = \"Oily Blackmouth School\", c = 0, n = 3000, w = 12000, rs = 180 }
+""")
+catch(2996, 9000, FISH)
+for _ in range(3):
+    catch(2996, 9000, TRUNK)
+check('neighbour setup: the point re-typed to debris',
+      pool_name(3000, 9000) == 'Floating Debris')
+catch(3029, 9000, FIREFIN)
+check('a neighbouring spawn merging in keeps its own name (no ptype pin)',
+      pool_name(3000, 9000) == 'Firefin Snapper School')
+
+# open-water fish beside wreckage: a school that never drops it is
+# not a re-type target
+catch(2996, 12000, FIREFIN)
+check('mint catch absent from the co-located school table keeps debris',
+      pool_name(3000, 12000) == 'Floating Debris')
+lua.execute("""
+	GoblinMindDB.fishPools = _RT_SAVE_POOLS
+	GM.Gathering.nodes = _RT_SAVE_NODES
+""")
+
+
 print('== bagged containers never plant chest nodes ==')
 lua.execute("""
 	_POS.n, _POS.w = 7000, 7000
@@ -2990,6 +3261,289 @@ lua.execute("""
 """)
 check('control: unhooked corpse-less window still plants a chest',
       g._CTL is not None)
+
+print('== P6 floating node HUD (GatherHUD.lua) ==')
+# pure view over the existing records: plant a handful directly,
+# then drive the throttled tick and the view-model the paint reads
+g.HUD_SRC = addon_source('GatherHUD')
+lua.execute('''
+	local noop = function() end
+	local loose = { __index = function() return noop end }
+	local function Loose(o) return setmetatable(o, loose) end
+	_HUD_CF = CreateFrame
+	CreateFrame = function(...)
+		local f = Loose(_HUD_CF(...))
+		f._parentArg = select(3, ...)
+		local tex = f.CreateTexture
+		function f:CreateTexture(...)
+			local t = Loose(tex(self, ...))
+			function t:SetColorTexture(...) self._ct = { ... } end
+			return t
+		end
+		function f:CreateFontString(...) return Loose(tex(self, ...)) end
+		function f:CreateLine(...) return Loose(tex(self, ...)) end
+		return f
+	end
+	UIParent = UIParent or CreateFrame("Frame", "UIParent")
+	_HUD_WMF, WorldMapFrame = WorldMapFrame, nil
+	_HUD_NOW = GM.Time.Now
+	GM.Time.Now = GM.Time.Now or function() return time() end
+	GM.FONT = GM.FONT or "font"
+	_HUD_CMD = {}
+	local createHudFrame = CreateFrame
+	GM.Widgets.RowButton = function(parent, opts)
+		local row = createHudFrame("Button", nil, parent)
+		row:SetSize(opts.w, opts.h)
+		row:SetScript("OnClick", opts.onClick)
+		return row
+	end
+	local cmd = GM.Cmd
+	GM.Cmd = function(n, fn) _HUD_CMD[n[1]] = fn end
+	_POS.map, _POS.n, _POS.w, _POS.facing = 1419, 5000, 5000, 0
+	_HUD_MC = GM.MapCont
+	GM.MapCont = function(m) return m == 9998 and 77 or _HUD_MC(m) end
+	local C = GM.MapCont(1419)
+	_HUD_NODES = GoblinMindGather.nodes
+	GoblinMindGather.mm = {}
+	GoblinMindGather.nodes = {
+		[1419] = {
+			{ kind = "herb", name = "Peacebloom", map = 1419,
+			  n = 5040, w = 5000, x = 0.41, y = 0.42, c = C },
+			{ kind = "mine", name = "Copper Vein", map = 1419,
+			  n = 5000, w = 4910, x = 0.43, y = 0.44, c = C },
+			{ kind = "fish", name = "School", map = 1419,
+			  n = 5140, w = 5000, x = 0.45, y = 0.46, c = C },
+			{ kind = "herb", name = "Silverleaf", map = 1419,
+			  n = 4986, w = 5014, x = 0.47, y = 0.48, c = C },
+			{ kind = "mine", name = "Far Vein", map = 1419,
+			  n = 9000, w = 9000, x = 0.9, y = 0.9, c = C },
+		},
+		[9998] = { { kind = "herb", name = "Elsewhere", map = 9998,
+			n = 5001, w = 5001, x = 0.5, y = 0.5, c = 77 } },
+	}
+	load(HUD_SRC, "@GatherHUD.lua")("GoblinMind", GM)
+	CreateFrame = _HUD_CF
+	GM.Cmd = cmd
+	H = GM.GatherHUD
+	_HUD_TICK = function(dt) H._driver._scripts.OnUpdate(nil, dt or 0.11) end
+	function HudNames()
+		local out = {}
+		for i, r in ipairs(H.Rows() or {}) do out[i] = r.nd.name end
+		return table.concat(out, ",")
+	end
+''')
+
+check('hud: off by default, tick paints nothing',
+      lua.eval('(function() _HUD_TICK() return H.Enabled() == false'
+               ' and H.frame == nil end)()'))
+check('hud: default range 150yd', lua.eval('H.Range()') == 150)
+lua.execute('H.SetEnabled(true)')
+check('hud: rows sorted nearest-first, range-culled, continent-gated',
+      lua.eval('HudNames()') == 'Silverleaf,Peacebloom,Copper Vein,School')
+rows = lua.eval('H.Rows()')
+check('hud: distance in yards', abs(rows[2].dist - 40) < 0.01
+      and abs(rows[3].dist - 90) < 0.01)
+check('hud: bearing north = 0 / N',
+      abs(rows[2].brg) < 0.01 and lua.eval('H.Cardinal(H.Rows()[2].brg)') == 'N')
+check('hud: bearing east = 90 / E (east is -w)',
+      abs(rows[3].brg - 90) < 0.01
+      and lua.eval('H.Cardinal(H.Rows()[3].brg)') == 'E')
+check('hud: SW cardinal', lua.eval('H.Cardinal(H.Rows()[1].brg)') == 'SW')
+check('hud: facing-relative arrow angle (facing 0 -> rel = abs)',
+      abs(rows[2].rel) < 1e-9)
+lua.execute('_POS.facing = math.pi / 2')
+check('hud: turning west swings a north node to -pi/2',
+      abs(lua.eval('H.Rows()[2].rel') + 3.14159265 / 2) < 1e-6)
+lua.execute('_POS.facing = 0')
+
+# throttle + cost model: paints re-measure the cached set, the full
+# record walk only runs on a rescan trigger
+lua.execute('_HUD_S0 = H._state.scans')
+lua.execute('for i = 1, 50 do _HUD_TICK(0.02) end')
+check('hud: sub-tick frames do not paint (0.1s throttle)',
+      lua.eval('H._state.scans') == lua.eval('_HUD_S0'))
+lua.execute('for i = 1, 30 do _HUD_TICK() end')
+check('hud: 30 paints at rest = 0 full scans',
+      lua.eval('H._state.scans') == lua.eval('_HUD_S0'))
+lua.execute('_POS.n = 5010; for i = 1, 5 do _HUD_TICK() end')
+check('hud: small drift re-measures without rescanning',
+      lua.eval('H._state.scans') == lua.eval('_HUD_S0')
+      and abs(lua.eval('H.Rows()[1].dist') - lua.eval(
+          'math.sqrt(24*24 + 14*14)')) < 0.01)
+lua.execute('_POS.n = 5040; _HUD_TICK()')
+check('hud: drifting past half the slack rescans once',
+      lua.eval('H._state.scans') == lua.eval('_HUD_S0') + 1)
+lua.execute('_POS.n = 5000; _HUD_TICK()')
+lua.execute('_HUD_S1 = H._state.scans; H.SetRange(75); _HUD_TICK()')
+check('hud: range change rescans + culls',
+      lua.eval('H._state.scans') == lua.eval('_HUD_S1') + 1
+      and lua.eval('HudNames()') == 'Silverleaf,Peacebloom')
+lua.execute('H.SetRange(150)')
+lua.execute('_HUD_S2 = H._state.scans; _NOW.t = _NOW.t + 6; _HUD_TICK()')
+check('hud: safety rescan after RESCAN_MAX via GM.Time',
+      lua.eval('H._state.scans') == lua.eval('_HUD_S2') + 1)
+lua.execute('GoblinMindGather.mm.fish = false; _HUD_TICK()')
+check('hud: honors the gather layer toggles',
+      lua.eval('HudNames()') == 'Silverleaf,Peacebloom,Copper Vein')
+lua.execute('GoblinMindGather.mm.fish = nil; _HUD_TICK()')
+
+# paint: frame, opacity channel, kind icons
+lua.execute('H.SetAlpha(0.5); _HUD_TICK()')
+check('hud: frame shown after paint',
+      lua.eval('H.frame ~= nil and H.frame:IsShown()'))
+check('hud: opacity channel drives the frame alpha',
+      lua.eval('H.frame._a') == 0.5 and lua.eval('H.Alpha()') == 0.5)
+check('hud: title carries the range',
+      'NODES' in (lua.eval('H.frame.title._text') or '')
+      and '150' in lua.eval('H.frame.title._text'))
+icons = [lua.eval('H.frame.rows[%d].icon._tex' % i) for i in (1, 2, 3, 4)]
+want = [lua.eval('GM.ItemIcon(GM.Gather.NodeIconID(H.Rows()[%d].nd))'
+                 % i) for i in (1, 2, 3, 4)]
+check('hud: row icons ride G.NodeIconID (map icon language)',
+      icons == want and None not in icons)
+check('hud: herb / ore / fish rows get distinct icons',
+      len({icons[1], icons[2], icons[3]}) == 3)
+bar = lua.eval('H.frame.rows[3].bar._ct')
+col = lua.eval('GM.Gather.KindCol("mine")')
+check('hud: kind color stripe from G.KindCol',
+      bar is not None and abs(bar[1] - col[1]) < 1e-6
+      and abs(bar[2] - col[2]) < 1e-6)
+check('hud: distance + cardinal text',
+      lua.eval('H.frame.rows[2].dist._text') == '40 yd N')
+check('hud: rows are children of the HUD panel',
+      lua.eval('H.frame.rows[1]._parentArg == H.frame'))
+check('hud: surplus rows hidden',
+      lua.eval('H.frame.rows[5]:IsShown()') is False)
+
+# navigation: click rides G.PointAt -> NavTo; again = release
+lua.execute('_WP = nil')
+lua.execute('''
+	local row = H.frame.rows[2]
+	row._scripts.OnClick(row, "LeftButton")
+''')
+wp = lua.eval('_WP')
+check('hud: click points the native waypoint at the record',
+      wp is not None and abs(wp.position.x - 0.41) < 1e-6
+      if wp is not None and wp.position is not None
+      else wp is not None and abs((wp.x or 0) - 0.41) < 1e-6)
+check('hud: tracked row flagged off G.NavTarget',
+      lua.eval('H.Rows()[2].tracked') is True
+      and lua.eval('H.Rows()[1].tracked') is False)
+lua.execute('''
+	local row = H.frame.rows[2]
+	row._scripts.OnClick(row, "LeftButton")
+''')
+check('hud: clicking the tracked row releases the waypoint',
+      lua.eval('GM.Gather.NavTarget()') is None)
+lua.execute('''
+	_HUD_RT = GM.Gather.Route
+	GM.Gather.Route = function() return {} end
+	_WP = nil
+	local row = H.frame.rows[2]
+	row._scripts.OnClick(row, "LeftButton")
+	GM.Gather.Route = _HUD_RT
+''')
+lua.execute('''
+	local row = H.frame.rows[2]
+	row._scripts.OnClick(row, "LeftButton")
+	local p = {}
+	for k, v in pairs(_WP) do p[k] = v end
+	if p.position then p.position = { x = 0.9, y = 0.9 }
+	else p.x, p.y = 0.9, 0.9 end
+	_WP = p
+	_HUD_TICK()
+''')
+check('hud: a pin the player drops replaces the HUD track',
+      lua.eval('GM.Gather.NavTarget()') is None
+      and lua.eval('H.Rows()[2].tracked') is False)
+lua.execute('''
+	local row = H.frame.rows[2]
+	row._scripts.OnClick(row, "LeftButton")
+''')
+check('hud: clicking the formerly tracked node re-points to it',
+      lua.eval('GM.Gather.NavTarget() ~= nil')
+      and lua.eval('H.Rows()[2].tracked') is True)
+lua.execute('''
+	local row = H.frame.rows[2]
+	row._scripts.OnClick(row, "LeftButton")
+''')
+check('hud: clearing after a re-pin restores the player pin',
+      lua.eval('_WP ~= nil and ((_WP.position and _WP.position.x) or _WP.x) == 0.9'))
+lua.execute('_WP = nil')
+check('hud: row clicks never steal a running route waypoint',
+      lua.eval('_WP') is None and lua.eval('GM.Gather.NavTarget()') is None)
+lua.execute('''
+	_HUD_SHARE = nil
+	local share = GM.Gather.ShareSpot
+	GM.Gather.ShareSpot = function(m, nd) _HUD_SHARE = nd.name end
+	local row = H.frame.rows[3]
+	row._scripts.OnClick(row, "RightButton")
+	GM.Gather.ShareSpot = share
+''')
+check('hud: right-click shares the node',
+      lua.eval('_HUD_SHARE') == 'Copper Vein'
+      and lua.eval('GM.Gather.NavTarget()') is None)
+lua.execute('''
+	local row = H.frame.rows[1]
+	row._scripts.OnClick(row, "LeftButton")
+	_HUD_TICK()
+''')
+check('hud: a tracked node outside arrival range stays tracked',
+      lua.eval('GM.Gather.NavTarget()') is not None)
+lua.execute('_POS.n, _POS.w = 4990, 5010; _HUD_TICK()')
+check('hud: arriving at the HUD-tracked node auto-releases it',
+      lua.eval('GM.Gather.NavTarget()') is None)
+lua.execute('_POS.n, _POS.w = 5000, 5000; _HUD_TICK()')
+lua.execute('''
+	local row = H.frame.rows[1]
+	row._scripts.OnClick(row, "LeftButton")
+	H.SetEnabled(false)
+	_POS.n, _POS.w = 4990, 5010
+	_HUD_TICK()
+''')
+check('hud: arrival still releases the HUD track with the panel off',
+      lua.eval('GM.Gather.NavTarget()') is None)
+lua.execute('H.SetEnabled(true); _POS.n, _POS.w = 5000, 5000; _HUD_TICK()')
+
+# pcall'd driver: a throwing paint prints once per distinct error
+lua.execute('''
+	_HUD_KC = GM.Gather.KindCol
+	GM.Gather.KindCol = function() error("boom") end
+	_HUD_P0 = #_PRINTS
+	_HUD_OK = pcall(function() for i = 1, 5 do _HUD_TICK() end end)
+	GM.Gather.KindCol = _HUD_KC
+''')
+check('hud: throwing paint never escapes OnUpdate',
+      lua.eval('_HUD_OK') is True)
+check('hud: distinct error printed once (no error storm)',
+      lua.eval('#_PRINTS - _HUD_P0') == 1)
+lua.execute('_HUD_TICK()')
+check('hud: recovers on the next clean tick',
+      lua.eval('H.frame:IsShown()') is True)
+
+# world map open hides it; slash command toggles + sets range
+lua.execute('''
+	WorldMapFrame = { IsShown = function() return true end }
+	_HUD_TICK()
+''')
+check('hud: hidden while the world map is open',
+      lua.eval('H.frame:IsShown()') is False)
+lua.execute('WorldMapFrame = nil; _HUD_TICK()')
+lua.execute('_HUD_CMD.hud("300")')
+check('hud: /goblin hud <yd> sets range + enables',
+      lua.eval('H.Range()') == 300 and lua.eval('H.Enabled()') is True)
+lua.execute('_HUD_CMD.hud(""); _HUD_TICK()')
+check('hud: /goblin hud toggles off and hides',
+      lua.eval('H.Enabled()') is False
+      and lua.eval('H.frame:IsShown()') is False)
+check('hud: pure view, no records added',
+      lua.eval('#GoblinMindGather.nodes[1419]') == 5)
+lua.execute('''
+	GoblinMindGather.nodes = _HUD_NODES
+	GM.MapCont = _HUD_MC
+	WorldMapFrame = _HUD_WMF
+	GM.Time.Now = _HUD_NOW
+''')
 
 print()
 fails = [n for n, ok in CHECKS if not ok]

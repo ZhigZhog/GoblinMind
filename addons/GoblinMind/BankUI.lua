@@ -70,11 +70,9 @@ local function StackRows(slots)
 end
 
 local function MakeRow(parent, i, arrow)
-	local row = CreateFrame("Button", nil, parent)
-	row:SetSize(304, ROW_H - 2)
+	local row = W.RowButton(parent, { w = 304, h = ROW_H - 2,
+		stripe = i, highlight = true, itemField = "tipID" })
 	row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
-	W.Zebra(row, i)
-	W.HoverTint(row)
 	W.ModifiedClick(row, function() return row.tipID end)
 	row.icon = row:CreateTexture(nil, "ARTWORK")
 	row.icon:SetSize(16, 16)
@@ -91,22 +89,11 @@ local function MakeRow(parent, i, arrow)
 	row.wh = GM.MakeFontString(row, GM.FONT, 9, "textDim")
 	row.wh:SetPoint("LEFT", 212, 0)
 	row.name:SetWordWrap(false)
-	local act = CreateFrame("Button", nil, row)
-	act:SetSize(36, 16)
+	local act = W.Button(row, { w = 36, h = 16,
+		size = 10, textColor = "accent", fill = "contHigh" })
 	act:SetPoint("RIGHT", -4, 0)
-	GM.Panel(act, "contHigh")
-	act.text = GM.MakeFontString(act, GM.FONT_BOLD, 10, "accent")
-	act.text:SetPoint("CENTER")
 	act.text:SetText(arrow)
 	row.act = act
-	row:SetScript("OnEnter", function(self)
-		if self.tipID then
-			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-			GameTooltip:SetItemByID(self.tipID)
-			GameTooltip:Show()
-		end
-	end)
-	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	return row
 end
 
@@ -217,7 +204,7 @@ local function Fill(rows, vis, scrollKey, toScope)
 			row.qty:SetText("×" .. r.qty)
 			row.wh:SetText(r.wh or "")
 			local src = { bag = r.bag, slot = r.slot, itemID = r.id, count = r.qty }
-			row.act:SetScript("OnClick", function()
+			row.act:SetAction(function()
 				if GM.Banking.MoveTo(src, toScope) then
 					GM.Time.After(0.2, BU.Refresh)
 				end

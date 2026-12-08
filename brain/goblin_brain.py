@@ -27,6 +27,7 @@ import math
 import logging.handlers
 import os
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -66,6 +67,7 @@ def setup_logging(verbose=False, log_path=None):
 
 CHUNK_RE = re.compile(
     r'select\(2, \.\.\.\)\.LoadData\("([^"]+)","([^"]+)",\[\[(.*)\]\]\)')
+APPDATA_SETTLE_SECONDS = 20
 
 
 # ---------- mini Lua table-literal parser ----------
@@ -269,6 +271,12 @@ DROP_SOURCES_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'drop_sources.json')
 VENDOR_INF_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'vendor_inf.json')
+ML_MODELS_PATH = os.path.join(os.path.dirname(
+    os.path.abspath(__file__)), 'ml_models.json')
+# the ml_models.json contract this brain reads (brain/ml/export.py
+# writes it); any other version is refused and the heuristics stand
+ML_MODEL_V = 4
+_ML_CACHE = {}
 
 
 def load_recipe_sources():
@@ -354,6 +362,87 @@ def load_vendor_buy(path):
     return out
 
 
+def load_ml_models():
+    """The trained-model artifact {model_v, trained_t, metrics, weights}
+    or None. None — missing, unreadable, malformed or an unknown model_v
+    — means every emit field keeps its heuristic value. Re-read only
+    when the file changes; a refusal logs once per file version."""
+    try:
+        st = os.stat(ML_MODELS_PATH)
+    except OSError:
+        return None
+    sig = (st.st_mtime_ns, st.st_size)
+    if _ML_CACHE.get('sig') == sig:
+        return _ML_CACHE['art']
+    art = None
+    try:
+        with open(ML_MODELS_PATH, encoding='utf-8') as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError) as e:
+        LOG.warning('ml_models.json unreadable (%s) — heuristics only', e)
+    else:
+        if (not isinstance(raw, dict) or type(raw.get('model_v')) is not int
+                or raw['model_v'] != ML_MODEL_V):
+            LOG.warning('ml_models.json model_v %r is not %d — refused, '
+                        'heuristics only',
+                        raw.get('model_v') if isinstance(raw, dict) else raw,
+                        ML_MODEL_V)
+        elif not (isinstance(raw.get('weights'), dict)
+                  and isinstance(raw.get('metrics'), dict)):
+            LOG.warning('ml_models.json lacks weights/metrics — refused')
+        else:
+            art = raw
+    _ML_CACHE.clear()
+    _ML_CACHE.update(sig=sig, art=art)
+    return art
+
+
+def _load_value_model(now):
+    art = load_ml_models()
+    value = art and art['weights'].get('value')
+    if value is None or not art:
+        return None, None
+    if __package__:
+        from . import value_model
+    else:
+        import value_model
+    trained = art.get('trained_t')
+    if (not value_model.finite(trained)
+            or not 0 <= now - trained < value_model.MAX_MODEL_AGE):
+        return None, None
+    if 'predictor' not in _ML_CACHE:
+        try:
+            _ML_CACHE['predictor'] = value_model.Predictor(value)
+        except (TypeError, KeyError, ValueError, OverflowError) as exc:
+            LOG.warning('ml_models.json value model refused (%s) — heuristics only', exc)
+            _ML_CACHE['predictor'] = None
+    return _ML_CACHE['predictor'], value_model
+
+
+def _load_demand_model(now):
+    art = load_ml_models()
+    demand = art and art['weights'].get('demand')
+    if demand is None or not art:
+        return None, None
+    if __package__:
+        from . import demand_model
+    else:
+        import demand_model
+    trained = art.get('trained_t')
+    if (not demand_model.finite(trained)
+            or not 0 <= now - trained < demand_model.MAX_MODEL_AGE):
+        return None, None
+    if 'demand_predictor' not in _ML_CACHE:
+        try:
+            _ML_CACHE['demand_predictor'] = \
+                demand_model.Predictor(demand)
+        except (TypeError, KeyError, ValueError, OverflowError) as exc:
+            LOG.warning('ml_models.json demand model refused (%s) — '
+                        'heuristics only', exc)
+            _ML_CACHE['demand_predictor'] = None
+    return _ML_CACHE['demand_predictor'], demand_model
+
+
 def load_vendor_inf():
     """infinite-supply item set — a frozen artifact (`vendor_inf.json`,
     built by import_vendor_db.py from npc_vendor maxcount=0 rows).
@@ -432,11 +521,7 @@ def tsm_items(chunks, realm=None):
             # emitted copper values as "units/day" (vel=6600 on dead
             # items). Absent rate data stays nil, honestly.
             vel = region.get('regionSoldPerDay')
-            out = {
-                'p': p,
-                'p10': int(p * 0.85),   # placeholder band until the model lands
-                'p90': int(p * 1.15),
-            }
+            out = {'p': p, 'p10': int(p * 0.85), 'p90': int(p * 1.15)}
             # v2: pass every source field through with compact keys — the
             # pricing engine resolves db* names to these (see Pricing.lua)
             for k, v in (
@@ -454,14 +539,9 @@ def tsm_items(chunks, realm=None):
                     out[k] = v
             if vel:  # dbregionsalerate
                 out['vel'] = round(vel) if vel >= 10 else round(vel, 1)
-            mb = rec.get('minBuyout')
-            if mb and mb < p * 0.85:
-                out['reset'] = {
-                    'below': mb,
-                    'maxN': rec.get('numAuctions') or 10,
-                    'ev': int((p * 0.95 - mb) * min(
-                        rec.get('numAuctions') or 1, max(vel or 1, 1))),
-                }
+            sig = reset_signal(out)
+            if sig:
+                out['reset'] = sig
             items[item_id] = out
         items_by_scope[scope] = items
     return items_by_scope, data_age, realm_age, region_age
@@ -564,6 +644,55 @@ def write_db(db, out_path):
 
 
 def _encode_db(db):
+    def invalid(path, expected):
+        message = f'refusing to emit GoblinMindDB: {path} must be {expected}'
+        LOG.error('%s', message)
+        raise ValueError(message)
+
+    def number(value):
+        return type(value) is int or (type(value) is float and math.isfinite(value))
+
+    scopes = [('items', db.get('items', {}))]
+    scopes.extend((f'realms[{scope!r}].items', rows.get('items', {}))
+                  for scope, rows in db.get('realms', {}).items())
+    for path, items in scopes:
+        for iid, row in items.items():
+            if 'reset' not in row:
+                continue
+            signal = row['reset']
+            where = f'{path}[{iid!r}].reset'
+            if (not isinstance(signal, dict) or not number(signal.get('a'))
+                    or not isinstance(signal.get('as'), str)):
+                invalid(where, 'an in-house reset table with numeric a and string as')
+            for key in (*RESET_FACTS, 'below', 'gap', 'ev', 'uc', 'eq',
+                        'q', 'c'):
+                if key in signal and not number(signal[key]):
+                    invalid(f'{where}.{key}', 'numeric')
+
+    for scope, rows in db.get('realms', {}).items():
+        plan = rows.get('plan')
+        if plan is None:
+            continue
+        where = f'realms[{scope!r}].plan'
+        if (not isinstance(plan, dict) or not number(plan.get('b'))
+                or not isinstance(plan.get('p'), list)):
+            invalid(where, 'a table with numeric b and list p')
+        for pick in plan['p']:
+            if not isinstance(pick, dict):
+                invalid(f'{where}.p[]', 'a table')
+            for key in ('i', 'q', 'c', 'e', 'u', 'r'):
+                if not number(pick.get(key)):
+                    invalid(f'{where}.p[].{key}', 'numeric')
+
+    for name in ('vendorInf', 'vendorBuy'):
+        if name not in db:
+            continue
+        table = db[name]
+        if not isinstance(table, dict) or any(
+                type(iid) is not int or not number(value)
+                for iid, value in table.items()):
+            invalid(name, 'an item-ID to number map')
+
     return ('-- generated by goblin_brain.py — do not edit\n'
             'GoblinMindDB = ' + _enc(db) + '\n').encode('utf-8')
 
@@ -668,7 +797,8 @@ def _db_splice(text, updates):
 
 HIST_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'book_history.json')
-HIST_KEEP = 14 * 86400   # days of book snapshots to retain
+HIST_KEEP = 14 * 86400   # full-resolution book snapshots
+HIST_DAILY_KEEP = 90 * 86400  # daily-median tier (book_daily.json)
 VEL_DAYS = 7             # ledger window for sales/day
 _LUA_NUMBER = re.compile(r'-?\d+\.?\d*([eE][+-]?\d+)?')
 _LUA_WORD = re.compile(r'[A-Za-z_]\w*')
@@ -802,12 +932,206 @@ def load_sv_tables(path, names):
     return {}
 
 
-def load_book_hist():
+def ledger_sells(bychar):
+    """Per-transaction sell truth from GoblinMindLedger.byChar — the
+    only "actually sold" labels. Ledger.lua writes one row per sale
+    ({t, ty='sell', i, q, u, x={auctionID}}, TX_CAP 5000 per char), so
+    the brain sees price, qty and time per sale, not just the itemStats
+    aggregates. Yields (char_key, itemID, ts, qty, unit_price)."""
+    for ck, char in bychar.items():
+        tx = (char or {}).get('transactions') or {}
+        for row in (tx.values() if isinstance(tx, dict) else tx):
+            if (isinstance(row, dict) and row.get('ty') == 'sell'
+                    and row.get('i')):
+                yield (ck, int(row['i']), int(row.get('t') or 0),
+                       int(row.get('q') or 1), row.get('u'))
+
+
+def canon_scopes(scopes):
+    """{scope: canonical scope}. On Forever GetNormalizedRealmName can
+    answer "", so GM.Scope() writes '-Alliance' while the realm's own
+    'CAMWOWUS1Realm5PvE-Alliance' goes quiet. An empty-realm scope maps
+    to the one named scope sharing its faction; with none, or several
+    (ambiguous), it stays its own scope."""
+    named = {}
+    for s in scopes:
+        realm, sep, faction = s.rpartition('-')
+        if sep and realm:
+            named.setdefault(faction, set()).add(s)
+    out = {}
+    for s in scopes:
+        realm, sep, faction = s.rpartition('-')
+        same = named.get(faction, ())
+        out[s] = next(iter(same)) if sep and not realm and len(same) == 1 else s
+    return out
+
+
+def fold_scopes(by_scope, scopes=(), key=lambda r: r[0]):
+    """Fold alias scopes of a {scope: {iid: [[ts, ...], ...]}} table
+    into their canonical scope (canon_scopes over its keys plus
+    `scopes`). Rows dedupe on `key` (default the ts / date field), so
+    a re-fold never double-counts. Returns the number of rows moved."""
+    canon = canon_scopes(set(by_scope) | set(scopes))
+    moved = 0
+    for alias, target in canon.items():
+        if alias == target or alias not in by_scope:
+            continue
+        dst = by_scope.setdefault(target, {})
+        for iid, rows in by_scope.pop(alias).items():
+            have = {key(r): r for r in dst.get(iid) or () if r}
+            for r in rows or ():
+                if r and key(r) not in have:
+                    have[key(r)] = r
+                    moved += 1
+            dst[iid] = sorted(have.values(), key=lambda r: r[0])
+    return moved
+
+
+def load_book_hist(scopes=()):
     try:
         with open(HIST_PATH, encoding='utf-8') as fh:
-            return json.load(fh)
+            hist = json.load(fh)
     except (OSError, ValueError):
         return {}
+    # migrate pre-scope history into 'default'
+    if hist and not any(isinstance(v, dict) for v in hist.values()):
+        hist = {'default': hist}
+    moved = fold_scopes(hist, scopes)
+    if moved:
+        LOG.info('book history: folded %d records into canonical scopes',
+                 moved)
+    return hist
+
+
+HIST_DAILY_PATH = os.path.join(os.path.dirname(
+    os.path.abspath(__file__)), 'book_daily.json')
+
+
+def load_book_daily(scopes=()):
+    """{scope: {iid: [[date, mb_med, sup_med, n_max, samples], ...]}} —
+    book history's 90d tier, one row per UTC day (date 'YYYY-MM-DD')."""
+    try:
+        with open(HIST_DAILY_PATH, encoding='utf-8') as fh:
+            daily = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    fold_scopes(daily, scopes)
+    return daily
+
+
+def save_book_daily(daily):
+    tmp = HIST_DAILY_PATH + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as fh:
+        json.dump(daily, fh)
+    return _atomic_replace(tmp, HIST_DAILY_PATH)
+
+
+def roll_book_hist(hist, daily, now):
+    """Tiered retention into `daily`, in place. Full-resolution records
+    whose whole UTC day is older than HIST_KEEP collapse into one daily
+    row [date, mb_med, sup_med, n_max, samples]; daily rows drop past
+    HIST_DAILY_KEEP. A day already rolled is never rolled again, so a
+    re-run cannot double-count. `hist` is only read — cull_book_hist
+    drops the rolled records once the daily tier is saved. Returns
+    (records rolled, daily rows written, daily rows culled)."""
+    cutoff = now - HIST_KEEP
+    oldest = time.strftime('%Y-%m-%d',
+                           time.gmtime(max(0, now - HIST_DAILY_KEEP)))
+    rolled = written = culled = 0
+    for scope, items in hist.items():
+        tier = daily.setdefault(scope, {})
+        for iid, recs in items.items():
+            days = {}
+            for r in recs:
+                if r and r[0] and (r[0] // 86400 + 1) * 86400 <= cutoff:
+                    days.setdefault(r[0] // 86400, []).append(r)
+            if not days:
+                continue
+            rows = tier.setdefault(iid, [])
+            have = {row[0] for row in rows}
+            for day, rs in sorted(days.items()):
+                date = time.strftime('%Y-%m-%d', time.gmtime(day * 86400))
+                if date in have or date < oldest:
+                    continue
+                rolled += len(rs)
+                col = [[r[k] for r in rs if len(r) > k and r[k] is not None]
+                       for k in (1, 2, 3)]
+                rows.append([date, _median(col[0]), _median(col[1]),
+                             max(col[2], default=None), len(rs)])
+                written += 1
+            rows.sort(key=lambda row: row[0])
+    for scope, items in daily.items():
+        for iid in list(items):
+            rows = [row for row in items[iid] if row and row[0] >= oldest]
+            culled += len(items[iid]) - len(rows)
+            if rows:
+                items[iid] = rows
+            else:
+                del items[iid]
+    return rolled, written, culled
+
+
+def cull_book_hist(hist, now):
+    """Drop full-resolution records whose whole UTC day is older than
+    HIST_KEEP. Returns the number dropped."""
+    cutoff = now - HIST_KEEP
+    dropped = 0
+    for items in hist.values():
+        for iid, recs in items.items():
+            keep = [r for r in recs if r and r[0]
+                    and (r[0] // 86400 + 1) * 86400 > cutoff]
+            dropped += len(recs) - len(keep)
+            items[iid] = keep
+    return dropped
+
+
+def tier_book_hist(hist, now):
+    """Roll old records into book_daily.json, then cull them from
+    `hist` — only once the daily tier is on disk, so a dropped write
+    loses nothing (the next pass rolls them again)."""
+    daily = load_book_daily(hist)
+    rolled, written, culled = roll_book_hist(hist, daily, now)
+    if (written or culled) and not save_book_daily(daily):
+        return
+    if rolled or culled:
+        LOG.info('book history: %d records rolled into %d daily rows, '
+                 '%d daily rows past %dd dropped', rolled, written, culled,
+                 HIST_DAILY_KEEP // 86400)
+    cull_book_hist(hist, now)
+
+
+SALES_PATH = os.path.join(os.path.dirname(
+    os.path.abspath(__file__)), 'sale_events.json')
+# delta_record runs on both the emit thread and the backend pull —
+# serialize the sale store's load-modify-save
+_SALES_LOCK = threading.RLock()
+
+
+def _sale_key(e):
+    return tuple(e[:4])
+
+
+def load_sale_events(scopes=()):
+    """{scope: {iid: [[t, units, unit_price, lots_gone, prev_lots,
+    cls], ...]}} — the durable sale-event store (see delta_record).
+    Seeds from api_state's legacy 'sales' key until the first save.
+    Alias scopes fold into their canonical scope like book history."""
+    try:
+        with open(SALES_PATH, encoding='utf-8') as fh:
+            events = json.load(fh)
+    except FileNotFoundError:
+        events = _load_api_state().get('sales') or {}
+    except (OSError, ValueError):
+        events = {}
+    fold_scopes(events, scopes, key=_sale_key)
+    return events
+
+
+def save_sale_events(events):
+    tmp = SALES_PATH + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as fh:
+        json.dump(events, fh)
+    return _atomic_replace(tmp, SALES_PATH)
 
 
 def save_book_hist(hist):
@@ -824,6 +1148,144 @@ def _median(vals):
         return None
     mid = n // 2
     return int((vals[mid] if n % 2 else (vals[mid - 1] + vals[mid]) / 2))
+
+
+# reset signal: computed in-house from raw fields for every item with
+# a price anchor — TSM's precomputed verdict is never consumed. The
+# anchor is the pre-suppression reference: the long-run median (hist)
+# first, the 3d recent value next, the region figures last. Dumping
+# drags mb and the recency-weighted p down; it barely moves a median.
+# The client qualifies the opportunity (ladder cost, veln-confident
+# velocity, margin) — this only carries the facts it needs.
+RESET_BARGAIN = 0.85     # mb at or under anchor*this = bargain listed
+RESET_ANCHORS = ('hist', 'recent', 'rhist', 'rmkt')
+RESET_FACTS = ('mb', 'sup', 'vel', 'veln')
+
+
+def reset_signal(it):
+    src = next((k for k in RESET_ANCHORS if it.get(k)), None)
+    if not src:
+        return None
+    anchor = int(it[src])
+    sig = {'a': anchor, 'as': src}
+    for k in RESET_FACTS:
+        if it.get(k) is not None:
+            sig[k] = it[k]
+    mb = it.get('mb')
+    if mb and mb <= anchor * RESET_BARGAIN:
+        # per unit: only the cheapest lot is known to sit at mb —
+        # depth-weighted value is the client's ladder math
+        sig['below'] = mb
+        sig['gap'] = int(anchor * 0.95 - mb)
+    return sig
+
+
+# reset EV (M.D): modeled expected profit for the canonical sweep —
+# buy every lot under the anchor, relist at the anchor, hold up to
+# EV_HORIZON_DAYS. The demand model supplies E[units/day at the post
+# price] (so `ev` exists only where that model answered); the book's
+# lot fingerprints supply the sweep's qty/cost — the same ladder the
+# client's Qualify walks; the book history supplies the item's own
+# undercut rate `uc`, which discounts the sell-through rate
+# linearly (an undercut listing stalls yours until it clears — the
+# coarse honest fold, not a per-lot race simulation). Unsold units at
+# the horizon are carried at salvage: the model's p10 floor, capped
+# at basis — never credited above what the sweep paid.
+EV_HORIZON_DAYS = 3          # ≈ resetStaleDays — the hold window
+UC_SHRINK_K = 10             # pseudo-pairs pulling uc to the scope pool
+UC_PRIOR = 0.3               # fallback pool rate when nothing observed
+AH_CUT = 0.05
+DEPOSIT_POSTS = 2            # ~48h postings inside the horizon
+DEPOSIT_FRAC = 0.30          # ~30% MSV per posting (AH.lua fallback)
+SALVAGE_DISCOUNT = 0.8       # unsold carry = 0.8×basis absent a p10
+
+
+def _poisson_e_min(cap, lam):
+    """E[min(cap, N)] for N ~ Poisson(lam): expected units sold when
+    demand arrives at rate lam over the window against `cap` held.
+    = sum_{j=0}^{cap-1} P(N > j); truncates once survival is
+    negligible so huge caps don't iterate."""
+    if lam <= 0 or cap <= 0:
+        return 0.0
+    term = math.exp(-lam)   # P(N = 0)
+    cdf = term              # P(N <= j)
+    total = 0.0
+    for j in range(cap):
+        surv = 1.0 - cdf
+        if surv < 1e-9:
+            break
+        total += surv
+        term *= lam / (j + 1)
+        cdf += term
+    return total
+
+
+def _undercut_pairs(recs):
+    """(hits, n) over an item's snapshot pairs: hit = the next
+    observed mb undercut the current one — the base rate of posting
+    at today's price and watching someone list below you."""
+    hits = n = 0
+    for i in range(len(recs) - 1):
+        a, b = recs[i], recs[i + 1]
+        if not (isinstance(a, (list, tuple)) and len(a) > 1
+                and isinstance(b, (list, tuple)) and len(b) > 1):
+            continue
+        cur, nxt = a[1], b[1]
+        if cur and nxt:
+            n += 1
+            hits += nxt < cur
+    return hits, n
+
+
+def reset_ev(sig, it, iid, lots, recs, vendor_cost, pool):
+    """Adds ev/uc/eq to a reset signal when the modeled inputs exist;
+    mutates sig, returns it. `pool` is the scope's pooled undercut
+    (hits, n) for shrinkage."""
+    dem = it.get('demand')
+    if not (dem and dem.get('u') and dem['u'] > 0):
+        return sig
+    anchor = sig['a']
+    qty = cost = 0
+    pfx = '%s:' % iid
+    for fp, c in (lots or {}).items():
+        if not fp.startswith(pfx):
+            continue
+        # strip the known iid prefix first — 'v<id>:<sfx>:<lvl>'
+        # variant keys carry their own colons, so positional fields
+        # only line up after it (qty:unit plus an optional tl bucket)
+        rest = fp[len(pfx):].split(':')
+        if len(rest) < 2:
+            continue
+        try:
+            q, u = int(rest[0]), int(rest[1])
+        except ValueError:
+            continue
+        # lots under the anchor are the sweep; bidOnly/own never reach
+        # the fingerprint map by construction
+        if 0 < u < anchor and q > 0:
+            qty += q * c
+            cost += u * q * c
+    if not qty:
+        return sig
+    avg = cost / qty
+    ref = dem.get('p') or anchor
+    v = dem['u'] * ((anchor / ref) ** (dem.get('e') or 0)) \
+        if ref > 0 else dem['u']
+    hits, n = _undercut_pairs(recs)
+    ph, pn = pool or (0, 0)
+    uc = (hits + (ph / pn if pn else UC_PRIOR) * UC_SHRINK_K) \
+        / (n + UC_SHRINK_K)
+    e_sold = _poisson_e_min(qty, v * (1 - uc) * EV_HORIZON_DAYS)
+    p10 = it.get('p10')
+    salvage = min(avg, p10) if p10 else avg * SALVAGE_DISCOUNT
+    dep = (vendor_cost or 0) * qty * DEPOSIT_FRAC * DEPOSIT_POSTS
+    sig['ev'] = int(e_sold * anchor * (1 - AH_CUT)
+                    - cost + (qty - e_sold) * salvage - dep)
+    sig['uc'] = round(uc, 3)
+    sig['eq'] = int(round(e_sold))
+    sig['q'] = qty
+    sig['c'] = int(cost)
+    return sig
 
 
 def _market_value(samples, now):
@@ -1874,7 +2336,11 @@ def _match_relists(gone_items, app_items):
 
 def delta_record(books):
     """books = {scope: book}. Diffs each book's `lots` against the last
-    snapshot for that scope and appends sale events to api_state.json.
+    snapshot for that scope's market and appends sale events to
+    sale_events.json. Scopes are canonical (canon_scopes): aliases of
+    one realm share one lot snapshot and one event series, and only
+    the freshest alias book per realm diffs — two observers of one AH
+    must not each record the same disappearance.
     Events: [t, units, unit_price, lots_gone, prev_item_lots, cls] where
     cls: 's' confident sale, 'i' inconclusive (expiry/cancel fit too),
     'u' no tl data (legacy 3-field fps — counted like 's').
@@ -1887,12 +2353,32 @@ def delta_record(books):
     cross-seller collision (A's lot sells while B reposts the same
     shape) suppresses too — undercounting beats the 218k-gold fake
     sale a bulk cancel used to record."""
+    with _SALES_LOCK:
+        _delta_record(books)
+
+
+def _delta_record(books):
     st = _load_api_state()
     prev = st.get('lots') or {}
     prev_t = st.get('lotsT') or {}
-    sales = st.get('sales') or {}
-    now = int(time.time())
+    sales = load_sale_events(set(books) | set(prev))
+    canon = canon_scopes(set(books) | set(prev) | set(sales))
+    for alias, target in canon.items():
+        if alias != target and alias in prev:
+            lots, t = prev.pop(alias), prev_t.pop(alias, 0) or 0
+            if target not in prev or t > (prev_t.get(target) or 0):
+                prev[target], prev_t[target] = lots, t
+    fresh = {}
     for scope, b in books.items():
+        if not b:
+            continue
+        c = canon[scope]
+        bt = b.get('lotsT') or b.get('t') or 0
+        if c not in fresh or bt > (fresh[c].get('lotsT')
+                                   or fresh[c].get('t') or 0):
+            fresh[c] = b
+    now = int(time.time())
+    for scope, b in fresh.items():
         new_lots = b.get('lots')
         if not new_lots:
             continue
@@ -2029,20 +2515,30 @@ def delta_record(books):
                 e for e in ev if now - e[0] < HIST_KEEP]
         prev[scope] = new_lots
         prev_t[scope] = book_t
+    if not save_sale_events(sales):
+        return  # lot checkpoint stays put — the next pass re-diffs it
     st['lots'] = prev
     st['lotsT'] = prev_t
-    st['sales'] = sales
-    _api_put(st, 'lots', 'lotsT', 'sales')
+    if st.get('sales') is not None:
+        st['sales'] = None  # promoted — api_state stops carrying it
+        _api_put(st, 'lots', 'lotsT', 'sales')
+    else:
+        _api_put(st, 'lots', 'lotsT')
 
 
-def delta_stats(scope):
+def delta_stats(scope, sales=None, scopes=()):
     """7d sale-derived stats per item: vel (units/day, market-wide),
     rsale (median disappeared unit price), rsalep (permille — lots
     disappeared / lots previously listed), veln (event count — the
     confidence signal: vel=5000 on veln=1 is one bulk lot, on veln=40
-    it's a real market)."""
-    st = _load_api_state()
-    events = (st.get('sales') or {}).get(scope) or {}
+    it's a real market). `sales` = a loaded sale-event store (one
+    load serves every scope of an emit); `scopes` = every scope the
+    caller knows, so an alias that is ambiguous among them stays its
+    own scope instead of borrowing the one realm that has sales."""
+    if sales is None:
+        sales = load_sale_events([scope])
+    canon = canon_scopes(set(sales) | set(scopes) | {scope})
+    events = sales.get(canon[scope]) or {}
     now = time.time()
     out = {}
     for iid_s, ev in events.items():
@@ -2106,12 +2602,14 @@ def _merge_drop_stats(snapshot, gms):
 
 
 def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
-             sources=None):
+             sources=None, for_release=False):
     """Emit GoblinMindDB from our own feeds. Merges every
     GoblinMind.lua on the account: newest book snapshot wins per
     item, all snapshots feed the history, ledger sells sum across
     characters, and drop counters sum across accounts per scope.
     Missing data stays nil — honest absence, never fabricated.
+    Release output requires both input feeds, keeps install state
+    private, and does not update caches or upload to the backend.
     Returns the emitted SV signature, or None when the clobber
     guard skips the emit."""
     if sources is None:
@@ -2121,12 +2619,25 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     # same scope; legacy flat books land under 'default'
     books_by_scope, ledger_bychar = {}, {}
     drops_by_scope, drop_acks_by_scope = {}, {}
+    reset_positions = {}
+    risk_budget = None
+    wealth_samples = []
     mesh_ev, mesh_mb, mesh_seq = [], [], 0
     for source in sources:
         sv_sig[source.path] = source.digest
         sv = _parse_sv_tables(source.text,
-                              ['GoblinMindSettings', 'GoblinMindLedger'])
+                              ['GoblinMindSettings', 'GoblinMindLedger',
+                               'GoblinMindHistory'])
         gms = sv.get('GoblinMindSettings') or {}
+        rb = gms.get('riskBudget')
+        if isinstance(rb, (int, float)) and math.isfinite(rb):
+            risk_budget = rb
+        w = gms.get('wealthHist')
+        if w:
+            wealth_samples.extend(
+                w.values() if isinstance(w, dict) else w)
+        reset_positions.update(
+            ((sv.get('GoblinMindHistory') or {}).get('resets')) or {})
         for scope, b in (gms.get('books') or {}).items():
             if b and b.get('items'):
                 books_by_scope.setdefault(
@@ -2162,11 +2673,14 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 (mesh_ev if key == 'ev' else mesh_mb).append(e)
                 if isinstance(e, dict):
                     mesh_seq = max(mesh_seq, e.get('q') or 0)
+    if for_release and not books_by_scope:
+        raise ValueError('no auction items in the GoblinMind SavedVariables book')
     # the API feed's stored snapshot rides in as another book per scope —
     # newest book wins per item in the merge below, so a fresh dump
     # beats a stale scan and vice versa
-    for scope, b in api_books().items():
-        books_by_scope.setdefault(scope, []).append(b)
+    if not for_release:
+        for scope, b in api_books().items():
+            books_by_scope.setdefault(scope, []).append(b)
     # mesh beacons -> remote books (skip upload, ride merge+history);
     # mesh events -> sales with prev=0 so they never pad the rsalep
     # denominator. Dedupe by sig — the SV may be re-read before the
@@ -2181,46 +2695,50 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                                       'mbx': e.get('m'),
                                       'sup': e.get('sup') or 0, 'n': 1}},
             'remote': True})
-    if mesh_ev:
-        st = _load_api_state()
-        sales = st.get('sales') or {}
-        added = 0
-        for e in mesh_ev:
-            s, iid = e.get('s'), e.get('i')
-            if not s or not iid:
-                continue
-            sig = (e.get('t') or 0, e.get('u') or 0,
-                   e.get('p') or 0, e.get('l') or 1)
-            lst = sales.setdefault(str(s), {}).setdefault(
-                str(_iid_key(iid)), [])
-            if any((x[0], x[1], x[2], x[3]) == sig for x in lst):
-                continue
-            lst.append([int(e.get('t') or time.time()),
-                        e.get('u') or 0, e.get('p') or 0,
-                        e.get('l') or 1, 0, e.get('c') or 'u'])
-            added += 1
-        if added:
-            st['sales'] = sales
-            _api_put(st, 'sales')
-            LOG.info('mesh: %d wire events folded into sales', added)
-    # push each scope's newest local book upstream — remote-flagged
-    # (pulled) entries skip themselves inside
-    backend_upload_books(books_by_scope, drops_by_scope,
-                         drop_acks_by_scope=drop_acks_by_scope)
-    # sale deltas: newest lots-carrying book per scope diffs against
-    # the previous snapshot (local scans and pulled books both count)
-    delta_record({s: max((b for b in bs if b.get('lots')),
-                         key=lambda x: x.get('t') or 0, default=None)
-                  for s, bs in books_by_scope.items()
-                  if any(b.get('lots') for b in bs)})
+    if mesh_ev and not for_release:
+        with _SALES_LOCK:
+            mesh_scopes = {str(e.get('s')) for e in mesh_ev if e.get('s')}
+            sales = load_sale_events(mesh_scopes)
+            canon = canon_scopes(set(sales) | mesh_scopes)
+            added = 0
+            for e in mesh_ev:
+                s, iid = e.get('s'), e.get('i')
+                if not s or not iid:
+                    continue
+                sig = (e.get('t') or 0, e.get('u') or 0,
+                       e.get('p') or 0, e.get('l') or 1)
+                lst = sales.setdefault(canon[str(s)], {}).setdefault(
+                    str(_iid_key(iid)), [])
+                if any(_sale_key(x) == sig for x in lst):
+                    continue
+                lst.append([int(e.get('t') or time.time()),
+                            e.get('u') or 0, e.get('p') or 0,
+                            e.get('l') or 1, 0, e.get('c') or 'u'])
+                added += 1
+            if added and save_sale_events(sales):
+                LOG.info('mesh: %d wire events folded into sales', added)
+    if not for_release:
+        # push each scope's newest local book upstream — remote-flagged
+        # (pulled) entries skip themselves inside
+        backend_upload_books(books_by_scope, drops_by_scope,
+                             drop_acks_by_scope=drop_acks_by_scope)
+        # sale deltas: newest lots-carrying book per scope diffs against
+        # the previous snapshot (local scans and pulled books both count)
+        delta_record({s: max((b for b in bs if b.get('lots')),
+                             key=lambda x: x.get('t') or 0, default=None)
+                      for s, bs in books_by_scope.items()
+                      if any(b.get('lots') for b in bs)})
     now = time.time()
 
-    hist = load_book_hist()  # {scope: {iid: [[ts,mb,sup,n],...]}}
-    # migrate pre-scope history into 'default'
-    if hist and not any(isinstance(v, dict) for v in hist.values()):
-        hist = {'default': hist}
+    # {scope: {iid: [[ts,mb,sup,n],...]}} keyed by canonical scope —
+    # every book scope aliasing the same realm writes one series
+    hist = load_book_hist(books_by_scope)
+    # fold sales against the same scope set as history, so an alias
+    # whose named realm only history knows still finds its events
+    sales = load_sale_events(set(hist) | set(books_by_scope))
+    hist_scope = canon_scopes(set(hist) | set(books_by_scope))
     for scope, books in books_by_scope.items():
-        sh = hist.setdefault(scope, {})
+        sh = hist.setdefault(hist_scope[scope], {})
         for b in books:
             snap_t = int(b.get('t') or now)
             for iid, e in (b.get('items') or {}).items():
@@ -2230,10 +2748,9 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 if not any(r and r[0] == snap_t for r in rec):
                     rec.append([snap_t, e.get('mb'), e.get('sup'),
                                 e.get('n')])
-                sh[str(_iid_key(iid))] = [
-                    r for r in rec
-                    if r and r[0] and now - r[0] < HIST_KEEP]
-    save_book_hist(hist)
+    if not for_release:
+        tier_book_hist(hist, int(now))
+        save_book_hist(hist)
 
     def _norm(s):
         return re.sub(r'[^a-z0-9]', '', s.lower())
@@ -2241,19 +2758,16 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     # velocity per scope — a char's sells attribute to the scope whose
     # realm matches their char key ("Name-Realm" display form)
     vel = {}
-    for ck, char in ledger_bychar.items():
+    for ck, iid, t, qty, _unit in ledger_sells(ledger_bychar):
+        if now - t >= VEL_DAYS * 86400:
+            continue
         crealm = ck.rsplit('-', 1)[-1] if '-' in ck else ''
-        for tx in (char.get('transactions') or {}).values():
-            if (tx.get('ty') != 'sell'
-                    or now - (tx.get('t') or 0) >= VEL_DAYS * 86400):
-                continue
-            targets = [s for s in books_by_scope
-                       if _norm(s.rsplit('-', 1)[0])
-                       == _norm(crealm)] or list(books_by_scope)
-            for s in targets:
-                v = vel.setdefault(s, {})
-                iid = int(tx['i'])
-                v[iid] = v.get(iid, 0) + int(tx.get('q') or 1)
+        targets = [s for s in books_by_scope
+                   if _norm(s.rsplit('-', 1)[0])
+                   == _norm(crealm)] or list(books_by_scope)
+        for s in targets:
+            v = vel.setdefault(s, {})
+            v[iid] = v.get(iid, 0) + qty
 
     # clobber guard: a parse that found no books means the SV was
     # read mid-write, the addon migrated formats, or the player just
@@ -2276,8 +2790,19 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     tsm_realm_age = tsm_region_age = 0
     if os.path.basename(sv_arg).lower() != 'goblinmind.lua' \
             and os.path.exists(sv_arg):
+        if for_release:
+            before = os.stat(sv_arg)
+            if time.time() - before.st_mtime < APPDATA_SETTLE_SECONDS:
+                raise ValueError(f'AppData.lua is still settling; retry after '
+                                 f'{APPDATA_SETTLE_SECONDS} seconds: {sv_arg}')
         tsm_by_scope, _, tsm_realm_age, tsm_region_age = \
             tsm_items(read_chunks(sv_arg), realm)
+        if for_release:
+            after = os.stat(sv_arg)
+            if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
+                raise ValueError(f'AppData.lua changed during the book emit; retry: {sv_arg}')
+    if for_release and not any(tsm_by_scope.values()):
+        raise ValueError(f'no auction items in {sv_arg}')
 
     # TSM scope names differ from the addon's GM.Scope() names —
     # TSM normalizes realms its own way ('Normal-Alliance' vs
@@ -2294,20 +2819,38 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     tsm_faction = realm.rsplit('-', 1)[-1] if realm else None
     tsm_consumed = set()
 
+    predictor, value_model = _load_value_model(now)
+    dpredictor, demand_model = _load_demand_model(now)
+    if __package__:
+        from . import solver
+    else:
+        import solver
+    vendor_inf, drop_sources = load_vendor_inf(), load_drop_sources()
+    if dpredictor is not None:
+        vendor_buy_tbl = load_vendor_buy(sv_arg)
+        sells_by_iid = {}
+        for _ck, si, st, sq, su in ledger_sells(ledger_bychar):
+            sells_by_iid.setdefault(si, []).append((st, sq, su))
+    else:
+        vendor_buy_tbl = {}
     realms = {}
+    lots_by_scope, uc_pool_by_scope = {}, {}
     for scope, books in books_by_scope.items():
         # newest book per item defines the current listing picture
-        latest, latest_t = {}, 0
+        latest, observed_at, latest_t = {}, {}, 0
         for b in sorted(books, key=lambda x: x.get('t') or 0):
             latest_t = int(b.get('t') or latest_t)
             for iid, e in (b.get('items') or {}).items():
-                latest[_iid_key(iid)] = e
+                key = _iid_key(iid)
+                latest[key] = e
+                observed_at[key] = latest_t
         items = {}
-        dstats = delta_stats(scope)
+        dstats = delta_stats(scope, sales, hist_scope)
         for iid, e in latest.items():
             samples = [(r[0], r[1])
-                       for r in hist.get(scope, {}).get(str(iid), [])
-                       if len(r) > 1 and r[0] and r[1]]
+                       for r in hist.get(hist_scope[scope], {}).get(str(iid), [])
+                       if len(r) > 1 and r[0] and r[1]
+                       and now - r[0] < HIST_KEEP]
             p = _market_value(samples, now)
             # our own TSM-analog fields — no fallback: recent = the
             # same weighted model over the last 3d, hist = unweighted
@@ -2331,10 +2874,6 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 # market-wide delta velocity wins; personal ledger
                 # rate remains when the delta engine has no window yet
                 'vel': ds.get('vel') or vel.get(scope, {}).get(iid),
-                # reset signal: listed at <= half the computed market
-                # value — someone's dumping below the model
-                'reset': 1 if (e.get('mb') and p
-                               and e['mb'] <= p * 0.5) else None,
             }
         # merge over the TSM backend for this scope: TSM-only fields
         # (hist/recent/region stats/reset) always come from TSM; the
@@ -2347,9 +2886,31 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         if tsm_scope_items:
             tsm_consumed.add(realm)
         book_fresh = latest_t >= tsm_realm_age or not tsm_scope_items
+        tsm_asof = max(tsm_realm_age, tsm_region_age)
+        model_scope = hist_scope[scope]
+        model_history = hist.get(model_scope, {})
+        scope_sales = (sales.get(model_scope) or {}
+                       ) if dpredictor is not None else {}
+        # M.D: the newest lots-carrying book is the scope's live ladder
+        # for reset_ev; the pooled undercut rate is uc's shrinkage prior
+        scope_lots = {}
+        for _b in sorted(books, key=lambda x: x.get('t') or 0):
+            if _b.get('lots'):
+                scope_lots = _b['lots']
+        uc_pool = [0, 0]
+        for _r in model_history.values():
+            _h, _n = _undercut_pairs(_r)
+            uc_pool[0] += _h
+            uc_pool[1] += _n
+        lots_by_scope[scope] = scope_lots
+        uc_pool_by_scope[scope] = uc_pool
+        calibration = (predictor.refresh(now, model_history, vendor_inf or None,
+                                         drop_sources or None, tsm_scope_items, tsm_asof)
+                       if predictor and predictor.scope == model_scope else None)
         merged = dict(tsm_scope_items)
         for iid, e in items.items():
-            m = merged.get(iid) or {}
+            prior = tsm_scope_items.get(iid) or {}
+            m = dict(prior)
             # cross-source sanity: our weighted mean diverging >25x
             # from TSM's own marketValue/historical is a data bug
             # (poisoned sample, stale emit), never a real market —
@@ -2362,13 +2923,14 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             for k in ('mbx', 'n'):
                 if e.get(k) is not None:
                     m[k] = e[k]
-            # our self-computed fields (hist/recent/rsale/rsalep/reset)
+            # our self-computed fields (hist/recent/rsale/rsalep)
             # follow the same freshness rule as the shared fields —
             # fresher book wins outright, fresher feed keeps its own.
             # veln is handled separately below: it must only ride when
             # OUR vel won — TSM's regionSoldPerDay wearing our event
             # count reads as measured, not inherited
-            own = ('hist', 'recent', 'rsale', 'rsalep', 'reset')
+            own = ('hist', 'recent', 'rsale', 'rsalep')
+            feed_vel = m.get('vel')
             if book_fresh:
                 for k in ('mb', 'sup', 'p', 'mkt', 'vel') + own:
                     if e.get(k) is not None and (
@@ -2380,6 +2942,18 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 for k in ('mb', 'sup', 'p', 'mkt', 'vel') + own:
                     if m.get(k) is None and e.get(k) is not None:
                         m[k] = e[k]
+            if (calibration is not None
+                    and (book_fresh or not any(
+                        prior.get(k) is not None for k in ('p', 'mkt')))):
+                # A TSM snapshot observed after this book cannot be its prior.
+                row = value_model.feature_row(
+                    model_history.get(str(iid), ()),
+                    now, iid, vendor_inf or None, drop_sources or None,
+                    value_model.observed_prior(prior, tsm_asof, observed_at[iid]),
+                    expected=(observed_at[iid], e.get('mb'), e.get('sup')))
+                q = predictor.infer(model_scope, row, calibration)
+                if value_model.accepts_interval(q, anchor):
+                    m.update(q)
             # vel divergence bound: TSM's regionSoldPerDay is a REGION
             # figure — it can sit orders of magnitude from a realm-
             # measured delta vel (ammo showed 22M/day feed vs ~30k/day
@@ -2393,11 +2967,28 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 m['vel'] = e['vel']
                 vel_diverged = True
             our_vel_won = e.get('vel') is not None and (
-                book_fresh or vel_diverged or m.get('vel') is None)
+                book_fresh or vel_diverged or feed_vel is None)
             if our_vel_won and e.get('veln') is not None:
                 m['veln'] = e['veln']
             else:
                 m.pop('veln', None)
+            if dpredictor is not None:
+                bid = demand_model.base_id(iid)
+                drow = demand_model.feature_row(
+                    model_history.get(str(iid), ()), now,
+                    scope_sales.get(str(iid)),
+                    sells_by_iid.get(bid), prior,
+                    (vendor_buy_tbl.get(bid), bid in vendor_inf,
+                     drop_sources.get(bid) or ()),
+                    expected=(observed_at[iid], e.get('mb'),
+                              e.get('sup')))
+                dem = drow and dpredictor.infer(model_scope, drow)
+                if dem:
+                    m['demand'] = dem['demand']
+                    # the model's vel is OUR vel — it rides only where
+                    # our vel won the feed race above
+                    if our_vel_won:
+                        m['vel'], m['veln'] = dem['vel'], dem['veln']
             merged[iid] = m
         realms[scope] = {
             'items': merged,
@@ -2443,6 +3034,51 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 it['rmkt'] = int(r['m'] / r['w'])
             if r['h']:
                 it['rhist'] = _median(r['h'])
+    # reset signal last: its anchor and facts are the merged row's,
+    # whichever source won each field — and the modeled EV rides when
+    # the demand model answered (its presence is the fresh-book gate)
+    for scope, rd in realms.items():
+        _lots = lots_by_scope.get(scope) or {}
+        _pool = uc_pool_by_scope.get(scope) or (0, 0)
+        _hist = hist.get(hist_scope.get(scope, scope), {})
+        for iid, it in rd['items'].items():
+            sig = reset_signal(it)
+            if sig:
+                reset_ev(sig, it, iid, _lots,
+                         _hist.get(str(iid), ()),
+                         (vendor_buy_tbl or {}).get(
+                             demand_model.base_id(iid))
+                         if demand_model else None,
+                         _pool)
+                it['reset'] = sig
+            else:
+                it.pop('reset', None)
+        # M.E: the ranked plan portfolio — the solver spends the
+        # SV-reported risk budget across the scope's scored sweeps.
+        # No budget visible (no riskBudget pref, no gold data) →
+        # no plan. Release emits never carry it: plan.b is the
+        # account's gold budget — install state stays private.
+        if risk_budget is not None and not for_release:
+            gold = solver.gold_on_hand({'wealthHist': wealth_samples},
+                                       ledger_bychar)
+            budget = (None if gold is None else max(
+                0, int(gold * risk_budget)
+                - solver.exposure_from_positions(reset_positions)))
+            if budget is not None:
+                plan = [{'iid': _iid_key(iid), 'qty': sig['q'],
+                         'cost': sig['c'], 'ev': sig['ev'],
+                         'uc': sig['uc']}
+                        for iid, it in rd['items'].items()
+                        for sig in (it.get('reset') or (),)
+                        if sig.get('ev') is not None
+                        and isinstance(sig.get('veln'), (int, float))
+                        and sig['veln'] >= 5
+                        and sig.get('q') and sig.get('c')]
+                if plan:
+                    rd['plan'] = {'b': budget, 'p': [
+                        {'i': c['iid'], 'q': c['qty'], 'c': c['cost'],
+                         'e': c['ev'], 'u': c['uc'], 'r': c['rank']}
+                        for c in solver.solve(plan, budget)]}
 
     # flat top-level mirror of the primary scope — keeps pre-realm
     # consumers working (largest scope wins)
@@ -2453,8 +3089,10 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     db = {
         'version': 3,
         'source': 'bookfeed',
-        'filedBugs': [{'id': rid, 'url': url}
-                      for rid, url in load_filed().items()],
+        **({} if for_release else {
+            'filedBugs': [{'id': rid, 'url': url}
+                          for rid, url in load_filed().items()],
+        }),
         'generated': int(now),
         # client computes time() - dataAge — must be the snapshot
         # TIMESTAMP (like the TSM emit's newest downloadTime), not
@@ -2465,30 +3103,32 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         'realmAge': tsm_realm_age or None,
         'regionAge': tsm_region_age or None,
         'feed': feed,
-        'meshAck': mesh_seq,
-        # Only subtract the active account's contribution; legacy
-        # per-install acks cannot be attributed to individual accounts.
-        'dropsAck': (_load_api_state().get('drops_acked_by_account') or {}),
-        # last-attempt backend health for /goblin status + config
-        # state for the in-game onboarding popup
-        'backend': _backend_emit(),
-        # pulled writ boards {name: {t, orders[]}} + this install's
-        # op outcomes keyed by staging rid — Orders.lua watches both
-        'boards': api_boards(),
-        'orderResults': _order_results_emit(),
-        # crafting writs v2: browsable shop rosters per board plus
-        # the private request inbox/outbox and op acks — Writs.lua
-        'rosters': api_rosters(),
-        'writs': api_writs(),
-        'writResults': _writ_results_emit(),
-        # relay-host results — staged relayOut envelopes we've
-        # POSTed; the addon whispers register creds (Y) and op
-        # failures (X) back to their requesters from this
-        'relayResults': _relay_results_emit(),
-        'api': _api_emit(),
-        # where the companion app lives — absolute paths so the
-        # wizard can show them in a copyable box
-        'brain': _brain_emit(),
+        **({} if for_release else {
+            'meshAck': mesh_seq,
+            # Only subtract the active account's contribution; legacy
+            # per-install acks cannot be attributed to individual accounts.
+            'dropsAck': (_load_api_state().get('drops_acked_by_account') or {}),
+            # last-attempt backend health for /goblin status + config
+            # state for the in-game onboarding popup
+            'backend': _backend_emit(),
+            # pulled writ boards {name: {t, orders[]}} + this install's
+            # op outcomes keyed by staging rid — Orders.lua watches both
+            'boards': api_boards(),
+            'orderResults': _order_results_emit(),
+            # crafting writs v2: browsable shop rosters per board plus
+            # the private request inbox/outbox and op acks — Writs.lua
+            'rosters': api_rosters(),
+            'writs': api_writs(),
+            'writResults': _writ_results_emit(),
+            # relay-host results — staged relayOut envelopes we've
+            # POSTed; the addon whispers register creds (Y) and op
+            # failures (X) back to their requesters from this
+            'relayResults': _relay_results_emit(),
+            'api': _api_emit(),
+            # where the companion app lives — absolute paths so the
+            # wizard can show them in a copyable box
+            'brain': _brain_emit(),
+        }),
         'realms': realms,
         'items': flat.get('items', {}),
         # vendorBuy is static data scraped from TSM's own addon files —
@@ -2497,11 +3137,11 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         'vendorBuy': load_vendor_buy(os.path.join(
             _sv_root(sv_arg, root), 'Interface', 'AddOns',
             'TradeSkillMaster_AppHelper', 'AppData.lua')),
-        'vendorInf': load_vendor_inf(),
+        'vendorInf': vendor_inf,
         'recipeSources': load_recipe_sources(),
         'skillBands': load_recipe_bands(),
         'fishPools': load_fish_pools(),
-        'dropSources': load_drop_sources(),
+        'dropSources': drop_sources,
     }
     data = None
     for out in out_paths:
@@ -2876,7 +3516,7 @@ def _ord_route(body):
         body.get('oid'), body.get('cid')
     if v == 'post':
         return '/v1/boards/%s/orders' % q(b) if b else None
-    if v in ('claim', 'fill', 'reject', 'cancel',
+    if v in ('claim', 'fill', 'reject', 'cancel', 'edit',
              'accept', 'deny', 'force'):
         return ('/v1/boards/%s/orders/%s/%s' % (q(b), qi(oid), v)
                 if b and oid else None)
@@ -3370,11 +4010,66 @@ EMIT_PERIOD = 3600  # book-mode cadence floor — a quiet install (no
 _WATCH_LOCK_FH = None
 
 
+def _runs_watcher_script(argv):
+    for arg in argv[1:]:
+        if arg in ('-c', '-m', '-'):
+            return False
+        if arg.lower().endswith('.py'):
+            return os.path.basename(arg).lower() == 'goblin_brain.py'
+    return False
+
+
+def _live_watcher(pid):
+    if pid <= 0:
+        return False
+    try:
+        if os.name == 'nt':
+            query = (
+                '[Console]::OutputEncoding = [Text.Encoding]::UTF8; '
+                f'Get-CimInstance Win32_Process -Filter "ProcessId={pid}" | '
+                'Select-Object Name,CommandLine | ConvertTo-Json -Compress')
+            result = subprocess.run(
+                ['powershell.exe', '-NoProfile', '-NonInteractive',
+                 '-Command', query], capture_output=True, check=True,
+                encoding='utf-8', timeout=5,
+                creationflags=subprocess.CREATE_NO_WINDOW)
+            if not result.stdout.strip():
+                return False
+            proc = json.loads(result.stdout)
+            name, cmd = proc['Name'], proc['CommandLine']
+            argv = shlex.split(cmd, posix=False) if cmd else []
+            argv = [arg.strip('"') for arg in argv]
+        elif os.path.isdir('/proc'):
+            with open(f'/proc/{pid}/cmdline', 'rb') as fh:
+                argv = [os.fsdecode(arg) for arg in fh.read().split(b'\0') if arg]
+            if not _runs_watcher_script(argv):
+                return False
+            name = os.readlink(f'/proc/{pid}/exe')
+        else:
+            result = subprocess.run(
+                ['ps', '-p', str(pid), '-o', 'comm=', '-o', 'args='],
+                capture_output=True, text=True, timeout=5)
+            if result.returncode == 1 and not result.stdout:
+                return False
+            result.check_returncode()
+            name, cmd = result.stdout.strip().split(maxsplit=1)
+            argv = shlex.split(cmd)
+    except (FileNotFoundError, ProcessLookupError):
+        return os.name == 'nt'
+    except (OSError, subprocess.SubprocessError, ValueError):
+        LOG.warning('could not verify watcher PID %s', pid, exc_info=True)
+        return True
+    if not re.fullmatch(r'pythonw?(?:\d+(?:\.\d+)*)?(?:\.exe)?',
+                        os.path.basename(name), re.IGNORECASE):
+        return False
+    return not argv or _runs_watcher_script(argv)  # command line may be hidden
+
+
 def _watch_single_instance():
     """Only one watcher per brain dir — a second goblin_brain.py
     double-click (the onboarding app page says to!) while a watcher
     already runs would race emits and double-hit the backend rate
-    limit. Byte-locks watcher.lock for the process lifetime; a
+    limit. Byte-locks a stable guard while replacing stale watcher.lock; a
     self-restart's child retries briefly while the parent exits."""
     global _WATCH_LOCK_FH
     # crash-restart re-enters cmd_watch inside the same process — we
@@ -3387,12 +4082,8 @@ def _watch_single_instance():
     p = os.path.join(d, 'watcher.lock')
     deadline = time.time() + 15  # self-restart: parent lets go on exit
     while True:
-        fh = open(p, 'a+b')
+        fh = open(p + '.guard', 'a+b')
         try:
-            fh.seek(0, 2)
-            if fh.tell() == 0:
-                fh.write(b'0')
-                fh.flush()
             fh.seek(0)
             if os.name == 'nt':
                 import msvcrt
@@ -3400,6 +4091,20 @@ def _watch_single_instance():
             else:
                 import fcntl
                 fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                with open(p, encoding='ascii') as pid_file:
+                    pid = int(pid_file.read())
+            except FileNotFoundError:
+                pid = None
+            except ValueError:
+                pid = 0
+            if pid is not None:
+                if _live_watcher(pid):
+                    raise BlockingIOError
+                os.unlink(p)
+                LOG.info('removed stale watcher lock %s (PID %s)', p, pid)
+            with open(p, 'x', encoding='ascii') as pid_file:
+                pid_file.write(str(os.getpid()))
         except OSError:
             fh.close()
             if time.time() < deadline:
@@ -3408,15 +4113,11 @@ def _watch_single_instance():
             LOG.warning('another watcher already holds %s — exiting', p)
             print('another watcher already holds', p, '— exiting')
             sys.exit(0)
-        fh.seek(0)
-        fh.truncate()
-        fh.write(str(os.getpid()).encode())
-        fh.flush()
         _WATCH_LOCK_FH = fh
         return
 
 
-def cmd_watch(appdata, outs, interval=5, settle=20, feed='tsm',
+def cmd_watch(appdata, outs, interval=5, settle=APPDATA_SETTLE_SECONDS, feed='tsm',
               root=None, feedname=None, realm=None):
     """Poll AppData mtime; emit after the file goes quiet. The TSM
     desktop app rewrites chunks non-atomically, so a fresh mtime is
@@ -3882,18 +4583,38 @@ FEED_CMDS = {'dump', 'watch', 'bugs', 'book', 'emit'}
 OUT_CMDS = {'watch', 'bugs', 'book', 'emit'}
 
 
+def _run_ml_train(argv):
+    # dev-machine training (brain/ml/, never shipped) — imported here
+    # only, so numpy/torch never load on the watcher path
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        from ml import train
+    except ImportError as e:
+        sys.exit('ml-train needs the brain/ml/ package and numpy '
+                 '(dev tree only): %s' % e)
+    try:
+        train.main(argv)
+    except ModuleNotFoundError as exc:
+        if exc.name not in ('numpy', 'torch'):
+            raise
+        sys.exit(f'ml-train requires {exc.name}; install it in the training environment')
+
+
 def main():
     argv = sys.argv[1:]
     if not argv:
         argv = _bare_watch_args()
-    ap = argparse.ArgumentParser()
+    if argv[0] == 'ml-train':
+        return _run_ml_train(argv[1:])
+    ap = argparse.ArgumentParser(
+        epilog='Additional command: ml-train (see ml-train --help).')
     ap.add_argument('cmd', choices=sorted(COMMANDS))
     ap.add_argument('appdata', nargs='?',
                     help='feed name from feeds.json, an AppData.lua '
                          'path, or a GoblinMind.lua SV path')
     ap.add_argument('out', nargs='*')
     ap.add_argument('--interval', type=float, default=5)
-    ap.add_argument('--settle', type=float, default=20)
+    ap.add_argument('--settle', type=float, default=APPDATA_SETTLE_SECONDS)
     ap.add_argument('--feed', choices=['tsm', 'book'], default='tsm',
                     help='watch: data source — tsm AppData or the '
                          'in-house book feed')

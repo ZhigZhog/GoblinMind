@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 
 from lupa import lua51, luajit21
+from sim.goblinui import load_goblinui
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +26,12 @@ function CreateFrame(kind, name, parent)
     frame.SetSize, frame.SetAutoFocus, frame.SetFont = noop, noop, noop
     frame.SetTextInsets, frame.SetPoint, frame.SetWidth = noop, noop, noop
     frame.SetWordWrap, frame.SetJustifyH = noop, noop
+    function frame:CreateTexture()
+        return {
+            SetAllPoints = noop, SetSize = noop, SetPoint = noop,
+            SetColorTexture = function(self, color) self.color = color end,
+        }
+    end
     function frame:SetTextColor(color) self.color = color end
     function frame:GetText() return self.textValue or "" end
     function frame:Fire(script, ...)
@@ -125,6 +132,15 @@ transfer.SetCopper(0)
 check("programmatically set zero reads as zero", transfer.GetCopper(), 0)
 transfer.SetCopper(nil)
 check("programmatically cleared amount reads as blank", transfer.GetCopper(), nil)
+
+local escaped = 0
+local marked = W.DirtyEditBox(parent, 90, 22, function() escaped = escaped + 1 end)
+marked:Type("edited")
+check("user edit turns on dirty state", marked.dirty, true)
+check("user edit colors the mark", marked.mark.color, "accent")
+marked:Fire("OnEscapePressed")
+check("escape clears dirty state", marked.dirty, nil)
+check("escape invokes the supplied action once", escaped, 1)
 """
 
 
@@ -142,6 +158,7 @@ def run(name, runtime):
 
     lua = runtime()
     lua.execute((ROOT / "brain" / "sim" / "wow_stub.lua").read_text(encoding="utf-8"))
+    load_goblinui(lua)
     lua.execute(WIDGET_STUB)
     lua.globals().check = check
     for filename in ("Budgets.lua", "Widgets.lua"):

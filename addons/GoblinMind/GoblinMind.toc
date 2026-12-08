@@ -3,7 +3,7 @@
 ## IconTexture: Interface\AddOns\GoblinMind\Media\chrome-gear.tga
 ## Notes: Model-driven price estimates in tooltips and a guided, click-per-step auction plan queue. Standalone — in-house book feed via the GoblinMind brain.
 ## Author: ZhigZhog
-## Version: 0.4.0-beta
+## Version: 1.0.0-rc2
 ## SavedVariables: GoblinMindSettings, GoblinMindPrices, GoblinMindLedger, GoblinMindGroups, GoblinMindHistory, GoblinMindCrafting, GoblinMindGather
 ## Dependencies: GoblinMind_Data, GoblinUI
 
@@ -28,6 +28,8 @@ Crafting.lua
 TradePlan.lua
 AH.lua
 Intel.lua
+Reset.lua
+Ladder.lua
 Auctioning.lua
 Banking.lua
 Destroying.lua
@@ -62,6 +64,7 @@ GatherUI.lua
 MapRevealData.lua
 GatherMap.lua
 GatherMinimap.lua
+GatherHUD.lua
 Settings.lua
 Ops.lua
 ItemInput.lua
@@ -70,6 +73,7 @@ Gathering.lua
 Drops.lua
 Gather.lua
 TaskListUI.lua
+ResetUI.lua
 Audit.lua
 BugReport.lua
 Import.lua

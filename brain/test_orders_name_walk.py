@@ -57,6 +57,20 @@ end
 
 GM.MakeFontString = function() return CreateFrame("FontString") end
 GM.Widgets = {
+    BindCommit = function(edit, fn) edit:SetScript("OnEnterPressed", fn) end,
+    Row = function(parent) return CreateFrame("Frame", nil, parent) end,
+    TextRow = function(parent, opts)
+        local row = CreateFrame("Button", nil, parent)
+        for _, col in ipairs(opts.cols) do row[col.key] = GM.MakeFontString() end
+        row.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+        return row
+    end,
+    Button = function(parent)
+        local b = CreateFrame("Button", nil, parent)
+        b.text = GM.MakeFontString()
+        b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+        return b
+    end,
     Window = function() return CreateFrame("Frame") end,
     TitledPanel = function(_, title)
         local panel = CreateFrame("Frame")
@@ -66,13 +80,18 @@ GM.Widgets = {
     end,
     ActionBtn = function(_, label)
         local button = CreateFrame("Button")
+        button.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
         button.text = GM.MakeFontString()
         if label == "FIND ITEM" then mode = button end
         return button
     end,
-    HintEdit = function(_, _, hint)
+    HintEdit = function(_, _, hint, onChange)
         local edit = CreateFrame("EditBox")
         edit.hint = GM.MakeFontString()
+        edit:SetScript("OnTextChanged", function(self)
+            self.hint:SetShown(self:GetText() == "")
+            if onChange then onChange(self) end
+        end)
         if hint == "filter by name or item id" then query = edit end
         return edit
     end,

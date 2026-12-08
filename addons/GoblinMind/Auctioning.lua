@@ -130,6 +130,61 @@ function A.PriceFor(aOps, itemID, normal, cheapest, baitUnit)
 	return unit
 end
 
+-- the post scan's per-item price: group normal (dbmarket fallback)
+-- run through PriceFor against the cheapest honest ask. One decision
+-- for every post producer — scan rows price it at scan time, emitted
+-- post steps (level plans) re-run it at the click.
+function A.PostUnit(id, cheapest, baitUnit)
+	local aOps = GM.Groups.GetOps(id, "auctioning")
+	local normal = GM.Groups.EvalOp(aOps, "normal", id)
+		or GM.Price("dbmarket", id)
+	local unit, why = A.PriceFor(aOps, id, normal, cheapest, baitUnit)
+	return unit, why, aOps
+end
+
+-- cheapest honest ask with no query in flight, read through the
+-- ItemEntry resolver (freshest of book / mesh / emit). Second return:
+-- a bait-flagged drag lot's unit, which PriceFor needs to stay out
+-- of the bait→wall gap — same pair A.Cheapest(asks) hands a scan.
+-- mbx == huge means the book saw only our own lots: no competitor.
+-- A mesh beacon or a bare mb (no mbx) is a raw min, ours included:
+-- a quote at one of our own listing prices is us, not a competitor
+function A.MarketCheapest(id)
+	local e = GM.ItemEntry(id)
+	if not e then return nil end
+	if e._src == "book" and e.mbx and e.mbx ~= math.huge then
+		local m = GM.Intel and GM.Intel.Mark and GM.Intel.Mark(id)
+		if m and m.bait then
+			-- mbx2 = the next non-own ask, even at the bait's own price
+			local b = GM.AH.book and GM.AH.book[id]
+			local wall = b and b.mbx2
+			return wall ~= math.huge and wall or nil, e.mbx
+		end
+	end
+	local c, raw = e.mbx, e._src == "mesh"
+	if not c then c, raw = e.mb, true end
+	if c == math.huge then return nil end
+	if raw and c and GM.Inventory and GM.Inventory.ListedAt
+		and GM.Inventory.ListedAt(id, c) then
+		return nil
+	end
+	return c
+end
+
+-- click-time reprice for a post step priced long before its click.
+-- nil,reason = don't post (market below min / no price) — the step
+-- keeps its old unit and stays armed
+function A.RepriceStep(step)
+	local cheapest, baitUnit = A.MarketCheapest(step.itemID)
+	local unit, why, aOps = A.PostUnit(step.itemID, cheapest, baitUnit)
+	if not unit then return nil, why or "no price" end
+	step.unit = unit
+	step.bid = math.floor(unit * (tonumber(aOps.bidPercent) or 100) / 100)
+	step.duration = tonumber(aOps.duration) or 2
+	step.cheapest = cheapest
+	return unit
+end
+
 -- ============ bag enumeration ============
 
 -- { itemID -> { total, stacks, bound } } over unlocked slots.
@@ -152,7 +207,8 @@ end
 -- group scope for scans: the AH window's GROUPS selection is a set
 -- of paths; membership covers the whole subtree (picking a parent
 -- scans its children). Base Group = the ungrouped item set.
--- nil = nothing selected → scans stay unscoped (all items).
+-- nil = nothing selected → POST/CANCEL stay unscoped (all items);
+-- ShoppingScan refuses without a selection.
 function A.ScanGroupIds()
 	local sel = GM.db and GM.db.scanGroups
 	if not sel or not next(sel) then return end
@@ -257,10 +313,7 @@ function A.PostScan(only)
 
 	-- shared per-item decision → post steps appended to `steps`
 	local function ProcessItem(steps, it, cheapest, baitUnit)
-		local aOps = GM.Groups.GetOps(it.id, "auctioning")
-		local normal = GM.Groups.EvalOp(aOps, "normal", it.id)
-			or GM.Price("dbmarket", it.id)
-		local unit, why = A.PriceFor(aOps, it.id, normal, cheapest, baitUnit)
+		local unit, why, aOps = A.PostUnit(it.id, cheapest, baitUnit)
 		if not unit then return nil, why or "?" end
 		local isComm = GM.AH.IsCommodity(it.id)
 		local cap = tonumber(aOps.postCap)

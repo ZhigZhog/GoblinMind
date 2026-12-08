@@ -6,92 +6,62 @@ local _, GM = ...
 -- Files alias locals: local Btn = GM.Widgets.Btn — keep signatures
 -- identical to the old per-file helpers so call sites don't change.
 
-GM.Widgets = {}
-local W = GM.Widgets
+local W, LT = LibStub("GoblinUI-1.0"):NewWidgetBackend(GM)
+GM.Widgets = W
 
--- shared localizer pass-through: label/hint/title args flow through
--- GM.L so every window gets the L() migration without callsite
--- churn. Strings carrying a | escape (colour codes) or no letters
--- are data — glyphs, numbers, formatted values — and pass through.
-local function LT(s)
-	if type(s) == "string" and GM.L and s:find("%a")
-		and not s:find("|", 1, true) then
-		return GM.L(s)
-	end
-	return s
+function W.FieldLabel(parent, text, x, y, width)
+	local fs = GM.MakeFontString(parent, GM.FONT, 10, "text")
+	fs:SetPoint("TOPLEFT", x or 12, -y)
+	fs:SetWidth(width or 200)
+	fs:SetJustifyH("LEFT")
+	fs:SetText(text)
+	return fs
 end
 
-local HL_R, HL_G, HL_B = nil
+function W.ChartLabel(parent, art, x, y, text, color, size, justify)
+	local fs = GM.MakeFontString(parent, GM.FONT, size or 9, color or "textDim")
+	tinsert(art, fs)
+	fs:SetPoint(justify == "LEFT" and "BOTTOMLEFT"
+		or justify == "RIGHT" and "BOTTOMRIGHT" or "CENTER",
+		parent, "BOTTOMLEFT", x, y)
+	fs:SetJustifyH(justify or "CENTER")
+	fs:SetText(text)
+	return fs
+end
 
--- paneled action button: contHigh base, contHighest+text on hover
-function W.Btn(parent, w, label, fn)
-	local b = CreateFrame("Button", nil, parent)
-	b:SetSize(w, 20)
-	GM.Panel(b, "contHigh")
-	b.text = GM.MakeFontString(b, GM.FONT_BOLD, 9, "textDim")
-	b.text:SetPoint("CENTER")
-	b.text:SetWidth(w - 8)
-	b.text:SetWordWrap(false)
-	b.text:SetText(LT(label))
-	b:SetScript("OnEnter", function()
-		if b._gmBg then b._gmBg:SetColorTexture(GM.RGB("contHighest")) end
-		b.text:SetTextColor(GM.RGB("text"))
-	end)
-	b:SetScript("OnLeave", function()
-		if b._gmBg then b._gmBg:SetColorTexture(GM.RGB("contHigh")) end
-		b.text:SetTextColor(GM.RGB("textDim"))
-	end)
-	b:SetScript("OnClick", fn)
+function W.NewAppearance(node, key)
+	if node._appearanceKey == key then return end
+	node._appearanceKey = key
+	if key ~= nil then W.FadeIn(node) else W.CancelAnim(node) end
+end
+
+function W.CheckButton(parent, opts)
+	local b = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+	b:SetSize(opts.w, opts.h)
+	b.text = GM.MakeFontString(b, GM.FONT, 9, "textDim")
+	b.text:SetPoint("LEFT", b, "RIGHT", 0, 0)
+	b.text:SetText(opts.label)
+	if opts.onClick then b:HookScript("OnClick", opts.onClick) end
 	return b
 end
 
--- editbox with hint placeholder, bordered
-function W.EditBox(parent, w, hint)
-	local eb = CreateFrame("EditBox", nil, parent)
-	eb:SetSize(w, 18)
-	eb:SetAutoFocus(false)
-	eb:SetFont(GM.FONT, 10, "")
-	eb:SetTextColor(GM.RGB("text"))
-	eb:SetTextInsets(6, 4, 0, 0)
-	GM.Panel(eb, "contLowest")
-	local lh = LT(hint)
-	eb:SetText(lh or "")
-	eb:SetTextColor(GM.RGB(hint and "textDim" or "text"))
-	eb:SetScript("OnEditFocusGained", function()
-		if lh and eb:GetText() == lh then
-			eb:SetText("")
-			eb:SetTextColor(GM.RGB("text"))
-		end
-		-- focused fields read as active: brighten the fill
-		if eb._gmBg then eb._gmBg:SetColorTexture(GM.RGB("contMedium")) end
-	end)
-	eb:SetScript("OnEditFocusLost", function()
-		if eb._gmBg then eb._gmBg:SetColorTexture(GM.RGB("contLowest")) end
-	end)
-	eb:SetScript("OnEscapePressed", function() eb:ClearFocus() end)
-	eb:SetScript("OnEnterPressed", function() eb:ClearFocus() end)
-	return eb
+if GM.ui then GM.ui.widgets = W end
+
+function W.Btn(parent, w, label, fn, opts)
+	opts = opts or {}
+	return W.Button(parent, { w = w, label = label, onClick = fn,
+		fill = "contHigh", hoverFill = "contHighest", hoverColor = "text",
+		disabledAlpha = opts.disabledAlpha, disabledColor = opts.disabledColor,
+		textColor = opts.textColor,
+		textWidth = w - 8, wrap = false })
 end
 
--- same bordered editbox, but the hint is an OVERLAY fontstring —
--- it survives focus and reads as a label instead of pre-filled
--- text (W.EditBox clears its hint on focus)
-function W.HintEdit(parent, w, hint)
-	local e = CreateFrame("EditBox", nil, parent)
-	e:SetSize(w, 18)
-	e:SetAutoFocus(false)
-	e:SetFont(GM.FONT, 10, "")
-	e:SetTextColor(GM.RGB("text"))
-	e:SetTextInsets(4, 4, 0, 0)
-	GM.Panel(e, "contLowest")
-	e.hint = GM.MakeFontString(e, GM.FONT, 9, "textDim")
-	e.hint:SetPoint("LEFT", 4, 0)
-	e.hint:SetText(LT(hint))
-	e:SetScript("OnTextChanged", function(s)
-		s.hint:SetShown(s:GetText() == "")
-	end)
-	e:SetScript("OnEscapePressed", function(s) s:ClearFocus() end)
-	return e
+function W.EditBox(parent, w, hint, onChange)
+	return W.Edit(parent, { w = w, hint = hint, onChange = onChange })
+end
+
+function W.HintEdit(parent, w, hint, onChange)
+	return W.Edit(parent, { w = w, hint = hint, mode = "overlay", onChange = onChange })
 end
 
 -- canonical display for money input: "10g", "5s", "1g 2s 30c"
@@ -331,13 +301,10 @@ function W.Tip(f, linesFn)
 	-- hover. Re-calling swaps the data, never stacks — a Tip() left
 	-- inside a render loop piled a hook pair per refresh until the
 	-- hover chain blew the C stack mid-craft-run
-	f._gmTipFn = linesFn
-	if f._gmTipBound then return end
-	f._gmTipBound = true
-	f:HookScript("OnEnter", function()
-		W.HintShow(f, f._gmTipFn and f._gmTipFn())
-	end)
-	f:HookScript("OnLeave", W.HintHide)
+	W.Tooltip(f, {
+		show = function(self) W.HintShow(self, linesFn(self)) end,
+		hide = W.HintHide,
+	}, "hint")
 end
 
 -- any modified click = Blizzard's default item action (ctrl+click =
@@ -426,39 +393,20 @@ function W.LinkChip(parent, w, h)
 end
 
 -- paneled action button, larger variant (contHigh + FONT_BOLD 10
--- accent, centered). No handlers wired — callers SetScript their own
--- OnClick; CraftingUI's secure OPEN overlay needs a bare button to
--- cover. Was an identical Btn triple in CraftingUI/GroupsUI/OpsUI.
+-- accent, centered). Callers bind actions with SetAction.
 function W.ActionBtn(parent, label, w, h, raw)
-	local b = CreateFrame("Button", nil, parent)
-	b:SetSize(w, h or 20)
-	GM.Panel(b, "contHigh")
-	b.text = GM.MakeFontString(b, GM.FONT_BOLD, 10, "accent")
-	b.text:SetPoint("CENTER")
-	b.text:SetWidth(w - 8)
-	b.text:SetWordWrap(false)
-	-- raw: dynamic data (board names) — LT on those logs
-	-- "unregistered L key" for every user-created value
-	b.text:SetText(raw and label or LT(label))
-	return b
+	return W.Button(parent, { w = w, h = h, label = label, raw = raw,
+		fill = "contHigh", size = 10, textColor = "accent",
+		textWidth = w - 8, wrap = false })
 end
 
 -- small text-× dismiss/remove button — textDim glyph that flashes
 -- err on hover (was four hand-rolled copies with only one having
 -- the hover; now they all do)
 function W.XBtn(parent, s)
-	local x = CreateFrame("Button", nil, parent)
-	x:SetSize(s or 14, s or 14)
-	x.text = GM.MakeFontString(x, GM.FONT_BOLD, (s or 14) - 4, "textDim")
-	x.text:SetPoint("CENTER")
-	x.text:SetText("x")
-	x:SetScript("OnEnter", function()
-		x.text:SetTextColor(GM.RGB("err"))
-	end)
-	x:SetScript("OnLeave", function()
-		x.text:SetTextColor(GM.RGB("textDim"))
-	end)
-	return x
+	s = s or 14
+	return W.Button(parent, { w = s, h = s, label = "x", raw = true,
+		size = s - 4, hoverColor = "err" })
 end
 
 -- status line setter — the ui.footer pattern in the takeover windows
@@ -470,48 +418,14 @@ end
 -- marked editbox: 2px edge mark goes accent when the user edits
 -- (eb.dirty set), Escape drops dirty + clears focus. onEscape fires
 -- after ClearFocus — pass the module's Refresh so the row repaints.
--- Was an identical pair in GroupsUI/OpsUI (GroupsUI layers its own
--- OnEditFocusGained capture on top via SetScript).
 function W.DirtyEditBox(parent, w, h, onEscape)
-	local eb = CreateFrame("EditBox", nil, parent)
-	eb:SetSize(w, h or 20)
-	eb:SetAutoFocus(false)
-	eb:SetFont(GM.FONT, 10, "")
-	eb:SetTextColor(GM.RGB("text"))
-	eb:SetTextInsets(5, 4, 0, 0)
-	local bg = eb:CreateTexture(nil, "BACKGROUND")
-	bg:SetAllPoints()
-	bg:SetColorTexture(GM.RGB("contLowest"))
-	local mark = eb:CreateTexture(nil, "ARTWORK")
-	mark:SetSize(2, (h or 20) - 2)
-	mark:SetPoint("TOPLEFT", eb, "TOPLEFT", 0, -1)
-	mark:SetColorTexture(GM.RGB("outlineVar"))
-	eb.mark = mark
-	eb:SetScript("OnEscapePressed", function(self)
-		self.dirty = nil
-		self:ClearFocus()
-		if onEscape then onEscape() end
-	end)
-	eb:SetScript("OnTextChanged", function(self, user)
-		if user then
-			self.dirty = true
-			self.mark:SetColorTexture(GM.RGB("accent"))
-		end
-	end)
-	return eb
+	return W.Edit(parent, { w = w, h = h or 20, mode = "mark", onEscape = onEscape })
 end
 
 -- dirty-mark paint for W.DirtyEditBox: the 2px edge strip reads
 -- accent while typed-dirty; callers repaint it on validate/commit.
-function W.SetMark(eb, state)
-	eb.mark:SetColorTexture(GM.RGB(
-		state == "err" and "err" or state == "ok" and "pos"
-			or state == "dirty" and "accent" or "outlineVar"))
-end
-
--- scrollable multiline editbox — returns (scroll, eb). Callers
--- keep their own esc/enter handling and geometry
-function W.ScrollEdit(parent, w)
+-- scrollable multiline editbox — returns (scroll, eb)
+function W.ScrollEdit(parent, w, onEscape)
 	local scroll = CreateFrame("ScrollFrame", nil, parent,
 		"UIPanelScrollFrameTemplate")
 	GM.Panel(scroll, "contLowest")
@@ -521,6 +435,7 @@ function W.ScrollEdit(parent, w)
 	eb:SetFont(GM.FONT, 10, "")
 	eb:SetTextColor(GM.RGB("text"))
 	eb:SetWidth(w or 500)
+	if onEscape then eb:SetScript("OnEscapePressed", onEscape) end
 	scroll:SetScrollChild(eb)
 	return scroll, eb
 end
@@ -528,20 +443,62 @@ end
 -- text segment button (toggle-strip member) + selected-state paint.
 -- Was an identical Segment/PaintSeg pair in GroupsUI/OpsUI.
 function W.Segment(parent, label, w, h)
-	local b = CreateFrame("Button", nil, parent)
-	b:SetSize(w, h or 18)
-	GM.Panel(b, "contLowest")
-	b.text = GM.MakeFontString(b, GM.FONT_BOLD, 9, "textDim")
-	b.text:SetPoint("CENTER")
-	b.text:SetWidth(w - 8)
-	b.text:SetWordWrap(false)
-	b.text:SetText(LT(label))
-	return b
+	return W.Button(parent, { w = w, h = h or 18, label = label,
+		fill = "contLowest", selectedFill = "contHighest",
+		selectedColor = "accent", textWidth = w - 8, wrap = false })
 end
 
 function W.PaintSeg(b, selected)
-	b._gmBg:SetColorTexture(GM.RGB(selected and "contHighest" or "contLowest"))
-	b.text:SetTextColor(GM.RGB(selected and "accent" or "textDim"))
+	b:SetControlSelected(selected)
+end
+
+function W.BoolSegments(parent, onChange, get, set)
+	local holder = CreateFrame("Frame", nil, parent)
+	holder:SetSize(76, 18)
+	local function Segment(label, value)
+		return W.Button(holder, { w = 38, h = 18, font = GM.FONT_MED,
+			label = label, raw = true, fill = "contHigh", selectedColor = "accent",
+			onClick = function()
+				set(value)
+				holder.paint()
+				onChange()
+			end })
+	end
+	local on = Segment("On", true)
+	local off = Segment("Off", false)
+	on:SetPoint("LEFT")
+	off:SetPoint("LEFT", on, "RIGHT", 1, 0)
+	function holder.paint()
+		local value = get()
+		on:SetControlSelected(value)
+		off:SetControlSelected(not value)
+	end
+	holder.paint()
+	return holder
+end
+
+function W.CycleButton(parent, onChange, w, get, set, domain, display)
+	local b = W.Button(parent, { w = w or 76, h = 18, font = GM.FONT_MED,
+		fill = "contHigh", textColor = "text" })
+	function b.paint()
+		local value = get()
+		b:SetControlText(display and display[value] or tostring(value))
+	end
+	b:SetAction(function()
+		local value = get()
+		local nextValue = domain[1]
+		for i, v in ipairs(domain) do
+			if v == value then
+				nextValue = domain[i % #domain + 1]
+				break
+			end
+		end
+		set(nextValue)
+		b.paint()
+		onChange()
+	end)
+	b.paint()
+	return b
 end
 
 -- scanline fill of a polygon: each horizontal band lays one pooled
@@ -860,24 +817,10 @@ function W.MapLayer(host)
 	return L
 end
 
--- full-height column panel with title (+count fs at top right). topY
--- positions under the toolbar row — CraftingUI uses -52, OpsUI -34.
--- Was two near-identical Panel()s; p.titleFs and p.count are both set
--- so either consumer's field name resolves.
 function W.ColPanel(parent, x, w, title, topY, botY)
-	local p = CreateFrame("Frame", nil, parent)
-	p:SetPoint("TOPLEFT", x, topY or -52)
-	p:SetPoint("BOTTOM", 0, botY or 30)
-	p:SetWidth(w)
-	GM.Panel(p, "contLowest")
-	p:SetClipsChildren(true)
-	local t = GM.MakeFontString(p, GM.FONT_BOLD, 9, "secondary")
-	t:SetPoint("TOPLEFT", 8, -6)
-	t:SetText(LT(title))
-	p.titleFs = t
-	p.count = GM.MakeFontString(p, GM.FONT, 9, "textDim")
-	p.count:SetPoint("TOPRIGHT", -8, -7)
-	t:SetWordWrap(false)
+	local p = W.Panel(parent, {
+		x = x, y = topY or -52, bottom = botY or 30, w = w, title = title, clip = true,
+	})
 	return p
 end
 
@@ -893,20 +836,7 @@ end
 -- collisions note in AGENTS.md). Returns (panel, titleFS) — the
 -- title fs lets callers recolor/wrap.
 function W.TitledPanel(f, title, x, y, w, h)
-	local p = CreateFrame("Frame", nil, f)
-	if x then
-		p:SetPoint("TOPLEFT", x, y or 0)
-		if w then p:SetSize(w, h or 20) end
-	end
-	GM.Panel(p, "contLowest")
-	local t = GM.MakeFontString(p, GM.FONT_BOLD, 9, "secondary")
-	t:SetPoint("TOPLEFT", 8, -6)
-	t:SetWordWrap(false)
-	t:SetText(LT(title))
-	p.title = t
-	p.count = GM.MakeFontString(p, GM.FONT, 9, "textDim")
-	p.count:SetPoint("TOPRIGHT", -8, -7)
-	return p, t
+	return W.Panel(f, { title = title, x = x, y = y, w = x and w, h = h or 20 })
 end
 
 function W.SwitchBtn(native, onClick, onShow)
@@ -947,24 +877,47 @@ function W.EnsureSwitchBtn(ui, frame, onOpen, onPark)
 	end)
 end
 
-function W.HoverTint(row)
-	if not HL_R then HL_R, HL_G, HL_B = GM.RGB("contHighest") end
-	row.hl = row:CreateTexture(nil, "HIGHLIGHT")
-	row.hl:SetAllPoints()
-	row.hl:SetColorTexture(HL_R, HL_G, HL_B, 0.35)
+function W.MenuEntry(parent, opts)
+	local hover
+	local b = W.Button(parent, { h = opts.h or 18, font = GM.FONT, size = 10,
+		textColor = "text", selectedColor = "accent", wrap = false,
+		textPoint = { "LEFT", 6, 0 },
+		onEnter = function() hover:Show() end, onLeave = function() hover:Hide() end })
+	hover = b:CreateTexture(nil, "ARTWORK")
+	hover:SetAllPoints()
+	hover:SetColorTexture(GM.RGB("contHigh"))
+	hover:Hide()
+	if opts.wheel then
+		b:EnableMouseWheel(true)
+		b:SetScript("OnMouseWheel", opts.wheel)
+	end
+	function b:SetEntry(text, checked, heading, width, justify, action)
+		self:SetWidth(width)
+		self.text:SetWidth(width - 12)
+		self.text:SetJustifyH(justify)
+		self:SetControlText(text)
+		self:SetControlTextColor(heading and "textDim" or "text")
+		self:SetControlSelected(checked)
+		self:SetAction(action)
+	end
+	return b
 end
 
--- zebra stripe background for list rows — odd contLowest, even
--- contMedium. Creates row.bg once; later calls just recolor, so
--- repaint paths can re-zebra in place (was ~10 hand-drawn copies)
-function W.Zebra(row, i)
-	if not row.bg then
-		row.bg = row:CreateTexture(nil, "BACKGROUND")
-		row.bg:SetAllPoints()
-	end
-	row.bg:SetColorTexture(GM.RGB(
-		i % 2 == 0 and "contMedium" or "contLowest"))
-	return row
+function W.DismissLayer(parent, bounds, level, dismiss)
+	local button = W.RowButton(parent, { onClick = dismiss })
+	button:SetAllPoints(bounds)
+	button:SetFrameLevel(parent:GetFrameLevel() + level)
+	return button
+end
+
+function W.TickButton(parent, size)
+	local button = W.RowButton(parent, { w = size, h = size, fill = "contHigh" })
+	local tick = button:CreateTexture(nil, "OVERLAY")
+	tick:SetSize(size / 2, size / 2)
+	tick:SetPoint("CENTER")
+	tick:SetColorTexture(GM.RGB("accent"))
+	function button:SetChecked(checked) tick:SetShown(checked) end
+	return button
 end
 
 -- resolved-name painter: writes the full "First Last" (surname
@@ -1097,16 +1050,12 @@ function W.PopupMenu(btn, entries, opts)
 		return
 	end
 	if not m then
-		local catcher = CreateFrame("Button", nil, host)
-		catcher:SetAllPoints(UIParent)
-		catcher:SetFrameLevel(host:GetFrameLevel() + 39)
-		catcher:SetScript("OnClick", function()
+		local catcher = W.DismissLayer(host, UIParent, (opts.level or 40) - 1, function(catcher)
 			host._gmMenu:Hide()
 			catcher:Hide()
 		end)
-		m = CreateFrame("Frame", nil, host)
-		m:SetFrameLevel(host:GetFrameLevel() + 40)
-		GM.Panel(m, "contLow", "outline")
+		m = W.Panel(host, { fill = "contLow", border = "outline" })
+		m:SetFrameLevel(host:GetFrameLevel() + (opts.level or 40))
 		m.catcher = catcher
 		host._gmMenu = m
 	end
@@ -1140,29 +1089,15 @@ function W.PopupMenu(btn, entries, opts)
 			if not e then break end
 			local b = m.btns[i]
 			if not b then
-				b = CreateFrame("Button", nil, m)
-				b:SetHeight(18)
-				b.text = GM.MakeFontString(b, GM.FONT, 10, "text")
-				b.text:SetPoint("LEFT", 6, 0)
-				b.text:SetWidth(w - 12)
-				b.text:SetWordWrap(false)
-				local hov = b:CreateTexture(nil, "ARTWORK")
-				hov:SetAllPoints()
-				hov:SetColorTexture(GM.RGB("contHigh"))
-				hov:Hide()
-				b:SetScript("OnEnter", function() hov:Show() end)
-				b:SetScript("OnLeave", function() hov:Hide() end)
+				b = W.MenuEntry(m, {})
 				m.btns[i] = b
 			end
-			b:SetWidth(w)
 			b:SetPoint("TOPLEFT", 2, -2 - (i - 1) * 18)
-			b.text:SetJustifyH(opts.justify or "LEFT")
 			-- raw: dynamic data (group paths, zone names) — LT on
 			-- those logs "unregistered L key" against the strict
 			-- localizer for every entry, every open
-			b.text:SetText((opts.raw or e.raw) and e.label or LT(e.label))
-			b.text:SetTextColor(GM.RGB(e.checked and "accent" or "text"))
-			b:SetScript("OnClick", function()
+			local label = (opts.raw or e.raw) and e.label or LT(e.label)
+			b:SetEntry(label, e.checked, false, w, opts.justify or "LEFT", function()
 				m:Hide()
 				m.catcher:Hide()
 				e.cb()
@@ -1181,13 +1116,13 @@ function W.PopupMenu(btn, entries, opts)
 	-- TOPRIGHT grows the menu left of the button — flip when that
 	-- would underflow the screen edge; the clamp is the hard guard
 	m:ClearAllPoints()
-	local br = btn and btn:GetRight() or 0
-	if br - (w + 4) < 0 then
+	local br = not opts.fixedRight and btn and btn:GetRight() or 0
+	if not opts.fixedRight and br - (w + 4) < 0 then
 		m:SetPoint("TOPLEFT", btn, "BOTTOMLEFT", 0, -2)
 	else
 		m:SetPoint("TOPRIGHT", btn, "BOTTOMRIGHT", 0, -2)
 	end
-	m:SetClampedToScreen(true)
+	if not opts.fixedRight then m:SetClampedToScreen(true) end
 	m.btn = btn
 	m:Show()
 	m.catcher:Show()
@@ -1728,68 +1663,26 @@ function W.AcctAdd(parent)
 	return f
 end
 
--- Standard module window chrome — every window was hand-copying the
--- same block (strata/toplevel/movable/drag/clamp/panel/ESC/title/x/
--- dashboard tabs) with drift: OrdersUI/OpsUI/CraftingUI missed ESC
--- and clamping, close buttons wandered between "x"/"×" at -6/-8,
--- titles between 12/13pt at 10/12/14px. One recipe, opts for deltas:
---   name, title, w, h, x, y        -- frame basics (CENTER offset)
---   tab                            -- dashboard tab key (nil = no strip)
---   fill, border                   -- GM.Panel colors
---   strata, level                  -- layering overrides
---   onHide                         -- session-teardown hook
---   onClose                        -- fires on X click before Hide
---     (CraftingUI sets ui.closing — deliberate-close semantics)
---   noChrome                       -- frame+drag+panel+ESC only: no
---     title/close/tabs (PlanQueue's title strip is bespoke)
--- Returns frame, titleFS, closeBtn.
-function W.Window(o)
-	local f = CreateFrame("Frame", o.name, UIParent)
-	f:SetSize(o.w or 640, o.h or 480)
-	f:SetPoint("CENTER", o.x or 0, o.y or 0)
-	-- "normal" window strata on this client (PlanQueue's note): HIGH +
-	-- Toplevel stacks with TSM/Ellesmere panels. Toplevel's auto-raise
-	-- is unreliable here, so clicks raise manually — last-clicked wins.
-	f:SetFrameStrata(o.strata or "HIGH")
+function W.Modal(opts)
+	local f = CreateFrame("Frame", opts.name, UIParent)
+	f:SetSize(opts.w, opts.h)
+	f:SetPoint("CENTER", 0, opts.y or 0)
+	f:SetFrameStrata("FULLSCREEN_DIALOG")
 	f:SetToplevel(true)
-	f:SetMovable(true)
 	f:EnableMouse(true)
-	f:RegisterForDrag("LeftButton")
-	f:SetScript("OnDragStart", f.StartMoving)
-	f:SetScript("OnDragStop", f.StopMovingOrSizing)
-	f:SetClampedToScreen(true)
-	if o.level then f:SetFrameLevel(o.level) end
-	f:SetScript("OnMouseDown", function(fr)
-		if fr.Raise then fr:Raise()
-		elseif RaiseFrame then RaiseFrame(fr) end
-	end)
-	GM.Panel(f, o.fill or "contLow", o.border or "outlineVar")
-	if o.name then tinsert(UISpecialFrames, o.name) end
-	f:Hide()
-	if o.onHide then f:SetScript("OnHide", o.onHide) end
-	if o.noChrome then return f end
-
-	local title = GM.MakeFontString(f, GM.FONT_BOLD, 13, "accent")
-	title:SetPoint("TOPLEFT", 12, -10)
-	title:SetText(LT(o.title or ""))
-	f.titleFs = title
-
-	local close = CreateFrame("Button", nil, f)
-	close:SetSize(16, 16)
-	close:SetPoint("TOPRIGHT", -6, -6)
-	close.text = GM.MakeFontString(close, GM.FONT_BOLD, 12, "textDim")
-	close.text:SetPoint("CENTER")
-	close.text:SetText("x")
-	close:SetScript("OnClick", function()
-		if o.onClose then o.onClose() end
-		f:Hide()
-	end)
-	f.closeBtn = close
-
-	if o.tab and GM.Dashboard and GM.Dashboard.AddTabs then
-		GM.Dashboard.AddTabs(f, title, o.tab)
+	if opts.movable then
+		f:SetMovable(true)
+		f:RegisterForDrag("LeftButton")
+		f:SetScript("OnDragStart", f.StartMoving)
+		f:SetScript("OnDragStop", f.StopMovingOrSizing)
 	end
-	return f, title, close
+	if opts.clamp then f:SetClampedToScreen(true) end
+	f._windowFill, f._windowBorder = "contLow", opts.border or "outlineVar"
+	GM.Panel(f, f._windowFill, f._windowBorder)
+	if opts.escape then tinsert(UISpecialFrames, opts.name) end
+	f:Hide()
+	W.FadeOnShow(f)
+	return f
 end
 
 -- Blizzard-style coin input: three digit boxes with persistent
@@ -1996,10 +1889,7 @@ function W.ItemRow(parent, opts)
 	opts = opts or {}
 	local h = opts.h or 18
 	local iconSz = opts.icon or (h - 4)
-	local row = CreateFrame("Button", nil, parent)
-	row:SetHeight(h)
-	if opts.w then row:SetWidth(opts.w) end
-	W.HoverTint(row)
+	local row = W.RowButton(parent, { h = h, w = opts.w, highlight = true })
 
 	row.icon = row:CreateTexture(nil, "ARTWORK")
 	row.icon:SetSize(iconSz, iconSz)
@@ -2029,24 +1919,26 @@ function W.ItemRow(parent, opts)
 	row.name:SetJustifyH("LEFT")
 	row.name:SetWordWrap(false)
 
-	row:SetScript("OnEnter", function(self)
-		if not self.id then return end
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		-- ctx.link carries the variant suffix — SetItemByID
-		-- would tip the base item
-		local link = self.ctx and self.ctx.link
-		if link then
-			GameTooltip:SetHyperlink(link)
-		elseif GameTooltip.SetItemByID then
-			GameTooltip:SetItemByID(self.id)
-		else
-			GameTooltip:SetHyperlink("item:" .. self.id)
-		end
-		GameTooltip:Show()
-	end)
-	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	W.Tooltip(row, {
+		show = function(self)
+			if not self.id then return end
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			-- ctx.link carries the variant suffix — SetItemByID
+			-- would tip the base item
+			local link = self.ctx and self.ctx.link
+			if link then
+				GameTooltip:SetHyperlink(link)
+			elseif GameTooltip.SetItemByID then
+				GameTooltip:SetItemByID(self.id)
+			else
+				GameTooltip:SetHyperlink("item:" .. self.id)
+			end
+			GameTooltip:Show()
+		end,
+		hide = function() GameTooltip:Hide() end,
+	})
 	if opts.onClick then
-		row:SetScript("OnClick", function(self)
+		row:SetAction(function(self)
 			if IsModifiedClick() or not self.id then return end
 			opts.onClick(self, self.id)
 		end)
@@ -2108,13 +2000,38 @@ end
 -- Same item contract as W.ItemRow: SetItem(id|{id,name}), hover
 -- tooltip, modified clicks. opts.onClick = plain left click
 -- (modified clicks are consumed by the chain).
+function W.Row(parent, opts)
+	local row = CreateFrame("Frame", nil, parent)
+	if opts.w then row:SetSize(opts.w, opts.h) else row:SetHeight(opts.h) end
+	if opts.fill then GM.Panel(row, opts.fill, opts.border) end
+	return row
+end
+
+function W.TextRow(parent, opts)
+	local row
+	if opts.interactive then
+		row = W.RowButton(parent, opts)
+	else
+		row = W.Row(parent, opts)
+	end
+	for _, col in ipairs(opts.cols) do
+		local fs = GM.MakeFontString(row, col.font or GM.FONT, col.size or 10, col.color or "text")
+		if col.rightFirst then fs:SetPoint("RIGHT", col.right, 0) end
+		if col.left then fs:SetPoint("LEFT", col.left, 0) end
+		if col.right and not col.rightFirst then fs:SetPoint("RIGHT", col.right, 0) end
+		if col.w then fs:SetWidth(col.w) end
+		if col.align then fs:SetJustifyH(col.align) end
+		if col.wrap ~= true then fs:SetWordWrap(false) end
+		row[col.key] = fs
+	end
+	return row
+end
+
 function W.ColumnRow(parent, opts)
 	opts = opts or {}
 	local h = opts.h or 20
 	local iconSz = opts.icon or 16
-	local row = CreateFrame("Button", nil, parent)
-	row:SetHeight(h)
-	if opts.w then row:SetWidth(opts.w) end
+	local row = W.RowButton(parent, { w = opts.w, h = h })
 	row.bg = row:CreateTexture(nil, "BACKGROUND")
 	row.bg:SetAllPoints()
 	W.HoverTint(row)
@@ -2142,24 +2059,26 @@ function W.ColumnRow(parent, opts)
 		row[c.key] = fs
 	end
 
-	row:SetScript("OnEnter", function(self)
-		if not self.id then return end
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		-- ctx.link carries the variant suffix — SetItemByID
-		-- would tip the base item
-		local link = self.ctx and self.ctx.link
-		if link then
-			GameTooltip:SetHyperlink(link)
-		elseif GameTooltip.SetItemByID then
-			GameTooltip:SetItemByID(self.id)
-		else
-			GameTooltip:SetHyperlink("item:" .. self.id)
-		end
-		GameTooltip:Show()
-	end)
-	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	W.Tooltip(row, {
+		show = function(self)
+			if not self.id then return end
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			-- ctx.link carries the variant suffix — SetItemByID
+			-- would tip the base item
+			local link = self.ctx and self.ctx.link
+			if link then
+				GameTooltip:SetHyperlink(link)
+			elseif GameTooltip.SetItemByID then
+				GameTooltip:SetItemByID(self.id)
+			else
+				GameTooltip:SetHyperlink("item:" .. self.id)
+			end
+			GameTooltip:Show()
+		end,
+		hide = function() GameTooltip:Hide() end,
+	})
 	if opts.onClick then
-		row:SetScript("OnClick", function(self)
+		row:SetAction(function(self)
 			if IsModifiedClick() or not self.id then return end
 			opts.onClick(self, self.id)
 		end)

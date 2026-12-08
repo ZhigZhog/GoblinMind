@@ -385,7 +385,7 @@ function WU.Build(f)
 	for i, m in ipairs(modes) do
 		local b = MkBtn(sp, m[2], 76, 13)
 		b:SetPoint("TOPRIGHT", -4 - (#modes - i) * 80, -16)
-		b:SetScript("OnClick", function()
+		b:SetAction(function()
 			ui.mode = m[1]
 			ui.scroll = 0
 			ui.drill = nil
@@ -395,13 +395,11 @@ function WU.Build(f)
 		ui.modeBtns[m[1]] = b
 	end
 
-	ui.search = MkEdit(sp, 190, "name, crafter or prof…")
-	ui.search:SetPoint("TOPLEFT", 8, -16)
-	ui.search:SetScript("OnTextChanged", function(s)
-		s.hint:SetShown(s:GetText() == "")
+	ui.search = MkEdit(sp, 190, "name, crafter or prof…", function()
 		ui.scroll = 0
 		WU.Paint("shops")
 	end)
+	ui.search:SetPoint("TOPLEFT", 8, -16)
 
 	-- request feedback line (mode switch clears it)
 	ui.shopMsg = GM.MakeFontString(sp, GM.FONT, 9, "textDim")
@@ -413,7 +411,7 @@ function WU.Build(f)
 	-- back out of a crafter drill
 	ui.drillBack = MkBtn(sp, "« CRAFTERS", 88, 13)
 	ui.drillBack:SetPoint("TOPLEFT", 206, -16)
-	ui.drillBack:SetScript("OnClick", function()
+	ui.drillBack:SetAction(function()
 		ui.drill = nil
 		WU.Paint("shops")
 	end)
@@ -440,8 +438,7 @@ function WU.Build(f)
 
 	ui.sRows = {}
 	for i = 1, ROWS do
-		local r = CreateFrame("Button", nil, sp)
-		r:SetSize(684, 21)
+		local r = GM.Widgets.RowButton(sp, { w = 684, h = 21 })
 		r:SetPoint("TOPLEFT", 8, -62 - (i - 1) * 21)
 		r.icon = r:CreateTexture(nil, "ARTWORK")
 		r.icon:SetSize(13, 13)
@@ -476,31 +473,33 @@ function WU.Build(f)
 		r.act2:Hide()
 		-- MY SHOP inline editors (hidden in other modes)
 
-		r:SetScript("OnEnter", function(s)
-			-- capsule rows carry the raw link (enchants, spell and
-			-- trade capsules all tooltip through SetHyperlink);
-			-- plain offers fall back to the item id
-			local lnk, id = s.offerLink, s.offerID
-			if not (lnk or id) then return end
-			GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
-			if lnk and lnk:match("|Htrade:") then
-				-- SetHyperlink on a trade link OPENS the linked
-				-- session on this client — the window was popping
-				-- up on hover like a tooltip. Text-only here; the
-				-- row click still opens it properly
-				GameTooltip:AddLine(lnk)
-				GameTooltip:AddLine("click to open their professions",
-					0.6, 0.6, 0.6)
-			elseif lnk then
-				GameTooltip:SetHyperlink(lnk)
-			elseif GameTooltip.SetItemByID then
-				GameTooltip:SetItemByID(id)
-			else
-				GameTooltip:SetHyperlink("item:" .. id)
-			end
-			GameTooltip:Show()
-		end)
-		r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		GM.Widgets.Tooltip(r, {
+			show = function(s)
+				-- capsule rows carry the raw link (enchants, spell and
+				-- trade capsules all tooltip through SetHyperlink);
+				-- plain offers fall back to the item id
+				local lnk, id = s.offerLink, s.offerID
+				if not (lnk or id) then return end
+				GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
+				if lnk and lnk:match("|Htrade:") then
+					-- SetHyperlink on a trade link OPENS the linked
+					-- session on this client — the window was popping
+					-- up on hover like a tooltip. Text-only here; the
+					-- row click still opens it properly
+					GameTooltip:AddLine(lnk)
+					GameTooltip:AddLine("click to open their professions",
+						0.6, 0.6, 0.6)
+				elseif lnk then
+					GameTooltip:SetHyperlink(lnk)
+				elseif GameTooltip.SetItemByID then
+					GameTooltip:SetItemByID(id)
+				else
+					GameTooltip:SetHyperlink("item:" .. id)
+				end
+				GameTooltip:Show()
+			end,
+			hide = function() GameTooltip:Hide() end,
+		})
 		ui.sRows[i] = r
 	end
 
@@ -508,9 +507,8 @@ function WU.Build(f)
 	-- SEND. The offer's own mats term rides along — the listing is
 	-- take-it-or-leave-it, not a negotiation form. Anchored under
 	-- the clicked row.
-	local pop = CreateFrame("Frame", nil, sp)
+	local pop = GM.Widgets.Panel(sp, { fill = "contHigh" })
 	pop:SetSize(300, 66)
-	GM.Panel(pop, "contHigh")
 	pop:SetFrameLevel(sp:GetFrameLevel() + 10)
 	ui.reqPop = pop
 	pop.title = GM.MakeFontString(pop, GM.FONT_BOLD, 9, "secondary")
@@ -531,10 +529,7 @@ function WU.Build(f)
 	pop:Hide()
 	-- click-outside dismissal: a full-pane catcher under the pop
 	-- swallows clicks that aren't on the pop itself
-	local catch = CreateFrame("Button", nil, sp)
-	catch:SetAllPoints(sp)
-	catch:SetFrameLevel(sp:GetFrameLevel() + 9)
-	catch:SetScript("OnClick", function() pop:Hide() end)
+	local catch = GM.Widgets.DismissLayer(sp, sp, 9, function() pop:Hide() end)
 	catch:Hide()
 	pop:HookScript("OnShow", function() catch:Show() end)
 	pop:HookScript("OnHide", function() catch:Hide() end)
@@ -554,7 +549,7 @@ function WU.Build(f)
 	ui.wMsg:SetJustifyH("LEFT")
 	ui.wClear = MkBtn(wp, "CLEAR", 58, 13)
 	ui.wClear:SetPoint("TOPRIGHT", -8, -14)
-	ui.wClear:SetScript("OnClick", function()
+	ui.wClear:SetAction(function()
 		local n = W.ClearDone()
 		ui.wMsg:SetText(n > 0 and (n .. " cleared")
 			or "nothing to clear")
@@ -573,8 +568,7 @@ function WU.Build(f)
 
 	ui.wRows = {}
 	for i = 1, ROWS do
-		local r = CreateFrame("Frame", nil, wp)
-		r:SetSize(684, 21)
+		local r = GM.Widgets.Row(wp, { w = 684, h = 21 })
 		r:SetPoint("TOPLEFT", 8, -44 - (i - 1) * 21)
 		r.dbg = r:CreateTexture(nil, "BACKGROUND")
 		r.dbg:SetPoint("TOPLEFT", 16, 0)
@@ -681,7 +675,7 @@ local function layoutRow(r, mode, ind)
 	-- and bleeds through the next mode's rows
 	if r.chip then r.chip:Hide() end
 	if r.tail then r.tail:Hide() end
-	r:SetScript("OnClick", nil)
+	r:SetAction(nil)
 	r.offerLink = nil
 	r.name:SetWidth(204 - ind * 14)
 	r.prof:SetWidth(74)
@@ -740,7 +734,7 @@ local function openRequest(row, e)
 		sug.mats and GoldText(sug.mats) or "—",
 		sug.market and GoldText(sug.market) or "—")
 		or "no market data — set a price or send OFFER")
-	pop.send:SetScript("OnClick", function()
+	pop.send:SetAction(function()
 		local qty = math.max(1, math.floor(
 			tonumber(pop.qty:GetText()) or 1))
 		local price = pop.gold:GetCopper()
@@ -813,7 +807,7 @@ local function ShopsPaint(vm)
 				b:SetPoint("TOPLEFT", x, -34)
 				b.text:SetTextColor(GM.RGB(
 					ui.prof == p and "accent" or "textDim"))
-				b:SetScript("OnClick", function()
+				b:SetAction(function()
 					ui.prof = (ui.prof == p) and nil or p
 					ui.scroll = 0
 					WU.Paint("shops")
@@ -823,9 +817,10 @@ local function ShopsPaint(vm)
 		for i = 1, #ui.sHeads do ui.sHeads[i]:Show() end
 	end
 
+	ui.scroll = math.min(ui.scroll, math.max(0, #rows - ROWS))
 	for i = 1, ROWS do
 		local r = ui.sRows[i]
-		local e = rows[i + (ui.scroll or 0)]
+		local e = rows[i + ui.scroll]
 		r._ent = e
 		if not e then
 			r:Hide()
@@ -863,7 +858,7 @@ local function ShopsPaint(vm)
 			r.act.text:SetTextColor(GM.RGB("accent"))
 			r.act:Show()
 			local ros = e
-			r.act:SetScript("OnClick", function()
+			r.act:SetAction(function()
 				ui.drill = ros
 				ui.scroll = 0
 				WU.Paint("shops")
@@ -878,7 +873,7 @@ local function ShopsPaint(vm)
 			r.offerLink = o._link and o._link.link or nil
 			if r.chip then r.chip:Hide() end
 			if r.tail then r.tail:Hide() end
-			r:SetScript("OnClick", nil)
+			r:SetAction(nil)
 			local ic = offerIcon(o)
 			if ic then r.icon:SetTexture(ic) r.icon:Show()
 			else r.icon:Hide() end
@@ -904,7 +899,7 @@ local function ShopsPaint(vm)
 				r.act:Hide()
 				r.act2:Hide()
 				local fk = o._folder
-				r:SetScript("OnClick", function()
+				r:SetAction(function()
 					ui.yellF = ui.yellF or {}
 					ui.yellF[fk] = not ui.yellF[fk] or nil
 					WU.Paint("shops")
@@ -951,7 +946,7 @@ local function ShopsPaint(vm)
 					r.act.text:SetText("MAIL")
 					r.act.text:SetTextColor(GM.RGB("accent"))
 					r.act:Show()
-					r.act:SetScript("OnClick", function()
+					r.act:SetAction(function()
 						local wid = W.MailRequest(y.char, {
 							name = l.name,
 							ref = l.id and l.kind ~= "item"
@@ -990,14 +985,14 @@ local function ShopsPaint(vm)
 				-- splicing a chip mid-text needs pixel widths and
 				-- GetStringWidth under-measures Montserrat on this
 				-- client, which painted text on text
-				r:SetScript("OnClick", function()
+				r:SetAction(function()
 					y._expanded = not y._expanded
 					WU.Paint("shops")
 				end)
 				r.act.text:SetText("WHISPER")
 				r.act.text:SetTextColor(GM.RGB("accent"))
 				r.act:Show()
-				r.act:SetScript("OnClick", function()
+				r.act:SetAction(function()
 					-- SendTell takes the target as a unit arg —
 					-- "/w <text>" word-splits and eats surnames
 					-- ("Mygiraffe Mage" whispers "Mage" to Mygiraffe)
@@ -1007,7 +1002,7 @@ local function ShopsPaint(vm)
 					end
 				end)
 				r.act2:Show()
-				r.act2:SetScript("OnClick", function()
+				r.act2:SetAction(function()
 					local wid = W.MailRequest(y.char, {
 						name = y.linkName or y.text:sub(1, 40),
 						ref = y.ref, itemID = y.itemID, qty = 1,
@@ -1031,7 +1026,7 @@ local function ShopsPaint(vm)
 				r.act.text:SetTextColor(GM.RGB("accent"))
 				r.act:Show()
 				local ent = e
-				r.act:SetScript("OnClick", function()
+				r.act:SetAction(function()
 					openRequest(r, ent)
 				end)
 			end
@@ -1080,7 +1075,7 @@ local function writRowPaint(r, w, me)
 	r.state:Show(); r.age:Show()
 	local pend = w._pendOp
 	r.fold:SetText(ui.expanded[w.id or "?"] and "-" or "+")
-	r.fold:SetScript("OnClick", function()
+	r.fold:SetAction(function()
 		local k = w.id or "?"
 		ui.expanded[k] = not ui.expanded[k] or nil
 		WU.Paint("writs")
@@ -1110,7 +1105,7 @@ local function writRowPaint(r, w, me)
 		b.text:SetTextColor(GM.RGB(
 			(lbl == "DECLINE" or lbl == "CANCEL" or lbl == "WITHDRAW")
 				and "err" or "accent"))
-		b:SetScript("OnClick", function()
+		b:SetAction(function()
 			WU.Act(w, lbl)
 		end)
 	end
@@ -1197,7 +1192,7 @@ local function detailRowPaint(r, w, me)
 		r.a1.text:SetText("SEND QUOTE")
 		r.a1.text:SetTextColor(GM.RGB("warn"))
 		r.a1:Show()
-		r.a1:SetScript("OnClick", function()
+		r.a1:SetAction(function()
 			WU.Act(w, "SEND QUOTE")
 		end)
 	end
@@ -1350,9 +1345,10 @@ local function WritsPaint(vm)
 	ui.wMsg:SetText(ui.wMsg:GetText() ~= "" and ui.wMsg:GetText()
 		or "expand a writ for meet/quote/cod fields · mail channel "
 			.. "requests are local-only (·mail)")
+	ui.wscroll = math.min(ui.wscroll, math.max(0, #disp - ROWS))
 	for i = 1, ROWS do
 		local r = ui.wRows[i]
-		local e = disp[i + (ui.wscroll or 0)]
+		local e = disp[i + ui.wscroll]
 		if not e then
 			r:Hide()
 		elseif e._detail then

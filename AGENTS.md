@@ -59,9 +59,33 @@ Primary data = the in-house book feed below.
   scope into every book scope sharing its **faction suffix**, and a
   TSM scope with no same-faction book still emits under its own
   name (reachable via the flat top-level `items` mirror).
+- **Reset signal is in-house** (`reset_signal` in goblin_brain.py):
+  computed AFTER the merge + region aggregate from the merged row,
+  for every item with an anchor — TSM's precomputed verdict is never
+  consumed. `reset = {a, as, mb, sup, vel, veln[, below, gap]}`: `a` =
+  pre-suppression anchor (`hist` > `recent` > `rhist` > `rmkt`, `as`
+  names the winner), the rest are raw facts; `below`/`gap` appear only
+  when `mb <= a * 0.85` (bargain listed; `gap` = `a*0.95 - mb` per
+  unit — only the cheapest lot is known to sit at `mb`). A bargain is not a
+  qualified reset — the client qualifies (ladder cost, veln, margin).
+- **Reset planner** (Reset.lua model, ResetUI.lua section docked at the bottom of the AH window, `/goblin
+  reset`): `Intel.AnalyzeLadder` hands every base-item ladder to
+  `GM.Reset.OnLadder`, which qualifies (stackable, anchor `reset.a`,
+  `PlanVelocity` veln floor, ladder-under-anchor cost <= headroom,
+  margin after 5% cut + deposit >= minProfitMargin) or reads defense
+  threats for tracked positions. Headroom = `riskBudget x gold` minus
+  every tracked position's exposure (the live reset plan's unclicked buy legs + basis x
+  unsold units). Positions persist in `GoblinMindHistory.resets`.
+  Plans are `mode = "reset"` with `step.reset = itemID`: `PQ.Dequeue
+  ("exec")` feeds `GM.Reset.OnStepDone`, reset posts reprice through
+  `GM.Reset.RepriceStep` (hold while supply sits under target x (1 -
+  resetDefendPct); unwind posts go to market-best minus undercut),
+  RESCAN re-reads the ladder instead of re-solving. Target =
+  max(anchor, basis x (1 + minProfitMargin)). Prefs `resetStaleDays`
+  (3) / `resetDefendPct` (0.02) edit in the panel footer.
 - **TSM-backend merge precedence** (per scope, inside `cmd_book`):
-  TSM-only fields (`hist`/`recent`/`rmkt`/`rhist`/`rsale`/`rsalep`/
-  `reset`) always come from the feed; book-only fields (`mbx`/`n`)
+  TSM-only fields (`hist`/`recent`/`rmkt`/`rhist`/`rsale`/`rsalep`)
+  always come from the feed; book-only fields (`mbx`/`n`)
   always come from scans; shared fields (`mb`/`sup`/`p`/`mkt`/`vel`)
   follow freshness — fresher **book** (`latest_t >= realmAge`) wins
   them outright, fresher **feed** wins but book values still fill
@@ -88,7 +112,8 @@ Primary data = the in-house book feed below.
   stays explicit-only (ExportString/Banking loops depend on it).
   Implicit member rows hide the x — removal = catalogue assign.
 - **Ship boundary**: `brain/feeds.json`, `brain/brain.log`,
-  `brain/filed_bugs.json`, `brain/book_history.json` are local-only
+  `brain/filed_bugs.json`, `brain/book_history.json`,
+  `brain/book_daily.json`, `brain/sale_events.json` are local-only
   (untracked + ignored). `feeds.example.json` is the template.
   SavedVariables live in WTF — never inside the addon folder — so
   personal groups/settings can't ship by construction.
@@ -1152,7 +1177,13 @@ Primary data = the in-house book feed below.
   data model (nodes/zones/journal/respawns, GPM route solver,
   riding-speed detect, saved routes); `GatherUI.lua` = window;
   `GatherMap.lua` = map pane (MapWise terrain or parchment);
-  `GatherMinimap.lua` = minimap overlay engine. Harness:
+  `GatherMinimap.lua` = minimap overlay engine; `GatherHUD.lua` =
+  floating nearest-node HUD (pure view: full record walk only on a
+  rescan trigger — DataV/continent/range/layer change or drift past
+  half its slack — 10Hz paints re-measure the cached set; row click
+  rides `G.PointAt`, `G.NavTarget`/`G.NavClear` expose the owned
+  waypoint; keys `hud`/`hudRange`/`alphaHud` in `GoblinMindGather.mm`,
+  `/goblin hud [yd]`). Harness:
   `python brain\test_gather.py` (139 checks; stub frames carry a
   Region surface — extend it when pane code calls new widget
   methods).

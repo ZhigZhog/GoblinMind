@@ -2,7 +2,7 @@
 """Regression and parity test for centralized profession-slot iteration.
 
 Drives real Crafting.lua (PLAYER_LOGIN -> ProfPump / RecordMyProfs, C.Debug)
-and real CraftingUI.lua (registered crafting view Data -> ProfList / ProfLevels)
+and real CraftingUI.lua (profession data, recipe filters and empty states)
 under Lua 5.1 and LuaJIT 2.1. Pass --ref <git-ref> to run against another commit.
 """
 import argparse
@@ -29,7 +29,7 @@ def read_source(relpath, ref):
     )
 
 
-def make_env(runtime, ref):
+def make_env(runtime, ref, setup=""):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(read_source("brain/sim/wow_stub.lua", None))
     lua.execute("""
@@ -43,6 +43,29 @@ def make_env(runtime, ref):
     """)
     lua.execute(WIDGETS)
     lua.execute("""
+        local createFrame = CreateFrame
+        function CreateFrame(kind, ...)
+            local frame = createFrame(kind, ...)
+            frame.Hide = nil
+            if kind == "ScrollFrame" then
+                function frame:SetScrollChild(child) self.scrollChild = child end
+            end
+            return frame
+        end
+        local colPanel = GM.Widgets.ColPanel
+        GM.Widgets.Edit = function(parent, opts)
+            local edit = CreateFrame("EditBox", nil, parent)
+            edit:SetSize(opts.w, opts.h)
+            edit:SetScript("OnEditFocusGained", opts.onFocus)
+            edit:SetScript("OnEditFocusLost", opts.onBlur)
+            edit:SetScript("OnEnterPressed", opts.onCommit)
+            return edit
+        end
+        function GM.Widgets.ColPanel(...)
+            local panel, title = colPanel(...)
+            panel.titleFs = title
+            return panel, title
+        end
         _NAME = "Cook"
         _VIEWS = {}
         GM.FirstName = function(n) return n end
@@ -74,6 +97,8 @@ def make_env(runtime, ref):
         end
         _set_prof_info()
     """)
+    if setup:
+        lua.execute(setup)
     toc = read_source("addons/GoblinMind/GoblinMind.toc", ref)
     mods = ("Crafting", "CraftingUI")
     if "Tradeskill.lua" in toc:
@@ -186,6 +211,118 @@ def check_crafting_ui(runtime, ref):
     )
 
 
+def make_filter_env(runtime, ref):
+    lua = make_env(runtime, ref, """
+        buttons = {}
+        local actionBtn = GM.Widgets.ActionBtn
+        GM.Widgets.ActionBtn = function(parent, label, ...)
+            local b = actionBtn(parent, label, ...)
+            buttons[label] = b
+            function b.text:SetTextColor(color) self.color = color end
+            return b
+        end
+        local editBox = GM.Widgets.EditBox
+        GM.Widgets.EditBox = function(parent, width, hint, onChange)
+            local field = editBox()
+            local setText = field.SetText
+            function field:SetText(text)
+                setText(self, text)
+                if self._scripts.OnTextChanged then self._scripts.OnTextChanged(self) end
+            end
+            field:SetText(hint)
+            field:SetScript("OnTextChanged", onChange)
+            if hint == "filter recipes…" then search = field end
+            return field
+        end
+        GM.RGB = function(key) return key end
+    """)
+    lua.execute("""
+        recipes = {
+            { recipeID = 10, name = "Minor Healing Potion", prof = "Alchemy",
+                craftable = 4, diff = 3 },
+            { recipeID = 20, name = "Elixir of Wisdom", prof = "Alchemy",
+                unlearned = true, diff = 1 },
+        }
+        GM.Crafting.List = function() return recipes end
+        GM.CraftingUI.Show()
+
+        function click(label)
+            local b = buttons[label]
+            b._scripts.OnClick(b)
+        end
+
+        function visibleRecipes()
+            local names = {}
+            for _, row in ipairs(_VIEWS.crafting.Data().disp) do
+                if not row.hdr then names[#names + 1] = row.name end
+            end
+            return table.concat(names, ", ")
+        end
+
+        function visibleEmpty()
+            local messages = {}
+            for _, frame in ipairs(_FRAMES) do
+                if frame:IsShown() then
+                    local s = tostring(frame:GetText())
+                    if s:lower():match("^no recipes")
+                        or s:match("^No matching recipes")
+                        or s:match("^Open a profession") then
+                        messages[#messages + 1] = s:gsub("\\n", " ")
+                    end
+                end
+            end
+            return table.concat(messages, " / ")
+        end
+    """)
+    return lua
+
+
+def check_exclusive_recipe_filters(runtime, ref):
+    lua = make_filter_env(runtime, ref)
+    result = lua.execute("""
+        click("CRAFTABLE ONLY")
+        click("CAN LEARN")
+        local learn = visibleRecipes()
+        local old, new = buttons["CRAFTABLE ONLY"].text.color, buttons["CAN LEARN"].text.color
+        click("CRAFTABLE ONLY")
+        local craftable = visibleRecipes()
+        click("CRAFTABLE ONLY")
+        return learn, craftable, visibleRecipes(), old, new
+    """)
+    expected = (
+        "Elixir of Wisdom", "Minor Healing Potion", "Minor Healing Potion, Elixir of Wisdom",
+        "textDim", "accent",
+    )
+    assert result == expected, f"last toggle should win in either direction; got {result!r}"
+    return "CAN LEARN and CRAFTABLE ONLY each win when clicked last; clicking again disables the filter"
+
+
+def check_recipe_empty_states(runtime, ref):
+    lua = make_filter_env(runtime, ref)
+    result = lua.execute("""
+        local initiallyHidden = buttons["Clear filters"] and not buttons["Clear filters"]:IsShown()
+        click("CAN LEARN")
+        click("HAS SKILL UP")
+        search:SetText("doesn't exist")
+        local filtered = visibleEmpty()
+        local clear = buttons["Clear filters"]
+        local canClear = clear and clear:IsShown()
+        if canClear then click("Clear filters") end
+        local reset = visibleRecipes()
+        local hiddenAfterClear = clear and not clear:IsShown()
+        recipes = {}
+        GM.CraftingUI.Refresh()
+        return filtered, visibleEmpty(), initiallyHidden, canClear, reset, hiddenAfterClear
+    """)
+    expected = (
+        "No matching recipes",
+        "No recipes captured / Open a profession window to capture its recipes.",
+        True, True, "Minor Healing Potion, Elixir of Wisdom", True,
+    )
+    assert result == expected, f"filtered empty, capture empty and clear states: got {result!r}"
+    return "No matching recipes → Clear filters → 2 recipes; No recipes captured → profession hint"
+
+
 def check_empty_preserves_charprofs(runtime, ref):
     """Empty GetProfessions() must not clobber existing GM.db.charProfs[char]."""
     lua = make_env(runtime, ref)
@@ -226,6 +363,8 @@ def check_craftdebug(runtime, ref):
 CHECKS = (
     check_login_pump,
     check_crafting_ui,
+    check_exclusive_recipe_filters,
+    check_recipe_empty_states,
     check_empty_preserves_charprofs,
     check_craftdebug,
 )

@@ -63,6 +63,17 @@ GM.ui = {
     Adopt = noop,
 }
 GM.Widgets = {
+    Panel = function(parent) return CreateFrame("Frame", nil, parent) end,
+    RowButton = function(parent) return CreateFrame("Button", nil, parent) end,
+    Button = function(parent)
+        local b = Widget(parent)
+        b.text = Widget(b)
+        b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+        b.SetControlSelected = function(self, selected)
+            self.text:SetTextColor(GM.RGB(selected and "accent" or "textDim"))
+        end
+        return b
+    end,
     Window = function() return Widget() end,
     Btn = function(parent) return Widget(parent) end,
     Tip = function(frame, tip)

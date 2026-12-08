@@ -43,13 +43,11 @@ function ctxMT:List(parent, opts)
 		node:SetOffset(node._offset - d * rowH * 3)
 	end)
 
-	local function makeRow(i)
-		local r = CreateFrame("Button", nil, child)
-		r:SetHeight(rowH)
-		r:RegisterForClicks("LeftButtonUp")
+	local function makeRow()
+		local r = self.widgets.RowButton(child, { h = rowH, clicks = { "LeftButtonUp" } })
 		local row = { frame = r, item = nil, index = 0, extra = {} }
 		if opts.makeRow then opts.makeRow(row, self) end
-		r:SetScript("OnClick", function()
+		r:SetAction(function()
 			if opts.onRowClick and row.item then
 				opts.onRowClick(row.item, row)
 			end
@@ -59,7 +57,7 @@ function ctxMT:List(parent, opts)
 
 	function node:SetOffset(o)
 		local maxO = math.max(0,
-			#self._items * rowH - sf:GetHeight())
+			#self._items * rowH - f:GetHeight())
 		self._offset = math.max(0, math.min(maxO, o))
 		sf:SetVerticalScroll(self._offset)
 		self:Rebind()
@@ -72,7 +70,7 @@ function ctxMT:List(parent, opts)
 		local first = math.floor(self._offset / rowH) + 1
 		local visN = math.ceil(h / rowH) + 1
 		while #self._pool < visN do
-			self._pool[#self._pool + 1] = makeRow(#self._pool + 1)
+			self._pool[#self._pool + 1] = makeRow()
 		end
 		for i, row in ipairs(self._pool) do
 			local idx = first + i - 1
@@ -82,7 +80,7 @@ function ctxMT:List(parent, opts)
 			if item then
 				row.frame:ClearAllPoints()
 				row.frame:SetPoint("TOPLEFT", 0,
-					-(idx - 1) * rowH + self._offset)
+					-(idx - 1) * rowH)
 				row.frame:SetWidth(f:GetWidth())
 				row.frame:Show()
 				opts.bindRow(row, item, idx)
@@ -104,9 +102,7 @@ function ctxMT:List(parent, opts)
 		self._items = items or {}
 		child:SetSize(math.max(1, f:GetWidth()),
 			math.max(1, #self._items * rowH))
-		self._offset = math.min(self._offset,
-			math.max(0, #self._items * rowH - f:GetHeight()))
-		self:Rebind()
+		self:SetOffset(self._offset)
 	end
 	function node:GetItems() return self._items end
 	function node:GetCount() return #self._items end
@@ -130,7 +126,7 @@ function ctxMT:List(parent, opts)
 
 	function node:onArrange(w, h)
 		child:SetWidth(w)
-		self:Rebind()
+		self:SetOffset(self._offset)
 	end
 	function node:measure() return 0, 0 end -- pure fill
 

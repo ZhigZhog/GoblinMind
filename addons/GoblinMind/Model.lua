@@ -85,6 +85,10 @@ function M.Mine()
 		and GM.Inventory.MineRows() or {}
 end
 
+function M.OwnedAt()
+	return GM.Inventory and GM.Inventory.OwnedAt and GM.Inventory.OwnedAt()
+end
+
 function M.Bids()
 	return GM.Inventory and GM.Inventory.BidRows
 		and GM.Inventory.BidRows() or {}
@@ -109,6 +113,12 @@ end
 function M.TxFor(ck)
 	return GM.Ledger and GM.Ledger.TxFor
 		and GM.Ledger.TxFor(ck) or {}
+end
+
+-- reset planner view model: opportunities + tracked positions
+function M.Resets()
+	return GM.Reset and GM.Reset.Data()
+		or { opps = {}, positions = {}, headroom = 0, exposure = 0 }
 end
 
 -- ============ view prefs ============

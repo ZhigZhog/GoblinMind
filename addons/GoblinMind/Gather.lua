@@ -736,6 +736,7 @@ local PRES_TICK = 30      -- timer cadence
 local PRES_KEEP = 120     -- max silence before a refresh send
 local PRES_MOVE = 150     -- yards moved that sends early
 local presTx             -- { map, n, w, t } last sent
+G.presRx = 0             -- heartbeats accepted (meshprobe reads it)
 
 local function PresenceTick()
 	if not (GM.Mesh and GM.Mesh.Send) then return end
@@ -761,6 +762,7 @@ function G.MeshPresenceIn(f, sender)
 		return
 	end
 	peers[sender] = { map = map, n = n, w = w, t = time() }
+	G.presRx = G.presRx + 1
 end
 
 local function PeersLive(now)
@@ -2541,7 +2543,12 @@ function G.NavTo(map, x, y)
 			return nil, "waypoints disabled"
 		end
 	end
-	if not nav.savedSet then
+	if nav.savedSet then
+		-- the player swapped our pin for their own since: that pin
+		-- is now what release must put back, not the older one
+		local cur, cm, cx, cy = NavWaypoint()
+		if cur and not NavOwns(cur, cm, cx, cy) then nav.saved = cur end
+	else
 		local prev, meta = NavWaypoint()
 		if prev or meta == "empty" then
 			nav.saved = prev
@@ -2728,6 +2735,24 @@ local function NavRelease()
 		end
 		nav.cvarOwned = nil
 	end
+end
+
+-- the point our waypoint currently projects (nil when the slot
+-- isn't ours) — view layers highlight the tracked record off it.
+-- Re-reads the slot: a pin the player dropped since replaces ours
+function G.NavTarget()
+	if not (nav.ours and nav.pt) then return nil end
+	local cur, cm, cx, cy = NavWaypoint()
+	if not NavOwns(cur, cm, cx, cy) then return nil end
+	return nav.pt
+end
+
+-- drop a waypoint a view placed; a running route owns the slot
+-- (its arrival ticker re-points it), so this refuses mid-run
+function G.NavClear()
+	if run then return nil end
+	NavRelease()
+	return true
 end
 
 -- point the native waypoint at a recorded position (map coords);
@@ -3139,11 +3164,10 @@ end)
 -- x->n, y->w, map->c (a recorded Westfall catch zone centered 11yd
 -- off an Oily Blackmouth School row).
 local poolIdx, poolIdxSrc
-local function PoolNear(pos, yd)
-	if not (pos and pos.n and pos.w) then return nil end
-	-- keyed on the source table identity: the brain re-emits
-	-- GoblinMindDB wholesale, and a reference-stable cache would
-	-- keep serving the pre-emit rows forever
+-- spawn rows on one continent. Keyed on the source table identity:
+-- the brain re-emits GoblinMindDB wholesale, and a reference-stable
+-- cache would keep serving the pre-emit rows forever
+local function PoolRows(c)
 	local rows = GoblinMindDB and GoblinMindDB.fishPools
 	-- not-poolIdx guard: with no fishPools in the DB rows is nil and
 	-- poolIdxSrc starts nil — nil==nil would skip the build and leave
@@ -3153,13 +3177,18 @@ local function PoolNear(pos, yd)
 		poolIdxSrc = rows
 		poolIdx = {}
 		for _, r in ipairs(rows or {}) do
-			local c = r.c or 0
-			poolIdx[c] = poolIdx[c] or {}
-			poolIdx[c][#poolIdx[c] + 1] = r
+			local rc = r.c or 0
+			poolIdx[rc] = poolIdx[rc] or {}
+			poolIdx[rc][#poolIdx[rc] + 1] = r
 		end
 	end
+	return poolIdx[c or 0] or {}
+end
+
+local function PoolNear(pos, yd)
+	if not (pos and pos.n and pos.w) then return nil end
 	local best, bd
-	for _, r in ipairs(poolIdx[pos.c or 0] or {}) do
+	for _, r in ipairs(PoolRows(pos.c)) do
 		local dn = r.n - pos.n
 		local dw = r.w - pos.w
 		local d = (dn * dn + dw * dw) ^ 0.5
@@ -3191,6 +3220,132 @@ local function ArmWindow(kind, until_)
 	end
 	Journal("arm", { mob = kind,
 		items = format("%.1fs", arm.until_ - GetTime()) })
+end
+
+-- ===================== pool re-typing from catches =====================
+-- spawn points cycle pool TYPES at the same coordinates (Oily
+-- Blackmouth School and Floating Debris rows co-locate), so the
+-- nearest row a node minted from is a guess. Catch content is the
+-- truth — fish species vs trunks discriminate perfectly. An
+-- established node re-types only on RETYPE_STREAK consecutive
+-- catches contradicting its type: a school's odd trunk can't flip
+-- it, a sustained trunk run does. Neutral catches (rum, water,
+-- mixed windows) neither advance nor break the streak. The mint
+-- catch alone decides between co-located rows — that picks among
+-- equally-near guesses, it doesn't overturn evidence.
+local RETYPE_STREAK = 3
+local RETYPE_YD = 15 -- "same spawn point": co-located rows are exact
+local TRUNK_ID = {
+	[20708] = true, [21113] = true, [21150] = true, [21228] = true,
+}
+
+local function PoolClass(name)
+	if type(name) ~= "string" then return nil end
+	if name:find("Debris") or name:find("Wreckage") then
+		return "debris"
+	end
+	if name:find("School") or name:find("Swarm")
+		or name == "Oil Spill" then
+		return "fish"
+	end
+	return nil
+end
+
+local function CatchClass(items)
+	local IC = GM.Gathering and GM.Gathering.ItemCat
+	local fish, debris
+	for id in pairs(items or {}) do
+		if TRUNK_ID[id] then
+			debris = true
+		elseif IC and IC(id) == "fish" then
+			fish = true
+		end
+	end
+	if debris and not fish then return "debris" end
+	if fish and not debris then return "fish" end
+	return nil
+end
+
+-- does the pool's registry drop table carry one of the caught ids?
+-- Spawn names wrap the species key the registry uses in " School"/
+-- " Swarm"/"School of " ("Oily Blackmouth School" -> "Oily Blackmouth").
+-- nil = no table for this pool (unknown), false = table, no match
+local function PoolYieldsHave(name, items)
+	local N = GM.Gathering and GM.Gathering.nodes
+	if not N then return nil end
+	local key = name:gsub(" School$", "")
+	key = key:gsub(" Swarm$", "")
+	key = key:gsub("^School of ", "")
+	local t = N[name] or N[key]
+	if not t then return nil end
+	for _, d in ipairs(t) do
+		if items[d.id] then return true end
+	end
+	return false
+end
+
+-- the co-located spawn row of class `cls` — a species match on the
+-- catch wins over distance (Blackmouth + Firefin schools co-locate).
+-- A school whose known table lacks the fish is ruled out: the cast
+-- spot isn't the bobber's, so an open-water fish caught beside
+-- wreckage must not re-type it to an unrelated school
+local function PoolOfClass(nd, cls, items)
+	local best, bd, bm
+	for _, r in ipairs(PoolRows(nd.c)) do
+		if r.name ~= nd.name and PoolClass(r.name) == cls then
+			local dn, dw = r.n - nd.n, r.w - nd.w
+			local d = (dn * dn + dw * dw) ^ 0.5
+			local m = PoolYieldsHave(r.name, items)
+			if d <= RETYPE_YD and not (cls == "fish" and m == false) then
+				if not best or (m and not bm)
+					or (m == bm and d < bd) then
+					best, bd, bm = r, d, m
+				end
+			end
+		end
+	end
+	return best
+end
+
+local function RetypePool(nd, items, pool)
+	if not (nd and nd.n and nd.w) then return end
+	-- the merge just re-stamped the nearest row's name; a node the
+	-- catches already typed keeps its decided type — but only while
+	-- the catch is at ITS spawn point. A neighbouring spawn inside the
+	-- 36yd merge is a different pool: the re-stamp stands, and the
+	-- typing (and any streak) belonged to the old point
+	if nd.ptype then
+		local dn = pool and pool.n and (pool.n - nd.n)
+		local dw = pool and pool.w and (pool.w - nd.w)
+		if dn and dw and (dn * dn + dw * dw) ^ 0.5 > RETYPE_YD then
+			nd.ptype, nd.rtc, nd.rtn = nil, nil, nil
+		else
+			nd.name = nd.ptype
+		end
+	end
+	local cls = CatchClass(items)
+	if not cls then return end
+	if cls == PoolClass(nd.name) then
+		nd.rtc, nd.rtn = nil, nil
+		return
+	end
+	if nd.rtc == cls then
+		nd.rtn = (nd.rtn or 0) + 1
+	else
+		nd.rtc, nd.rtn = cls, 1
+	end
+	local need = (nd.hits or 0) <= 1 and 1 or RETYPE_STREAK
+	if nd.rtn < need then return end
+	-- no such pool at this point: the streak stays armed so a later
+	-- emit carrying the row can still flip it
+	local r = PoolOfClass(nd, cls, items)
+	if not r then return end
+	local from = nd.name
+	nd.name, nd.ptype = r.name, r.name
+	nd.rtc, nd.rtn = nil, nil
+	Bump()
+	Journal("retype", { kind = "fish", mob = r.name,
+		items = tostring(from) })
 end
 
 -- ======================== object-name probe ========================
@@ -3258,46 +3413,46 @@ local function LootItems()
 	local w = GM.Drops and GM.Drops.ReadWindow
 		and GM.Drops.ReadWindow()
 	if not w then return nil end
-	return w.items, w.firstID, w.locked
+	return w.items, w.firstID
 end
 
 local lastLootSig, lastLootT
--- roll-pending parks: locked slots aren't receipt — they park
--- until a later fire shows them unlocked, so a won roll counts
--- ONCE at resolve, not at window-open + resolve (the ×2 bug).
--- TTL-bounded so a dead park can't merge a fresh corpse's
--- identical drop into a stale roll window
-local pendRoll           -- { [id] = parkTime }
-local ROLL_TTL = 90      -- parked rolls die with the roll window
 
--- the ONE ledger insertion path for loot (PinAdd's shape): every
--- receipt write flows through LootLedger. resolve=true means this
--- fire is the roll resolving — only parked items record; the
--- window's other items already counted when it opened
-local function LootLedger(items, locked, resolve)
-	if not (GM.Ledger and GM.Ledger.Record) then return end
-	local t = GetTime()
-	for id, q in pairs(items) do
-		if locked and locked[id] then
-			pendRoll = pendRoll or {}
-			pendRoll[id] = pendRoll[id] or t
-		elseif resolve then
-			if pendRoll and pendRoll[id] then
-				pendRoll[id] = nil
-				Journal("rollwin", { i = id })
-				GM.Ledger.Record("loot",
-					{ itemID = id, qty = q })
-			end
-			-- unparked items in a resolve re-fire: recorded at
-			-- window-open — the double-write was the ×2
-		else
-			if pendRoll and pendRoll[id] then
-				-- the roll resolved without a witness fire — this
-				-- normal record covers it
-				pendRoll[id] = nil
-			end
-			GM.Ledger.Record("loot", { itemID = id, qty = q })
-		end
+local function LootReceiptPattern(fmt)
+	if not fmt then return end
+	return "^" .. fmt:gsub("%%[12]%$", "%%")
+		:gsub("([%.%(%)%[%]%+%-%?%^%$%*%%])", "%%%1")
+		:gsub("%%%%s", "(.+)"):gsub("%%%%d", "(%%d+)") .. "$"
+end
+
+local lootSelf = LootReceiptPattern(LOOT_ITEM_SELF)
+local lootSelfMultiple = LootReceiptPattern(LOOT_ITEM_SELF_MULTIPLE)
+local QUEST_ITEM_CLASS = 12
+
+local function IsQuestLoot(id)
+	local instant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+	local classID = instant and select(6, instant(id))
+	if not classID then
+		local info = C_Item and C_Item.GetItemInfo or GetItemInfo
+		classID = info and select(12, info(id))
+	end
+	return classID == QUEST_ITEM_CLASS
+end
+
+-- Only the player's loot receipt confirms an item entered bags.
+-- Window snapshots still feed the yield model, not the ledger.
+local function LootLedger(msg)
+	if type(msg) ~= "string" or not (GM.Ledger and GM.Ledger.Record) then return end
+	local a, b
+	if lootSelfMultiple then a, b = msg:match(lootSelfMultiple) end
+	if not a and lootSelf then a = msg:match(lootSelf) end
+	if not a then return end
+	local qty = tonumber(a) or tonumber(b) or 1
+	local link = tonumber(a) and b or a
+	local id = tonumber(link:match("|Hitem:(%d+)[:|]")
+		or link:match("|Hitem:(%d+)h%["))
+	if id and qty > 0 and not IsQuestLoot(id) then
+		GM.Ledger.Record("loot", { itemID = id, qty = qty })
 	end
 end
 
@@ -3432,7 +3587,7 @@ end
 
 local function OnLoot()
 	if not (GetNumLootItems and GetLootSlotInfo) then return end
-	local items, first, locked = LootItems()
+	local items, first = LootItems()
 	if not items then
 		-- an open window with zero item slots = money-only or
 		-- truly empty — still a kill event for hunt zones
@@ -3448,26 +3603,7 @@ local function OnLoot()
 		Journal("dup", { sig = sig })
 		return
 	end
-	-- same-sig fire past the instant pair with a live park = the
-	-- roll resolving on THIS window — the parked item marks the
-	-- episode; a fresh corpse with identical loot has no park and
-	-- records normally
-	local resolve
-	if lastLootSig == sig and pendRoll then
-		for id, pt in pairs(pendRoll) do
-			if t - pt > ROLL_TTL then pendRoll[id] = nil end
-		end
-		if not next(pendRoll) then pendRoll = nil end
-		resolve = pendRoll ~= nil
-		if resolve then Journal("rollfire", { sig = sig }) end
-	end
 	lastLootSig, lastLootT = sig, t
-
-	-- ledger: everything that enters bags passes through — loot rows
-	-- carry provenance with zero cost basis (a later sale reads as
-	-- pure profit, which is what found value IS). ONE insertion
-	-- path — roll-pending slots park until they resolve
-	LootLedger(items, locked, resolve)
 
 	-- the window's own target — node objects can report names on
 	-- some clients; the corpse scan below may reassign srcName to
@@ -3623,7 +3759,10 @@ local function OnLoot()
 					end
 					nd = MergeNode(pp, "fish", pool.name,
 						{ mergeYd = 36 })
-					if nd then nd.pool = true end
+					if nd then
+						nd.pool = true
+						RetypePool(nd, items, pool)
+					end
 				else
 					-- hit-test only, no name: merging into a recorded
 					-- non-pool node (shared/legacy) must not rename it
@@ -3766,6 +3905,7 @@ for _, e in ipairs({
 	"UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_START",
 	"UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED",
 	"LOOT_OPENED", "LOOT_READY",
+	"CHAT_MSG_LOOT",
 	"PLAYER_LOGIN", "ZONE_CHANGED_NEW_AREA",
 }) do pcall(evf.RegisterEvent, evf, e) end
 
@@ -3846,6 +3986,10 @@ evf:SetScript("OnEvent", function(_, e, ...)
 				arm = nil
 			end
 		end
+		return
+	end
+	if e == "CHAT_MSG_LOOT" then
+		LootLedger(...)
 		return
 	end
 	if e == "LOOT_OPENED" or e == "LOOT_READY" then

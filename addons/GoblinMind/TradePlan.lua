@@ -29,6 +29,14 @@ local _, GM = ...
 -- (marginal — you depress your own ask), never excluded
 -- outright: marginal revenue still counts, it just can't carry
 -- a fantasy path.
+--
+-- Velocity confidence: the delta engine pairs its measured vel
+-- with veln, the confident sale events behind it. Below
+-- minVelEvents in the window the bulk rate is noise (one 234-unit
+-- disappearance reads as 234/day), so the plan trusts only one
+-- unit per event per day of the window. vel without veln (TSM
+-- region rate, personal ledger) carries no sample count and
+-- passes through unchanged.
 -- ================================================================
 
 local T = GM.Trade or {}
@@ -137,6 +145,22 @@ local function OutputValue(itemID, ahCut)
 	return nil
 end
 
+-- planning velocity: (vel, thin) — thin when veln is below the
+-- floor and the cap replaced the claimed rate
+local VEL_WINDOW_DAYS = 7 -- brain VEL_DAYS: the window veln counts over
+local function PlanVelocity(itemID, minEvents)
+	local vel = GM.Price and GM.Price("dbregionsalerate", itemID)
+	if not vel then return nil end
+	local e = GM.ItemEntry and GM.ItemEntry(itemID)
+	local n = e and e.veln
+	if n and n < minEvents then
+		local capped = n / VEL_WINDOW_DAYS
+		if capped < vel then return capped, true end
+	end
+	return vel, false
+end
+T.PlanVelocity = PlanVelocity
+
 -- learn cost: cheapest trainer cost across recipeSources rows;
 -- nil when rows carry none (never fabricated)
 local function LearnCost(recipeID)
@@ -154,12 +178,14 @@ end
 
 -- GM.Trade.LevelPlan(prof, fromLvl, toLvl, opts) -> plan | nil, err
 --   prof: registry id ("blacksmithing") or display name
---   opts: horizonDays (7), ahCut (0.05), haircut (0.5)
+--   opts: horizonDays (7), ahCut (0.05), haircut (0.5),
+--         minVelEvents (5)
 function T.LevelPlan(prof, fromLvl, toLvl, opts)
 	opts = opts or {}
 	local horizon = opts.horizonDays or 7
 	local ahCut = opts.ahCut or 0.05
 	local haircut = opts.haircut or 0.5
+	local minVelEvents = opts.minVelEvents or 5
 	if type(fromLvl) ~= "number" or type(toLvl) ~= "number"
 		or fromLvl >= toLvl then
 		return nil, "bad range"
@@ -199,6 +225,15 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 			memo[id] = m
 		end
 		return m[1], m[2]
+	end
+	local velMemo = {}
+	local function Vel(itemID)
+		local v = velMemo[itemID]
+		if not v then
+			v = { PlanVelocity(itemID, minVelEvents) }
+			velMemo[itemID] = v
+		end
+		return v[1], v[2]
 	end
 
 	-- ---- owned pool: lazy per-item, consumed by committed steps ----
@@ -272,8 +307,7 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 					if val then
 						-- velocity haircut on the marginal units
 						local revPC = val * (u.r.numMade or 1)
-						local vel = GM.Price and GM.Price(
-							"dbregionsalerate", u.r.itemID)
+						local vel = Vel(u.r.itemID)
 						if vel then
 							local cap = max(1, floor(vel * horizon))
 							local used = usedUnits[u.id] or 0
@@ -353,14 +387,16 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 		local stepRev, note = 0, nil
 		local val = OutputValue(r.itemID, ahCut)
 		if val then
-			local vel = GM.Price
-				and GM.Price("dbregionsalerate", r.itemID)
+			local vel, thin = Vel(r.itemID)
 			if vel then
 				local cap = max(1, floor(vel * horizon))
 				local usedAfter = usedUnits[pick.id]
 				local over = min(units, max(0, usedAfter - cap))
 				stepRev = val * ((units - over) + over * haircut)
-				if over > 0 then note = "marginal past sell-through" end
+				if over > 0 then
+					note = thin and "marginal past sell-through (thin sales data)"
+						or "marginal past sell-through"
+				end
 			else
 				stepRev = val * units
 			end
@@ -442,6 +478,21 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 	}
 end
 
+function T.PlanShortfalls(plan)
+	local shortfalls = {}
+	for _, m in ipairs(plan.mats or {}) do
+		local short = (m.qty or 0) - (m.have or 0)
+		if short > 0 then
+			tinsert(shortfalls, {
+				itemID = m.itemID, qty = short,
+				price = m.price, src = m.src,
+			})
+		end
+	end
+	table.sort(shortfalls, function(a, b) return a.itemID < b.itemID end)
+	return shortfalls
+end
+
 -- QueuePlan(plan) — the P5 hand-off: every craft step into the
 -- crafting queue through C.QueueSet (its own gate drops unlearned
 -- recipes — those stay informational in the plan's learn list).
@@ -480,17 +531,10 @@ function T.QueuePlan(plan)
 		GoblinMindCrafting.queueSeq = seq
 	end
 	local farm = {}
-	for _, m in ipairs(plan.mats or {}) do
+	for _, m in ipairs(T.PlanShortfalls(plan)) do
 		if m.src == "farm" then
-			local short = (m.qty or 0) - (m.have or 0)
-			if short > 0 then
-				tinsert(farm, {
-					itemID = m.itemID, qty = short,
-					price = m.price, src = m.src,
-				})
-			end
+			tinsert(farm, m)
 		end
 	end
-	table.sort(farm, function(a, b) return a.itemID < b.itemID end)
 	return { queued = queued, skipped = skipped, farm = farm }
 end

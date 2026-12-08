@@ -38,51 +38,24 @@ local function Segment(parent, x1, y1, x2, y2, key)
 	end
 end
 
--- justify anchors LEFT/RIGHT edges at x; default centers on x
-local function Label(parent, x, y, str, colorKey, size, justify)
-	local fs = GM.MakeFontString(parent, GM.FONT, size or 9, colorKey or "textDim")
-	tinsert(ui.art, fs)
-	fs:SetPoint(justify == "LEFT" and "BOTTOMLEFT"
-		or justify == "RIGHT" and "BOTTOMRIGHT" or "CENTER",
-		parent, "BOTTOMLEFT", x, y)
-	fs:SetJustifyH(justify or "CENTER")
-	fs:SetText(str)
-	return fs
-end
-
 local function BuildRow(parent, i)
-	local row = CreateFrame("Frame", nil, parent)
-	row:SetHeight(22)
+	local row = GM.Widgets.TextRow(parent, { h = 22,
+		fill = i % 2 == 0 and "contLow" or "contLowest", border = "contLowest",
+		cols = {
+			{ key = "num", left = 10, w = 18, font = GM.FONT_MED, size = 11, color = "textDim", align = "LEFT" },
+			{ key = "act", left = 34, w = 100, font = GM.FONT_MED, size = 11, align = "LEFT" },
+			{ key = "qty", left = 140, right = -176, size = 11, color = "textDim" },
+			{ key = "price", left = 288, right = -10, rightFirst = true, font = GM.FONT_MED, size = 11, align = "RIGHT" },
+		},
+	})
 	row:SetPoint("TOPLEFT", 4, -4 - (i - 1) * 22)
 	row:SetPoint("TOPRIGHT", -4, -4 - (i - 1) * 22)
-	GM.Panel(row, i % 2 == 0 and "contLow" or "contLowest", "contLowest")
 	row.edge = row:CreateTexture(nil, "ARTWORK")
 	row.edge:SetPoint("TOPLEFT")
 	row.edge:SetPoint("BOTTOMLEFT")
 	row.edge:SetWidth(3)
 	row.edge:SetColorTexture(GM.RGB("accent"))
 	row.edge:Hide()
-	row.num   = GM.MakeFontString(row, GM.FONT_MED, 11, "textDim")
-	row.num:SetPoint("LEFT", 10, 0)
-	row.num:SetWidth(18)
-	row.num:SetJustifyH("LEFT")
-	row.num:SetWordWrap(false)
-	row.act   = GM.MakeFontString(row, GM.FONT_MED, 11, "text")
-	row.act:SetPoint("LEFT", 34, 0)
-	row.act:SetWidth(100)
-	row.act:SetJustifyH("LEFT")
-	row.act:SetWordWrap(false)
-	row.qty   = GM.MakeFontString(row, GM.FONT, 11, "textDim")
-	row.qty:SetPoint("LEFT", 140, 0)
-	-- both text columns get hard bounds: a long name clips right,
-	-- a long desc clips left instead of sliding under the name
-	row.qty:SetPoint("RIGHT", -176, 0)
-	row.qty:SetWordWrap(false)
-	row.price = GM.MakeFontString(row, GM.FONT_MED, 11, "text")
-	row.price:SetPoint("RIGHT", -10, 0)
-	row.price:SetPoint("LEFT", 288, 0)
-	row.price:SetWordWrap(false)
-	row.price:SetJustifyH("RIGHT")
 	return row
 end
 
@@ -156,6 +129,8 @@ local HEAD_COLS = {
 	warehousing  = { "ITEM", "WHERE" },
 	mailing      = { "ITEM", "TO" },
 	destroying   = { "ITEM", "VALUE" },
+	reset        = { "ITEM", "PRICE" },
+	ladder       = { "QTY", "UNIT PRICE" },
 }
 
 local function Build()
@@ -203,25 +178,12 @@ local function Build()
 	-- scan buttons ride the title strip — subtle button rects so they
 	-- read as actions, not navigation tabs
 	local function TitleBtn(label, w, onclick, tip)
-		local b = CreateFrame("Button", nil, frame)
-		b:SetSize(w, 22)
-		GM.Panel(b, "contHigh", "outlineVar")
-		b.text = GM.MakeFontString(b, GM.FONT_MED, 11, "text")
-		b.text:SetPoint("CENTER")
-	b.text:SetWordWrap(false)
-		b.text:SetText(label)
-		b:SetScript("OnClick", onclick)
-		b:SetScript("OnEnter", function()
-			GM.Panel(b, "contHighest", "outlineVar")
-			b.text:SetTextColor(GM.RGB("accent"))
-			if tip then GM.Widgets.HintShow(b, { tip }) end
-		end)
-		b:SetScript("OnLeave", function()
-			GM.Panel(b, "contHigh", "outlineVar")
-			b.text:SetTextColor(GM.RGB("text"))
-			GM.Widgets.HintHide()
-		end)
-		return b
+		return GM.Widgets.Button(frame, {
+			w = w, h = 22, label = label, raw = true, onClick = onclick,
+			font = GM.FONT_MED, size = 11, wrap = false, tip = tip,
+			fill = "contHigh", border = "outlineVar", textColor = "text",
+			hoverFill = "contHighest", hoverColor = "accent", busyColor = "textDim",
+		})
 	end
 	-- action buttons ride a dedicated strip under the title bar —
 	-- navigation lives in the shared tab strip; these are the
@@ -246,7 +208,7 @@ local function Build()
 	-- frame.closeBtn also gives the module tab strip its right bound
 	local close = GM.Widgets.XBtn(frame, 16)
 	close:SetPoint("TOPRIGHT", -6, -6)
-	close:SetScript("OnClick", function() frame:Hide() end)
+	close:SetAction(function() GM.Widgets.CloseWindow(frame) end)
 	frame.closeBtn = close
 	-- freshness text lives on the action-strip row's right edge —
 	-- the title row is title + module tabs now and a long age string
@@ -271,8 +233,7 @@ local function Build()
 	ui.icon, ui.iconBtn = ui.item.icon, ui.item.iconBtn
 
 	-- Trend chart region
-	ui.chart = CreateFrame("Frame", nil, frame)
-	GM.Panel(ui.chart, "contLowest")
+	ui.chart = GM.Widgets.Panel(frame, { fill = "contLowest" })
 	if GM.ChromePanel then GM.ChromePanel(ui.chart) end
 	ui.chart.title = GM.MakeFontString(ui.chart, GM.FONT_MED, 10, "primary")
 	ui.chart.title:SetPoint("TOPLEFT", 8, -5)
@@ -294,9 +255,8 @@ local function Build()
 		"Derived at reference price — not realized sales")
 
 	-- Steps header
-	ui.header = CreateFrame("Frame", nil, frame)
+	ui.header = GM.Widgets.Panel(frame, { fill = "contHigh" })
 	local header = ui.header
-	GM.Panel(header, "contHigh")
 	if GM.ChromePanel then GM.ChromePanel(header, { l = 6, t = 6, r = 6, b = 6 }) end
 	ui.headerCols = {}
 	for _, h in ipairs({ { "#", "LEFT", 10 }, { "ACTION", "LEFT", 34 }, { "QTY", "LEFT", 140 }, { "UNIT PRICE", "RIGHT", -10 } }) do
@@ -307,8 +267,7 @@ local function Build()
 	end
 
 	-- Step rows
-	ui.list = CreateFrame("Frame", nil, frame)
-	GM.Panel(ui.list, "contLowest")
+	ui.list = GM.Widgets.Panel(frame, { fill = "contLowest" })
 	if GM.ChromePanel then GM.ChromePanel(ui.list) end
 	ui.list:EnableMouseWheel(true)
 	ui.list:SetScript("OnMouseWheel", function(_, d)
@@ -322,9 +281,8 @@ local function Build()
 	for i = 1, ROWS do ui.rows[i] = BuildRow(ui.list, i) end
 
 	-- ===== right column: grouped stats, full height =====
-	ui.stats = CreateFrame("Frame", nil, frame)
+	ui.stats = GM.Widgets.Panel(frame, { fill = "contLow" })
 	local stats = ui.stats
-	GM.Panel(stats, "contLow")
 	if GM.ChromePanel then GM.ChromePanel(stats) end
 	local stTitle = GM.MakeFontString(stats, GM.FONT_MED, 10, "primary")
 	stTitle:SetPoint("TOPLEFT", 8, -6)
@@ -332,8 +290,7 @@ local function Build()
 	BuildStats(stats)
 
 	-- Summary strip: verdict-colored left edge + wrapped text
-	ui.sumBar = CreateFrame("Frame", nil, frame)
-	GM.Panel(ui.sumBar, "contLowest")
+	ui.sumBar = GM.Widgets.Panel(frame, { fill = "contLowest" })
 	if GM.ChromePanel then GM.ChromePanel(ui.sumBar, { l = 6, t = 6, r = 6, b = 6 }) end
 	ui.sumEdge = ui.sumBar:CreateTexture(nil, "ARTWORK")
 	ui.sumEdge:SetPoint("TOPLEFT")
@@ -351,75 +308,37 @@ local function Build()
 	ui.summary2:SetJustifyH("LEFT")
 	ui.summary:SetWordWrap(false)
 	-- thin progress bar along the bottom edge of the summary strip
-	ui.prog = ui.sumBar:CreateTexture(nil, "ARTWORK")
-	ui.prog:SetPoint("BOTTOMLEFT", 0, 0)
+	ui.prog = GM.Widgets.Progress(ui.sumBar, { height = 2 })
 	ui.summary2:SetWordWrap(false)
-	ui.prog:SetHeight(2)
-	ui.prog:SetColorTexture(GM.RGB("accent"))
 	ui.prog:Hide()
 
 	-- buttons align under the left column (the plan table's edge)
-	ui.exec = CreateFrame("Button", nil, frame)
-	ui.exec:SetSize(190, 30)
-	GM.Panel(ui.exec, "accent")
-	ui.exec.text = GM.MakeFontString(ui.exec, GM.FONT_BOLD, 12, "contLowest")
-	ui.exec.text:SetPoint("CENTER")
-	ui.exec.text:SetWordWrap(false)
-	ui.exec.text:SetText("EXECUTE NEXT STEP")
-	ui.exec:SetScript("OnClick", function() PQ.ExecuteNext() end)
-	-- hover lightens only when the action is live — disabled stays muted
-	ui.exec:SetScript("OnEnter", function()
-		if ui.exec:IsEnabled() then GM.Panel(ui.exec, "contHighest") end
-	end)
-	ui.exec:SetScript("OnLeave", function()
-		GM.Panel(ui.exec, ui.exec:IsEnabled() and "accent" or "contHigh")
-	end)
-
-	ui.rescan = CreateFrame("Button", nil, frame)
-	ui.rescan:SetSize(104, 30)
-	GM.Panel(ui.rescan, "contHigh")
-	ui.rescan.text = GM.MakeFontString(ui.rescan, GM.FONT_MED, 11, "text")
-	ui.rescan.text:SetPoint("CENTER")
-	ui.rescan.text:SetWordWrap(false)
-	ui.rescan.text:SetText("RESCAN")
-	ui.rescan:SetScript("OnClick", function() PQ.Rescan() end)
-	ui.rescan:SetScript("OnEnter", function() GM.Panel(ui.rescan, "contHighest") end)
-	ui.rescan:SetScript("OnLeave", function() GM.Panel(ui.rescan, "contHigh") end)
-
-	ui.skip = CreateFrame("Button", nil, frame)
-	ui.skip:SetSize(80, 30)
-	GM.Panel(ui.skip, "contMedium")
-	ui.skip.text = GM.MakeFontString(ui.skip, GM.FONT_MED, 11, "textDim")
-	ui.skip.text:SetPoint("CENTER")
-	ui.skip.text:SetWordWrap(false)
-	ui.skip.text:SetText("SKIP")
-	ui.skip:SetScript("OnClick", function() PQ.SkipStep() end)
-	ui.skip:SetScript("OnEnter", function()
-		if ui.skip:IsEnabled() then GM.Panel(ui.skip, "contHigh") end
-	end)
-	ui.skip:SetScript("OnLeave", function()
-		GM.Panel(ui.skip, ui.skip:IsEnabled() and "contMedium" or "contLowest")
-	end)
-
-	ui.clear = CreateFrame("Button", nil, frame)
-	ui.clear:SetSize(64, 30)
-	GM.Panel(ui.clear, "contMedium")
-	ui.clear.text = GM.MakeFontString(ui.clear, GM.FONT_MED, 11, "textDim")
-	ui.clear.text:SetPoint("CENTER")
-	ui.clear.text:SetWordWrap(false)
-	ui.clear.text:SetText("CLEAR")
+	ui.exec = GM.Widgets.Button(frame, {
+		w = 190, h = 30, size = 12, wrap = false, raw = true, label = "EXECUTE NEXT STEP",
+		fill = "accent", textColor = "contLowest", hoverFill = "contHighest",
+		disabledFill = "contHigh", disabledColor = "textDim",
+		onClick = function() PQ.ExecuteNext() end,
+	})
+	ui.rescan = GM.Widgets.Button(frame, {
+		w = 104, h = 30, font = GM.FONT_MED, size = 11, wrap = false, raw = true, label = "RESCAN",
+		fill = "contHigh", textColor = "text", hoverFill = "contHighest", busyColor = "textDim",
+		onClick = function() PQ.Rescan() end,
+	})
+	ui.skip = GM.Widgets.Button(frame, {
+		w = 80, h = 30, font = GM.FONT_MED, size = 11, wrap = false, raw = true, label = "SKIP",
+		fill = "contMedium", hoverFill = "contHigh", disabledFill = "contLowest",
+		onClick = function() PQ.SkipStep() end,
+	})
 	-- manual CLEAR abandons the scan context too — 0-hit scan
 	-- finishes also call ClearPlan but keep scanMode for RESCAN
-	ui.clear:SetScript("OnClick", function()
-		PQ.scanMode = nil
-		PQ.ClearPlan()
-	end)
-	ui.clear:SetScript("OnEnter", function()
-		if ui.clear:IsEnabled() then GM.Panel(ui.clear, "contHigh") end
-	end)
-	ui.clear:SetScript("OnLeave", function()
-		GM.Panel(ui.clear, ui.clear:IsEnabled() and "contMedium" or "contLowest")
-	end)
+	ui.clear = GM.Widgets.Button(frame, {
+		w = 64, h = 30, font = GM.FONT_MED, size = 11, wrap = false, raw = true, label = "CLEAR",
+		fill = "contMedium", hoverFill = "contHigh", disabledFill = "contLowest",
+		onClick = function()
+			PQ.scanMode = nil
+			PQ.ClearPlan()
+		end,
+	})
 
 	-- home overlay: the dashboard lives INSIDE this window — covers
 	-- the whole content region when home mode is on
@@ -491,9 +410,8 @@ local function Build()
 	-- captured from another player's chat link — a GMW1 mail request
 	-- to that poster. Fielded by hand on purpose: barks have no
 	-- protocol, so the user confirms every field before it mails
-	local pop = CreateFrame("Frame", nil, frame)
+	local pop = GM.Widgets.Panel(frame, { fill = "contHigh" })
 	pop:SetSize(400, 96)
-	GM.Panel(pop, "contHigh")
 	pop:SetFrameLevel(frame:GetFrameLevel() + 60)
 	pop.title = GM.MakeFontString(pop, GM.FONT_BOLD, 9, "secondary")
 	pop.title:SetPoint("TOPLEFT", 8, -5)
@@ -559,6 +477,14 @@ function PQ.Toggle()
 	ui.frame:SetShown(not ui.frame:IsShown())
 end
 
+-- plans the expected-loss verdict judges: solved item plans and reset
+-- buys. Scan plans carry no ev; an unwind is a loss on purpose (abort
+-- recovers capital) — gating it would block the way out
+local function Verdicted(plan)
+	return plan and (not plan.mode
+		or plan.mode == "reset" and plan.name ~= "unwind") or false
+end
+
 function PQ.Show()
 	Build()
 	-- AH-context plans render inside the market terminal when the AH
@@ -569,7 +495,8 @@ function PQ.Show()
 		and (PQ.itemID or PQ.plan)
 		and (not PQ.plan or not PQ.plan.mode
 			or PQ.plan.mode == "postscan" or PQ.plan.mode == "cancelscan"
-			or PQ.plan.mode == "shopscan") then
+			or PQ.plan.mode == "shopscan" or PQ.plan.mode == "reset"
+			or PQ.plan.mode == "ladder") then
 		local oid = PQ.plan and PQ.plan.itemID or PQ.itemID
 		GM.AHUI.OpenMarket(oid, nil,
 			(oid == PQ.itemID and PQ.itemKey)
@@ -656,13 +583,7 @@ end
 -- render on the same accent strip under the summary panel.
 ApplyProg = function()
 	if not ui.prog then return end
-	local frac = ui.scanFrac or ui.planFrac
-	if frac and frac > 0 and frac < 1 then
-		ui.prog:SetWidth(LEFT_W * frac)
-		ui.prog:Show()
-	else
-		ui.prog:Hide()
-	end
+	GM.Widgets.SetProgress(ui.prog, LEFT_W, ui.scanFrac or ui.planFrac, true)
 end
 
 -- scan progress bar: frac in (0,1) shows it, anything else hides it
@@ -682,6 +603,8 @@ end
 -- completion — a finished craft cast), "ack" (manual note/skip
 -- acknowledge), "clear" (user wipe), "invalidate" (scan supersedes).
 function PQ.Dequeue(how)
+	local done = how == "exec" and PQ.plan and PQ.plan.steps[PQ.stepIndex]
+	if done and done.reset and GM.Reset then GM.Reset.OnStepDone(done) end
 	if how == "clear" or how == "invalidate" then
 		PQ.plan = nil
 		PQ.stepIndex = 1
@@ -906,6 +829,34 @@ function PQ.OpenWrit()
 end
 
 function PQ.Rescan()
+	-- a reset plan is the user's pick, not a solve — rescan re-reads
+	-- the ladder (repricing happens per click) and keeps the plan.
+	-- Opening it in the market pane retargets its own item, so that
+	-- freshness must not demote it to a re-solve
+	if PQ.plan and PQ.plan.mode == "reset" and GM.Reset
+		and (not PQ.itemFresh or PQ.itemID == PQ.plan.itemID) then
+		if not GM.AH.open then
+			ui.summary:SetText(GM.CC("warn") .. "auction house is not open|r")
+			return
+		end
+		GM.Reset.Rescan(PQ.plan, function() GM.View.Refresh("ah") end)
+		return
+	end
+	-- a buyout ladder re-reads its item and re-emits what is still
+	-- listed under its ceiling
+	if PQ.plan and PQ.plan.mode == "ladder" and GM.Ladder
+		and (not PQ.itemFresh or PQ.itemID == PQ.plan.itemID) then
+		if not GM.AH.open then
+			ui.summary:SetText(GM.CC("warn") .. "auction house is not open|r")
+			return
+		end
+		local ok, err = GM.Ladder.Rescan(PQ.plan, function(_, why)
+			if why then ui.summary:SetText(GM.CC("warn") .. why .. "|r") end
+		end)
+		ui.summary:SetText(ok and (GM.CC("textDim") .. "scanning…|r")
+			or (GM.CC("warn") .. err .. "|r"))
+		return
+	end
 	-- a retargeted item outranks the armed plan's mode — shift+click
 	-- says "look at THIS", so RESCAN re-solves it instead of firing
 	-- the shop/post scan the still-armed plan came from
@@ -966,14 +917,15 @@ end
 
 function PQ.Solve(asks, workID)
 	workID = workID or PQ.itemID
-	GM.AH.pendingConfirm = nil -- a rescan invalidates any staged quote
+	local pc = GM.AH.pendingConfirm
+	if pc and not pc.marketAsk and not pc.sent then GM.AH.pendingConfirm = nil end
 	-- cheapest = raw book minimum (display); postRef = first ask that
 	-- isn't ours and isn't bait-flagged — repricing off a drag lot
 	-- gifts the manipulator an underpriced stack
 	PQ.scan = { n = #asks, cheapest = asks[1] and asks[1].unit,
 		postRef = GM.Auctioning.Cheapest(asks) }
 	local entry = workID and GM.ItemEntry(workID)
-	local p50 = entry and entry.p or (workID and GM.TSMMarket(workID))
+	local p50 = entry and (entry.p50 or entry.p) or (workID and GM.TSMMarket(workID))
 	if not p50 then
 		ui.summary:SetText(GM.CC("err") .. "no price estimate for this item yet|r")
 		PQ.Refresh()
@@ -1084,19 +1036,8 @@ end
 -- One confirm per item per plan — HOLD leaves the step armed.
 local function BuildProtDialog()
 	if protD then return protD end
-	local d = CreateFrame("Frame", "GoblinMindProtectDialog", UIParent)
-	d:SetSize(360, 170)
-	d:SetPoint("CENTER")
-	d:SetFrameStrata("FULLSCREEN_DIALOG")
-	d:SetToplevel(true)
-	d:EnableMouse(true)
-	d:SetMovable(true)
-	d:RegisterForDrag("LeftButton")
-	d:SetScript("OnDragStart", function(self) self:StartMoving() end)
-	d:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-	d:SetClampedToScreen(true)
-	GM.Panel(d, "contLow", "outlineVar")
-	table.insert(UISpecialFrames, "GoblinMindProtectDialog")
+	local d = GM.Widgets.Modal({ name = "GoblinMindProtectDialog",
+		w = 360, h = 170, movable = true, clamp = true, escape = true })
 	d.title = GM.MakeFontString(d, GM.FONT_MED, 11, "warn")
 	d.title:SetPoint("TOPLEFT", 14, -12)
 	d.title:SetText("PROTECTED ITEM")
@@ -1120,9 +1061,8 @@ local function BuildProtDialog()
 		end
 	end)
 	d.act:SetPoint("BOTTOMRIGHT", -14, 12)
-	local hold = GM.Widgets.Btn(d, 70, "HOLD", function() d:Hide() end)
+	local hold = GM.Widgets.Btn(d, 70, "HOLD", function() GM.Widgets.CloseWindow(d) end)
 	hold:SetPoint("RIGHT", d.act, "LEFT", -8, 0)
-	d:Hide()
 	protD = d
 	return d
 end
@@ -1193,6 +1133,14 @@ local function CheckVendorBuy(buy, expired)
 	PQ.Refresh()
 end
 
+local function ExternalQuoteText(pc)
+	local name = GM.ItemName(pc.itemID) or ("item " .. pc.itemID)
+	return (pc.sent and "Purchase pending for "
+		or pc.quote and "Quote ready for " or "Requesting quote for ") .. name
+		.. (pc.sent and "" or pc.marketAsk and " — resolve it in the Ask Book"
+			or " — resolve it in the AH window")
+end
+
 function PQ.ExecuteNext()
 	if CurrentVendorBuy() then return end
 	-- a staged commodity buy: this click is the ConfirmCommoditiesPurchase
@@ -1202,7 +1150,7 @@ function PQ.ExecuteNext()
 		-- one quote has one owner: only the step that staged it may
 		-- confirm. A quote staged from the AH window for a different
 		-- item must not be spent under this plan's context
-		if cur and cur.itemID == pc.itemID then
+		if not pc.marketAsk and cur and cur.itemID == pc.itemID then
 			if GM.AH.Execute({ kind = "confirm" }) then
 				PQ.submitFlash = GetTime()
 				if cur.itemID then
@@ -1230,8 +1178,7 @@ function PQ.ExecuteNext()
 				end
 			end
 		else
-			ui.summary:SetText(GM.CC("warn")
-				.. "a quote is staged for another item — resolve it in the AH window|r")
+			ui.summary:SetText(GM.CC("warn") .. ExternalQuoteText(pc) .. "|r")
 		end
 		PQ.Refresh()
 		return
@@ -1243,7 +1190,7 @@ function PQ.ExecuteNext()
 	-- their own economics (a cancelscan's ev is 0 by design) and would
 	-- flag constantly. One confirm covers the plan; skip/rescan is the
 	-- way out of a plan you don't want.
-	if not PQ.plan.mode and not PQ.lossConfirm
+	if Verdicted(PQ.plan) and not PQ.lossConfirm
 			and GM.Solver.Verdict(PQ.plan, GM.db) == "bad" then
 		PQ.lossConfirm = true
 		PQ.Refresh()
@@ -1334,6 +1281,23 @@ function PQ.ExecuteNext()
 			GM.Print(GM.CC("warn") .. reason .. "|r")
 		end
 	else
+		-- emitted post steps (level-plan segments) were priced at emit,
+		-- possibly hours ago — price the listing off the market now,
+		-- the same decision a post scan makes
+		if step.kind == "post" and step.reprice and GM.Auctioning then
+			local unit, why
+			if step.reset and GM.Reset then
+				unit, why = GM.Reset.RepriceStep(step)
+			else
+				unit, why = GM.Auctioning.RepriceStep(step)
+			end
+			if not unit then
+				GM.Print(GM.CC("warn") .. "post held — " .. tostring(why)
+					.. " — skip it or rescan|r")
+				PQ.Refresh()
+				return
+			end
+		end
 		result = GM.AH.Execute(step)
 	end
 	if result == "bounce" then
@@ -1435,7 +1399,8 @@ end
 -- Skips the current step — always advances, never rewrites the plan.
 -- A staged commodity purchase is dropped (the quote expires server-side).
 function PQ.SkipStep()
-	GM.AH.pendingConfirm = nil
+	local pc = GM.AH.pendingConfirm
+	if pc and not pc.marketAsk and not pc.sent then GM.AH.pendingConfirm = nil end
 	PQ.budgetConfirm = nil
 	PQ.budgetWarn = nil
 	local plan = PQ.plan
@@ -1463,6 +1428,18 @@ function PQ.SkipStep()
 			end
 		end
 		plan.ev = floor(revenue - plan.spend - (plan.deposit or 0))
+	elseif step and step.kind == "buy" and step.ladder and GM.Ladder then
+		GM.Ladder.OnSkip(plan, PQ.stepIndex)
+	elseif step and step.kind == "buy" and step.reset then
+		-- a declined reset batch takes its collect + relist with it —
+		-- the relist would post stock that was never bought
+		local i = PQ.stepIndex + 1
+		while plan.steps[i] and plan.steps[i].kind ~= "buy" do
+			table.remove(plan.steps, i)
+		end
+		local old = plan.spend or 0
+		plan.spend = math.max(0, old - (step.total or step.unit * step.qty))
+		if old > 0 then plan.ev = floor((plan.ev or 0) * plan.spend / old) end
 	end
 	if plan and PQ.stepIndex <= #plan.steps then
 		PQ.Dequeue("ack")
@@ -1592,10 +1569,10 @@ local function DrawChart(entry, itemID)
 	local gR = ui.chart:GetWidth() - 6
 	local tagY = pts[#pts].py - 5
 	if math.abs(priceTop + 2 - tagY) >= 14 then
-		Label(ui.chart, gR, priceTop + 2, GM.Money(hi), "textDim", 10, "RIGHT")
+		GM.Widgets.ChartLabel(ui.chart, ui.art, gR, priceTop + 2, GM.Money(hi), "textDim", 10, "RIGHT")
 	end
 	if math.abs(priceBase - 6 - tagY) >= 14 then
-		Label(ui.chart, gR, priceBase - 6, GM.Money(lo), "textDim", 10, "RIGHT")
+		GM.Widgets.ChartLabel(ui.chart, ui.art, gR, priceBase - 6, GM.Money(lo), "textDim", 10, "RIGHT")
 	end
 
 	for i = 2, #pts do
@@ -1609,17 +1586,17 @@ local function DrawChart(entry, itemID)
 			-- the latest price anchors in the gutter at its own y —
 			-- never centered on the dot, never bleeding the plot
 			if hot then
-				Label(ui.chart, gR, tagY, GM.Money(p.v), "text", 11, "RIGHT")
+				GM.Widgets.ChartLabel(ui.chart, ui.art, gR, tagY, GM.Money(p.v), "text", 11, "RIGHT")
 			end
 		end
 	end
 	-- time axis markers at the plot's true edges; the left label names
 	-- the actual window, not a pretend week
 	if seriesMode then
-		Label(ui.chart, pad, 4,
+		GM.Widgets.ChartLabel(ui.chart, ui.art, pad, 4,
 			(fullWeek and "7d ago" or GM.FmtAge(window) .. " ago"),
 			"textDim", 10, "LEFT")
-		Label(ui.chart, pad + W, 4, "now", "textDim", 10, "RIGHT")
+		GM.Widgets.ChartLabel(ui.chart, ui.art, pad + W, 4, "now", "textDim", 10, "RIGHT")
 	end
 	-- derived metrics as labeled readouts — region turnover and DB
 	-- listed value are different units, not comparable bar heights
@@ -1632,7 +1609,7 @@ local function DrawChart(entry, itemID)
 			tinsert(reads, "DB listed " .. GM.Money(entry.sup * entry.p) .. "*")
 		end
 		if #reads > 0 then
-			Label(ui.chart, pad, (volBase + volTop) / 2 - 4,
+			GM.Widgets.ChartLabel(ui.chart, ui.art, pad, (volBase + volTop) / 2 - 4,
 				table.concat(reads, "  ·  "), "textDim", 9, "LEFT")
 		end
 		ui.chart.readsHover:EnableMouse(#reads > 0)
@@ -1739,7 +1716,7 @@ local function Data()
 	-- color and the headline. Scan plans (mode set — vendoring,
 	-- shopscan, cancelscan…) have no ev to verdict — the loss
 	-- gate's own rule at the confirm path is the same check
-	if PQ.plan and not PQ.plan.mode then
+	if Verdicted(PQ.plan) then
 		vm.verdict, vm.verdictNote =
 			GM.Solver.Verdict(PQ.plan, GM.db)
 	end
@@ -1749,6 +1726,7 @@ end
 function PQ.Refresh(vm)
 	PQ._refreshes = (PQ._refreshes or 0) + 1
 	Build()
+	if GM.View.Refresh then GM.View.Refresh("market") end
 	vm = vm or Data()
 	-- the WRIT action rides only captures that came from another
 	-- player's chat link — id-match on the current target plus a
@@ -1817,19 +1795,14 @@ function PQ.Refresh(vm)
 
 	-- FULL SCAN locks while any book build (replicate or browse) is live
 	if ui.fullScan then
-		local busy = vm.ahBusy
-		ui.fullScan:SetEnabled(not busy)
-		ui.fullScan.text:SetTextColor(GM.RGB(busy and "textDim" or "text"))
+		ui.fullScan:SetControlBusy(vm.ahBusy)
 	end
 	-- RESCAN locks the same way — mid-scan the button reads the
 	-- in-flight state instead of promising a read that can't land
 	-- yet (the market page repaints on bookSubs while our solve is
 	-- still queued, which reads as "the market beat the planner")
 	if ui.rescan then
-		local busy = vm.ahBusy
-		ui.rescan:SetEnabled(not busy)
-		ui.rescan.text:SetText(busy and "SCANNING" or "RESCAN")
-		ui.rescan.text:SetTextColor(GM.RGB(busy and "textDim" or "text"))
+		ui.rescan:SetControlBusy(vm.ahBusy, "SCANNING")
 	end
 
 	-- header: icon, name, type/id, flow — the vm resolved the
@@ -1878,8 +1851,9 @@ function PQ.Refresh(vm)
 		or obsSrc == "mesh" and GM.L("listed · mesh") or GM.L("listed · saved"))
 	set("listed", entry and entry.sup and tostring(entry.sup))
 	local rs = entry and entry.reset
-	set("reset signal", type(rs) == "table"
-		and (GM.Money(rs.below) .. " · worth " .. GM.Money(rs.ev))
+	set("reset signal", type(rs) == "table" and rs.below
+		and (GM.Money(rs.below) .. (rs.gap
+			and (" · +" .. GM.Money(rs.gap) .. "/ea") or ""))
 		or type(rs) == "number" and rs > 0
 		and GM.Money(rs) or nil)
 	set("gold", GM.Money(vm.gold))
@@ -1955,7 +1929,7 @@ function PQ.Refresh(vm)
 			-- shows what the click will actually pay
 			local pc = vm.pendingConfirm
 			local shownUnit = step.unit
-			if pc and pc.quote and active
+			if pc and not pc.marketAsk and pc.quote and active
 				and step.itemID == pc.itemID and step.qty == pc.qty then
 				shownUnit = pc.quote / (step.qty or 1)
 			end
@@ -1999,6 +1973,12 @@ function PQ.Refresh(vm)
 				(PQ.plan.itemCount or 0) == 1 and "" or "s"))
 			ui.summary2:SetText(format("spend %s · worth %s",
 				GM.Money(PQ.plan.spend or 0), GM.Money(PQ.plan.ev or 0)))
+		elseif PQ.plan.mode == "ladder" then
+			ui.sumEdge:SetColorTexture(GM.RGB("pos"))
+			ui.summary:SetText(format("BUYOUT LADDER · %d units at or under %s",
+				PQ.plan.qty or 0, GM.Money(PQ.plan.maxUnit or 0)))
+			ui.summary2:SetText(format("spend %s · one click per buy",
+				GM.Money(PQ.plan.spend or 0)))
 		elseif PQ.plan.mode == "craft" then
 			ui.sumEdge:SetColorTexture(GM.RGB("accent"))
 			-- name the products, not just the step count
@@ -2037,25 +2017,27 @@ function PQ.Refresh(vm)
 		local sub = PQ.submitFlash and (GetTime() - PQ.submitFlash < 3)
 			and (GM.CC("textDim") .. " · submitted — verifying|r") or ""
 		ui.summary2:SetText(format("spend %s%s · net %s · %s%s",
-			GM.Money(PQ.plan.spend), dep, GM.Money(PQ.plan.ev), note, sub))
+			GM.Money(PQ.plan.spend), dep, GM.Money(PQ.plan.ev),
+			note or "", sub))
 		end
 		ui.exec:Show()
 		local pcPending = vm.pendingConfirm
 		local pcMatch = pcPending and curStep
-			and curStep.itemID == pcPending.itemID
-		local badPlan = not PQ.plan.mode and not vm.lossConfirm
+			and not pcPending.marketAsk and curStep.itemID == pcPending.itemID
+		local pcReady = pcMatch and pcPending.quote and not pcPending.sent
+		local badPlan = Verdicted(PQ.plan) and not vm.lossConfirm
 			and vm.verdict == "bad"
-		if PQ.budgetWarn then
+		if pcReady then
+			ui.exec.text:SetText("CONFIRM " .. GM.Money(pcPending.quote))
+		elseif pcPending then
+			ui.exec.text:SetText(pcPending.sent and "PURCHASE PENDING"
+				or pcPending.marketAsk and "QUOTE · ASK BOOK"
+				or pcMatch and "REQUESTING QUOTE…" or "QUOTE · OTHER ITEM")
+		elseif PQ.budgetWarn then
 			ui.exec.text:SetText("OVER BUDGET −" ..
 				GM.Money(PQ.budgetWarn) .. " · CONFIRM")
 		elseif badPlan then
 			ui.exec.text:SetText("EXPECTED LOSS · CONFIRM")
-		elseif pcMatch then
-			ui.exec.text:SetText(pcPending.quote
-				and ("CONFIRM " .. GM.Money(pcPending.quote))
-				or "CONFIRM PURCHASE")
-		elseif pcPending then
-			ui.exec.text:SetText("QUOTE · OTHER ITEM")
 		else
 			local kind = curStep and curStep.kind
 			-- craft step with a closed line → the secure OPEN overlay
@@ -2103,21 +2085,15 @@ function PQ.Refresh(vm)
 			or curStep.kind == "fetch"
 			or curStep.kind == "move" or curStep.kind == "mail"
 			or curStep.kind == "mailcollect")
-		-- a live quote serializes AH mutations: only its own confirm or
-		-- non-transactional steps may run until it resolves
-		local canExec = pcMatch
-			or moveKind
-			or (vendKind and merchantOpen)
-			or (not pcPending and PQ.stepIndex <= #PQ.plan.steps and vm.ahOpen)
+		-- ExecuteNext handles the staged quote before any plan step.
+		local canExec = pcReady
+			or (not pcPending and (moveKind or (vendKind and merchantOpen)
+				or (PQ.stepIndex <= #PQ.plan.steps and vm.ahOpen)))
 		local vendorWaiting = CurrentVendorBuy() ~= nil
 		if vendorWaiting then canExec = false end
-		ui.exec:SetEnabled(canExec)
-		-- honest disabled state: muted fill + label; blocker on line 1
-		GM.Panel(ui.exec, canExec and "accent" or "contHigh")
-		ui.exec.text:SetTextColor(GM.RGB(canExec and "contLowest" or "textDim"))
-		if pcPending and not pcMatch and not moveKind then
-			ui.summary:SetText(GM.CC("warn")
-				.. "a quote is staged for another item — resolve it in the AH window|r")
+		ui.exec:SetControlEnabled(canExec)
+		if pcPending and not pcMatch then
+			ui.summary:SetText(GM.CC("warn") .. ExternalQuoteText(pcPending) .. "|r")
 		elseif vendKind and not merchantOpen then
 			ui.summary:SetText(GM.CC("warn")
 				.. "open a merchant to execute|r")
@@ -2126,8 +2102,7 @@ function PQ.Refresh(vm)
 		end
 		ui.skip:Show()
 		local canSkip = vm.pendingConfirm ~= nil or PQ.stepIndex <= #PQ.plan.steps
-		ui.skip:SetEnabled(canSkip)
-		GM.Panel(ui.skip, canSkip and "contMedium" or "contLowest")
+		ui.skip:SetControlEnabled(canSkip)
 		ui.clear:Show()
 	else
 		ui.sumEdge:SetColorTexture(GM.RGB("outlineVar"))

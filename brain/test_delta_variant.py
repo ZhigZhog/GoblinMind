@@ -8,11 +8,10 @@ import goblin_brain as gb
 
 class VariantRelistTest(unittest.TestCase):
     def sale_lots(self, new_fp):
-        state = {}
+        state, sales = {}, {}
         scope = 'TestScope-Alliance'
         variant = 'v123:5:60'
-        with patch.object(gb, '_load_api_state', side_effect=state.copy), \
-                patch.object(gb, '_save_api_state', side_effect=state.update):
+        with patch.object(gb, '_load_api_state', side_effect=state.copy),                 patch.object(gb, '_save_api_state', side_effect=state.update),                 patch.object(gb, 'load_sale_events', return_value=sales),                 patch.object(gb, 'save_sale_events', return_value=True):
             gb.delta_record({
                 scope: {'lots': {f'{variant}:4:500:3': 1}, 'lotsT': 1000},
             })
@@ -20,7 +19,7 @@ class VariantRelistTest(unittest.TestCase):
                 scope: {'lots': {new_fp: 1}, 'lotsT': 1900},
             })
         return [(units, unit) for _, units, unit, *_ in
-                state['sales'][scope].get(variant, ())]
+                sales[scope].get(variant, ())]
 
     def test_variant_reprice_is_not_a_sale(self):
         self.assertEqual(self.sale_lots('v123:5:60:4:700:3'), [])

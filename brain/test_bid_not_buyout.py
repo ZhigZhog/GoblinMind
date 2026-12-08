@@ -21,14 +21,19 @@ local function result()
 end
 
 local function snipe(bid, minimum, buyout, qty, buyAfter)
-	local hit = { itemID = id, name = "Test item", unit = buyout }
+	local hit = { itemID = id, name = "Test item", unit = buyout > 0 and buyout or minimum, qty = qty }
 	lots = { {
 		auctionID = 101, bidAmount = bid, minBid = minimum,
 		buyoutAmount = buyout, quantity = qty,
 	} }
 	GM.Shopping.BidHit(hit)
 	deliver()
-	assert(hit.state == "ready" and hit.wantBid, "bid was not armed")
+	assert(not placed, "the first click placed a bid")
+	if buyout == 0 then
+		assert(not hit.live and hit.state ~= "ready", "bid-only lot armed a Sniper bid")
+	else
+		assert(hit.state == "ready" and hit.wantBid, "bid was not armed")
+	end
 	GM.Shopping.BidHit(hit)
 	local amount, journal = result()
 	if buyAfter then
@@ -41,6 +46,7 @@ end
 local function widget()
 	return setmetatable({
 		SetScript = function(self, event, handler) self[event] = handler end,
+		SetAction = function(self, handler) self:SetScript("OnClick", handler) end,
 	}, { __index = function() return function() end end })
 end
 
@@ -60,6 +66,7 @@ local function rebid(surface, current, buyout)
 		"fUp", "fDn", "summary",
 	}) do ui[key] = widget() end
 	ui.mpLeaf = false
+	ui.rsLeaf = false
 	ui.grpBtn = false
 	ui.scanMsg = false
 	local paint = surface == "MINE" and GM.AHUI.Refresh or GM.MyAuctions.RefreshPosted
@@ -104,8 +111,8 @@ class BidNotBuyoutTest(unittest.TestCase):
              (None, None, None)),
             ("Sniper +1c below lot buyout", "snipe", (298, 100, 150, 2, False),
              (299, "bid", None)),
-            ("Sniper minimum with no buyout", "snipe", (0, 300, 0, 1, False),
-             (300, "bid", None)),
+            ("Sniper cannot arm a bid-only lot", "snipe", (0, 300, 0, 1, False),
+             (None, None, None)),
             ("MINE REBID at buyout", "rebid", ("MINE", 299, 300), (None, None)),
             ("MINE REBID below buyout", "rebid", ("MINE", 298, 300), (299, "bid")),
             ("POSTED REBID at buyout", "rebid", ("POSTED", 299, 300), (None, None)),

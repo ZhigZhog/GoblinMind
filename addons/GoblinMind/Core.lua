@@ -1,4 +1,5 @@
 local addonName, GM = ...
+local L = GM.L or function(s) return s end
 -- expose the namespace for /run and external tooling — without this
 -- every file-local GM is invisible to the console
 GoblinMind = GM
@@ -11,6 +12,8 @@ local DEFAULTS = {
 	dataMaxAge = 7200,      -- seconds before tooltip flags data stale
 	minimapAngle = -0.785,  -- button sits bottom-left of the minimap ring
 	minimapHide = false,
+	resetStaleDays = 3,     -- reset with no sale this long = stale thesis
+	resetDefendPct = 0.02,  -- supply this far under the reset price = defend
 }
 
 local function ApplyDefaults(dst, src)
@@ -473,6 +476,17 @@ end)
 Cmd("status", function()
 	if GM.Mesh and GM.Mesh.Status then GM.Mesh.Status() end
 end)
+-- live mesh verification counters — reset opens a clean window so
+-- a two-install test reads only its own traffic
+Cmd("meshprobe", function(arg)
+	if not (GM.Mesh and GM.Mesh.Probe) then return end
+	if strlower(arg or "") == "reset" then
+		GM.Mesh.ProbeReset()
+		GM.Print(L("meshprobe: counters reset"))
+		return
+	end
+	GM.Mesh.Probe()
+end, { prefix = true, help = L("mesh traffic counters (reset)") })
 -- onboarding popup doubles as the reconfigure path — a newer staged
 -- request overwrites feeds.json (newest wins)
 Cmd("backend", function()
@@ -593,7 +607,9 @@ Cmd("fontcheck", function()
 			pair[1], tostring(ok), tostring(w)))
 	end
 end, true)
-Cmd({ "market", "shop" }, function() GM.View.Toggle("market") end, true)
+local function ToggleShopping() GM.View.Toggle("market") end
+Cmd("shop", ToggleShopping, { prefix = true, help = "Open Shopping (listings and profitable crafts)" })
+Cmd("market", ToggleShopping, { prefix = true, help = "Legacy alias for /goblin shop" })
 Cmd("warehouse", function() GM.Banking.WarehousingScan() end, true)
 Cmd("bankdebug", function()
 	GM.Banking.debug = not GM.Banking.debug
