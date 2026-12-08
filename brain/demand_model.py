@@ -209,8 +209,11 @@ class Predictor:
             vel, veln = pool_daily, self.shrink
         if not finite(vel) or vel < 0:
             return None
+        # expm1 overflows past ~710 — p_hat is an unbounded linear
+        # head on possibly-degenerate weights; clamp like u_hat's
+        # rather than let a corrupt artifact crash the emit
         ref = mb if finite(mb) and mb > 0 else (
-            math.expm1(p_hat) if finite(p_hat) else None)
+            math.expm1(min(p_hat, 30.)) if finite(p_hat) else None)
         if ref is None or not finite(ref) or ref <= 0:
             return None
         return {'vel': round(vel, 4), 'veln': round(veln, 2),

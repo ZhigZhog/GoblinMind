@@ -145,6 +145,16 @@ class PredictorContractTests(unittest.TestCase):
         self.assertEqual(set(out), {'vel', 'veln', 'demand'})
         self.assertEqual(set(out['demand']), {'u', 'e', 'p'})
 
+    def test_infer_clamps_degenerate_price_head(self):
+        # an unbounded p_hat on a degenerate artifact must clamp
+        # before expm1 — not raise OverflowError into the emit
+        model = weights()
+        model['last'][1][0] = 710.     # p_hat head → expm1 overflows
+        row = [0.] * 15 + [None] + [0.] * 20   # no mb_last → p_hat path
+        out = Predictor(model).infer(SCOPE, row)
+        self.assertIsNotNone(out)
+        self.assertLess(out['demand']['p'], 1e15)
+
 
 if __name__ == '__main__':
     unittest.main()
