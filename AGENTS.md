@@ -9,7 +9,11 @@ group import/export. Guarded `TSMAPI_FOUR` calls remain as optional
 fallbacks (`GM.TSMMarket`, `destroy` source) and go nil without TSM.
 Primary data = the in-house book feed below.
 
-- **All notes live in `WoWVault\`** (Obsidian vault). Read
+- **All notes live in `D:\Second Brain\Projects\GoblinMind\`** (moved
+  out of `D:\WoW Mods\WoWVault\` 2026-12-03; the Second Brain is the
+  source of truth — `WoWVault\` paths in code comments and below
+  resolve there; frozen originals kept at
+  `D:\Second Brain\Archive\WoWVault (2026-12-03)\`). Read
   `WoWVault\roadmap.md` for the current phase map + direction,
   then `WoWVault\phase-1-architecture.md` first for internals;
   `WoWVault\code-notes-alpha.md`
@@ -738,11 +742,11 @@ Primary data = the in-house book feed below.
   - **TGA pipeline**: hand-written encoder in the unmatte script —
     uncompressed 32-bit, top-down rows + `0x28` descriptor (matches
     TSM/EllesmereUI convention; the client honors both `0x08`/`0x28`).
-    **Minimap icon source is `WoWVault\GoblinMindIcon.png`** →
+    **Minimap icon source is `D:\Second Brain\Projects\GoblinMind\GoblinMindIcon.png`** →
     regenerate `addons\GoblinMind\Media\chrome-gear.tga` (65×65,
     LANCZOS, RGBA→BGRA, same header spec) — referenced by
-    `Minimap.lua`. Vault PNG is gitignored like the rest of
-    `WoWVault\`; the .tga is the tracked artifact.
+    `Minimap.lua`. Vault PNG lives outside the repo; the .tga is
+    the tracked artifact.
   - **Recipe capture is event-driven**: `C_TradeSkillUI` only returns
     data for the *open* profession — `Scan()` hooks
     `TRADE_SKILL_LIST_UPDATE`/`TRADE_SKILL_SHOW`, so recipes appear as
