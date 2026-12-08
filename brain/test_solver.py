@@ -54,6 +54,11 @@ class ExposureTests(unittest.TestCase):
                   3: {'basis': 7, 'bought': 0, 'sold': 0}}
         self.assertEqual(solver.exposure_from_positions(resets), 100 * 7)
 
+    def test_negative_basis_is_corrupt_not_credit(self):
+        resets = {1: {'basis': -500, 'bought': 3, 'sold': 0},
+                  2: {'basis': 100, 'bought': 2, 'sold': 0}}
+        self.assertEqual(solver.exposure_from_positions(resets), 200)
+
 
 class SolveTests(unittest.TestCase):
     C = staticmethod(lambda iid, qty, cost, ev, uc=0.1:

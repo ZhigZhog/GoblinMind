@@ -3064,7 +3064,8 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                         for iid, it in rd['items'].items()
                         for sig in (it.get('reset') or (),)
                         if sig.get('ev') is not None
-                        and sig.get('veln') and sig['veln'] >= 5
+                        and isinstance(sig.get('veln'), (int, float))
+                        and sig['veln'] >= 5
                         and sig.get('q') and sig.get('c')]
                 if plan:
                     rd['plan'] = {'b': budget, 'p': [
