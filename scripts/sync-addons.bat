@@ -23,5 +23,9 @@ for %%A in (GoblinMind GoblinMind_Data GoblinUI) do (
 REM Brain rides inside the addon folder so `watch self` can derive
 REM the install root — same layout the release zip ships. Explicit file
 REM list (no /MIR): runtime files the watcher/server create stay put.
-robocopy "D:\WoW Mods\brain" "%WOW%\GoblinMind\brain" goblin_brain.py vendor_buy.json vendor_inf.json recipe_sources.json recipe_bands.json fish_pools.json drop_sources.json ml_models.json value_model.py goblin_server.py install.py feeds.example.json goblin_server.example.json /NFL /NDL /NJH /NJS >nul
+REM ml_models.json deliberately NOT in the list: the tracked copy is
+REM the empty release stub — syncing it over a locally trained artifact
+REM kills the models (emit falls back to heuristics). Fresh installs get
+REM the stub from the release zip; retrains write it in place.
+robocopy "D:\WoW Mods\brain" "%WOW%\GoblinMind\brain" goblin_brain.py vendor_buy.json vendor_inf.json recipe_sources.json recipe_bands.json fish_pools.json drop_sources.json value_model.py demand_model.py solver.py goblin_server.py install.py feeds.example.json goblin_server.example.json /NFL /NDL /NJH /NJS >nul
 if errorlevel 8 ( echo FAILED brain ) else ( echo synced brain )
