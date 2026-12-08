@@ -56,6 +56,24 @@ def _device(want):
     return 'cuda' if torch.cuda.is_available() else 'cpu'
 
 
+def _merge_previous(art, out):
+    """Union the new weights/metrics with the existing artifact's —
+    a single-model retrain must not clobber its siblings' weights.
+    Same model_v only: a contract bump replaces wholesale."""
+    try:
+        with open(out, encoding='utf-8') as fh:
+            prev = json.load(fh)
+    except (OSError, ValueError):
+        prev = None
+    if not isinstance(prev, dict) or prev.get('model_v') != art['model_v']:
+        return art
+    for k, v in (prev.get('weights') or {}).items():
+        art['weights'].setdefault(k, v)
+    for k, v in ((prev.get('metrics') or {}).get('models') or {}).items():
+        art['metrics'].setdefault('models', {}).setdefault(k, v)
+    return art
+
+
 def run(data_dir, out, dry_run=False, device='auto', only=None, k=3,
         log=print, report_path=None):
     t0 = time.time()
@@ -73,7 +91,7 @@ def run(data_dir, out, dry_run=False, device='auto', only=None, k=3,
         if not metrics['accepted']:
             raise ValueError('value-model holdout gate failed; existing '
                              'artifact left unchanged')
-        art = export.artifact({'value': weights}, {'models': {'value': metrics}})
+        art = _merge_previous(export.artifact({"value": weights}, {"models": {"value": metrics}}), out)
         export.write(art, out)
         log('wrote %s (model_v %d, %.1fs)' % (out, art['model_v'],
                                              time.time() - t0))
@@ -131,7 +149,7 @@ def run(data_dir, out, dry_run=False, device='auto', only=None, k=3,
             and os.path.exists(out):
         log('no models trained; existing artifact left unchanged')
         return None
-    art = export.artifact(weights, metrics)
+    art = _merge_previous(export.artifact(weights, metrics), out)
     export.write(art, out)
     log('wrote %s (model_v %d, %.1fs)' % (out, art['model_v'],
                                          time.time() - t0))

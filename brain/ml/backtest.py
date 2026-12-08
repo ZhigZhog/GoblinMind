@@ -9,10 +9,10 @@ import os
 
 import goblin_brain as gb
 from ml import dataset
-from value_model import (CALIBRATION_STEP, CALIBRATION_WINDOW, FEATURES,
-                         GAP_FEATURE, Predictor, accepts_interval, calibration_time,
-                         conformal_offsets, feature_row, finite, observed_prior,
-                         residuals)
+from value_model import (CALIBRATION_STEP, CALIBRATION_WINDOW, CONFORMAL_RANK,
+                         FEATURES, GAP_FEATURE, MAX_SCORES, Predictor,
+                         accepts_interval, calibration_time, conformal_offsets,
+                         feature_row, finite, observed_prior, residuals)
 
 
 @dataclass(frozen=True)
@@ -164,7 +164,7 @@ def evaluate(weights, scope, replay, cut, cal_start):
     predictor = Predictor(weights)
     gap_index = FEATURES.index(GAP_FEATURE)
     _, _, gap_min, gap_max = predictor.stats[predictor.names.index(GAP_FEATURE)]
-    pending, resolved = [], deque()
+    pending, resolved = [], deque(maxlen=MAX_SCORES)
     seed = None
     seed_time = calibration_time(cut)
     asof = calibration = None
@@ -175,10 +175,10 @@ def evaluate(weights, scope, replay, cut, cal_start):
     def advance(t):
         while pending and pending[0][0] < t:
             label_at, _, price, offsets, target = heapq.heappop(pending)
-            if label_at >= t - CALIBRATION_WINDOW and target != price:
+            if target != price:
                 resolved.append((label_at, residuals(price, offsets, target)))
-        while resolved and resolved[0][0] < t - CALIBRATION_WINDOW:
-            resolved.popleft()
+        # count-bounded, not time-bounded: the emit's most-recent-K
+        # contract — a snapshot gap shouldn't empty the window
         return conformal_offsets(score for _, score in resolved)
 
     for seq, e in enumerate(sorted(replay, key=lambda e: e.at)):
@@ -243,8 +243,10 @@ Calibration begins {utc(m['calibration']['start'])}. Pre-tail seed as of
 {utc(m['calibration']['as_of'])}: lower {m['calibration']['offsets'][0]:+.6f},
 upper {m['calibration']['offsets'][1]:+.6f} (signed log-price adjustments).
 No tail labels enter the fit or exported seed. During replay, each side
-uses a 90% conformal order statistic on residuals from labels resolved
-strictly before the hour, over the trailing {CALIBRATION_WINDOW // 3600}h.
+uses a {CONFORMAL_RANK:.0%} conformal order statistic on the most recent
+{MAX_SCORES} residuals from labels resolved strictly before the hour —
+time-bounded to the trailing {CALIBRATION_WINDOW // 3600}h when dense,
+count-bounded across snapshot gaps.
 The interval includes the current ask and the predicted median; residuals
 account for those bounds. The point estimator stays frozen.
 

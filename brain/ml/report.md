@@ -1,13 +1,13 @@
 # M.B value-model backtest
 
-Scope: `CAMWOWUS1Realm5PvE-Alliance`. Device: `cpu`. Gate: **PASS**.
+Scope: `CAMWOWUS1Realm5PvE-Alliance`. Device: `cuda`. Gate: **PASS**.
 
-Held-out tail: 2026-12-02 23:32:51 UTC through 2026-12-07 00:04:27 UTC (last ~25% of elapsed
-time). Fit rows: 254,558; fit labels precede the calibration window.
+Held-out tail: 2026-12-03 21:23:15 UTC through 2026-12-07 00:04:27 UTC (last ~25% of elapsed
+time). Fit rows: 269,152; fit labels precede the calibration window.
 
-Calibration begins 2026-11-29 23:09:09 UTC. Pre-tail seed as of
-2026-12-02 23:00:00 UTC: lower -0.120738,
-upper +0.752393 (signed log-price adjustments).
+Calibration begins 2026-12-01 13:22:21 UTC. Pre-tail seed as of
+2026-12-03 21:00:00 UTC: lower +0.113776,
+upper +0.375428 (signed log-price adjustments).
 No tail labels enter the fit or exported seed. During replay, each side
 uses a 90% conformal order statistic on residuals from labels resolved
 strictly before the hour, over the trailing 24h.
@@ -24,19 +24,19 @@ calibration window after the seed time, then falls back to heuristic pricing.
 
 | Holdout n | Model predictions | p50 MAE (copper) | Heuristic MAE (copper) | p10–p90 coverage |
 | ---: | ---: | ---: | ---: | ---: |
-| 286,793 | 269,141 | 3,282.15 | 7,466.46 | 96.19% |
+| 286,793 | 269,589 | 3,176.20 | 7,466.46 | 96.54% |
 
-Coverage is measured on emitted intervals (7,951 below p10;
-2,308 above p90). Both MAEs use all held-out rows, including
+Coverage is measured on emitted intervals (3,047 below p10;
+6,278 above p90). Both MAEs use all held-out rows, including
 heuristic fallback when inference abstains. Acceptance requires p50 MAE at
 most the heuristic's and **changed-label coverage** within 75–85% (80%
 nominal): labels equal to the current ask are covered by construction
 (the emit always includes it) and can't measure calibration — on this
 market they are ~70% of mass. Changed-label coverage here:
-**78.27%** over 47,203 labels that moved.
+**80.28%** over 47,293 labels that moved.
 
-Counting each fallback as a miss, overall coverage is **90.27%**.
-Intervals were scored inclusively; 37,356 labels exactly tied
+Counting each fallback as a miss, overall coverage is **90.75%**.
+Intervals were scored inclusively; 100,903 labels exactly tied
 an endpoint. Of the above-p90 misses, 0 had unchanged
 min-buyout and 0 had p90 below the current ask.
 
@@ -46,16 +46,16 @@ gap is used only to group the evaluation, never as a model input.
 
 | Realized label horizon | Rows | Intervals | Prior gap outside fit range | p50 MAE | Heuristic MAE | Emitted coverage | Coverage counting fallbacks as misses |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| <1h | 198,763 | 196,190 | 199 | 2,101.32 | 6,939.81 | 96.52% | 95.27% |
-| 1–6h | 73,822 | 72,951 | 42 | 3,008.55 | 6,236.81 | 95.30% | 94.18% |
-| 6–24h | 7,004 | 0 | 10 | 14,129.41 | 14,129.41 | n/a | 0.00% |
-| >24h | 7,204 | 0 | 7,173 | 28,119.79 | 28,119.79 | n/a | 0.00% |
+| <1h | 198,763 | 196,479 | 202 | 1,999.89 | 6,939.81 | 97.12% | 96.01% |
+| 1–6h | 73,822 | 73,097 | 42 | 2,870.04 | 6,236.81 | 94.98% | 94.04% |
+| 6–24h | 7,004 | 6 | 6,998 | 14,129.41 | 14,129.41 | 100.00% | 0.09% |
+| >24h | 7,204 | 7 | 7,197 | 28,119.61 | 28,119.61 | 85.71% | 0.08% |
 
 | Prediction date (UTC) | Rows | Intervals | Prior gap outside fit range | p50 MAE | Heuristic MAE | Emitted coverage | Coverage counting fallbacks as misses |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2026-12-04 | 7,180 | 0 | 7,173 | 28,035.53 | 28,035.53 | n/a | 0.00% |
-| 2026-12-05 | 7,028 | 0 | 10 | 14,263.27 | 14,263.27 | n/a | 0.00% |
-| 2026-12-06 | 272,585 | 269,141 | 241 | 2,347.01 | 6,749.42 | 96.19% | 94.97% |
+| 2026-12-04 | 7,180 | 7 | 7,173 | 28,035.35 | 28,035.35 | 85.71% | 0.08% |
+| 2026-12-05 | 7,028 | 6 | 7,022 | 14,263.27 | 14,263.27 | 100.00% | 0.09% |
+| 2026-12-06 | 272,585 | 269,576 | 244 | 2,235.54 | 6,749.42 | 96.54% | 95.48% |
 
 The label is the next observed min-buyout, not an actual sale or a
 fixed-horizon forecast. Priors come only from a raw TSM AppData snapshot

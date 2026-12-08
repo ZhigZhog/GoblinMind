@@ -141,9 +141,11 @@ end
 
 local function PaintOpp(row, o, name)
 	row.name:SetText(name)
-	row.math:SetText(format("%d @ %s = %s  →  %s  ·  %+.0f%%  ·  +%s",
+	row.math:SetText(format("%d @ %s = %s  →  %s  ·  %+.0f%%  ·  +%s%s",
 		o.qty, Money(o.avg), Money(o.cost), Money(o.target),
-		o.margin * 100, Money(o.profit)))
+		o.margin * 100, Money(o.profit),
+		o.mev and format("  ·  ev %s (uc %d%%)", Money(o.mev),
+			floor((o.muc or 0) * 100 + 0.5)) or ""))
 	row.a.text:SetText(GM.L("PLAN"))
 	row.a:SetAction(function() Report(GM.Reset.Emit(o.itemID)) end)
 	row.a:Show()

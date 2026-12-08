@@ -52,7 +52,9 @@ def residuals(price, offsets, target):
     return lower, upper
 
 
-CONFORMAL_RANK = 0.95
+CONFORMAL_RANK = 0.925
+MIN_SCORES = 200        # below this, the residual lookback widens once
+MAX_SCORES = 2000       # conformal uses the most recent K residuals
 
 
 def conformal_offsets(scores, rank=CONFORMAL_RANK):
@@ -158,29 +160,38 @@ class Predictor:
         return self._calibration[1]
 
     def _history_scores(self, asof, history, vendor_inf, drops, priors, prior_at):
-        since = max(self.calibration_start, asof - CALIBRATION_WINDOW)
-        for iid, records in history.items():
-            series = sorted((r for r in records if r and finite(r[0]) and r[0] > 0),
-                            key=lambda r: r[0])
-            times = [r[0] for r in series]
-            start = max(1, bisect_left(times, since))
-            end = bisect_left(times, asof)
-            key = int(iid) if iid.isdigit() else iid
-            for j in range(start, end):
-                at, label_at = times[j - 1:j + 1]
-                label = series[j]
-                if (not self.calibration_start <= at < label_at
-                        or len(label) < 2 or not finite(label[1]) or label[1] <= 0):
-                    continue
-                i = bisect_left(times, at - 7 * DAY, 0, j)
-                row = feature_row(series[i:j], at, iid, vendor_inf, drops,
-                                  observed_prior(priors.get(key, {}), prior_at, at))
-                offsets = self.log_quantiles(self.scope, row)
-                # calibrate on labels that moved — persistence labels
-                # are covered by construction (the emit includes mb)
-                # and would drown the move tail's residuals
-                if offsets is not None and label[1] != row[0]:
-                    yield residuals(row[0], offsets, label[1])
+        """The most recent MAX_SCORES changed-label residuals before
+        asof. The lookback starts at the trailing day and widens once
+        when it comes back thin — a snapshot gap shouldn't starve
+        conformal when older residuals exist."""
+        for span in (1, 4):
+            since = max(self.calibration_start, asof - span * CALIBRATION_WINDOW)
+            scored = []
+            for iid, records in history.items():
+                series = sorted((r for r in records if r and finite(r[0]) and r[0] > 0),
+                                key=lambda r: r[0])
+                times = [r[0] for r in series]
+                start = max(1, bisect_left(times, since))
+                end = bisect_left(times, asof)
+                key = int(iid) if iid.isdigit() else iid
+                for j in range(start, end):
+                    at, label_at = times[j - 1:j + 1]
+                    label = series[j]
+                    if (not self.calibration_start <= at < label_at
+                            or len(label) < 2 or not finite(label[1]) or label[1] <= 0):
+                        continue
+                    i = bisect_left(times, at - 7 * DAY, 0, j)
+                    row = feature_row(series[i:j], at, iid, vendor_inf, drops,
+                                      observed_prior(priors.get(key, {}), prior_at, at))
+                    offsets = self.log_quantiles(self.scope, row)
+                    # calibrate on labels that moved — persistence labels
+                    # are covered by construction (the emit includes mb)
+                    # and would drown the move tail's residuals
+                    if offsets is not None and label[1] != row[0]:
+                        scored.append((label_at, residuals(row[0], offsets, label[1])))
+            if len(scored) >= MIN_SCORES or span == 4:
+                scored.sort(key=lambda s: s[0])
+                return [r for _, r in scored[-MAX_SCORES:]]
 
     @staticmethod
     def _matrix(rows, height, width):
