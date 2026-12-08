@@ -301,6 +301,57 @@ check('unknown realm: no new bare writes (inv untouched)',
 check('unknown realm: own items still not alt-counted',
       g3.GM.Inventory.AltTotal(4338) == 0)
 
+print('== anonymous scope fold ==')
+# the dark-API window wrote books under "-Alliance" — they must fold
+# into the unique same-faction named scope (newest whole book wins)
+SCOPE = 'CAMWOWUS1Realm5PvE-Alliance'
+books = lt(lua, {
+    '-Alliance': {'t': 200, 'scope': '-Alliance',
+                  'items': {1: {'mb': 5}}},
+    SCOPE: {'t': 100, 'scope': SCOPE, 'items': {2: {'mb': 3}}},
+    'OtherRealm-Horde': {'t': 150, 'items': {}},
+})
+newest = lua.eval('''function(a, b)
+    return ((a and a.t or 0) >= (b and b.t or 0)) and a or b
+end''')
+check('anonymous scope folded into canonical',
+      g.GM.CanonicalizeScopes(books, newest) == True)
+check('orphan scope removed',
+      books['-Alliance'] is None)
+check('newer orphan book won the canonical key',
+      books[SCOPE].t == 200)
+check('folded record re-stamped with canonical scope',
+      books[SCOPE].scope == SCOPE)
+check('other-faction scope untouched',
+      books['OtherRealm-Horde'].t == 150)
+
+# ambiguous faction (two named scopes) — the orphan must stay its
+# own scope rather than guess
+books2 = lt(lua, {
+    '-Alliance': {'t': 200, 'items': {}},
+    'RealmA-Alliance': {'t': 100, 'items': {}},
+    'RealmB-Alliance': {'t': 90, 'items': {}},
+})
+check('ambiguous faction keeps the orphan',
+      g.GM.CanonicalizeScopes(books2, newest) == False and
+      books2['-Alliance'] is not None)
+
+# "Realm-Alliance" — the literal fallback scope — is an orphan too
+books3 = lt(lua, {
+    'Realm-Alliance': {'t': 50, 'items': {}},
+    SCOPE: {'t': 100, 'items': {1: {'mb': 1}}},
+})
+check('literal Realm- fallback scope folds',
+      g.GM.CanonicalizeScopes(books3, newest) == True and
+      books3['Realm-Alliance'] is None and
+      books3[SCOPE].t == 100)
+
+# placeholder char names must not persist qualified keys either
+lua.execute('_NAME = "Unknown Entity"')
+check('Unknown Entity cannot persist a char key',
+      g.GM.CharKeyQualified() == None)
+lua.execute('_NAME = "Zhig"')
+
 print('== command API dispatch ==')
 lua.execute('''
 _TEST = {}

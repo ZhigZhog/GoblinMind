@@ -1135,6 +1135,14 @@ function GM.AH.SaveBook(items)
 end
 
 function GM.AH.RestoreBook()
+	if GM.db and GM.db.books then
+		-- anonymous-realm orphans (the dark-API window wrote
+		-- "-Alliance" books) fold into the canonical scope —
+		-- newest whole book wins so no fresh scan is lost
+		GM.CanonicalizeScopes(GM.db.books, function(a, b)
+			return ((a and a.t or 0) >= (b and b.t or 0)) and a or b
+		end)
+	end
 	local s = GM.db and (
 		(GM.db.books and GM.db.books[GM.Scope()])
 		or GM.db.book) -- legacy flat book: no scope = accept once

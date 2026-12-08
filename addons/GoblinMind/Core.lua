@@ -843,6 +843,11 @@ end
 function GM.CharKeyQualified()
 	local realm = GM.RealmName()
 	if realm == "" then return nil end
+	-- placeholder names are as unresolvable as an empty realm — a
+	-- "Unknown Entity-Realm" key persists and reads as an alt forever
+	local name = UnitName and UnitName("player")
+	if not name or name == "" or name == "?"
+		or name == "Unknown Entity" then return nil end
 	return GM.CharKey()
 end
 
@@ -1105,6 +1110,40 @@ function GM.CanonicalizeCharKeys(tbl, merge)
 		tbl[t] = merge(tbl[k], tbl[t])
 		tbl[k] = nil
 		moved = true
+	end
+	return moved
+end
+
+-- Fold anonymous-realm scope keys ("-Alliance" while the realm API
+-- is dark, "Realm-Alliance" from the literal fallback) into their
+-- unique same-faction named scope inside a scope-keyed SV table
+-- (GoblinMindSettings.books). With no named scope in the faction —
+-- or several, which is ambiguous — the orphan stays its own scope.
+-- merge(orphan, existing) picks the row kept under the named key.
+-- Returns true when anything moved.
+function GM.CanonicalizeScopes(tbl, merge)
+	if not tbl then return false end
+	local named, orphans = {}, {}
+	for sc in pairs(tbl) do
+		local realm, fac = sc:match("^(.-)%-([A-Za-z]+)$")
+		if fac then
+			if realm == "" or realm == "Realm" then
+				orphans[#orphans + 1] = { sc = sc, fac = fac }
+			else
+				named[fac] = named[fac] or {}
+				named[fac][#named[fac] + 1] = sc
+			end
+		end
+	end
+	local moved = false
+	for _, o in ipairs(orphans) do
+		local t = named[o.fac]
+		if t and #t == 1 then
+			tbl[t[1]] = merge(tbl[o.sc], tbl[t[1]])
+			if tbl[t[1]] then tbl[t[1]].scope = t[1] end
+			tbl[o.sc] = nil
+			moved = true
+		end
 	end
 	return moved
 end
