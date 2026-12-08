@@ -537,12 +537,39 @@ function R.Rescan(plan, onDone)
 end
 
 -- view model: opportunities by profit, positions with live state
+-- the brain's solver portfolio for this scope: ranked picks it would
+-- spend the risk budget on. Display-only — execution stays click-gated
+-- and every buy still re-checks live headroom at its own click.
+function R.Plan()
+	local db = GoblinMindDB
+	local r = db and db.realms and db.realms[GM.Scope()]
+	local p = r and r.plan
+	if type(p) == "table" and type(p.p) == "table" then return p end
+end
+
+function R.PlanRank()
+	local plan = R.Plan()
+	if not plan then return nil end
+	local rank = {}
+	for _, pick in ipairs(plan.p) do rank[pick.i] = pick.r end
+	return rank
+end
+
 function R.Data()
 	local opps, rows = {}, {}
 	for _, o in pairs(R.opps) do
 		if LadderFresh(o) and MeetsMargin(o) then opps[#opps + 1] = o end
 	end
-	table.sort(opps, function(a, b) return a.profit > b.profit end)
+	local rank = R.PlanRank()
+	for _, o in ipairs(opps) do o.prank = rank and rank[o.itemID] end
+	-- solver picks first in portfolio order, then the leftovers by
+	-- deterministic profit — the queue is the solver's sequence
+	table.sort(opps, function(a, b)
+		if (a.prank ~= nil) ~= (b.prank ~= nil) then return a.prank ~= nil end
+		if a.prank and b.prank and a.prank ~= b.prank then
+			return a.prank < b.prank end
+		return a.profit > b.profit
+	end)
 	for _, p in pairs(StoredPositions() or {}) do
 		local row = {}
 		for k, v in pairs(p) do row[k] = v end

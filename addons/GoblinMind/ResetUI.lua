@@ -140,7 +140,8 @@ function RU.Build(parent)
 end
 
 local function PaintOpp(row, o, name)
-	row.name:SetText(name)
+	row.name:SetText((o.prank and GM.CC("pos") .. "#" .. o.prank .. "|r " or "")
+		.. name)
 	row.math:SetText(format("%d @ %s = %s  →  %s  ·  %+.0f%%  ·  +%s%s",
 		o.qty, Money(o.avg), Money(o.cost), Money(o.target),
 		o.margin * 100, Money(o.profit),
