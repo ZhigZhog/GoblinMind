@@ -812,7 +812,7 @@ function B.MigrateKeys()
 	if not GM.db then return end
 	RegistryKeys() -- migration may be the first event with a resolved realm
 	GM.CanonicalizeCharKeys(Chars(), MergeCharSnapshots)
-	local realm = GetRealmName and GetRealmName() or ""
+	local realm = GM.RealmName()
 	if realm == "" then return end
 	for _, a in ipairs(DB()) do
 		if a.c and not a.c:find("-", 1, true) then

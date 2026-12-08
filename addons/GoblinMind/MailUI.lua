@@ -54,12 +54,13 @@ local GateSend -- assigned next to MU.Send; Build's hooks capture it
 -- with the remainder highlighted — keep typing to refine or move on.
 -- Candidates ordered most-likely-first: recent sends, account alts,
 -- friends, guild roster.
-local REALM = GetRealmName and (GetRealmName():gsub("%s", "")) or ""
 local function ShortName(n)
 	if not n then return end
 	if Ambiguate then return Ambiguate(n, "mail") end
 	local base, r = n:match("^([^%-]+)%-(.+)$")
-	if r and r:gsub("%s", "") == REALM then return base end
+	if r and r:gsub("%s", "") == GM.RealmName():gsub("%s", "") then
+		return base
+	end
 	return n
 end
 
