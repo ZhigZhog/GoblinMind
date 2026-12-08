@@ -1,0 +1,327 @@
+"""Proof battery — is the artifact a trained model or a dressed-up
+heuristic? Runs the trained weights through objective checks on the
+held-out tail and writes brain/ml/proof.md.
+
+Checks: weight degeneracy (a random-init or zero net can't pass),
+dead-unit count, held-out MAE vs three baselines (TSM heuristic,
+persistence, global median), changed-label skill, conformal coverage
+vs nominal, per-group permutation importance (proves the net reads
+its inputs), and the demand posterior's response to sale evidence.
+
+Usage:
+    python brain/ml/proof.py <bundle_dir> [artifact.json]
+
+The bundle is the same raw directory ml-train consumes
+(book_history.json, sale_events.json, GoblinMind.lua, ...). The
+artifact defaults to <bundle_dir>/ml_models.json.
+"""
+from datetime import datetime, timezone
+import json
+import math
+import os
+import random
+import statistics
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))          # brain/ on path
+
+import goblin_brain as gb                          # noqa: E402
+import demand_model                               # noqa: E402
+from ml import dataset                            # noqa: E402
+from ml.backtest import (calibration_split, evaluate, examples,
+                         split, tsm_snapshot)     # noqa: E402
+from value_model import Predictor                 # noqa: E402
+
+SAMPLE_CAP = 30000       # held-out rows per metric — deterministic
+                         # stride sampling keeps it representative
+
+
+def _sample(rows, cap=SAMPLE_CAP):
+    if len(rows) <= cap:
+        return list(rows)
+    stride = len(rows) / cap
+    return [rows[int(i * stride)] for i in range(cap)]
+
+
+def _std(vals):
+    return statistics.pstdev(vals) if len(vals) > 1 else 0.0
+
+
+def _layer_stats(layers):
+    ws = [w for layer in layers for w in layer[1:]]
+    biases = [layer[0] for layer in layers]
+    return {'rows': len(layers),
+            'w_std': _std(ws), 'w_abs_mean': sum(map(abs, ws)) / len(ws),
+            'bias_std': _std(biases),
+            'near_zero': sum(1 for w in ws if abs(w) < 1e-6) / len(ws)}
+
+
+def _utc(ts):
+    return datetime.fromtimestamp(ts, timezone.utc).strftime(
+        '%Y-%m-%d %H:%M UTC')
+
+
+def _mae(targets, preds):
+    pairs = [(t, p) for t, p in zip(targets, preds) if p is not None]
+    return (sum(abs(t - p) for t, p in pairs) / len(pairs) if pairs
+            else None)
+
+
+def _infer_offsets(predictor, scope, rows):
+    """Per-row (offsets, hidden, p_move) — one forward pass each."""
+    out = []
+    for price, features in rows:
+        off = predictor.log_quantiles(scope, (price, features))
+        x = predictor.inputs(features) if features is not None else None
+        h = ([max(0., predictor._linear(l, x)) for l in predictor.first]
+             if x is not None else None)
+        if off is not None and h is not None:
+            logit = predictor._linear(predictor.last[0], h)
+            pm = 1. / (1. + math.exp(-max(-30., min(30., logit))))
+        else:
+            pm = None
+        out.append((off, h, pm))
+    return out
+
+
+def _permutation(predictor, scope, rows, targets, seed):
+    """p50-MAE increase when each feature family's columns are shuffled
+    across rows — the net 'reads' a family iff permuting it hurts."""
+    names = list(predictor.names)
+    groups = {
+        'book stats 1d': [n for n in names if n.endswith('_1d')],
+        'book stats 3d': [n for n in names if n.endswith('_3d')],
+        'book stats 7d': [n for n in names if n.endswith('_7d')],
+        'cadence gap': [n for n in names if 'gap' in n],
+        'statics': [n for n in names
+                    if 'vendor' in n or 'drop' in n],
+        'priors': [n for n in names if 'tsm' in n or 'prior' in n],
+    }
+    rng = random.Random(seed)
+    out = {}
+    for gname, cols in groups.items():
+        cols = [names.index(c) for c in cols if c in names]
+        if len(rows) < 2 or not cols:
+            continue
+        feats = [list(f) for _, f in rows]
+        order = list(range(len(rows)))
+        for c in cols:
+            rng.shuffle(order)
+            col = [feats[j][c] for j in order]
+            for j, v in enumerate(col):
+                feats[j][c] = v
+        p50s = []
+        for (price, _), features in zip(rows, feats):
+            off = predictor.log_quantiles(scope, (price, tuple(features)))
+            p50s.append(price * math.exp(off[1])
+                        if off is not None else None)
+        out[gname] = _mae(targets, p50s)
+    return out
+
+
+def _demand_probe(dpredictor):
+    """The empirical-Bayes vel must move toward the observed rate as
+    sale events accumulate — a constant or lookup table can't."""
+    now = int(time.time())
+    recs = [[now - 1800, 50000, 10, 4], [now - 3600, 50000, 10, 4]]
+    pts = []
+    for events in (0, 1, 2, 4, 8, 16, 32):
+        ev = [(now - i * 3600 - 1, 1, 49000, True, 50000)
+              for i in range(events)]
+        row = demand_model.feature_row(recs, now, ev, [], {},
+                                       (None, False, []))
+        dem = dpredictor.infer(dpredictor.scope, row) if row else None
+        if dem:
+            pts.append((events, dem['vel'], dem['veln'],
+                        events / 7.0))
+    return pts
+
+
+def run(bundle, artifact_path=None, out_path=None, log=print):
+    artifact_path = artifact_path or os.path.join(bundle, 'ml_models.json')
+    out_path = out_path or os.path.join(HERE, 'proof.md')
+    art = json.load(open(artifact_path, encoding='utf-8'))
+    weights, metrics = art['weights'], art.get('metrics', {})
+
+    inputs = dataset.load_inputs(bundle)
+    scope = dataset.pick_scope({'hist': inputs['hist']})
+    if not scope:
+        raise ValueError('no scope in bundle')
+    rows_all = list(examples(inputs, scope,
+                             tsm_snapshot(bundle, scope)))
+    train, test, cut, _ = split(rows_all)
+    _, _, cal_start = calibration_split(train, cut)
+    tail = _sample(sorted((e for e in test if e.row is not None),
+                          key=lambda e: e.at))
+    log('%d held-out rows sampled (cut %s)' % (len(tail), _utc(cut)))
+
+    checks = []
+
+    # --- value model ------------------------------------------------
+    v = Predictor(weights['value'])
+    stats = _layer_stats(v.first)
+    distinct = len({tuple(round(w, 9) for w in l) for l in v.first})
+
+    prows = [e.row for e in tail]
+    targets = [e.target for e in tail]
+    passes = _infer_offsets(v, scope, prows)
+
+    fired = [0] * len(v.first)
+    used = 0
+    p_moves, meds, p50s = [], [], []
+    for (price, _), (off, h, pm) in zip(prows, passes):
+        if h is None:
+            p50s.append(None)
+            continue
+        used += 1
+        for i, act in enumerate(h):
+            fired[i] += act > 0
+        if off is None:
+            p50s.append(None)
+            continue
+        meds.append(off[1])
+        p_moves.append(pm)
+        p50s.append(price * math.exp(off[1]))   # raw net median —
+                                              # isolates learned skill
+                                              # from conformal smearing
+    dead = sum(1 for n in fired if n == 0)
+
+    model_mae = _mae(targets, p50s)
+    heur_mae = _mae(targets, [e.heuristic for e in tail])
+    persist_mae = _mae(targets, [p for p, _ in prows])
+    chg = [t != p for t, (p, _) in zip(targets, prows)]
+    m_chg = _mae([t for t, c in zip(targets, chg) if c],
+                 [p for p, c in zip(p50s, chg) if c])
+    h_chg = _mae([t for t, c in zip(targets, chg) if c],
+                 [e.heuristic for e, c in zip(tail, chg) if c])
+    p_chg = _mae([t for t, c in zip(targets, chg) if c],
+                 [p for (p, _), c in zip(prows, chg) if c])
+    n_chg = sum(chg)
+
+    # coverage comes from the canonical replay itself — evaluate()
+    # runs the same seed→hourly-refresh pipeline the emit does, on the
+    # full tail (a sampled tail starves the residual pool by design)
+    log('running canonical replay for coverage…')
+    ev_metrics, _ = evaluate(weights['value'], scope, rows_all,
+                             cut, cal_start)
+    coverage = ev_metrics['coverage']
+    chg_coverage = ev_metrics['changed_coverage']
+
+    perms = _permutation(v, scope, prows, targets, seed=7)
+    perm_max = max(
+        ((m - model_mae) / model_mae for m in perms.values() if m),
+        default=0)
+
+    checks += [
+        ('hidden weights non-degenerate',
+         'std %.4f, %d/%d distinct rows'
+         % (stats['w_std'], distinct, stats['rows']),
+         stats['w_std'] > 1e-3 and distinct >= stats['rows'] // 2),
+        ('hidden units not dead',
+         '%d/%d dead over %d rows' % (dead, len(fired), used),
+         dead <= len(fired) // 2),
+        ('predictions vary',
+         'p_move std %.4f, median-offset std %.4f'
+         % (_std(p_moves), _std(meds)),
+         _std(p_moves) > 0.001 and _std(meds) > 0.001),
+        ('beats TSM heuristic (all rows)',
+         f'{model_mae:,.0f} vs {heur_mae:,.0f}', model_mae < heur_mae),
+        ('beats TSM heuristic (changed labels)',
+         f'{m_chg:,.0f} vs {h_chg:,.0f} on {n_chg:,}', m_chg < h_chg),
+        ('beats persistence (changed labels)',
+         f'{m_chg:,.0f} vs {p_chg:,.0f}', m_chg < p_chg),
+        ('conformal coverage ≈ nominal (canonical replay)',
+         f'80% band → {coverage:.1%} all, {chg_coverage:.1%} changed',
+         0.70 <= chg_coverage <= 0.90),
+        ('uses its inputs (permutation)',
+         'worst family %+.1f%% MAE' % (perm_max * 100),
+         perm_max > 0.02),
+    ]
+
+    # --- demand model ------------------------------------------------
+    dem_metrics = (metrics.get('models') or {}).get('demand') or {}
+    pts = None
+    if weights.get('demand'):
+        d = demand_model.Predictor(
+            dict(weights['demand'], scope=scope))
+        pts = _demand_probe(d)
+        monotone = bool(pts) and all(
+            pts[i][1] <= pts[i + 1][1] + 1e-9
+            for i in range(len(pts) - 1))
+        checks.append((
+            'demand posterior responds to sale evidence',
+            'vel %.3f→%.3f over 0→32 events'
+            % (pts[0][1], pts[-1][1]) if pts else 'no probe',
+            bool(pts) and monotone and pts[-1][1] > pts[0][1]))
+        gate = dem_metrics.get('mae_log_units')
+        base = dem_metrics.get('baseline_mae_log_units')
+        if gate is not None and base:
+            checks.append((
+                'demand holdout beats pooled baseline',
+                '%.3f vs %.3f log-units MAE on %d held-out rows'
+                % (gate, base, dem_metrics.get('holdout') or 0),
+                gate < base))
+
+    # --- report ------------------------------------------------------
+    lines = [
+        '# Trained-model proof',
+        '',
+        'Objective checks that `ml_models.json` is a trained model — '
+        'learned parameters applied to real features — not a heuristic '
+        'in disguise. Held-out tail = the same purge the gate uses '
+        '(labels past the 75%% time cut, %s). %d rows sampled.'
+        % (_utc(cut), len(tail)),
+        '',
+        '| Check | Evidence | Verdict |',
+        '| --- | --- | :-: |',
+    ]
+    for name, ev, ok in checks:
+        lines.append('| %s | %s | %s |'
+                     % (name, ev, 'PASS' if ok else '**FAIL**'))
+    lines += [
+        '',
+        'Baselines, same held-out rows — MAE of the net\'s raw '
+        'median (`mb·e^mid`, conformal stripped so learned skill '
+        "isn't smeared by the band): model **%s**; TSM "
+        'heuristic **%s**; persistence (predict no change) **%s**. '
+        'Persistence wins overall by construction — most labels are '
+        'unchanged asks — so only the changed-label rows measure '
+        'actual forecasting.'
+        % (f'{model_mae:,.0f}' if model_mae else 'n/a',
+           f'{heur_mae:,.0f}' if heur_mae else 'n/a',
+           f'{persist_mae:,.0f}' if persist_mae else 'n/a'),
+        '',
+        'Permutation importance — net-median MAE when a feature '
+        'family is shuffled across rows:',
+        '',
+        '| Feature family | MAE | Δ vs model |',
+        '| --- | ---: | ---: |',
+    ]
+    for g, m in perms.items():
+        lines.append('| %s | %s | %s |' % (
+            g, f'{m:,.0f}' if m else 'n/a',
+            f'{(m - model_mae) / model_mae:+.1%}'
+            if m and model_mae else 'n/a'))
+    if pts:
+        lines += ['', 'Demand posterior probe — confident sale events '
+                  'in the trailing 7d vs emitted `vel` (units/day):', '',
+                  '| events | vel | veln | empirical rate |',
+                  '| ---: | ---: | ---: | ---: |']
+        lines += ['| %d | %.3f | %.2f | %.3f |' % p for p in pts]
+    body = '\n'.join(lines) + '\n'
+    tmp = out_path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as fh:
+        fh.write(body)
+    gb._atomic_replace(tmp, out_path)
+    passed = sum(1 for *_, ok in checks if ok)
+    log('wrote %s (%d/%d checks pass)'
+        % (out_path, passed, len(checks)))
+    return checks
+
+
+if __name__ == '__main__':
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    run(sys.argv[1], *(sys.argv[2:3]))
