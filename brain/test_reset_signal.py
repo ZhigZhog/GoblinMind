@@ -66,6 +66,10 @@ class ResetEvTests(unittest.TestCase):
         recs = [[0, 100], [1, 90], [2, 95], [3, 95], [4, 80]]
         self.assertEqual(gb._undercut_pairs(recs), (2, 4))
         self.assertEqual(gb._undercut_pairs([]), (0, 0))
+        # malformed rows (short records, dicts, junk) are skipped —
+        # book_history.json is a local cache and can carry bad rows
+        self.assertEqual(gb._undercut_pairs(
+            [[0, 100], [1], 'junk', [3, 90], [4, 80]]), (1, 1))
 
     def test_no_demand_no_ev(self):
         sig = {'a': 1000, 'as': 'hist'}
