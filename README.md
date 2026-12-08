@@ -62,6 +62,36 @@ observed min buyout and supply. Live quotes keep item variants distinct
 where variant observations are available. Tooltips and stat lines
 identify the source of those observations.
 
+### Trained price and demand models
+
+Since **1.0.0-rc3** the shipped brain carries a trained model set
+(`brain/ml_models.json`), trained on real book history and sale
+events:
+
+- **Value model** — a small neural net predicts where each item's
+  price moves from its book features (momentum, supply, spread,
+  listing cadence) and ships self-calibrating prediction intervals.
+  If the artifact is missing or stale, the watcher falls back to the
+  heuristic prices it replaced.
+- **Demand model** — a per-item sale-velocity posterior updated from
+  observed sales; honestly flat on items with no sale history yet.
+- **Reset scoring + solver** — the reset planner prices each sweep
+  with modeled expected value (demand sell-through over the hold
+  window, discounted by undercut rate, net of cuts and deposits) and
+  sequences opportunities into a plan bounded by your gold on hand,
+  your risk-budget setting, and open-position exposure.
+
+Is it a real model or a dressed-up heuristic? `brain/ml/proof.md`
+records the verification battery run on the shipped artifact:
+held-out median error is ~6x lower than the old heuristic (1,544 vs
+9,471 copper), it beats a predict-nothing-moves baseline by ~16% on
+the labels that actually moved (8,572 vs 10,264), its 80% prediction
+interval covers ~80% of changed labels on replay, and scrambling
+input features degrades it — the net reads its inputs. Retrain on
+your own history with `python brain/goblin_brain.py ml-train --data
+<dir>` (needs `numpy` + `torch` installed for training) and re-verify
+with `python brain/ml/proof.py <data-dir>` (plain Python).
+
 ## Using GoblinMind
 
 ### Targeting an item
@@ -411,8 +441,11 @@ addons/GoblinMind/        the in-game addon (Lua)
 addons/GoblinMind_Data/   generated price database addon (Data.lua is emitted)
 addons/GoblinUI/          shared UI toolkit (required)
 brain/goblin_brain.py     SV watcher + book emitter + bug filer + backend client
+brain/value_model.py      trained-model inference (value/demand) + solver.py plan
 brain/goblin_server.py    crowdsource backend (optional, self-hostable)
 brain/install.py          watcher/server Startup registration + --host setup
+brain/ml/                 training toolkit: dataset, features, models, train,
+                          backtest, proof — ships for local retraining
 scripts/                  deploy helpers (sync-addons.bat, package-release.py)
 AGENTS.md                 project conventions + client quirks
 ```

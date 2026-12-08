@@ -29,3 +29,8 @@ REM kills the models (emit falls back to heuristics). Fresh installs get
 REM the stub from the release zip; retrains write it in place.
 robocopy "D:\WoW Mods\brain" "%WOW%\GoblinMind\brain" goblin_brain.py vendor_buy.json vendor_inf.json recipe_sources.json recipe_bands.json fish_pools.json drop_sources.json value_model.py demand_model.py solver.py goblin_server.py install.py feeds.example.json goblin_server.example.json /NFL /NDL /NJH /NJS >nul
 if errorlevel 8 ( echo FAILED brain ) else ( echo synced brain )
+
+REM ml/ rides as an explicit file list too (same reason — __pycache__
+REM is runtime state that must not be mirrored away or in).
+robocopy "D:\WoW Mods\brain\ml" "%WOW%\GoblinMind\brain\ml" __init__.py backtest.py dataset.py export.py features.py models.py proof.py train.py proof.md report.md /NFL /NDL /NJH /NJS >nul
+if errorlevel 8 ( echo FAILED brain/ml ) else ( echo synced brain/ml )

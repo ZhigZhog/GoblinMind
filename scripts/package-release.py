@@ -12,8 +12,11 @@ Canonical layout (must match scripts/sync-addons.bat):
                            rebuild; ships beside the two above)
 
 Usage: python scripts/package-release.py <version> [<feed-or-AppData.lua>]
+       [--models <trained ml_models.json>]
        The source defaults to the "forever" feed in brain/feeds.json.
        Both AppData.lua and the WoW install's SavedVariables book are required.
+       --models ships a trained artifact in place of the tracked empty stub
+       (the stub stays the default so public releases carry no local weights).
 """
 import argparse
 import os
@@ -32,7 +35,11 @@ BRAIN_FILES = ("goblin_brain.py", "vendor_buy.json",
                "ml_models.json", "value_model.py", "demand_model.py",
                "solver.py",
                "goblin_server.py", "install.py",
-               "feeds.example.json", "goblin_server.example.json")
+               "feeds.example.json", "goblin_server.example.json",
+               "ml/__init__.py", "ml/backtest.py", "ml/dataset.py",
+               "ml/export.py", "ml/features.py", "ml/models.py",
+               "ml/proof.py", "ml/train.py",
+               "ml/proof.md", "ml/report.md")
 
 
 def emit_release_data(source, destination):
@@ -60,7 +67,12 @@ def main():
     parser.add_argument("version")
     parser.add_argument("appdata", nargs="?", default="forever",
                         help="feed name or AppData.lua path (default: forever feed)")
+    parser.add_argument("--models", metavar="PATH",
+                        help="trained ml_models.json to ship instead of the "
+                             "tracked empty stub")
     args = parser.parse_args()
+    if args.models and not os.path.isfile(args.models):
+        sys.exit(f"--models not found: {args.models}")
     out = os.path.join(ROOT, "dist", f"GoblinMind-{args.version}.zip")
     addons = os.path.join(ROOT, "addons")
     with tempfile.TemporaryDirectory() as staging:
@@ -77,7 +89,10 @@ def main():
                             z.write(p, relative)
             z.write(generated, DATA_PATH)
             for fn in BRAIN_FILES:
-                z.write(os.path.join(ROOT, "brain", fn), f"GoblinMind/brain/{fn}")
+                src = (args.models
+                       if fn == "ml_models.json" and args.models
+                       else os.path.join(ROOT, "brain", fn))
+                z.write(src, f"GoblinMind/brain/{fn}")
             count = len(z.namelist())
     print(f"{out} — {count} entries")
 

@@ -1,6 +1,40 @@
 # GoblinMind changelog
 
-## 1.0.0-rc2 — Unreleased
+## 1.0.0-rc3 — 2026-12-08
+
+### Trained price and demand models
+
+- The emitted database now prices items with a **trained value model**
+  — a small neural net that learns where each item's price moves from
+  its own book history, with self-calibrating prediction intervals.
+  When no trained model is present it falls back to the heuristic
+  prices from earlier releases. (#168)
+- A **demand model** keeps a per-item sale-velocity posterior updated
+  from observed sale events, honestly flat on items with no sales
+  yet. (#169)
+- The reset planner scores each sweep with a **modeled expected
+  value** — demand-model sell-through over the hold window, discounted
+  by the item's own undercut rate, net of cuts and deposits — and
+  shows it in the dock. (#170)
+- Reset opportunities arrive **pre-ranked by a portfolio solver**:
+  a plan bounded by your gold on hand, your risk-budget setting, and
+  your open-position exposure, badged `#1`, `#2`, … in the dock. (#171)
+- The `brain/ml/` training toolkit ships in the release —
+  `train.py` retrains the models on your own book history and
+  `proof.py` verifies the artifact objectively (`ml/proof.md` records
+  the current battery: held-out median error ~6x lower than the old
+  heuristic, and the 80% prediction interval covering ~80% of labels
+  that actually moved on replay). (#183)
+
+### Fixes
+
+- Nine bug fixes across the emit path: a demand-training holdout leak,
+  a numeric overflow on degenerate model weights, the private plan
+  budget leaking into release data, variant-item fingerprint parsing,
+  and type guards for malformed book-history and settings rows.
+  (#172–#180)
+
+## 1.0.0-rc2 — 2026-12-07
 
 ### Auctions and market resets
 

@@ -32,7 +32,9 @@ class PackageReleaseTests(unittest.TestCase):
         self.brain = self.root / "brain"
         self.brain.mkdir()
         for name in runpy.run_path(str(PACKAGER))["BRAIN_FILES"]:
-            shutil.copyfile(ROOT / "brain" / name, self.brain / name)
+            dest = self.brain / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / "brain" / name, dest)
         self.data = self.root / "addons" / DATA
         self.data.parent.mkdir(parents=True)
         self.data.write_bytes(STALE)
@@ -106,6 +108,9 @@ class PackageReleaseTests(unittest.TestCase):
             self.assertIn("GoblinMind/brain/goblin_brain.py", archive.namelist())
             self.assertIn("GoblinMind/brain/value_model.py", archive.namelist())
             self.assertIn("GoblinMind/brain/ml_models.json", archive.namelist())
+            self.assertIn("GoblinMind/brain/ml/proof.py", archive.namelist())
+            self.assertIn("GoblinMind/brain/ml/train.py", archive.namelist())
+            self.assertIn("GoblinMind/brain/ml/proof.md", archive.namelist())
             self.assertNotIn("GoblinMind/brain/feeds.json", archive.namelist())
         self.assertEqual(self.data.read_bytes(), STALE)
         self.assertEqual(api_state.read_text(), state)
