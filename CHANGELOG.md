@@ -4,35 +4,71 @@
 
 ### Trained price and demand models
 
-- The emitted database now prices items with a **trained value model**
-  — a small neural net that learns where each item's price moves from
+- The emitted database prices items with a **trained value model** —
+  a small neural net that learns where each item's price moves from
   its own book history, with self-calibrating prediction intervals.
-  When no trained model is present it falls back to the heuristic
-  prices from earlier releases. (#168)
+  Missing or stale model data falls back to the heuristic prices from
+  earlier releases.
 - A **demand model** keeps a per-item sale-velocity posterior updated
-  from observed sale events, honestly flat on items with no sales
-  yet. (#169)
-- The reset planner scores each sweep with a **modeled expected
-  value** — demand-model sell-through over the hold window, discounted
-  by the item's own undercut rate, net of cuts and deposits — and
-  shows it in the dock. (#170)
-- Reset opportunities arrive **pre-ranked by a portfolio solver**:
-  a plan bounded by your gold on hand, your risk-budget setting, and
-  your open-position exposure, badged `#1`, `#2`, … in the dock. (#171)
-- The `brain/ml/` training toolkit ships in the release —
-  `train.py` retrains the models on your own book history and
-  `proof.py` verifies the artifact objectively (`ml/proof.md` records
-  the current battery: held-out median error ~6x lower than the old
-  heuristic, and the 80% prediction interval covering ~80% of labels
-  that actually moved on replay). (#183)
+  from observed sale events — honestly flat on items with no sales
+  yet.
+- The reset planner prices each sweep with **modeled expected value**:
+  demand sell-through over the hold window, discounted by the item's
+  own undercut rate, net of cut and deposit fees, shown in the dock.
+- Reset opportunities arrive **pre-ranked by a portfolio solver** — a
+  plan bounded by your gold on hand, your risk-budget setting, and
+  your open-position exposure, badged `#1`, `#2`, … in the dock.
+- The watcher keeps **14 days of full-resolution book history plus 90
+  days of daily medians** — the longer tail is what the models train
+  on — and records confirmed sales in a dedicated event log the demand
+  model reads.
+- The `brain/ml/` training toolkit ships in the release so you can
+  verify the model yourself. `ml/proof.md` records the battery run on
+  the shipped weights: held-out median error ~6x lower than the old
+  heuristic (1,544 vs 9,471), ~16% better than predict-nothing-moves
+  on the labels that actually moved, and the 80% prediction band
+  covering ~80% of moved labels on replay. Retrain on your own history
+  with `python brain/goblin_brain.py ml-train --data <dir>` (needs
+  numpy + torch) and re-verify with `python brain/ml/proof.py <dir>`.
+
+### Interface
+
+- The whole interface moved onto the shared GoblinUI widget layer —
+  panels, list rows, buttons, edit boxes, menus, selectors,
+  checkboxes, popovers, progress bars, and chart labels now come from
+  one toolkit, so controls stay consistent everywhere. Layouts are
+  unchanged.
+- Onboarding, import, and diagnostics windows use the same window
+  chrome as the rest of the UI.
+- The vendor window keeps its filter selection and hover ink on the
+  right buttons.
+- Shopping and sibling lists clamp their scroll bounds — no more
+  scrolling past the end.
+
+### Data and backend
+
+- The price watcher folds empty-realm book scopes into the canonical
+  realm scope and resolves market aliases across every known scope,
+  so books from oddly-named realms no longer fragment the history.
+- Sale events are a first-class feed, per-sale ledger rows are
+  exposed for model training, and the reset planner excludes items
+  vendors sell in unlimited quantities.
+- Release databases are built through the canonical watcher emit —
+  no more stale or unrelated-market rows in shipped price data, and
+  the packager rejects a build whose data source is being rewritten
+  mid-package.
 
 ### Fixes
 
-- Nine bug fixes across the emit path: a demand-training holdout leak,
-  a numeric overflow on degenerate model weights, the private plan
-  budget leaking into release data, variant-item fingerprint parsing,
-  and type guards for malformed book-history and settings rows.
-  (#172–#180)
+- Nine bug fixes across the emit path: a demand-training holdout
+  leak, a numeric overflow on degenerate model weights, the private
+  plan budget leaking into release data, variant-item fingerprint
+  parsing in reset scoring, and type guards for malformed
+  book-history rows and settings values.
+- Model calibration tolerates multi-day gaps in book history (for
+  example after days offline) instead of starving.
+- Book history is culled only after the daily rollup is safely saved,
+  and lot checkpoints survive a failed sale-log write.
 
 ## 1.0.0-rc2 — 2026-12-07
 
