@@ -112,6 +112,19 @@ class ResetEvTests(unittest.TestCase):
         self.assertGreater(calm['ev'], choppy['ev'])
         self.assertGreater(choppy['uc'], calm['uc'])
 
+    def test_variant_iid_fingerprints_parse_correctly(self):
+        # 'v<id>:<sfx>:<lvl>' iids carry their own colons — the old
+        # positional split read the iid's own fields as qty/unit
+        sig = {'a': 1000, 'as': 'hist'}
+        it = {'demand': {'u': 10.0, 'e': 0.0, 'p': 1000}}
+        gb.reset_ev(sig, it, 'v42:3:7',
+                    {'v42:3:7:5:300': 4,      # qty 5, unit 300 (x4)
+                     'v42:3:7:9:200:2': 1,    # + tl bucket rides 4th
+                     '43:9:100': 8},          # other item ignored
+                    (), 10, (0, 0))
+        self.assertEqual(sig['q'], 5 * 4 + 9)
+        self.assertEqual(sig['c'], 5 * 300 * 4 + 9 * 200)
+
     def test_ladder_ignores_lots_at_or_over_anchor(self):
         sig = {'a': 1000, 'as': 'hist'}
         it = {'demand': {'u': 10.0, 'e': 0.0, 'p': 1000}}

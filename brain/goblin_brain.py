@@ -1244,11 +1244,14 @@ def reset_ev(sig, it, iid, lots, recs, vendor_cost, pool):
     for fp, c in (lots or {}).items():
         if not fp.startswith(pfx):
             continue
-        parts = fp.split(':')
-        if len(parts) < 3:
+        # strip the known iid prefix first — 'v<id>:<sfx>:<lvl>'
+        # variant keys carry their own colons, so positional fields
+        # only line up after it (qty:unit plus an optional tl bucket)
+        rest = fp[len(pfx):].split(':')
+        if len(rest) < 2:
             continue
         try:
-            q, u = int(parts[1]), int(parts[2])
+            q, u = int(rest[0]), int(rest[1])
         except ValueError:
             continue
         # lots under the anchor are the sweep; bidOnly/own never reach
