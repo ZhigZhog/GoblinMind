@@ -126,27 +126,35 @@ for fn in ('Core.lua', 'Ledger.lua', 'Inventory.lua'):
 
 check('files load under unresolved realm', True)
 
-# ADDON_LOADED fires while realm is still "" — Ledger.Init must still
-# build a usable live bucket under the bare fallback key
+# ADDON_LOADED fires while GetRealmName is still "" — but the seeded
+# qualified inv key lets RealmName() recover the realm, so the live
+# bucket keys qualified from the start instead of going bare
 g.fire_event('ADDON_LOADED', 'GoblinMind')
-check('ledger init under bare key', g.GM.Ledger._ck == 'Zhig')
-check('live bucket created under bare key',
-      g.GoblinMindLedger.byChar['Zhig'] is not None)
+check('realm recovered from existing qualified key',
+      g.GM.RealmName() == REALM)
+check('ledger init under recovered qualified key',
+      g.GM.Ledger._ck == 'Zhig-' + REALM)
+check('live bucket uses the seeded qualified key',
+      g.GoblinMindLedger.byChar['Zhig-' + REALM] is not None)
 
-# session txns accrue under the bare live bucket pre-resolution
+# session txns accrue under the qualified live bucket
 g.GM.Ledger.Add('buy', 4338, 5, 40)
-check('session txn lands in bare bucket',
-      len(g.GoblinMindLedger.byChar['Zhig'].transactions) == 1)
+check('session txn lands in qualified bucket',
+      len(g.GoblinMindLedger.byChar['Zhig-' + REALM]
+          .transactions) == 2)
 
 # reads pre-migration: IsSelfCharKey already prevents the phantom —
-# Zhig-CAMWOW counts as self (name matches, realm undisprovable)
+# Zhig-CAMWOW counts as self (name matches, realm undisprovable).
+# The first AltTotal call also fires the one-shot migration — the
+# recovered realm folds the seeded split keys right here
 alt_2589 = g.GM.Inventory.AltTotal(2589)
 alt_4338 = g.GM.Inventory.AltTotal(4338)
-check('pre-migration: own items not counted as alt', alt_4338 == 0)
-check('pre-migration: real alt still counted', alt_2589 == 2 or
+check('own items not counted as alt', alt_4338 == 0)
+check('real alt still counted', alt_2589 == 2 or
       alt_2589 == 1, 'alt=%s' % alt_2589)
 
-# realm resolves — migrate (the path Snapshot/AltTotal/PLAYER_LOGIN take)
+# the explicit path (Snapshot/PLAYER_LOGIN) is now a no-op — the
+# opportunistic fold inside AltTotal already ran
 g._REALM = REALM
 g.GM.MigrateCharKeys()
 
@@ -199,13 +207,17 @@ check('auction counts use rehydrated stock',
 check('ledger chars list for the switcher',
       'Zhig-' + REALM in realm_keys(g.GoblinMindLedger.byChar))
 
-# realm flakes back to empty — new writes must not re-create bare keys
+# realm flakes back to empty — the recovered cache keeps serving, so
+# writes still land under the qualified key instead of freezing
 g._REALM = ''
 g.fire_event('BAG_UPDATE')
 g._NOW.t = g._NOW.t + 1
 g.run_due()
 check('no bare inv key recreated while realm empty',
       'Zhig' not in realm_keys(sv.inv))
+check('snapshot still written under recovered realm',
+      sv.inv['Zhig-' + REALM].at == g._NOW.t,
+      'at=%s now=%s' % (sv.inv['Zhig-' + REALM].at, g._NOW.t))
 
 # realm back — bag snapshot lands under the qualified key
 g._REALM = REALM
@@ -216,8 +228,11 @@ check('qualified snapshot written on bag update',
       sv.inv['Zhig-' + REALM] is not None)
 
 # ----------------------------------------------------------------
-# Session B: realm NEVER resolves — writes stay frozen rather than
-# poisoning; reads still treat the split keys as self (no phantom)
+# Session B: GetRealmName NEVER answers but qualified keys exist —
+# RealmName() recovers the realm from the key split itself, so
+# snapshots resume under the qualified key instead of freezing for
+# weeks (the live-DB corruption: 17-day-old bank reads after the
+# realm API went dark on Forever)
 # ----------------------------------------------------------------
 lua2 = LuaRuntime(unpack_returned_tuples=True)
 lua2.execute(open(STUB, encoding='utf-8').read())
@@ -237,18 +252,54 @@ sv2.inv = lt(lua2, {
 })
 for fn in ('Core.lua', 'Ledger.lua', 'Inventory.lua'):
     load(lua2, fn)
+check('realm recovered from the key split itself',
+      g2.GM.RealmName() == REALM)
 g2.fire_event('ADDON_LOADED', 'GoblinMind')
 g2.fire_event('BAG_UPDATE')
 g2._NOW.t = g2._NOW.t + 1
 g2.run_due()
-check('never-resolve: no new bare writes (inv untouched)',
+check('split keys folded under recovered realm',
       sorted(realm_keys(sv2.inv)) ==
-      ['Unstable', 'Zhig', 'Zhig-' + REALM],
+      ['Unstable-' + REALM, 'Zhig-' + REALM],
       str(realm_keys(sv2.inv)))
-check('never-resolve: own items still not alt-counted',
+check('snapshot wrote under recovered realm',
+      sv2.inv['Zhig-' + REALM].at == g2._NOW.t,
+      'at=%s now=%s' % (sv2.inv['Zhig-' + REALM].at, g2._NOW.t))
+check('own items still not alt-counted',
       g2.GM.Inventory.AltTotal(4338) == 0)
-check('never-resolve: bank reads newest self snapshot',
+check('bank reads newest self snapshot',
       g2.GM.Inventory.BankStored(3575) == 5)
+
+# ----------------------------------------------------------------
+# Session C: realm never resolves AND nothing on disk knows it —
+# bare-only keys carry no realm part, so writes still freeze rather
+# than poison under a bare name
+# ----------------------------------------------------------------
+lua3 = LuaRuntime(unpack_returned_tuples=True)
+lua3.execute(open(STUB, encoding='utf-8').read())
+g3 = lua3.globals()
+g3._NAME = 'Zhig'
+g3._NOW.t = 1795289000
+g3._REALM = ''
+lua3.execute('function GetRealmName() return _REALM end')
+lua3.execute('SlashCmdList = {}')
+sv3 = g3.GoblinMindSettings
+sv3.inv = lt(lua3, {
+    'Zhig': {'at': 100, 'bags': {4338: 2}, 'bank': {}},
+    'Unstable': {'at': 95, 'bags': {6948: 1}, 'bank': {}},
+})
+for fn in ('Core.lua', 'Ledger.lua', 'Inventory.lua'):
+    load(lua3, fn)
+check('truly unknown realm stays empty', g3.GM.RealmName() == '')
+g3.fire_event('ADDON_LOADED', 'GoblinMind')
+g3.fire_event('BAG_UPDATE')
+g3._NOW.t = g3._NOW.t + 1
+g3.run_due()
+check('unknown realm: no new bare writes (inv untouched)',
+      sorted(realm_keys(sv3.inv)) == ['Unstable', 'Zhig'],
+      str(realm_keys(sv3.inv)))
+check('unknown realm: own items still not alt-counted',
+      g3.GM.Inventory.AltTotal(4338) == 0)
 
 print('== command API dispatch ==')
 lua.execute('''

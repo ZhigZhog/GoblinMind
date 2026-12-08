@@ -775,12 +775,62 @@ function GM.MailCount()
 	return GetInboxNumItems and GetInboxNumItems() or 0
 end
 
+-- Realm identity under Forever's flaky APIs — GetRealmName and
+-- GetNormalizedRealmName both answer "" mid-session and through
+-- PLAYER_LOGOUT teardown, so a session that never resolves can't
+-- persist char keys or scopes at all (a multi-week Snapshot freeze
+-- is the failure this fixes). Every reader routes here; precedence:
+-- live GetRealmName (the spaced spelling persisted char keys use),
+-- the last answer we persisted, the realm part of an existing
+-- qualified self char key, normalized's squashed spelling last.
+-- Scope needs the squashed spelling — :gsub("%s","") on the result.
+local realmCache
+local function realmFromKeys()
+	local want = UnitName and UnitName("player")
+	local first
+	for _, tbl in ipairs({
+		GoblinMindSettings and GoblinMindSettings.inv,
+		GoblinMindSettings and GoblinMindSettings.owned,
+		GoblinMindLedger and GoblinMindLedger.byChar,
+	}) do
+		for k in pairs(tbl or {}) do
+			local kn, kr = k:match("^(.-)%-(.*)$")
+			if kr and kr ~= "" then
+				if want and kn == want then return kr end
+				first = first or kr
+			end
+		end
+	end
+	return first
+end
+
+function GM.RealmName()
+	local r = (GetRealmName and GetRealmName()) or ""
+	if r == "" then
+		if not realmCache or realmCache == "" then
+			realmCache = (GoblinMindSettings and GoblinMindSettings.realm)
+				or realmFromKeys() or ""
+		end
+		r = realmCache
+		if r == "" and GetNormalizedRealmName then
+			r = GetNormalizedRealmName() or ""
+		end
+	end
+	if r ~= "" then
+		realmCache = r
+		if GoblinMindSettings and GoblinMindSettings.realm ~= r then
+			GoblinMindSettings.realm = r
+		end
+	end
+	return r
+end
+
 -- Character key "Name-Realm" — the SV per-char bucket key. Shared by
 -- Inventory (alt tracking) and Ledger (byChar txns); realm can come
 -- back empty on early calls, so don't concat unconditionally.
 function GM.CharKey()
 	local name = UnitName("player") or "?"
-	local realm = GetRealmName and GetRealmName() or ""
+	local realm = GM.RealmName()
 	return realm ~= "" and (name .. "-" .. realm) or name
 end
 
@@ -791,7 +841,7 @@ end
 -- realm resolves ("Zhig-CAMWOW US1 Realm 5 PvE"), which is how a char's
 -- own bags ended up counted as an alt in crafting.
 function GM.CharKeyQualified()
-	local realm = GetRealmName and GetRealmName() or ""
+	local realm = GM.RealmName()
 	if realm == "" then return nil end
 	return GM.CharKey()
 end
@@ -809,8 +859,10 @@ function GM.IsSelfCharKey(key)
 	local kname, krealm = key:match("^(.-)%-(.*)$")
 	if not kname then return GM.SameChar(key, name) == true end
 	if not GM.SameChar(kname, name) then return false end
-	local realm = GetRealmName and GetRealmName() or ""
-	return realm == "" or krealm == realm
+	local realm = GM.RealmName()
+	-- squash-compare: GetRealmName's spaced spelling and
+	-- GetNormalizedRealmName's squashed form name the same realm
+	return realm == "" or krealm:gsub("%s", "") == realm:gsub("%s", "")
 end
 
 -- Forever surnames: UnitName returns the base name ("Unstable") but
@@ -1042,7 +1094,7 @@ end
 -- true when anything moved.
 function GM.CanonicalizeCharKeys(tbl, merge)
 	if not tbl then return false end
-	local realm = GetRealmName and GetRealmName() or ""
+	local realm = GM.RealmName()
 	if realm == "" then return false end
 	local moved, stale = false, {}
 	for k in pairs(tbl) do
@@ -1063,7 +1115,7 @@ end
 local charMigrated = false
 function GM.MigrateCharKeys()
 	if charMigrated then return end
-	local realm = GetRealmName and GetRealmName() or ""
+	local realm = GM.RealmName()
 	if realm == "" then return end
 	charMigrated = true
 	if GM.Ledger and GM.Ledger.MigrateKeys then
@@ -1079,8 +1131,14 @@ end
 
 -- Realm key matching AppData scopes, e.g. "Normal-Alliance"
 function GM.Scope()
+	-- squashed spelling is the scope contract — a "" answer from
+	-- either API once wrote "-Alliance" books for a whole session
 	local realm = (GetNormalizedRealmName and GetNormalizedRealmName())
-		or (GetRealmName and GetRealmName()) or "Realm"
+		or ""
+	if realm == "" then
+		realm = GM.RealmName():gsub("%s", "")
+	end
+	if realm == "" then realm = "Realm" end
 	local faction = (UnitFactionGroup
 		and UnitFactionGroup("player")) or "?"
 	return realm .. "-" .. faction
