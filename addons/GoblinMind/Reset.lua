@@ -205,6 +205,10 @@ local function Qualify(id, l, sig, ctx)
 		itemID = id, qty = qty, cost = cost, avg = ceil(avg),
 		anchor = anchor, target = target, margin = m, deposit = dep,
 		profit = floor(proceeds * qty - cost), vel = vel,
+		-- the brain's modeled EV (demand sell-through × undercut risk)
+		-- rides when the emit carried it — display + plan value only,
+		-- it is never a qualification gate
+		mev = sig.ev, muc = sig.uc, meq = sig.eq,
 		days = qty / vel, headroom = headroom, lots = #ladder,
 		cheapest = ladder[1].unit, t = ctx.t or Now(),
 	}
@@ -387,7 +391,7 @@ function R.Emit(id)
 		PostSteps(steps, id, n, opp.target)
 		rem = rem - n
 	end
-	local plan = Plan(id, steps, "reset", opp.cost, opp.profit)
+	local plan = Plan(id, steps, "reset", opp.cost, opp.mev or opp.profit)
 	local ok, err = GM.PlanQueue.Enqueue(plan)
 	if not ok then return nil, err end
 	local st = GM.Ledger and GM.Ledger.Stats and GM.Ledger.Stats(id)

@@ -23,7 +23,11 @@ def weights():
         'scope': SCOPE, 'features': list(FEATURES[:-2]), 'hidden': 1,
         'stats': [[0, 1, -10, 10] for _ in FEATURES[:-2]],
         'first': [[0] * (len(FEATURES) - 1)],
-        'last': [[math.log(p), 0] for p in (0.8, 1.1, 1.4)],
+        'taus': [0.1, 0.5, 0.9],
+        # head 0 is the move logit — +30 pins p_move ≈ 1 so the mixture
+        # degenerates to the conditional grid below (the old fixed
+        # quantile behavior the fixtures assert)
+        'last': [[30., 0.]] + [[math.log(p), 0] for p in (0.8, 1.1, 1.4)],
         'calibration': {'start': NOW - 2 * CALIBRATION_WINDOW,
                         'as_of': calibration_time(NOW), 'offsets': [0., 0.]},
     }
@@ -85,7 +89,7 @@ class ValueEmitTests(unittest.TestCase):
 
     def test_persistence_is_on_interval_boundary_when_model_expects_a_drop(self):
         model = weights()
-        model['last'] = [[math.log(p), 0] for p in (0.6, 0.8, 0.9)]
+        model['last'][1:] = [[math.log(p), 0] for p in (0.6, 0.8, 0.9)]
         row = self.emit(model=model)
         self.assertEqual([row[k] for k in ('p10', 'p50', 'p90')], [60, 80, 100])
 
@@ -99,27 +103,31 @@ class ValueEmitTests(unittest.TestCase):
         start = cut - 2 * step
         row = (100, [0] * len(FEATURES))
         model = weights()
-        inputs = [backtest.Example(start, cut - 1, 100, 100, row)] * 9
+        # conformal scores only count CHANGED labels — unchanged
+        # targets are covered by construction and carry no residual
+        inputs = [backtest.Example(start, cut - 1, 150, 100, row)] * 9
         inputs.extend([backtest.Example(start, cut, 200, 100, row),
                        backtest.Example(cut, cut + step, 150, 100, row),
                        backtest.Example(cut + step, cut + 2 * step, 150, 100, row)])
         metrics, seed = backtest.evaluate(model, SCOPE, inputs, cut, start)
-        self.assertEqual(metrics['coverage'], 0.5)
-        self.assertEqual(metrics['above_p90'], 1)
+        self.assertEqual(metrics['coverage'], 1)
+        self.assertEqual(metrics['above_p90'], 0)
         self.assertEqual(metrics['p50_mae'], 40)
         model['calibration'] = seed
         predictor = Predictor(model)
-        history = {str(i): [[start, 100, 4], [cut - 1, 100, 4]]
+        history = {str(i): [[start, 100, 4], [cut - 1, 150, 4]]
                    for i in range(1, 10)}
         history['10'] = [[start, 100, 4], [cut, 200, 4]]
         history['11'] = [[cut, 100, 4], [cut + step, 150, 4]]
-        for t, upper in ((cut, 110), (cut + step - 1, 110), (cut + step, 200)):
+        for t, upper in ((cut, 150), (cut + step - 1, 150), (cut + step, 200)):
             with self.subTest(t=t):
                 calibration = predictor.refresh(t, history, set(), {}, {}, 0)
                 q = predictor.infer(SCOPE, row, calibration)
                 self.assertEqual(q, {'p10': 100, 'p50': 110, 'p90': upper})
+        # nothing in history scores at all → no live conformal, and
+        # the seed fallback is past its window → abstain
         self.assertIsNone(predictor.refresh(
-            cut + CALIBRATION_WINDOW + step, history, set(), {}, {}, 0))
+            cut + CALIBRATION_WINDOW + 2 * step, {}, set(), {}, {}, 0))
 
     def test_abstention_keeps_existing_price_fields(self):
         for options, expected in (
@@ -160,7 +168,12 @@ class ValueBacktestTests(unittest.TestCase):
                       for y in [110] * 8 + [100]]
         tail = [backtest.Example(cut, cut + 1, 110, 100, row)]
         _, seed = backtest.evaluate(model, SCOPE, validation + tail, cut, cut - 2)
-        self.assertEqual(seed['offsets'], [MAX_INTERVAL_SHRINK] * 2)
+        # the label lands exactly on the predicted median — the honest
+        # residual is how far the over-wide upper arm must pull IN,
+        # not the boundary shortcut
+        self.assertEqual(seed['offsets'][0], MAX_INTERVAL_SHRINK)
+        self.assertAlmostEqual(seed['offsets'][1],
+                               math.log(1.1) - math.log(1.4), places=9)
         predictor = Predictor(model)
         before = predictor.infer(SCOPE, row, (0, 0))
         after = predictor.infer(SCOPE, row, seed['offsets'])

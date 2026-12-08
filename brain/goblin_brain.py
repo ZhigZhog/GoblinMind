@@ -664,7 +664,7 @@ def _encode_db(db):
             if (not isinstance(signal, dict) or not number(signal.get('a'))
                     or not isinstance(signal.get('as'), str)):
                 invalid(where, 'an in-house reset table with numeric a and string as')
-            for key in (*RESET_FACTS, 'below', 'gap'):
+            for key in (*RESET_FACTS, 'below', 'gap', 'ev', 'uc', 'eq'):
                 if key in signal and not number(signal[key]):
                     invalid(f'{where}.{key}', 'numeric')
 
@@ -1161,6 +1161,105 @@ def reset_signal(it):
         # depth-weighted value is the client's ladder math
         sig['below'] = mb
         sig['gap'] = int(anchor * 0.95 - mb)
+    return sig
+
+
+# reset EV (M.D): modeled expected profit for the canonical sweep —
+# buy every lot under the anchor, relist at the anchor, hold up to
+# EV_HORIZON_DAYS. The demand model supplies E[units/day at the post
+# price] (so `ev` exists only where that model answered); the book's
+# lot fingerprints supply the sweep's qty/cost — the same ladder the
+# client's Qualify walks; the book history supplies the item's own
+# undercut rate `uc`, which discounts the sell-through rate
+# linearly (an undercut listing stalls yours until it clears — the
+# coarse honest fold, not a per-lot race simulation). Unsold units at
+# the horizon are carried at salvage: the model's p10 floor, capped
+# at basis — never credited above what the sweep paid.
+EV_HORIZON_DAYS = 3          # ≈ resetStaleDays — the hold window
+UC_SHRINK_K = 10             # pseudo-pairs pulling uc to the scope pool
+UC_PRIOR = 0.3               # fallback pool rate when nothing observed
+AH_CUT = 0.05
+DEPOSIT_POSTS = 2            # ~48h postings inside the horizon
+DEPOSIT_FRAC = 0.30          # ~30% MSV per posting (AH.lua fallback)
+SALVAGE_DISCOUNT = 0.8       # unsold carry = 0.8×basis absent a p10
+
+
+def _poisson_e_min(cap, lam):
+    """E[min(cap, N)] for N ~ Poisson(lam): expected units sold when
+    demand arrives at rate lam over the window against `cap` held.
+    = sum_{j=0}^{cap-1} P(N > j); truncates once survival is
+    negligible so huge caps don't iterate."""
+    if lam <= 0 or cap <= 0:
+        return 0.0
+    term = math.exp(-lam)   # P(N = 0)
+    cdf = term              # P(N <= j)
+    total = 0.0
+    for j in range(cap):
+        surv = 1.0 - cdf
+        if surv < 1e-9:
+            break
+        total += surv
+        term *= lam / (j + 1)
+        cdf += term
+    return total
+
+
+def _undercut_pairs(recs):
+    """(hits, n) over an item's snapshot pairs: hit = the next
+    observed mb undercut the current one — the base rate of posting
+    at today's price and watching someone list below you."""
+    hits = n = 0
+    for i in range(len(recs) - 1):
+        cur, nxt = recs[i][1], recs[i + 1][1]
+        if cur and nxt:
+            n += 1
+            hits += nxt < cur
+    return hits, n
+
+
+def reset_ev(sig, it, iid, lots, recs, vendor_cost, pool):
+    """Adds ev/uc/eq to a reset signal when the modeled inputs exist;
+    mutates sig, returns it. `pool` is the scope's pooled undercut
+    (hits, n) for shrinkage."""
+    dem = it.get('demand')
+    if not (dem and dem.get('u') and dem['u'] > 0):
+        return sig
+    anchor = sig['a']
+    qty = cost = 0
+    pfx = '%s:' % iid
+    for fp, c in (lots or {}).items():
+        if not fp.startswith(pfx):
+            continue
+        parts = fp.split(':')
+        if len(parts) < 3:
+            continue
+        try:
+            q, u = int(parts[1]), int(parts[2])
+        except ValueError:
+            continue
+        # lots under the anchor are the sweep; bidOnly/own never reach
+        # the fingerprint map by construction
+        if 0 < u < anchor and q > 0:
+            qty += q * c
+            cost += u * q * c
+    if not qty:
+        return sig
+    avg = cost / qty
+    ref = dem.get('p') or anchor
+    v = dem['u'] * ((anchor / ref) ** (dem.get('e') or 0)) \
+        if ref > 0 else dem['u']
+    hits, n = _undercut_pairs(recs)
+    ph, pn = pool or (0, 0)
+    uc = (hits + (ph / pn if pn else UC_PRIOR) * UC_SHRINK_K) \
+        / (n + UC_SHRINK_K)
+    e_sold = _poisson_e_min(qty, v * (1 - uc) * EV_HORIZON_DAYS)
+    p10 = it.get('p10')
+    salvage = min(avg, p10) if p10 else avg * SALVAGE_DISCOUNT
+    dep = (vendor_cost or 0) * qty * DEPOSIT_FRAC * DEPOSIT_POSTS
+    sig['ev'] = int(e_sold * anchor * (1 - AH_CUT)
+                    - cost + (qty - e_sold) * salvage - dep)
+    sig['uc'] = round(uc, 3)
+    sig['eq'] = int(round(e_sold))
     return sig
 
 
@@ -2690,7 +2789,10 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         sells_by_iid = {}
         for _ck, si, st, sq, su in ledger_sells(ledger_bychar):
             sells_by_iid.setdefault(si, []).append((st, sq, su))
+    else:
+        vendor_buy_tbl = {}
     realms = {}
+    lots_by_scope, uc_pool_by_scope = {}, {}
     for scope, books in books_by_scope.items():
         # newest book per item defines the current listing picture
         latest, observed_at, latest_t = {}, {}, 0
@@ -2747,6 +2849,19 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         model_history = hist.get(model_scope, {})
         scope_sales = (sales.get(model_scope) or {}
                        ) if dpredictor is not None else {}
+        # M.D: the newest lots-carrying book is the scope's live ladder
+        # for reset_ev; the pooled undercut rate is uc's shrinkage prior
+        scope_lots = {}
+        for _b in sorted(books, key=lambda x: x.get('t') or 0):
+            if _b.get('lots'):
+                scope_lots = _b['lots']
+        uc_pool = [0, 0]
+        for _r in model_history.values():
+            _h, _n = _undercut_pairs(_r)
+            uc_pool[0] += _h
+            uc_pool[1] += _n
+        lots_by_scope[scope] = scope_lots
+        uc_pool_by_scope[scope] = uc_pool
         calibration = (predictor.refresh(now, model_history, vendor_inf or None,
                                          drop_sources or None, tsm_scope_items, tsm_asof)
                        if predictor and predictor.scope == model_scope else None)
@@ -2878,11 +2993,21 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             if r['h']:
                 it['rhist'] = _median(r['h'])
     # reset signal last: its anchor and facts are the merged row's,
-    # whichever source won each field
-    for rd in realms.values():
-        for it in rd['items'].values():
+    # whichever source won each field — and the modeled EV rides when
+    # the demand model answered (its presence is the fresh-book gate)
+    for scope, rd in realms.items():
+        _lots = lots_by_scope.get(scope) or {}
+        _pool = uc_pool_by_scope.get(scope) or (0, 0)
+        _hist = hist.get(hist_scope.get(scope, scope), {})
+        for iid, it in rd['items'].items():
             sig = reset_signal(it)
             if sig:
+                reset_ev(sig, it, iid, _lots,
+                         _hist.get(str(iid), ()),
+                         (vendor_buy_tbl or {}).get(
+                             demand_model.base_id(iid))
+                         if demand_model else None,
+                         _pool)
                 it['reset'] = sig
             else:
                 it.pop('reset', None)
