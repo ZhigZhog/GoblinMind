@@ -1,5 +1,5 @@
 """Value-model feature contract and frozen, stdlib-only inference."""
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 import math
 from statistics import median
 
@@ -52,16 +52,20 @@ def residuals(price, offsets, target):
     return lower, upper
 
 
-def conformal_offsets(scores):
-    """Signed 90% one-sided order statistic for each endpoint."""
+CONFORMAL_RANK = 0.95
+
+
+def conformal_offsets(scores, rank=CONFORMAL_RANK):
+    """Signed one-sided order statistic for each endpoint — the rank
+    is the per-side coverage target on the changed-label window."""
     lo, hi = [], []
     for lower, upper in scores:
         lo.append(lower)
         hi.append(upper)
-    rank = (9 * (len(lo) + 1) + 9) // 10
-    if rank > len(lo):
+    i = int(rank * (len(lo) + 1))
+    if i < 1 or i > len(lo):
         return None
-    return sorted(lo)[rank - 1], sorted(hi)[rank - 1]
+    return sorted(lo)[i - 1], sorted(hi)[i - 1]
 
 
 def feature_row(records, now, item_id, vendor_inf, drops, priors, expected=None):
@@ -116,8 +120,14 @@ class Predictor:
         hidden = model['hidden']
         if type(hidden) is not int or not 1 <= hidden <= 64:
             raise ValueError('invalid value model hidden size')
+        taus = model.get('taus')
+        if (not isinstance(taus, list) or not 3 <= len(taus) <= 15
+                or not all(finite(t) and 0 < t < 1 for t in taus)
+                or list(taus) != sorted(taus)):
+            raise ValueError('invalid value model quantile grid')
+        self.taus = taus
         self.first = self._matrix(model['first'], hidden, len(self.names) + 1)
-        self.last = self._matrix(model['last'], 3, hidden + 1)
+        self.last = self._matrix(model['last'], 1 + len(taus), hidden + 1)
         self.calibration_start = self.seed_asof = None
         self.seed_offsets = self._calibration = None
         if 'calibration' in model:
@@ -166,7 +176,10 @@ class Predictor:
                 row = feature_row(series[i:j], at, iid, vendor_inf, drops,
                                   observed_prior(priors.get(key, {}), prior_at, at))
                 offsets = self.log_quantiles(self.scope, row)
-                if offsets is not None:
+                # calibrate on labels that moved — persistence labels
+                # are covered by construction (the emit includes mb)
+                # and would drown the move tail's residuals
+                if offsets is not None and label[1] != row[0]:
                     yield residuals(row[0], offsets, label[1])
 
     @staticmethod
@@ -186,6 +199,32 @@ class Predictor:
             x.append((v - mean) / scale)
         return x
 
+    def _g(self, tau, gs):
+        """Conditional log-offset at tau — piecewise-linear over the
+        trained grid, clamped at the endpoints."""
+        taus, n = self.taus, len(self.taus)
+        if tau <= taus[0]:
+            return gs[0]
+        if tau >= taus[-1]:
+            return gs[-1]
+        i = bisect_right(taus, tau) - 1
+        span = taus[i + 1] - taus[i]
+        w = (tau - taus[i]) / span if span else 0.
+        return gs[i] + w * (gs[i + 1] - gs[i])
+
+    def _invg(self, z, gs):
+        """G(z) — the move-conditional CDF at log-offset z — found by
+        interpolating tau against the quantile grid, clamped to [0,1]."""
+        taus, n = self.taus, len(self.taus)
+        if z <= gs[0]:
+            return 0.
+        if z >= gs[-1]:
+            return 1.
+        i = bisect_right(gs, z) - 1
+        span = gs[i + 1] - gs[i]
+        w = (z - gs[i]) / span if span else 0.
+        return taus[i] + w * (taus[i + 1] - taus[i])
+
     def log_quantiles(self, scope, row):
         if scope != self.scope or row is None:
             return None
@@ -196,9 +235,29 @@ class Predictor:
         if x is None:
             return None
         h = [max(0., self._linear(layer, x)) for layer in self.first]
-        offsets = sorted(self._linear(layer, h) for layer in self.last)
-        if not all(finite(v) and abs(v) <= MAX_LOG_OFFSET for v in offsets):
+        # head 0: move-logit → p_move; heads 1..n: move-conditional
+        # quantile offsets over the tau grid (sorted for monotonicity)
+        logit = self._linear(self.last[0], h)
+        p_move = 1. / (1. + math.exp(-max(-30., min(30., logit))))
+        gs = sorted(self._linear(layer, h) for layer in self.last[1:])
+        if not all(finite(v) and abs(v) <= MAX_LOG_OFFSET for v in gs):
             return None
+        # mixture CDF: mass (1-p_move) at the current ask plus the
+        # conditional move distribution G — invert at 0.1/0.5/0.9.
+        stay = 1. - p_move
+        lower_tail = p_move * self._invg(0., gs)   # P(next < mb)
+        upper_tail = p_move - lower_tail           # P(next > mb)
+        offsets = []
+        for a in (0.1, 0.5, 0.9):
+            if a < lower_tail:
+                off = self._g(a / p_move, gs)
+            elif a < 1. - upper_tail:
+                off = 0.
+            else:
+                off = self._g((a - stay) / p_move, gs)
+            if not finite(off):
+                return None
+            offsets.append(max(-MAX_LOG_OFFSET, min(MAX_LOG_OFFSET, off)))
         return offsets
 
     def infer(self, scope, row, calibration):
