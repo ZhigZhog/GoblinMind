@@ -177,8 +177,11 @@ def evaluate(weights, scope, replay, cut, cal_start):
             label_at, _, price, offsets, target = heapq.heappop(pending)
             if target != price:
                 resolved.append((label_at, residuals(price, offsets, target)))
-        # count-bounded, not time-bounded: the emit's most-recent-K
-        # contract — a snapshot gap shouldn't empty the window
+        # the emit's contract: most-recent-K residuals, never older
+        # than its widest lookback (4x the base window) — a deeper
+        # gap means abstention live, and the gate must see it too
+        while resolved and resolved[0][0] < t - 4 * CALIBRATION_WINDOW:
+            resolved.popleft()
         return conformal_offsets(score for _, score in resolved)
 
     for seq, e in enumerate(sorted(replay, key=lambda e: e.at)):
