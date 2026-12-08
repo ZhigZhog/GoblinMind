@@ -3046,8 +3046,9 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         # M.E: the ranked plan portfolio — the solver spends the
         # SV-reported risk budget across the scope's scored sweeps.
         # No budget visible (no riskBudget pref, no gold data) →
-        # no plan.
-        if risk_budget is not None:
+        # no plan. Release emits never carry it: plan.b is the
+        # account's gold budget — install state stays private.
+        if risk_budget is not None and not for_release:
             gold = solver.gold_on_hand({'wealthHist': wealth_samples},
                                        ledger_bychar)
             budget = (None if gold is None else max(

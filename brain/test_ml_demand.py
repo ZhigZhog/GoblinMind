@@ -45,8 +45,8 @@ class DemandEmitTests(unittest.TestCase):
                   patch.object(gb.time, 'time', return_value=NOW),
                   patch.multiple(
                       gb, ML_MODELS_PATH=self.artifact,
-                      HIST_PATH=self.root / 'missing-history.json',
-                      SALES_PATH=self.root / 'missing-sales.json',
+                      HIST_PATH=str(self.root / 'missing-history.json'),
+                      SALES_PATH=str(self.root / 'missing-sales.json'),
                       load_vendor_inf=lambda: {1: 1},
                       load_drop_sources=lambda: {1: []},
                       load_vendor_buy=lambda _p: {},
@@ -55,7 +55,7 @@ class DemandEmitTests(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def emit(self, *, model=None, sell=None, events=None, scope=SCOPE,
-             trained=NOW - 100):
+             trained=NOW - 100, lots=None, budget=False, release=True):
         ledger = ''
         if sell:
             t, q, u = sell
@@ -65,9 +65,18 @@ class DemandEmitTests(unittest.TestCase):
         if events is not None:
             (self.root / 'missing-sales.json').write_text(
                 json.dumps({scope: {str(ITEM): events}}), encoding='utf-8')
+        lots_lua = ''
+        if lots:
+            pairs = ','.join(f'["{fp}"]={n}' for fp, n in lots.items())
+            lots_lua = f',lots={{{pairs}}}'
+        budget_lua = ''
+        if budget:
+            budget_lua = (f'riskBudget=0.4,wealthHist={{{{t={NOW},g=50000,'
+                          f'c="A"}}}},')
         self.sv.write_text(
-            f'GoblinMindSettings = {{books={{["{scope}"]={{t={NOW - 1},'
-            f'items={{[{ITEM}]={{mb=100,sup=4,n=1}}}}}}}}}}\n{ledger}',
+            f'GoblinMindSettings = {{{budget_lua}books={{["{scope}"]='
+            f'{{t={NOW - 1},items={{[{ITEM}]={{mb=100,sup=4,n=1}}}}'
+            f'{lots_lua}}}}}}}\n{ledger}',
             encoding='utf-8')
         art = export.artifact(
             {'demand': model if model is not None else weights()}, {},
@@ -78,12 +87,12 @@ class DemandEmitTests(unittest.TestCase):
         with patch.object(gb, 'tsm_items', return_value=tsm):
             gb.cmd_book(str(self.feed), [str(self.out)], realm=scope,
                         sources=gb._sv_sources([str(self.sv)]),
-                        for_release=True)
+                        for_release=release)
         db = gb.load_sv_tables(self.out, ['GoblinMindDB'])['GoblinMindDB']
-        return db['realms'][scope]['items'][ITEM]
+        return db['realms'][scope]
 
     def test_demand_fields_emit_with_model(self):
-        row = self.emit()
+        row = self.emit()['items'][ITEM]
         self.assertEqual(row['demand'],
                          {'u': 10.0, 'e': -1.0, 'p': 100})
         # no side produced a vel, so none is emitted — the model's
@@ -95,7 +104,7 @@ class DemandEmitTests(unittest.TestCase):
         # confident delta-engine events make our vel win the feed
         # race; the posterior shrinks the empirical rate toward the
         # pooled prior (1 event = mostly prior)
-        row = self.emit(events=[[NOW - 50, 8, 150, 2, 3]])
+        row = self.emit(events=[[NOW - 50, 8, 150, 2, 3]])['items'][ITEM]
         # emp: 8u/7d, n=1, shrink 4 -> (1*(8/7) + 4*10)/5
         self.assertAlmostEqual(row['vel'], 41.1429 / 5, places=3)
         self.assertEqual(row['veln'], 5.0)
@@ -117,12 +126,26 @@ class DemandEmitTests(unittest.TestCase):
         row = db['realms'][SCOPE]['items'][ITEM]
         self.assertNotIn('demand', row)
 
+    def test_plan_never_serializes_in_release(self):
+        # plan.b is the account's gold budget — the release Data.lua
+        # keeps install state private, so the plan can't ride along
+        # even when every solver input is present
+        args = dict(events=[[NOW - 50, 8, 150, 2, 3]],
+                    lots={f'{ITEM}:5:50': 4}, budget=True)
+        watch = self.emit(**args, release=False)
+        self.assertIn('plan', watch)
+        self.assertEqual(watch['plan']['b'], 20000)
+        self.assertEqual(watch['plan']['p'][1]['i'], ITEM)
+        release = self.emit(**args, release=True)
+        self.assertNotIn('plan', release)
+        self.assertIn('reset', release['items'][ITEM])
+
     def test_refusals(self):
         for options in ({'model': weights(scope='Other-Alliance')},
                         {'model': weights(scope='x', units=0.)},
                         {'trained': NOW - MAX_MODEL_AGE}):
             with self.subTest(options=options):
-                row = self.emit(**options)
+                row = self.emit(**options)['items'][ITEM]
                 self.assertNotIn('demand', row)
 
 
