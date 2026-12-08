@@ -1224,7 +1224,11 @@ def _undercut_pairs(recs):
     at today's price and watching someone list below you."""
     hits = n = 0
     for i in range(len(recs) - 1):
-        cur, nxt = recs[i][1], recs[i + 1][1]
+        a, b = recs[i], recs[i + 1]
+        if not (isinstance(a, (list, tuple)) and len(a) > 1
+                and isinstance(b, (list, tuple)) and len(b) > 1):
+            continue
+        cur, nxt = a[1], b[1]
         if cur and nxt:
             n += 1
             hits += nxt < cur
