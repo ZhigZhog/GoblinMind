@@ -158,16 +158,15 @@ class DemandModel:
                           rows)
             return np.nan_to_num((xt - means) / stds, nan=0.)
 
-        x = torch.tensor(normed(X[idx]), dtype=torch.float32,
+        x = torch.tensor(normed(X[tr]), dtype=torch.float32,
                          device=device)
-        yu = torch.tensor(np.log1p(np.clip(Y[idx, ui], 0, None)),
+        yu = torch.tensor(np.log1p(np.clip(Y[tr, ui], 0, None)),
                           dtype=torch.float32, device=device)
-        price_ok = ~np.isnan(Y[idx, pi])
+        price_ok = ~np.isnan(Y[tr, pi])
         yp = torch.tensor(np.nan_to_num(
-            np.log1p(np.clip(Y[idx, pi], 0, None))),
+            np.log1p(np.clip(Y[tr, pi], 0, None))),
             dtype=torch.float32, device=device)
         pmask = torch.tensor(price_ok, dtype=torch.bool, device=device)
-        tr_t = torch.tensor(np.searchsorted(idx, tr), device=device)
         net = nn.Sequential(nn.Linear(X.shape[1], self.HIDDEN), nn.ReLU(),
                             nn.Linear(self.HIDDEN, 2)).to(device)
         opt = torch.optim.Adam(net.parameters(), lr=0.002)
@@ -183,7 +182,9 @@ class DemandModel:
                 opt.step()
 
         with torch.no_grad():
-            pred_u = net(x)[:, 0].cpu().numpy()
+            xh = torch.tensor(normed(X[hold]), dtype=torch.float32,
+                              device=device)
+            pred_u = net(xh)[:, 0].cpu().numpy()
         # within-item first-difference elasticity — the identified
         # estimate. keys row = [item idx, base iid, day]; consecutive
         # days of the same item give Δlog(price ratio) vs Δlog(units),
@@ -219,9 +220,7 @@ class DemandModel:
         su7 = X[hold, F.FEATURE_NAMES.index('sale_units_7d')]
         base = np.log1p(np.clip(su7 / 7. * 3., 0, None))
         actual = np.log1p(np.clip(Y[hold, ui], 0, None))
-        hold_pos = np.searchsorted(idx, hold)
-        pred_hold = pred_u[hold_pos]
-        mae = float(np.abs(pred_hold - actual).mean())
+        mae = float(np.abs(pred_u - actual).mean())
         base_mae = float(np.abs(base - actual).mean())
         self.eval_metrics = {
             'labels': int(labeled.sum()), 'holdout': int(hold.size),
