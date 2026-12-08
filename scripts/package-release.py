@@ -30,6 +30,7 @@ BRAIN_FILES = ("goblin_brain.py", "vendor_buy.json",
                "fish_pools.json",
                "drop_sources.json",
                "ml_models.json", "value_model.py", "demand_model.py",
+               "solver.py",
                "goblin_server.py", "install.py",
                "feeds.example.json", "goblin_server.example.json")
 

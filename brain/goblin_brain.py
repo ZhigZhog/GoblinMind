@@ -664,9 +664,23 @@ def _encode_db(db):
             if (not isinstance(signal, dict) or not number(signal.get('a'))
                     or not isinstance(signal.get('as'), str)):
                 invalid(where, 'an in-house reset table with numeric a and string as')
-            for key in (*RESET_FACTS, 'below', 'gap', 'ev', 'uc', 'eq'):
+            for key in (*RESET_FACTS, 'below', 'gap', 'ev', 'uc', 'eq',
+                        'q', 'c'):
                 if key in signal and not number(signal[key]):
                     invalid(f'{where}.{key}', 'numeric')
+
+    for scope, rows in db.get('realms', {}).items():
+        plan = rows.get('plan')
+        if plan is None:
+            continue
+        where = f'realms[{scope!r}].plan'
+        if (not isinstance(plan, dict) or not number(plan.get('b'))
+                or not isinstance(plan.get('p'), list)):
+            invalid(where, 'a table with numeric b and list p')
+        for pick in plan['p']:
+            for key in ('i', 'q', 'c', 'e', 'u', 'r'):
+                if not number(pick.get(key)):
+                    invalid(f'{where}.p[].{key}', 'numeric')
 
     for name in ('vendorInf', 'vendorBuy'):
         if name not in db:
@@ -1260,6 +1274,8 @@ def reset_ev(sig, it, iid, lots, recs, vendor_cost, pool):
                     - cost + (qty - e_sold) * salvage - dep)
     sig['uc'] = round(uc, 3)
     sig['eq'] = int(round(e_sold))
+    sig['q'] = qty
+    sig['c'] = int(cost)
     return sig
 
 
@@ -2594,12 +2610,24 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     # same scope; legacy flat books land under 'default'
     books_by_scope, ledger_bychar = {}, {}
     drops_by_scope, drop_acks_by_scope = {}, {}
+    reset_positions = {}
+    risk_budget = None
+    wealth_samples = []
     mesh_ev, mesh_mb, mesh_seq = [], [], 0
     for source in sources:
         sv_sig[source.path] = source.digest
         sv = _parse_sv_tables(source.text,
-                              ['GoblinMindSettings', 'GoblinMindLedger'])
+                              ['GoblinMindSettings', 'GoblinMindLedger',
+                               'GoblinMindHistory'])
         gms = sv.get('GoblinMindSettings') or {}
+        if gms.get('riskBudget') is not None:
+            risk_budget = gms['riskBudget']
+        w = gms.get('wealthHist')
+        if w:
+            wealth_samples.extend(
+                w.values() if isinstance(w, dict) else w)
+        reset_positions.update(
+            ((sv.get('GoblinMindHistory') or {}).get('resets')) or {})
         for scope, b in (gms.get('books') or {}).items():
             if b and b.get('items'):
                 books_by_scope.setdefault(
@@ -2783,6 +2811,10 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
 
     predictor, value_model = _load_value_model(now)
     dpredictor, demand_model = _load_demand_model(now)
+    if __package__:
+        from . import solver
+    else:
+        import solver
     vendor_inf, drop_sources = load_vendor_inf(), load_drop_sources()
     if dpredictor is not None:
         vendor_buy_tbl = load_vendor_buy(sv_arg)
@@ -3011,6 +3043,30 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 it['reset'] = sig
             else:
                 it.pop('reset', None)
+        # M.E: the ranked plan portfolio — the solver spends the
+        # SV-reported risk budget across the scope's scored sweeps.
+        # No budget visible (no riskBudget pref, no gold data) →
+        # no plan.
+        if risk_budget is not None:
+            gold = solver.gold_on_hand({'wealthHist': wealth_samples},
+                                       ledger_bychar)
+            budget = (None if gold is None else max(
+                0, int(gold * risk_budget)
+                - solver.exposure_from_positions(reset_positions)))
+            if budget is not None:
+                plan = [{'iid': _iid_key(iid), 'qty': sig['q'],
+                         'cost': sig['c'], 'ev': sig['ev'],
+                         'uc': sig['uc']}
+                        for iid, it in rd['items'].items()
+                        for sig in (it.get('reset') or (),)
+                        if sig.get('ev') is not None
+                        and sig.get('veln') and sig['veln'] >= 5
+                        and sig.get('q') and sig.get('c')]
+                if plan:
+                    rd['plan'] = {'b': budget, 'p': [
+                        {'i': c['iid'], 'q': c['qty'], 'c': c['cost'],
+                         'e': c['ev'], 'u': c['uc'], 'r': c['rank']}
+                        for c in solver.solve(plan, budget)]}
 
     # flat top-level mirror of the primary scope — keeps pre-realm
     # consumers working (largest scope wins)
