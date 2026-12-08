@@ -10,7 +10,8 @@ import os
 import goblin_brain as gb
 from ml import dataset
 from value_model import (CALIBRATION_STEP, CALIBRATION_WINDOW, CONFORMAL_RANK,
-                         FEATURES, GAP_FEATURE, MAX_SCORES, Predictor,
+                         FEATURES, GAP_FEATURE, MAX_SCORES, MIN_SCORES,
+                         Predictor,
                          accepts_interval, calibration_time, conformal_offsets,
                          feature_row, finite, observed_prior, residuals)
 
@@ -182,7 +183,15 @@ def evaluate(weights, scope, replay, cut, cal_start):
         # gap means abstention live, and the gate must see it too
         while resolved and resolved[0][0] < t - 4 * CALIBRATION_WINDOW:
             resolved.popleft()
-        return conformal_offsets(score for _, score in resolved)
+        scores = [score for _, score in resolved]
+        # and when the trailing day is dense the emit uses only it —
+        # the wide window is a starvation fallback, not the pool
+        dense = sum(1 for label_at, _ in resolved
+                    if label_at >= t - CALIBRATION_WINDOW)
+        if dense >= MIN_SCORES:
+            scores = [score for label_at, score in resolved
+                      if label_at >= t - CALIBRATION_WINDOW]
+        return conformal_offsets(scores[-MAX_SCORES:])
 
     for seq, e in enumerate(sorted(replay, key=lambda e: e.at)):
         if e.at < cal_start:
