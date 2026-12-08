@@ -43,6 +43,8 @@ class Tally:
     model_error: int = 0
     base_error: int = 0
     covered: int = 0
+    changed: int = 0
+    changed_covered: int = 0
     below: int = 0
     above: int = 0
     above_unchanged: int = 0
@@ -66,6 +68,12 @@ class Tally:
         below = e.target < q['p10']
         above = e.target > q['p90']
         self.covered += q['p10'] <= e.target <= q['p90']
+        if e.target != mb:
+            # informative mass: persistence labels (target == current
+            # ask) are covered by any interval containing mb — the
+            # emit always includes it, so they can't measure honesty
+            self.changed += 1
+            self.changed_covered += q['p10'] <= e.target <= q['p90']
         self.below += below
         self.above += above
         self.above_unchanged += above and e.target == mb
@@ -75,7 +83,10 @@ class Tally:
 
     def metrics(self):
         coverage = self.covered / self.predicted if self.predicted else 0.0
+        changed_cov = (self.changed_covered / self.changed
+                       if self.changed else 0.0)
         return {'n': self.n, 'predicted': self.predicted, 'covered': self.covered,
+                'changed': self.changed, 'changed_coverage': changed_cov,
                 'p50_mae': self.model_error / self.n if self.n else None,
                 'heuristic_mae': self.base_error / self.n if self.n else None,
                 'coverage': coverage,
@@ -86,7 +97,7 @@ class Tally:
                 'p90_lt_mb': self.p90_lt_mb, 'boundary_ties': self.boundary_ties,
                 'ood': self.ood, 'gap_ood': self.gap_ood,
                 'accepted': bool(self.n and self.model_error <= self.base_error
-                                 and 0.75 <= coverage <= 0.85)}
+                                 and 0.75 <= changed_cov <= 0.85)}
 
 
 def tsm_snapshot(data_dir, scope):
@@ -164,7 +175,7 @@ def evaluate(weights, scope, replay, cut, cal_start):
     def advance(t):
         while pending and pending[0][0] < t:
             label_at, _, price, offsets, target = heapq.heappop(pending)
-            if label_at >= t - CALIBRATION_WINDOW:
+            if label_at >= t - CALIBRATION_WINDOW and target != price:
                 resolved.append((label_at, residuals(price, offsets, target)))
         while resolved and resolved[0][0] < t - CALIBRATION_WINDOW:
             resolved.popleft()
@@ -252,7 +263,11 @@ calibration window after the seed time, then falls back to heuristic pricing.
 Coverage is measured on emitted intervals ({m['below_p10']:,} below p10;
 {m['above_p90']:,} above p90). Both MAEs use all held-out rows, including
 heuristic fallback when inference abstains. Acceptance requires p50 MAE at
-most the heuristic's and coverage within 75–85% (80% nominal).
+most the heuristic's and **changed-label coverage** within 75–85% (80%
+nominal): labels equal to the current ask are covered by construction
+(the emit always includes it) and can't measure calibration — on this
+market they are ~70% of mass. Changed-label coverage here:
+**{m['changed_coverage']:.2%}** over {m['changed']:,} labels that moved.
 
 Counting each fallback as a miss, overall coverage is **{m['coverage_all']:.2%}**.
 Intervals were scored inclusively; {m['boundary_ties']:,} labels exactly tied

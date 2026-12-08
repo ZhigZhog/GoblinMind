@@ -10,20 +10,25 @@ NotImplementedError from fit and train.py reports it as skipped.
 
 
 class ValueModel:
-    """M.B value model v1: pooled quantile regression across items.
+    """M.B value model v2: hurdle/mixture model over zero-inflated labels.
 
-    Learns p10/p50/p90 of the next-snapshot min-buyout (`next_mb`) from
-    rolling mb/sup stats, item statics and the TSM hist/rmkt priors —
-    per-item series are too thin for per-item fits. Small torch MLP
-    with pinball loss on log price ratios.
-    Exports its layers as nested lists; `infer` returns
-    {'p10', 'p50', 'p90'} or None, and None falls back to the
-    heuristic `_market_value` so the emit never loses a field.
-    Acceptance: on the held-out last ~25% of the timeline, p50 MAE <=
-    the heuristic MAE and p10/p90 coverage near 80%.
+    ~70% of next-observed min-buyouts equal the current ask — a point
+    mass a continuous quantile net smooths into a narrow band that
+    covers persistence and misses the moves (v1: 27.8% coverage on
+    labels that changed). v2 fits a mixture: head 0 is a move-logit
+    (BCE on target != mb); heads 1..7 are pinball quantile offsets at
+    TAUS trained on moved rows only. Inference inverts the mixture
+    CDF — mass `1-p_move` at the current ask plus the conditional
+    tail — into emitted p10/p50/p90 log offsets, so dead items emit
+    a degenerate [mb, mb] band and likely movers emit a wide one.
+    Exports layers as nested lists; `infer` returns {'p10','p50','p90'}
+    or None, and None falls back to the heuristic `_market_value` so
+    the emit never loses a field. Acceptance: held-out tail p50 MAE <=
+    heuristic and changed-label coverage within 75–85%.
     """
     name = 'value'
     targets = ('next_mb',)
+    TAUS = (0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95)
 
     def fit(self, examples, scope, device='cpu'):
         import math
@@ -50,16 +55,29 @@ class ValueModel:
         x = ((x - mean) / std).float().to(device)
         y = torch.tensor([math.log(e.target / e.row[0]) for e in rows],
                          dtype=torch.float32, device=device).unsqueeze(1)
+        moved = (y.abs() > 1e-9).float().squeeze(1)
+        move_idx = moved.nonzero().squeeze(1)
         hidden = 16
+        heads = 1 + len(self.TAUS)
         net = nn.Sequential(nn.Linear(len(indices), hidden), nn.ReLU(),
-                            nn.Linear(hidden, 3)).to(device)
+                            nn.Linear(hidden, heads)).to(device)
         opt = torch.optim.Adam(net.parameters(), lr=0.002)
-        quantiles = torch.tensor((0.1, 0.5, 0.9), device=device)
+        quantiles = torch.tensor(self.TAUS, device=device)
+        n_taus = len(self.TAUS)
         for _ in range(24):
             for batch in torch.randperm(len(x), device=device).split(1024):
-                error = y[batch] - net(x[batch]).sort(dim=1).values
-                loss = torch.maximum(quantiles * error,
-                                     (quantiles - 1) * error).mean()
+                out = net(x[batch])
+                bce = torch.nn.functional.binary_cross_entropy_with_logits(
+                    out[:, 0], moved[batch])
+                mask = torch.isin(batch, move_idx)
+                if mask.any():
+                    q_out = out[mask][:, 1:].sort(dim=1).values
+                    error = y[batch][mask] - q_out
+                    pin = torch.maximum(
+                        quantiles * error, (quantiles - 1) * error).mean()
+                    loss = bce + pin
+                else:
+                    loss = bce
                 opt.zero_grad()
                 loss.backward()
                 opt.step()
@@ -68,8 +86,8 @@ class ValueModel:
             return torch.cat((layer.bias[:, None], layer.weight), 1).tolist()
 
         weights = {'scope': scope, 'features': [FEATURES[i] for i in indices],
-                   'stats': stats, 'hidden': hidden, 'first': matrix(net[0]),
-                   'last': matrix(net[2])}
+                   'stats': stats, 'hidden': hidden, 'taus': list(self.TAUS),
+                   'first': matrix(net[0]), 'last': matrix(net[2])}
         Predictor(weights)
         return weights
 

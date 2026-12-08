@@ -275,7 +275,7 @@ ML_MODELS_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'ml_models.json')
 # the ml_models.json contract this brain reads (brain/ml/export.py
 # writes it); any other version is refused and the heuristics stand
-ML_MODEL_V = 3
+ML_MODEL_V = 4
 _ML_CACHE = {}
 
 

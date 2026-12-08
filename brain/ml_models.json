@@ -1,1 +1,6 @@
-{"model_v": 3, "trained_t": 0, "metrics": {}, "weights": {}}
+{
+ "model_v": 4,
+ "trained_t": 0,
+ "metrics": {},
+ "weights": {}
+}
