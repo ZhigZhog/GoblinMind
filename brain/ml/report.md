@@ -9,8 +9,10 @@ Calibration begins 2026-12-01 13:22:21 UTC. Pre-tail seed as of
 2026-12-03 21:00:00 UTC: lower +0.113776,
 upper +0.375428 (signed log-price adjustments).
 No tail labels enter the fit or exported seed. During replay, each side
-uses a 90% conformal order statistic on residuals from labels resolved
-strictly before the hour, over the trailing 24h.
+uses a 92% conformal order statistic on the most recent
+2000 residuals from labels resolved strictly before the hour —
+time-bounded to the trailing 24h when dense,
+count-bounded across snapshot gaps.
 The interval includes the current ask and the predicted median; residuals
 account for those bounds. The point estimator stays frozen.
 
