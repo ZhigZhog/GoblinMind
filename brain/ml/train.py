@@ -34,13 +34,16 @@ def load(data_dir, k=3):
         if names != F.FEATURE_NAMES:
             sys.exit('%s was built with a different feature set — rebuild '
                      'it with dataset.py' % manifest)
+        keys = (np.load(os.path.join(data_dir, 'keys.npy'))
+                if os.path.exists(os.path.join(data_dir, 'keys.npy'))
+                else None)
         return (np.load(os.path.join(data_dir, 'X.npy')),
-                np.load(os.path.join(data_dir, 'Y.npy')), meta)
+                np.load(os.path.join(data_dir, 'Y.npy')), meta, keys)
     built = dataset.build(dataset.load_inputs(data_dir), k=k)
     nf, nt = len(F.FEATURE_NAMES), len(F.TARGET_NAMES)
     return (np.asarray(built['X'], dtype=np.float32).reshape(-1, nf),
             np.asarray(built['Y'], dtype=np.float32).reshape(-1, nt),
-            built['meta'])
+            built['meta'], np.asarray(built['keys'], dtype=np.int64))
 
 
 def _device(want):
@@ -76,7 +79,7 @@ def run(data_dir, out, dry_run=False, device='auto', only=None, k=3,
                                              time.time() - t0))
         return art
 
-    X, Y, meta = load(data_dir, k)
+    X, Y, meta, keys = load(data_dir, k)
     log('data: %s rows x %d features, %d targets, scope %s, days %s'
         % (X.shape[0], X.shape[1], Y.shape[1], meta.get('scope'),
            meta.get('days')))
@@ -97,9 +100,27 @@ def run(data_dir, out, dry_run=False, device='auto', only=None, k=3,
             % (name, ','.join(cls.targets), labels))
         if dry_run:
             continue
+        if name == 'demand' and meta.get('k', k) != 3:
+            log('model %-7s skipped: horizon is fixed at k=3 '
+                '(dataset built with k=%s)' % (name, meta.get('k', k)))
+            metrics['models'][name] = {'status': 'skipped',
+                                       'labels': labels}
+            continue
         try:
-            weights[name] = cls().fit(X, Y, norm, _device(device))
-            metrics['models'][name] = {'status': 'trained', 'labels': labels}
+            model = cls()
+            w = model.fit(X, Y, norm, _device(device), keys=keys)
+            if w is None:
+                log('model %-7s refused: failed its holdout gate'
+                    % name)
+                metrics['models'][name] = {'status': 'refused',
+                                           'labels': labels}
+                continue
+            if isinstance(w, dict) and 'scope' not in w:
+                w['scope'] = meta.get('scope')
+            weights[name] = w
+            entry = {'status': 'trained', 'labels': labels}
+            entry.update(getattr(model, 'eval_metrics', None) or {})
+            metrics['models'][name] = entry
         except NotImplementedError as e:
             log('model %-7s skipped: %s not implemented yet' % (name, e))
             metrics['models'][name] = {'status': 'stub', 'labels': labels}

@@ -500,8 +500,11 @@ class TrainScaffoldTests(unittest.TestCase):
             self.assertEqual(set(art), {'model_v', 'trained_t', 'metrics',
                                         'weights'})
             self.assertEqual(art['metrics']['rows'], 4)
+            # demand is implemented now — a 4-row fixture is under the
+            # 1000-label floor, so it refuses rather than stubbing
             self.assertEqual({m['status'] for m in
-                              art['metrics']['models'].values()}, {'stub'})
+                              art['metrics']['models'].values()},
+                             {'refused'})
             self.assertEqual(set(art['weights']['norm']),
                              set(F.FEATURE_NAMES))
             fitted = dict(art, weights={'value': {'scope': REALM}})

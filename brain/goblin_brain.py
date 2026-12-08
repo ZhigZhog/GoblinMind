@@ -419,6 +419,30 @@ def _load_value_model(now):
     return _ML_CACHE['predictor'], value_model
 
 
+def _load_demand_model(now):
+    art = load_ml_models()
+    demand = art and art['weights'].get('demand')
+    if demand is None or not art:
+        return None, None
+    if __package__:
+        from . import demand_model
+    else:
+        import demand_model
+    trained = art.get('trained_t')
+    if (not demand_model.finite(trained)
+            or not 0 <= now - trained < demand_model.MAX_MODEL_AGE):
+        return None, None
+    if 'demand_predictor' not in _ML_CACHE:
+        try:
+            _ML_CACHE['demand_predictor'] = \
+                demand_model.Predictor(demand)
+        except (TypeError, KeyError, ValueError, OverflowError) as exc:
+            LOG.warning('ml_models.json demand model refused (%s) — '
+                        'heuristics only', exc)
+            _ML_CACHE['demand_predictor'] = None
+    return _ML_CACHE['demand_predictor'], demand_model
+
+
 def load_vendor_inf():
     """infinite-supply item set — a frozen artifact (`vendor_inf.json`,
     built by import_vendor_db.py from npc_vendor maxcount=0 rows).
@@ -2659,7 +2683,13 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     tsm_consumed = set()
 
     predictor, value_model = _load_value_model(now)
+    dpredictor, demand_model = _load_demand_model(now)
     vendor_inf, drop_sources = load_vendor_inf(), load_drop_sources()
+    if dpredictor is not None:
+        vendor_buy_tbl = load_vendor_buy(sv_arg)
+        sells_by_iid = {}
+        for _ck, si, st, sq, su in ledger_sells(ledger_bychar):
+            sells_by_iid.setdefault(si, []).append((st, sq, su))
     realms = {}
     for scope, books in books_by_scope.items():
         # newest book per item defines the current listing picture
@@ -2715,6 +2745,8 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         tsm_asof = max(tsm_realm_age, tsm_region_age)
         model_scope = hist_scope[scope]
         model_history = hist.get(model_scope, {})
+        scope_sales = (sales.get(model_scope) or {}
+                       ) if dpredictor is not None else {}
         calibration = (predictor.refresh(now, model_history, vendor_inf or None,
                                          drop_sources or None, tsm_scope_items, tsm_asof)
                        if predictor and predictor.scope == model_scope else None)
@@ -2783,6 +2815,23 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 m['veln'] = e['veln']
             else:
                 m.pop('veln', None)
+            if dpredictor is not None:
+                bid = demand_model.base_id(iid)
+                drow = demand_model.feature_row(
+                    model_history.get(str(iid), ()), now,
+                    scope_sales.get(str(iid)),
+                    sells_by_iid.get(bid), prior,
+                    (vendor_buy_tbl.get(bid), bid in vendor_inf,
+                     drop_sources.get(bid) or ()),
+                    expected=(observed_at[iid], e.get('mb'),
+                              e.get('sup')))
+                dem = drow and dpredictor.infer(model_scope, drow)
+                if dem:
+                    m['demand'] = dem['demand']
+                    # the model's vel is OUR vel — it rides only where
+                    # our vel won the feed race above
+                    if our_vel_won:
+                        m['vel'], m['veln'] = dem['vel'], dem['veln']
             merged[iid] = m
         realms[scope] = {
             'items': merged,
