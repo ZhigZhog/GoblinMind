@@ -1395,10 +1395,11 @@ API_TOKEN_URL = 'https://oauth.battle.net/token'
 
 def _api_cfg():
     """feeds.json 'api' block — {} when absent. Shape:
-    {namespace, client_id, client_secret, realm(s), poll_minutes,
-     region}. `realm`/`realms` accept our scope names
+    {namespace, client_id, client_secret, realm(s), houses,
+     poll_minutes, region}. `realm`/`realms` accept our scope names
     ('Normal-Alliance') or realm names; each maps to a connected-realm
-    ID once resolved."""
+    ID once resolved. `houses` maps a scope to [ruleset, house] —
+    Forever's auctions hang off rulesets, not realms."""
     return (load_feeds() or {}).get('api') or {}
 
 
@@ -1578,45 +1579,79 @@ def api_resolve_realms(cfg):
     return {n: known[n.lower()] for n in names if n.lower() in known}
 
 
+def _api_book(data, now):
+    """One auction dump -> book-shaped {t, items, lots, api}. Same
+    normalization for connected-realm and Forever ruleset dumps."""
+    items, lots = {}, {}
+    for a in data.get('auctions', []):
+        iid = (a.get('item') or {}).get('id')
+        qty = int(a.get('quantity') or 1)
+        unit = a.get('unit_price')
+        if unit is None:
+            bo = a.get('buyout')
+            unit = bo / qty if bo and qty else None
+        if iid is None or not unit:
+            continue
+        u = int(round(unit))
+        e = items.setdefault(iid, {'mb': None, 'mbx': 0,
+                                   'sup': 0, 'n': 0})
+        e['mb'] = u if e['mb'] is None else min(e['mb'], u)
+        e['mbx'] = max(e['mbx'], u)
+        e['sup'] = (e['sup'] or 0) + qty
+        e['n'] = (e['n'] or 0) + 1
+        # lot fingerprint for the §4 delta engine (same shape as
+        # Inventory.lua's itemID:qty:buyout)
+        fp = '%s:%s:%s' % (iid, qty, u)
+        lots[fp] = lots.get(fp, 0) + 1
+    return {'t': now, 'items': items, 'lots': lots, 'api': True}
+
+
+def api_house_map(cfg):
+    """feeds.json api 'houses' block -> {scope: (ruleset, house)}.
+    Forever hangs its AH off rulesets, not realms — each ruleset's
+    auctions index lists houses by faction (Alliance/Horde/
+    Blackwater). Value shape: [ruleset, house] or
+    {ruleset, house}."""
+    out = {}
+    for scope, spec in (cfg.get('houses') or {}).items():
+        if isinstance(spec, (list, tuple)) and len(spec) == 2:
+            rs, hid = spec
+        elif isinstance(spec, dict):
+            rs, hid = spec.get('ruleset'), spec.get('house')
+        else:
+            continue
+        try:
+            out[scope] = (int(rs), int(hid))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 def api_poll(cfg=None):
-    """Pull each configured connected-realm auction dump and store the
-    newest snapshot in api_book.json. Emits nothing itself — cmd_book
-    folds the stored book into the next emit. Returns scopes pulled."""
+    """Pull each configured auction dump — connected-realm on retail,
+    ruleset-house on Forever — and store the newest snapshot in
+    api_book.json. Emits nothing itself — cmd_book folds the stored
+    book into the next emit. Returns scopes pulled."""
     cfg = cfg or _api_cfg()
     if not cfg.get('client_id'):
         return {}
     realm_map = api_resolve_realms(cfg)
-    if not realm_map:
+    house_map = api_house_map(cfg)
+    if not realm_map and not house_map:
         return {}
     now = int(time.time())
     books = {}
-    for scope, crid in realm_map.items():
-        data = _api_get(cfg, '/data/wow/connected-realm/%d/auctions' % crid,
+    paths = [(scope, '/data/wow/connected-realm/%d/auctions' % crid)
+             for scope, crid in realm_map.items()]
+    paths += [(scope, '/data/wow/ruleset/%d/auctions/%d' % (rs, hid))
+              for scope, (rs, hid) in house_map.items()]
+    for scope, path in paths:
+        data = _api_get(cfg, path,
                         {'namespace': cfg.get('namespace', 'dynamic-us'),
                          'locale': 'en_US'})
-        items, lots = {}, {}
-        for a in data.get('auctions', []):
-            iid = (a.get('item') or {}).get('id')
-            qty = int(a.get('quantity') or 1)
-            unit = a.get('unit_price')
-            if unit is None:
-                bo = a.get('buyout')
-                unit = bo / qty if bo and qty else None
-            if iid is None or not unit:
-                continue
-            u = int(round(unit))
-            e = items.setdefault(iid, {'mb': None, 'mbx': 0,
-                                       'sup': 0, 'n': 0})
-            e['mb'] = u if e['mb'] is None else min(e['mb'], u)
-            e['mbx'] = max(e['mbx'], u)
-            e['sup'] = (e['sup'] or 0) + qty
-            e['n'] = (e['n'] or 0) + 1
-            # lot fingerprint for the §4 delta engine (same shape as
-            # Inventory.lua's itemID:qty:buyout)
-            fp = '%s:%s:%s' % (iid, qty, u)
-            lots[fp] = lots.get(fp, 0) + 1
-        books[scope] = {'t': now, 'items': items, 'lots': lots,
-                        'api': True}
+        book = _api_book(data, now)
+        items, lots = book['items'], book['lots']
+        books[scope] = book
         LOG.info('api poll %s: %d lots, %d items', scope,
                  sum(lots.values()), len(items))
     # merge — this file also holds backend-pulled remote books; a
@@ -1651,8 +1686,13 @@ def api_books():
 
 
 # ---------- GoblinMind backend feed (crowdsourced, replaces TSM) ----------
-# Forever isn't in Blizzard's public API (verified — see the api-feed
-# proposal §2), so the always-on feed is our own service: installs
+# Forever IS in Blizzard's public API under ruleset-scoped auctions
+# (dynamic-forever-{region} namespace, /data/wow/ruleset/{r}/auctions/
+# {house} — realm labels are shards of the merged ruleset market, and
+# the api block's `houses` map pins scope->house), but only installs
+# with their own API credentials can poll it — so the always-on feed
+# is still our own service: one credentialed install fans the dump
+# out to everyone else. Installs
 # upload their newest book per scope, the server merges newest-wins,
 # clients pull the merged book back into api_book.json. All statistics
 # still compute client-side — the merged book feeds book_history like
@@ -4217,8 +4257,9 @@ def cmd_watch(appdata, outs, interval=5, settle=APPDATA_SETTLE_SECONDS, feed='ts
     LOG.info('outputs: %s', ' ; '.join(outs))
     LOG.info('poll=%ss settle=%ss', interval, settle)
     if api_cfg_raw:
-        LOG.info('api feed: realm=%s poll=%dm',
-                 _api_realm_names(api_cfg_raw), api_poll_secs / 60)
+        LOG.info('api feed: realm=%s houses=%s poll=%dm',
+                 _api_realm_names(api_cfg_raw),
+                 list(api_house_map(api_cfg_raw)), api_poll_secs / 60)
 
     # cmd_book runs on a daemon thread — a ~5min merge must not
     # freeze the poll loop (order ops, board pulls, bug reports all
