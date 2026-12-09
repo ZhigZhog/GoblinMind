@@ -1,9 +1,12 @@
 local _, GM = ...
 
--- Part X.E: the cross-faction scanner — where the two markets
--- disagree. A ranked table of arbitrage spreads: buy at the cheaper
--- house's ask, post at the dearer house's market. Read-only by
--- design — it flags opportunities; it does not emit plan steps.
+-- Part X.E: the cargo-mule scanner — where the two markets disagree
+-- enough to be worth the trip. A ranked table of cross-house routes:
+-- buy at the cheaper house's ask, haul, post at the dearer house's
+-- market. ×N sizes the run like a real mule — capped by the player's
+-- gold, the buy book's supply, and what the sell side moves a day;
+-- ranked by realizable total profit like the reset planner.
+-- Read-only by design — it flags routes; it does not emit plan steps.
 --
 -- Row click = target the item in the plan window.
 
@@ -41,9 +44,9 @@ local function Build()
 	-- column header
 	local hdr = CreateFrame("Frame", nil, f)
 	for _, h in ipairs({
-		{ "ITEM", 28 }, { "BUY", 208 }, { "SELL NET", 280 },
-		{ "+GAIN", 360 }, { "SPREAD", 440 }, { "VEL", 505 },
-		{ "CONF", 560 },
+		{ "ITEM", 28 }, { "BUY", 196 }, { "SELL NET", 262 },
+		{ "×N", 336 }, { "+/EA", 372 }, { "TOTAL", 442 },
+		{ "VEL", 524 }, { "CONF", 560 },
 	}) do
 		local fs = GM.MakeFontString(hdr, GM.FONT_BOLD, 9, "secondary")
 		fs:SetPoint("LEFT", h[2], 0)
@@ -65,13 +68,14 @@ local function Build()
 	ui.rows = {}
 	for i = 1, VISIBLE do
 		local row = W.ColumnRow(host, {
-			h = ROW_H - 2, w = 588, icon = 18, nameW = 176,
+			h = ROW_H - 2, w = 588, icon = 18, nameW = 164,
 			cols = {
-				{ key = "buy", x = 208, w = 66 },
-				{ key = "sell", x = 280, w = 74, color = "accent" },
-				{ key = "gain", x = 360, w = 72, color = "pos" },
-				{ key = "pct", x = 440, w = 58, color = "textDim" },
-				{ key = "vel", x = 505, w = 46, color = "textDim" },
+				{ key = "buy", x = 196, w = 60 },
+				{ key = "sell", x = 262, w = 70, color = "accent" },
+				{ key = "qty", x = 336, w = 32, color = "textDim" },
+				{ key = "gain", x = 372, w = 64, color = "textDim" },
+				{ key = "tot", x = 442, w = 76, color = "pos" },
+				{ key = "vel", x = 524, w = 32, color = "textDim" },
 				{ key = "conf", x = 560, w = 30, size = 9,
 					color = "textDim" },
 			},
@@ -86,8 +90,8 @@ local function Build()
 
 	ui.foot = GM.MakeFontString(f, GM.FONT, 9, "textDim")
 	ui.foot:SetText("bF>sN = buy faction, post neutral · "
-		.. "bN>sF = buy neutral, post faction · vel = thinnest market "
-		.. "· click row = target item")
+		.. "bN>sF = buy neutral, post faction · ×N = load a mule can "
+		.. "carry (gold, supply, daily vel) · click row = target item")
 
 	-- layout wiring — same AttachRoot/Row/Adopt contract as the
 	-- other flat windows
@@ -111,14 +115,14 @@ end
 
 -- ============ data ============
 
--- view-model: the ranked spread rows plus the summary aggregates —
+-- view-model: the ranked mule routes plus the summary aggregates —
 -- all model reads, no frame writes
 local function Data()
 	local rows = (GM.Venue and GM.Venue.Spreads) and GM.Venue.Spreads()
 		or {}
 	local best, nHi = nil, 0
 	for _, r in ipairs(rows) do
-		if not best or r.gain > best then best = r.gain end
+		if not best or r.tot > best then best = r.tot end
 		if r.conf == "high" then nHi = nHi + 1 end
 	end
 	return { rows = rows, best = best, nHi = nHi }
@@ -129,13 +133,14 @@ function XU.Refresh(vm)
 	vm = vm or Data()
 	local rows = vm.rows
 	ui.summary:SetText(format(
-		"%d spread%s · %d confirmed · best %s/ea%s",
+		"%d route%s · %d confirmed · best %s total%s",
 		#rows, #rows == 1 and "" or "s", vm.nHi,
 		vm.best and GM.Money(vm.best) or "—",
 		#rows == 0 and "" or " · neutral market live"))
 	ui.empty:SetText(#rows == 0
 		and (GM.XScope and GM.XScope()
-			and "no spreads past the 10% floor — the markets agree"
+			and "no mule runs past the margin + trip floors — "
+				.. "the markets agree"
 			or "no neutral market data yet — scan or poll a goblin house")
 		or "")
 	local maxScroll = math.max(0, #rows - VISIBLE)
@@ -149,10 +154,12 @@ function XU.Refresh(vm)
 			row:SetItem(r.id)
 			row.buy:SetText(GM.Money(r.buy))
 			row.sell:SetText(format("%s %s", r.dir, GM.Money(r.sell)))
-			row.gain:SetText("+" .. GM.Money(r.gain) .. "/ea")
-			row.pct:SetText(format("%d%%", math.floor(r.pct * 100 + 0.5)))
+			row.qty:SetText("×" .. r.qty)
+			row.gain:SetText(format("+%s · %d%%", GM.Money(r.gain),
+				math.floor(r.pct * 100 + 0.5)))
+			row.tot:SetText(GM.Money(r.tot))
 			row.vel:SetText(r.vel > 0
-				and format("%.1f/d", r.vel) or "—")
+				and format("%.1f", r.vel) or "—")
 			row.conf:SetText(r.conf)
 			row.conf:SetTextColor(GM.RGB(r.conf == "high"
 				and "pos" or "warn"))
