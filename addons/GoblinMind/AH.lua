@@ -1206,8 +1206,9 @@ function GM.AH.RestoreBook()
 		or GM.db.book) -- legacy flat book: no scope = accept once
 	if not (s and s.items) then
 		-- multi-house: no book for THIS scope means clear, not keep —
-		-- else a neutral book survives the walk back to the faction AH
-		GM.AH.book, GM.AH.bookT, GM.AH.bookKind = nil, nil, nil
+		-- else a neutral book survives the walk back to the faction AH.
+		-- bookT is a number-or-0 contract (BookAge compares blindly)
+		GM.AH.book, GM.AH.bookT, GM.AH.bookKind = nil, 0, nil
 		GM.AH.bookLots, GM.AH.bookLotsT = nil, nil
 		return
 	end
@@ -1355,7 +1356,7 @@ function GM.AH.FullScan()
 end
 
 function GM.AH.BookAge()
-	return GM.AH.bookT > 0 and (time() - GM.AH.bookT) or math.huge
+	return (GM.AH.bookT or 0) > 0 and (time() - GM.AH.bookT) or math.huge
 end
 
 -- freshest source wins: the live book is the authority only while
