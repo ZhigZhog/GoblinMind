@@ -37,6 +37,7 @@ local OPT_DEFAULTS = {
 			marketValueRecent = false,
 			marketValue = "withTrend", -- "withTrend" | "noTrend" | "none"
 			historical = false,
+			xMarket = true,           -- neutral-AH second opinion line
 			-- alt-realm entries registered for parity; no alt data on
 			-- a single-realm Forever scope, so they never populate
 			altMinBuyout = false,
@@ -450,6 +451,21 @@ local function P_VsTSM(t, id)
 	end
 end
 
+-- X.C second opinion: the neutral (goblin) market's own read of the
+-- same item — dimmed, its own vel, own label. A subdued sibling
+-- line, never a peer column: the faction price is the answer, this
+-- is the other market's answer
+local function P_XMarket(t, id)
+	local x = GM.XEntry and GM.XEntry(id, CtxKey(id))
+	local v = x and (x.mkt or x.p or x.mb)
+	if not v then return end
+	t:AddTextLine("Neutral market", GM.CC("textDim") .. MoneyFmt(v)
+		.. (x.vel and x.vel > 0
+			and (" · vel " .. (GM.VelRate and GM.VelRate(x.vel)
+				or x.vel) .. "/d")
+			or "") .. "|r")
+end
+
 local function P_Reset(t, id)
 	local e = GM.ItemEntry(id, CtxKey(id))
 	local rs = e and e.reset
@@ -711,6 +727,10 @@ local function BuildSections()
 					label = "Long-run price",
 					gloss = "Average over a longer stretch (up to 60 days on TSM data, 14 on your own scans).",
 					fn = P_Historical },
+				{ key = "xMarket", module = "AuctionDB", set = true, default = true,
+					label = "Neutral market",
+					gloss = "The goblin (neutral) auction house's own market price and sales rate. Shown dimmed — a second opinion, not the faction price.",
+					fn = P_XMarket },
 				{ key = "altMinBuyout", module = "AuctionDB", set = true, default = false, hidden = true, fn = function() end },
 				{ key = "altMarketValueRecent", module = "AuctionDB", set = true, default = false, hidden = true, fn = function() end },
 				{ key = "altMarketValue", module = "AuctionDB", set = "noTrend", default = "none", hidden = true, fn = function() end },

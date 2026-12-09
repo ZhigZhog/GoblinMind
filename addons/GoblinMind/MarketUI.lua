@@ -450,6 +450,17 @@ local function RefreshHeader(vm)
 		if entry.vel then tinsert(chips, "vel "
 			.. (GM.VelRate and GM.VelRate(entry.vel) or entry.vel) .. "/d") end
 	end
+	-- X.C second opinion — the neutral market's read rides the chip
+	-- row dimmed, own provenance, never styled like the faction chips
+	local x = vm.xentry
+	local xm = x and (x.mkt or x.mb)
+	if xm then
+		tinsert(chips, GM.CC("textDim") .. "neutral " .. GM.Money(xm)
+			.. (x.vel and x.vel > 0
+				and " · " .. (GM.VelRate and GM.VelRate(x.vel)
+					or x.vel) .. "/d"
+				or "") .. "|r")
+	end
 	if #chips == 0 then chips[1] = GM.CC("textDim")
 		.. "drop an item in the slot · shift-click one · /goblin [link]|r" end
 	mp.chips:SetText(table.concat(chips, GM.CC("textDim") .. "  ·  |r"))
@@ -569,12 +580,24 @@ local NUM_FIELDS = {
 	{ "recent", "Recent", function(e) return e.recent and GM.Money(e.recent) end },
 	{ "rmkt", "Region market", function(e) return e.rmkt and GM.Money(e.rmkt) end },
 	{ "src", "Source", function(e) return e._src or "emit" end },
+	-- the second market's block — rows answer from the neutral entry
+	-- (vm.xentry), blank when that market has no read on the item
+	{ "xmb", "Neutral buyout", function(e, x)
+		return x and x.mb and GM.Money(x.mb) end },
+	{ "xvel", "Neutral sales", function(e, x)
+		return x and x.vel and
+			(GM.VelRate and GM.VelRate(x.vel) or x.vel) .. "/d" end },
+	{ "xdiff", "Neutral vs mkt", function(e, x)
+		local m = e and (e.p or e.mkt)
+		local xm = x and (x.p or x.mkt)
+		return m and xm and m > 0
+			and format("%+.0f%%", (xm - m) / m * 100) end },
 }
 local function RefreshNumbers(vm)
 	local entry = vm.entry
 	for i, f in ipairs(NUM_FIELDS) do
 		local r = mp.numRows[i]
-		r.val:SetText(entry and tostring(f[3](entry) or "—") or "—")
+		r.val:SetText(entry and tostring(f[3](entry, vm.xentry) or "—") or "—")
 	end
 	if entry then
 		local bAge = vm.bookAge
@@ -773,6 +796,7 @@ local function Data()
 	return {
 		entry = id and (M.ctx and M.ctx.entry
 			or GM.ItemEntry(id)),
+		xentry = id and GM.XEntry and GM.XEntry(id),
 		hist = id and GM.History and GM.History.Points(id, WEEK),
 		marks = id and GM.Intel and GM.Intel.Mark
 			and GM.Intel.Mark(M.ctx and M.ctx.bookKey or id),
