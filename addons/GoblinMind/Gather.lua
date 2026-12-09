@@ -438,8 +438,8 @@ local function ShipRows()
 end
 
 local function PlayerFac()
-	local ok, f = pcall(UnitFactionGroup, "player")
-	if ok and f == "Horde" then return "H" end
+	local f = GM.Faction and GM.Faction()
+	if f == "Horde" then return "H" end
 	return "A"
 end
 

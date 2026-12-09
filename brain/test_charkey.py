@@ -352,6 +352,30 @@ check('Unknown Entity cannot persist a char key',
       g.GM.CharKeyQualified() == None)
 lua.execute('_NAME = "Zhig"')
 
+# "REALM-?" — the faction-dark variant — folds by realm instead
+books4 = lt(lua, {
+    'CAMWOWUS1Realm5PvE-?': {'t': 300, 'items': {1: {'mb': 9}}},
+    SCOPE: {'t': 100, 'items': {2: {'mb': 3}}},
+    'Realm-?': {'t': 50, 'items': {}},
+})
+check('faction-dark scope folds on realm match',
+      g.GM.CanonicalizeScopes(books4, newest) == True and
+      books4['CAMWOWUS1Realm5PvE-?'] is None and
+      books4[SCOPE].t == 300)
+check('doubly-dark Realm-? stays orphaned (unkeyable)',
+      books4['Realm-?'] is not None)
+
+# faction recovers from a book scope under the known realm —
+# UnitFactionGroup is nil in this stub, so Faction() must answer
+# from the SV, not fall to "?"
+lua.execute('GoblinMindSettings.books = {}')
+lua.execute('GoblinMindSettings.books["CAMWOWUS1Realm5PvE-Alliance"]'
+            ' = {t = 1, items = {}}')
+check('faction recovered from book scope suffix',
+      g.GM.Faction() == 'Alliance')
+check('Scope answers the canonical scope under dark faction API',
+      g.GM.Scope() == SCOPE)
+
 print('== command API dispatch ==')
 lua.execute('''
 _TEST = {}

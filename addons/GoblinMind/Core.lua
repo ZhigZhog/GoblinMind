@@ -870,6 +870,27 @@ function GM.IsSelfCharKey(key)
 	return realm == "" or krealm:gsub("%s", "") == realm:gsub("%s", "")
 end
 
+-- Player faction "Alliance"/"Horde". UnitFactionGroup can sit beside
+-- GetRealmName in the same dark-API window; recover the faction from
+-- the suffix of our own book scopes before accepting "?" — a scope
+-- built as "Realm-?" writes unkeyable books that nothing can read
+-- back (the -Alliance orphan class, one suffix over).
+function GM.Faction()
+	local f = UnitFactionGroup and UnitFactionGroup("player")
+	if f and f ~= "" and f ~= "?" then return f end
+	local realm = GM.RealmName()
+	if realm ~= "" and GM.db and GM.db.books then
+		local want = realm:gsub("%s", ""):lower()
+		for sc in pairs(GM.db.books) do
+			local r, fac = sc:match("^(.-)%-([A-Za-z]+)$")
+			if fac and r:gsub("%s", ""):lower() == want then
+				return fac
+			end
+		end
+	end
+	return "?"
+end
+
 -- Forever surnames: UnitName returns the base name ("Unstable") but
 -- mail delivery needs the full "Unstable Haberdasher". FirstName
 -- normalizes any form to the base for identity compares; FullName
@@ -1130,17 +1151,35 @@ function GM.CanonicalizeScopes(tbl, merge)
 			if realm == "" or realm == "Realm" then
 				orphans[#orphans + 1] = { sc = sc, fac = fac }
 			else
-				named[fac] = named[fac] or {}
-				named[fac][#named[fac] + 1] = sc
+				named[#named + 1] = {
+					sc = sc, fac = fac,
+					realm = realm:gsub("%s", ""):lower(),
+				}
+			end
+		else
+			-- "REALM-?" — faction API dark when the book wrote;
+			-- folds by unique same-realm named scope below
+			local r2 = sc:match("^(.-)%-%?$")
+			if r2 and r2 ~= "" and r2 ~= "Realm" then
+				orphans[#orphans + 1] = {
+					sc = sc, realm = r2:gsub("%s", ""):lower(),
+				}
 			end
 		end
 	end
 	local moved = false
 	for _, o in ipairs(orphans) do
-		local t = named[o.fac]
-		if t and #t == 1 then
-			tbl[t[1]] = merge(tbl[o.sc], tbl[t[1]])
-			if tbl[t[1]] then tbl[t[1]].scope = t[1] end
+		local cands = {}
+		for _, n in ipairs(named) do
+			if (o.fac and n.fac == o.fac)
+				or (o.realm and n.realm == o.realm) then
+				cands[#cands + 1] = n.sc
+			end
+		end
+		if #cands == 1 then
+			local k = cands[1]
+			tbl[k] = merge(tbl[o.sc], tbl[k])
+			if tbl[k] then tbl[k].scope = k end
 			tbl[o.sc] = nil
 			moved = true
 		end
@@ -1178,9 +1217,7 @@ function GM.Scope()
 		realm = GM.RealmName():gsub("%s", "")
 	end
 	if realm == "" then realm = "Realm" end
-	local faction = (UnitFactionGroup
-		and UnitFactionGroup("player")) or "?"
-	return realm .. "-" .. faction
+	return realm .. "-" .. GM.Faction()
 end
 
 -- Seconds since the newest upstream data the generated file used; nil if none.
