@@ -789,9 +789,12 @@ function PQ.SetItem(itemID, itemLink, key, mule)
 	PQ.itemFresh = true -- and outranks the armed plan's mode on rescan
 	-- inspecting an item must not erase work: a plan with unfinished
 	-- steps survives — the step list keeps running while the stats
-	-- pane shows the inspected item. Only a finished/empty plan clears.
-	if not (PQ.plan and PQ.stepIndex <= #PQ.plan.steps) then
+	-- pane shows the inspected item. A mule pin is new work though —
+	-- the armed plan was solved without the route's house tags and
+	-- advertised price, so it must NOT survive the pin.
+	if mule or not (PQ.plan and PQ.stepIndex <= #PQ.plan.steps) then
 		PQ.plan = nil
+		PQ.stepIndex = 1
 		PQ.lossConfirm = nil
 		PQ.venueConfirm = nil
 		PQ.venueWarn = nil
@@ -2034,13 +2037,19 @@ function PQ.Refresh(vm)
 				or step.kind == "destroy" and "VENDOR"
 				or step.kind == "vendsell" and "SELL"
 				or step.kind == "vendbuy" and "VENDOR" or "BUY")
+			-- venue tag: mule routes and confident verdicts name the
+			-- house this leg belongs to — the plan reads "BUY ·
+			-- FACTION / POST · BLACKWATER" instead of trusting memory
+			local tag = step.house and (GM.CC("textDim") .. " · "
+				.. (step.house == "neutral" and "BLACKWATER"
+					or "FACTION") .. "|r") or ""
 			if active then
-				row.act:SetText(GM.CC("accent") .. verb .. " ▶|r")
+				row.act:SetText(GM.CC("accent") .. verb .. " ▶|r" .. tag)
 			else
 				row.act:SetText(GM.CC(step.kind == "post" and "pos"
 					or step.kind == "cancel" and "warn"
 					or step.kind == "vendbuy" and "accent"
-					or step.kind == "skip" and "textDim" or "text") .. verb .. "|r")
+					or step.kind == "skip" and "textDim" or "text") .. verb .. "|r" .. tag)
 			end
 			if PQ.plan.mode then
 				-- live lookup FIRST: the emit bakes "item N" into
