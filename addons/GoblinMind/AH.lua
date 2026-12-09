@@ -144,8 +144,12 @@ end
 -- is layered because the client's unit API is unreliable here: the
 -- auctioneer's faction group if UnitFactionGroup answers for the
 -- interact unit, else the auctioneer's NAME against the known
--- Steamwheedle/neutral list. Every probe is captured into the SV so
--- a miss shows exactly what the client reported.
+-- Steamwheedle/neutral list, else the SUBZONE — Gadgetzan, Booty Bay
+-- and Everlook host only neutral houses, so any auctioneer there is
+-- neutral even when the client reports nothing at all (the live
+-- probe proved UnitFactionGroup never answers for AH NPCs here).
+-- Every probe is captured into the SV so a miss shows exactly what
+-- the client reported.
 local NEUTRAL_AUCTIONEERS = {
 	["Auctioneer Beardo"] = true,   -- Gadgetzan
 	["Auctioneer Grizzle"] = true,
@@ -153,6 +157,13 @@ local NEUTRAL_AUCTIONEERS = {
 	["Auctioneer Kresky"] = true,
 	["Auctioneer Cain"] = true,
 	["Auctioneer Graves"] = true,
+	["Auctioneer O'reely"] = true,  -- Booty Bay
+	["Auctioneer Grizzlin"] = true, -- Everlook
+}
+local NEUTRAL_SUBZONES = {
+	["Gadgetzan"] = true,
+	["Booty Bay"] = true,
+	["Everlook"] = true,
 }
 local HOUSE_UNITS = { "npc", "target", "mouseover" }
 local function HouseProbe()
@@ -177,14 +188,22 @@ function GM.AH.IsNeutralHouse()
 	local npc = probe.npc
 	if npc and npc.fac and npc.fac ~= ""
 		and npc.fac ~= "Alliance" and npc.fac ~= "Horde" then
+		probe.hit = "fac"
 		return true
 	end
 	-- name check across the units — auctioneer names are unique
 	for _, unit in ipairs(HOUSE_UNITS) do
 		local u = probe[unit]
 		if u and u.name and NEUTRAL_AUCTIONEERS[u.name] then
+			probe.hit = "name"
 			return true
 		end
+	end
+	-- subzone fallback — the goblin towns host no faction house, so
+	-- an open AH there is neutral regardless of what units report
+	if probe.sub and NEUTRAL_SUBZONES[probe.sub] then
+		probe.hit = "zone"
+		return true
 	end
 	return false
 end
