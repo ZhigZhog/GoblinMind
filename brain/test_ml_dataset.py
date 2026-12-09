@@ -39,6 +39,21 @@ class ScopeMigrationTests(unittest.TestCase):
         self.assertEqual(gb.canon_scopes({'-Alliance'})['-Alliance'],
                          '-Alliance')
 
+    def test_literal_and_faction_dark_aliases_fold(self):
+        # 'Realm-Alliance' — the client's literal realm fallback —
+        # folds like the empty form; 'REALM-?' (faction API dark)
+        # folds by unique same-realm named scope; 'Realm-?' is
+        # unkeyable on both axes and stays
+        canon = gb.canon_scopes({'Realm-Alliance', REALM,
+                                 'CAMWOWUS1Realm5PvE-?', 'Realm-?'})
+        self.assertEqual(canon['Realm-Alliance'], REALM)
+        self.assertEqual(canon['CAMWOWUS1Realm5PvE-?'], REALM)
+        self.assertEqual(canon['Realm-?'], 'Realm-?')
+        # a squashed-vs-spaced realm spelling still matches
+        spaced = 'CAMWOW US1 Realm 5 PvE-?'
+        self.assertEqual(gb.canon_scopes({spaced, REALM})[spaced],
+                         REALM)
+
     def test_fold_merges_without_double_count(self):
         hist = {'-Alliance': {'7': [[100, 5, 1, 1], [200, 6, 1, 1]],
                               '8': [[100, 9, 2, 1]]},
@@ -170,7 +185,10 @@ class EmitSaleScopeTests(unittest.TestCase):
             db = gb._parse_sv_tables(
                 (root / 'Data.lua').read_text(encoding='utf-8'),
                 ['GoblinMindDB'])['GoblinMindDB']
-        self.assertEqual(db['realms']['-Alliance']['items'][7].get('veln'), 1)
+        # the emitted realms key must canonicalize — the addon's
+        # healed GM.Scope() answers REALM, so a '-Alliance' emit would
+        # sit unread while the stale named scope answers
+        self.assertEqual(db['realms'][REALM]['items'][7].get('veln'), 1)
 
 
 class TieredRetentionTests(unittest.TestCase):

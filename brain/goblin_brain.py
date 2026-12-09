@@ -950,19 +950,30 @@ def ledger_sells(bychar):
 def canon_scopes(scopes):
     """{scope: canonical scope}. On Forever GetNormalizedRealmName can
     answer "", so GM.Scope() writes '-Alliance' while the realm's own
-    'CAMWOWUS1Realm5PvE-Alliance' goes quiet. An empty-realm scope maps
-    to the one named scope sharing its faction; with none, or several
-    (ambiguous), it stays its own scope."""
-    named = {}
+    'CAMWOWUS1Realm5PvE-Alliance' goes quiet; 'Realm-Alliance' is the
+    client's literal realm fallback and 'REALM-?' is the faction-dark
+    variant. An anonymous half maps to the one named scope matching
+    on the other axis (faction for realm-orphans, squashed realm for
+    faction-orphans); with none, or several (ambiguous), it stays its
+    own scope."""
+    def _nrm(s):
+        return re.sub(r'[^a-z0-9]', '', s.lower())
+    by_fac, by_realm = {}, {}
     for s in scopes:
         realm, sep, faction = s.rpartition('-')
-        if sep and realm:
-            named.setdefault(faction, set()).add(s)
+        if sep and faction != '?' and realm not in ('', 'Realm'):
+            by_fac.setdefault(faction, set()).add(s)
+            by_realm.setdefault(_nrm(realm), set()).add(s)
     out = {}
     for s in scopes:
         realm, sep, faction = s.rpartition('-')
-        same = named.get(faction, ())
-        out[s] = next(iter(same)) if sep and not realm and len(same) == 1 else s
+        same = ()
+        if sep:
+            if faction == '?' and realm not in ('', 'Realm'):
+                same = by_realm.get(_nrm(realm), ())
+            elif faction != '?' and realm in ('', 'Realm'):
+                same = by_fac.get(faction, ())
+        out[s] = next(iter(same)) if len(same) == 1 else s
     return out
 
 
@@ -2717,6 +2728,37 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 added += 1
             if added and save_sale_events(sales):
                 LOG.info('mesh: %d wire events folded into sales', added)
+    now = time.time()
+
+    # {scope: {iid: [[ts,mb,sup,n],...]}} keyed by canonical scope —
+    # every book scope aliasing the same realm writes one series
+    hist = load_book_hist(books_by_scope)
+    # fold sales against the same scope set as history, so an alias
+    # whose named realm only history knows still finds its events
+    sales = load_sale_events(set(hist) | set(books_by_scope))
+    # alias scopes (dark-API '-Alliance', the 'Realm-'/'-?' fallbacks,
+    # remote books under either spelling) fold into the canonical
+    # scope BEFORE the realms table builds — emitted realms keys must
+    # match what the addon's healed GM.Scope() answers, or the fresh
+    # book lands on a scope nobody reads while the stale named scope
+    # answers 18-day-old rows. History/sales scope names feed the
+    # alias map: the canonical realm may only exist there while every
+    # live book sits dark-API.
+    _bcanon = canon_scopes(set(books_by_scope) | set(hist) | set(sales)
+                         | set(drops_by_scope) | set(drop_acks_by_scope))
+    if any(k != v for k, v in _bcanon.items()):
+        folded = {}
+        for _s, _bs in books_by_scope.items():
+            folded.setdefault(_bcanon[_s], []).extend(_bs)
+        books_by_scope = folded
+        folded = {}
+        for _s, _d in drops_by_scope.items():
+            folded.setdefault(_bcanon[_s], _d)
+        drops_by_scope = folded
+        folded = {}
+        for _s, _a in drop_acks_by_scope.items():
+            folded.setdefault(_bcanon[_s], {}).update(_a)
+        drop_acks_by_scope = folded
     if not for_release:
         # push each scope's newest local book upstream — remote-flagged
         # (pulled) entries skip themselves inside
@@ -2728,14 +2770,6 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                              key=lambda x: x.get('t') or 0, default=None)
                       for s, bs in books_by_scope.items()
                       if any(b.get('lots') for b in bs)})
-    now = time.time()
-
-    # {scope: {iid: [[ts,mb,sup,n],...]}} keyed by canonical scope —
-    # every book scope aliasing the same realm writes one series
-    hist = load_book_hist(books_by_scope)
-    # fold sales against the same scope set as history, so an alias
-    # whose named realm only history knows still finds its events
-    sales = load_sale_events(set(hist) | set(books_by_scope))
     hist_scope = canon_scopes(set(hist) | set(books_by_scope))
     for scope, books in books_by_scope.items():
         sh = hist.setdefault(hist_scope[scope], {})
@@ -3069,8 +3103,9 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                          'cost': sig['c'], 'ev': sig['ev'],
                          'uc': sig['uc']}
                         for iid, it in rd['items'].items()
-                        for sig in (it.get('reset') or (),)
-                        if sig.get('ev') is not None
+                        for sig in (it.get('reset'),)
+                        if sig is not None
+                        and sig.get('ev') is not None
                         and isinstance(sig.get('veln'), (int, float))
                         and sig['veln'] >= 5
                         and sig.get('q') and sig.get('c')]
