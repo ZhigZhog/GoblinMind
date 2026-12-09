@@ -9,7 +9,7 @@
    "C:/path/to/WoW/_forever_/Interface/AddOns/GoblinMind_Data/Data.lua"
   ]
  },
- "_comment": "api block = the Blizzard Game Data feed \u2014 HOST-SIDE ONLY, optional. One install's credentials fan the dump out through the backend upload, so players never create API clients. Never ship or reuse someone else's credentials; abuse lands on their account. Only useful on realms Blizzard covers (private realms don't resolve \u2014 the block no-ops). realms maps our scope name to the connected-realm ID (0 = resolve via the realm index). Machine-local \u2014 never commit real secrets.",
+ "_comment": "api block = the Blizzard Game Data feed \u2014 HOST-SIDE ONLY, optional. One install's credentials fan the dump out through the backend upload, so players never create API clients. Never ship or reuse someone else's credentials; abuse lands on their account. realms maps our scope name to the connected-realm ID (0 = resolve via the realm index). houses maps a scope to [ruleset, house] \u2014 Forever hangs its AH off rulesets (namespace dynamic-forever-{region}); each ruleset's auctions index lists Alliance/Horde/Blackwater house IDs. Machine-local \u2014 never commit real secrets.",
  "api": {
   "namespace": "dynamic-us",
   "region": "us",
@@ -17,6 +17,11 @@
   "client_secret": "YOUR_CLIENT_SECRET",
   "realms": {
    "YOURREALM-Faction": 0
+  },
+  "houses": {
+   "CAMWOWUS1Realm5PvE-Alliance": [2, 111],
+   "CAMWOWUS1Realm5PvE-Horde": [2, 114],
+   "CAMWOWUS1Realm5PvE-Neutral": [2, 117]
   },
   "poll_minutes": 30
  },
