@@ -980,8 +980,13 @@ function PQ.Solve(asks, workID)
 		commodity = isCommodity,
 		owned = GM.BagCount(workID) + transit,
 		normal = (PQ.mule and PQ.mule.postUnit) or ev("normal"),
-		minP = ev("min"),
-		maxP = ev("max"),
+		-- a mule post prices to the OTHER market — the local ops'
+		-- min/max clamps and the faction cut don't apply there
+		minP = not PQ.mule and ev("min") or nil,
+		maxP = not PQ.mule and ev("max") or nil,
+		ahCut = PQ.mule and GM.Venue
+			and GM.Venue.Cut(PQ.mule.house) or nil,
+		fixedPost = PQ.mule ~= nil,
 		postCap = tonumber(aOps.postCap),
 		stackSize = tonumber(aOps.stackSize),
 		undercut = tonumber(ev("undercut")),
@@ -1463,9 +1468,11 @@ function PQ.SkipStep()
 				if plan.daysToClear and old > 0 then
 					plan.daysToClear = plan.daysToClear * s.qty / old
 				end
-				-- reprice to the book, TSM-style: cheapest minus undercut
+				-- reprice to the book, TSM-style: cheapest minus undercut.
+				-- A mule post is priced to the OTHER market — the local
+				-- book must not drag it back down
 				local uc = plan.undercut or 0
-				if cheapest and s.unit > cheapest - uc then
+				if cheapest and not PQ.mule and s.unit > cheapest - uc then
 					s.unit = math.max(1, cheapest - uc)
 				end
 				revenue = revenue + floor(s.unit * 0.95) * s.qty

@@ -45,7 +45,9 @@ function GM.Solver.Plan(asks, p50, p90, gold, vel, opts)
 	-- sniper collects the discount). Wall-undercut sits behind the
 	-- bait at near-market and sells the moment it clears
 	local wall, baitUnit = GM.Auctioning.Cheapest(asks)
-	if baitUnit then
+	-- fixedPost (mule routes): the target IS the other market's price —
+	-- the local book's bait/wall must not touch it
+	if baitUnit and not opts.fixedPost then
 		local ref = wall or baitUnit -- all-bait book: the drag itself
 		-- is the only reference left
 		if guard < ref then
