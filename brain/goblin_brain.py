@@ -799,6 +799,23 @@ HIST_PATH = os.path.join(os.path.dirname(
     os.path.abspath(__file__)), 'book_history.json')
 HIST_KEEP = 14 * 86400   # full-resolution book snapshots
 HIST_DAILY_KEEP = 90 * 86400  # daily-median tier (book_daily.json)
+HIST_KEEP_OVERRIDE = os.path.join(os.path.dirname(
+    os.path.abspath(__file__)), 'hist_keep.txt')
+
+
+def _hist_keep():
+    """Full-res retention in seconds. Default HIST_KEEP; a
+    `hist_keep.txt` beside this file holding one integer (days)
+    overrides it — the debug switch for retaining full-resolution
+    books beyond 14d (daily tier still rolls at its own bound)."""
+    try:
+        with open(HIST_KEEP_OVERRIDE, encoding='utf-8') as fh:
+            days = int(fh.read().strip())
+        if days > 0:
+            return days * 86400
+    except (OSError, ValueError):
+        pass
+    return HIST_KEEP
 VEL_DAYS = 7             # ledger window for sales/day
 _LUA_NUMBER = re.compile(r'-?\d+\.?\d*([eE][+-]?\d+)?')
 _LUA_WORD = re.compile(r'[A-Za-z_]\w*')
@@ -1045,7 +1062,7 @@ def roll_book_hist(hist, daily, now):
     re-run cannot double-count. `hist` is only read — cull_book_hist
     drops the rolled records once the daily tier is saved. Returns
     (records rolled, daily rows written, daily rows culled)."""
-    cutoff = now - HIST_KEEP
+    cutoff = now - _hist_keep()
     oldest = time.strftime('%Y-%m-%d',
                            time.gmtime(max(0, now - HIST_DAILY_KEEP)))
     rolled = written = culled = 0
@@ -1084,8 +1101,9 @@ def roll_book_hist(hist, daily, now):
 
 def cull_book_hist(hist, now):
     """Drop full-resolution records whose whole UTC day is older than
-    HIST_KEEP. Returns the number dropped."""
-    cutoff = now - HIST_KEEP
+    HIST_KEEP (or the hist_keep.txt override). Returns the number
+    dropped."""
+    cutoff = now - _hist_keep()
     dropped = 0
     for items in hist.values():
         for iid, recs in items.items():
