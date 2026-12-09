@@ -610,6 +610,9 @@ function PQ.Dequeue(how)
 		PQ.stepIndex = 1
 	elseif PQ.plan and PQ.stepIndex <= #PQ.plan.steps then
 		PQ.stepIndex = PQ.stepIndex + 1
+		if PQ.stepIndex > #PQ.plan.steps then
+			PQ.mule = nil -- route finished — don't re-pin stale solves
+		end
 	end
 	-- per-exit guard reset: confirms are per-step intent — a step
 	-- leaving must never spend them on its successor
@@ -622,6 +625,7 @@ function PQ.Dequeue(how)
 	if how == "clear" then
 		PQ.protectedOk = {}
 		PQ.itemFresh = nil
+		PQ.mule = nil
 	elseif how == "invalidate" then
 		PQ.protectedOk = {}
 	end
@@ -725,6 +729,11 @@ function PQ.Enqueue(plan)
 		if not step.qty then step.qty = 1 end
 	end
 	Build()
+	-- a plan for a different item supersedes the route pin — it
+	-- belongs to the item it was clicked for
+	if PQ.mule and plan.itemID and plan.itemID ~= PQ.itemID then
+		PQ.mule = nil
+	end
 	-- book binding: scan plans' buy legs price off the open house's
 	-- book — bind them so a different market can't execute them
 	if GM.AH.open then
@@ -784,6 +793,7 @@ function PQ.SetItem(itemID, itemLink, key, mule)
 	local ctx = GM.Ctx(itemID, itemLink, key)
 	if not ctx then return end
 	PQ.homeMode = false
+	local sameItem = ctx.id == PQ.itemID
 	PQ.itemID = ctx.id
 	PQ.ctx = ctx
 	-- ctx owns normalization: the key resolves (suffix-0 scans
@@ -793,7 +803,10 @@ function PQ.SetItem(itemID, itemLink, key, mule)
 	PQ.item = ctx.link
 	PQ.scan = nil
 	PQ.scanMode = nil -- retargeting supersedes "rerun last scan"
-	PQ.mule = mule -- X-Scan route pin: {buyHouse, house, postUnit}
+	-- X-Scan route pin: {buyHouse, house, postUnit} — survives
+	-- retargets to the SAME item (inspecting it in a tooltip or the
+	-- market pane isn't a new intent); a different item drops it
+	PQ.mule = mule or (sameItem and PQ.mule) or nil
 	PQ.itemFresh = true -- and outranks the armed plan's mode on rescan
 	-- inspecting an item must not erase work: a plan with unfinished
 	-- steps survives — the step list keeps running while the stats
@@ -1041,6 +1054,28 @@ function PQ.Solve(asks, workID)
 	-- buy legs are only executable while it's the open one
 	plan.house = GM.AH.open
 		and (GM.AH.neutralHouse and "neutral" or "faction") or nil
+	-- wrong-book buys: when the route's buy leg lives at the OTHER
+	-- house, this book's asks can't produce honest buy steps for it —
+	-- they'd execute stale or block on the binding. Strip them and
+	-- gate on travel; rescans at the buy house emit the real legs.
+	local openHouse = GM.AH.open
+		and (GM.AH.neutralHouse and "neutral" or "faction")
+	if mule and openHouse and mule.buyHouse
+		and mule.buyHouse ~= openHouse then
+		local kept, dropped = {}, false
+		for _, s in ipairs(plan.steps) do
+			if s.kind == "buy" then dropped = true
+			else tinsert(kept, s) end
+		end
+		if dropped then
+			tinsert(kept, 1, { kind = "note", verb = "TRAVEL",
+				itemID = workID, item = workLink, house = mule.buyHouse,
+				name = "buy leg is at the "
+					.. (mule.buyHouse == "neutral" and "Blackwater"
+						or "faction") .. " AH — travel and rescan" })
+			plan.steps = kept
+		end
+	end
 	-- goods owed to the bags ride the mailbox — insert a collect step
 	-- before the post leg whenever transit is expected (buys in this
 	-- plan OR the mirror already shows mail for the work item), so a
