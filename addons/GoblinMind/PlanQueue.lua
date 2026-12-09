@@ -1517,6 +1517,35 @@ local function DrawChart(entry, itemID)
 			"anchors: long-run · recent · live estimate",
 		}
 	end
+	-- X.B second opinion: the neutral market's own series on the same
+	-- axis — dimmed dots+segments so it reads as a sibling opinion,
+	-- never the primary line. Series mode draws its snapshot series;
+	-- anchor mode draws its own references at the same slots.
+	local xscope = GM.XScope and GM.XScope()
+	local xent = xscope and itemID
+		and GM.ItemEntryFor and GM.ItemEntryFor(xscope, itemID)
+	local xpts = {}
+	if seriesMode and xscope and itemID then
+		local t0 = time() - window
+		for _, p in ipairs(GM.History.PointsFor(xscope, itemID, window)) do
+			local x = (p.t - t0) / window
+			tinsert(xpts, { x = x < 0 and 0 or x > 1 and 1 or x, v = p.p })
+		end
+		if xent and xent.p then
+			tinsert(xpts, { x = 1.0, v = xent.p })
+		end
+		if #xpts >= 2 and ui.chart.tipLines then
+			tinsert(ui.chart.tipLines, "faint line: neutral market")
+		end
+	elseif not seriesMode and xent then
+		if xent.hist then tinsert(xpts, { x = 0.05, v = xent.hist }) end
+		if xent.recent and xent.recent ~= (xent.hist or 0) then
+			tinsert(xpts, { x = 0.5, v = xent.recent })
+		end
+		if xent.p or xent.mkt or xent.mb then
+			tinsert(xpts, { x = 0.95, v = xent.p or xent.mkt or xent.mb })
+		end
+	end
 	local fullWeek = seriesMode and window >= WEEK
 	ui.chart.title:SetText(
 		fullWeek and "PRICE · VOLUME · 7D"
@@ -1531,6 +1560,12 @@ local function DrawChart(entry, itemID)
 		lo = math.min(lo, p.v)
 		hi = math.max(hi, p.v)
 	end
+	-- the neutral series shares the axis — a second opinion only
+	-- means anything on a common scale
+	for _, p in ipairs(xpts) do
+		lo = math.min(lo, p.v)
+		hi = math.max(hi, p.v)
+	end
 	if hi == lo then hi = lo + 1 end
 	-- TradingView split: price line in the top region, metric readouts
 	-- below. Right gutter reserved for price labels so they never
@@ -1541,6 +1576,10 @@ local function DrawChart(entry, itemID)
 	local volBase, volTop = 16, 52
 	local function py(v) return priceBase + (v - lo) / (hi - lo) * (priceTop - priceBase) end
 	for i, p in ipairs(pts) do
+		p.px = pad + p.x * W
+		p.py = py(p.v)
+	end
+	for i, p in ipairs(xpts) do
 		p.px = pad + p.x * W
 		p.py = py(p.v)
 	end
@@ -1574,7 +1613,26 @@ local function DrawChart(entry, itemID)
 	if math.abs(priceBase - 6 - tagY) >= 14 then
 		GM.Widgets.ChartLabel(ui.chart, ui.art, gR, priceBase - 6, GM.Money(lo), "textDim", 10, "RIGHT")
 	end
+	-- neutral latest tag anchors in the gutter at its own y, dim —
+	-- suppressed when it would stack on the primary tag or scales
+	local xtagY = #xpts > 0 and xpts[#xpts].py - 5 or nil
+	if xtagY and math.abs(tagY - xtagY) >= 14
+		and math.abs(priceTop + 2 - xtagY) >= 14
+		and math.abs(priceBase - 6 - xtagY) >= 14 then
+		GM.Widgets.ChartLabel(ui.chart, ui.art, gR, xtagY,
+			GM.Money(xpts[#xpts].v), "textDim", 10, "RIGHT")
+	end
 
+	-- the second opinion paints UNDER the primary line
+	for i = 2, #xpts do
+		Segment(ui.chart, xpts[i - 1].px, xpts[i - 1].py,
+			xpts[i].px, xpts[i].py, "textDim")
+	end
+	for i, p in ipairs(xpts) do
+		if not seriesMode or i == 1 or i == #xpts then
+			Dot(ui.chart, p.px, p.py, 3, "textDim")
+		end
+	end
 	for i = 2, #pts do
 		Segment(ui.chart, pts[i - 1].px, pts[i - 1].py, pts[i].px, pts[i].py)
 	end
@@ -1607,6 +1665,17 @@ local function DrawChart(entry, itemID)
 		end
 		if entry.sup and entry.sup > 0 then
 			tinsert(reads, "DB listed " .. GM.Money(entry.sup * entry.p) .. "*")
+		end
+		-- neutral market's own mkt/vel — advisory second opinion, own
+		-- provenance, never folded into the primary readouts
+		local xm = xent and (xent.mkt or xent.mb)
+		if xm then
+			tinsert(reads, "neutral " .. GM.Money(xm)
+				.. (xent.vel and xent.vel > 0
+					and " · vel "
+						.. (GM.VelRate and GM.VelRate(xent.vel)
+							or xent.vel) .. "/d"
+					or ""))
 		end
 		if #reads > 0 then
 			GM.Widgets.ChartLabel(ui.chart, ui.art, pad, (volBase + volTop) / 2 - 4,
