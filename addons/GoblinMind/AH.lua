@@ -2146,6 +2146,16 @@ function GM.AH.Execute(step)
 		C_AuctionHouse.ConfirmCommoditiesPurchase(pc.itemID, pc.qty)
 		return true
 	elseif step.kind == "post" then
+		-- X.D venue guard: a step priced under one house's verdict
+		-- posting at the other warns and falls back — it proceeds at
+		-- the open house (the repriced/book path already self-corrects
+		-- to the open market) but never silently
+		local openHouse = GM.AH.neutralHouse and "neutral" or "faction"
+		if step.house and step.house ~= openHouse then
+			GM.Print(GM.CC("warn") .. format(
+				"venue verdict was the %s AH — posting here anyway",
+				step.house) .. "|r")
+		end
 		if pendingBatchPost then
 			GM.Print("waiting for the previous listing to be confirmed")
 			return false
