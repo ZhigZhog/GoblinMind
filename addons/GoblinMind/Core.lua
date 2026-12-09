@@ -1318,8 +1318,21 @@ function GM.XFaction()
 	return "Neutral"
 end
 
+-- The OTHER market's scope — position-aware: the neutral scope
+-- normally, the FACTION scope while standing at a goblin house (the
+-- active scope IS -Neutral there — comparing the market to itself
+-- manufactured phantom verdicts/spreads until X.D caught it). nil
+-- when no sibling market exists — never the own scope.
 function GM.XScope()
-	return GM.ScopeFac(GM.XFaction())
+	local s = GM.ScopeFac(GM.MarketFaction() == "Neutral"
+		and GM.Faction() or "Neutral")
+	if s and s ~= GM.Scope() then return s end
+end
+
+-- The sibling venue's house name for labels — "neutral" normally,
+-- "faction" standing at a goblin house. One semantic, one accessor.
+function GM.XHouse()
+	return GM.MarketFaction() == "Neutral" and "faction" or "neutral"
 end
 
 -- Emitted items for an arbitrary scope. The active scope keeps the
@@ -1421,8 +1434,7 @@ local itemEntry = GM.BucketMemo(function(key)
 		local s = GM.db and GM.db.books and GM.db.books[scope]
 		local be = s and s.items
 			and (s.items[bkKey or itemID]
-				or s.items[tostring(bkKey or itemID)]
-				or (bk and s.items[bk]))
+				or s.items[tostring(bkKey or itemID)])
 		if be then
 			book = { mb = be.mb,
 				mbx = be.mbx == -1 and math.huge or be.mbx,

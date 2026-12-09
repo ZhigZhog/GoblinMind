@@ -462,7 +462,9 @@ local function P_XMarket(t, id)
 	local e = GM.ItemEntry and GM.ItemEntry(id, CtxKey(id))
 	local suspect = GM.Venue and GM.Venue.SuspectSell
 		and GM.Venue.SuspectSell(id, v, e and (e.mkt or e.p))
-	t:AddTextLine("Neutral market", GM.CC("textDim") .. MoneyFmt(v)
+	t:AddTextLine(((GM.XHouse and GM.XHouse() or "neutral") == "neutral"
+			and "Neutral" or "Faction") .. " market",
+		GM.CC("textDim") .. MoneyFmt(v)
 		.. (x.vel and x.vel > 0
 			and (" · vel " .. (GM.VelRate and GM.VelRate(x.vel)
 				or x.vel) .. "/d")
@@ -733,8 +735,8 @@ local function BuildSections()
 					gloss = "Average over a longer stretch (up to 60 days on TSM data, 14 on your own scans).",
 					fn = P_Historical },
 				{ key = "xMarket", module = "AuctionDB", set = true, default = true,
-					label = "Neutral market",
-					gloss = "The goblin (neutral) auction house's own market price and sales rate. Shown dimmed — a second opinion, not the faction price.",
+					label = "Cross-market",
+					gloss = "The other auction house's own market price and sales rate — neutral at your faction AH, faction at a goblin house. Shown dimmed — a second opinion, not the local price.",
 					fn = P_XMarket },
 				{ key = "altMinBuyout", module = "AuctionDB", set = true, default = false, hidden = true, fn = function() end },
 				{ key = "altMarketValueRecent", module = "AuctionDB", set = true, default = false, hidden = true, fn = function() end },

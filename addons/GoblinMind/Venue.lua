@@ -40,16 +40,9 @@ local function confident(e)
 	return (e and e.veln or 0) >= MIN_VEL_EVENTS
 end
 
--- The OTHER house relative to where you'd post: normally the neutral
--- scope, but standing at a goblin house the active scope IS -Neutral —
--- the sibling then is the faction house. XScope alone self-compares
--- neutral-vs-neutral there, and the cut delta alone manufactures a
--- phantom 10% verdict.
-local function otherScope()
-	local xscope = GM.XScope and GM.XScope()
-	if xscope and xscope ~= GM.Scope() then return xscope end
-	return GM.ScopeFac and GM.ScopeFac(GM.Faction())
-end
+-- the OTHER market relative to position is GM.XScope() — position-
+-- aware since the goblin-house self-comparison fix: standing at a
+-- neutral house the sibling is the faction scope
 
 -- expected proceeds for qty units at a house: price × (1 − cut) −
 -- deposit. The deposit figure is house-blind here — the client's
@@ -81,7 +74,7 @@ function V.Best(itemID, qty)
 	local xHouse = atN and "faction" or "neutral"
 	local dep = GM.AH.DepositCost and GM.AH.DepositCost(itemID, qty) or 0
 	local ownNet = netProceeds(fp, V.Cut(ownHouse), qty, dep)
-	local xscope = otherScope()
+	local xscope = GM.XScope()
 	local x = xscope and GM.ItemEntryFor
 		and GM.ItemEntryFor(xscope, itemID)
 	local xp = x and (x.p or x.mkt or x.mb)
@@ -231,7 +224,7 @@ function V.Warn(step, key)
 		end
 		local here = GM.ItemEntry
 			and GM.ItemEntry(step.itemID, key)
-		local other = otherScope()
+		local other = GM.XScope()
 		local there = other and GM.ItemEntryFor
 			and GM.ItemEntryFor(other, step.itemID, key)
 		local ha, ta = here and here.mb, there and there.mb
@@ -259,7 +252,7 @@ end
 -- conf = "high" only when BOTH legs clear the veln floor.
 -- Read-only: surfaces flags, never plans.
 local function scanSpreads()
-	local xscope = otherScope()
+	local xscope = GM.XScope()
 	local t = GM.EmittedItems and GM.EmittedItems()
 	local xt = xscope and GM.EmittedItemsFor
 		and GM.EmittedItemsFor(xscope)
@@ -341,7 +334,7 @@ end
 local lastKey, lastRes
 function V.Spreads()
 	local scope = GM.Scope()
-	local xs = otherScope()
+	local xs = GM.XScope()
 	local gold = (GetMoney and GetMoney()) or 0
 	local key = format("%s|%s|%d|%d|%d",
 		tostring(scope), tostring(xs), floor(gold / 10000),

@@ -455,7 +455,9 @@ local function RefreshHeader(vm)
 	local x = vm.xentry
 	local xm = x and (x.mkt or x.mb)
 	if xm then
-		tinsert(chips, GM.CC("textDim") .. "neutral " .. GM.Money(xm)
+		tinsert(chips, GM.CC("textDim")
+			.. (GM.XHouse and GM.XHouse() or "neutral") .. " "
+			.. GM.Money(xm)
 			.. (x.vel and x.vel > 0
 				and " · " .. (GM.VelRate and GM.VelRate(x.vel)
 					or x.vel) .. "/d"
@@ -582,12 +584,12 @@ local NUM_FIELDS = {
 	{ "src", "Source", function(e) return e._src or "emit" end },
 	-- the second market's block — rows answer from the neutral entry
 	-- (vm.xentry), blank when that market has no read on the item
-	{ "xmb", "Neutral buyout", function(e, x)
+	{ "xmb", "Cross-market buyout", function(e, x)
 		return x and x.mb and GM.Money(x.mb) end },
-	{ "xvel", "Neutral sales", function(e, x)
+	{ "xvel", "Cross-market sales", function(e, x)
 		return x and x.vel and
 			(GM.VelRate and GM.VelRate(x.vel) or x.vel) .. "/d" end },
-	{ "xdiff", "Neutral vs mkt", function(e, x)
+	{ "xdiff", "Cross vs mkt", function(e, x)
 		local m = e and (e.p or e.mkt)
 		local xm = x and (x.p or x.mkt)
 		return m and xm and m > 0
@@ -666,8 +668,9 @@ local function RefreshIntel(vm)
 			.. "book stale — marks may be outdated|r")
 	end
 	if vm.xSuspect then
-		tinsert(lines, GM.CC("warn") .. "neutral price looks "
-			.. "manufactured — suspected laundering|r")
+		tinsert(lines, GM.CC("warn")
+			.. (GM.XHouse and GM.XHouse() or "neutral")
+			.. " price looks manufactured — suspected laundering|r")
 	end
 	if live and marks and marks.bait then
 		tinsert(lines, GM.CC("err") .. "bait lot live — cheapest ask is a drag|r")

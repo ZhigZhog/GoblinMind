@@ -178,7 +178,9 @@ function XU.Refresh(vm)
 		"%d route%s · %d confirmed · best %s total%s%s",
 		#rows, #rows == 1 and "" or "s", vm.nHi,
 		vm.best and GM.Money(vm.best) or "—",
-		#rows == 0 and "" or " · neutral market live",
+		#rows == 0 and "" or " · "
+			.. (GM.XHouse and GM.XHouse() or "neutral")
+			.. " market live",
 		(vm.nSus or 0) > 0
 			and format(" · %d laundering suspect%s hidden", vm.nSus,
 				vm.nSus == 1 and "" or "s") or ""))
@@ -186,7 +188,7 @@ function XU.Refresh(vm)
 		and (GM.XScope and GM.XScope()
 			and "no mule runs past the margin + trip floors — "
 				.. "the markets agree"
-			or "no neutral market data yet — scan or poll a goblin house")
+			or "no second-market data yet — scan or poll the other AH")
 		or "")
 	ui.list:SetItems(rows)
 end
@@ -220,4 +222,6 @@ end
 GM.View.Register("xscan", { class = "peer",
 	Show = XU.Show, Hide = XU.Hide, Toggle = XU.Toggle,
 	Refresh = XU.Refresh,
+	-- ×N sizes against player gold — repaint when it moves
+	events = { "PLAYER_MONEY" },
 	IsShown = function() return ui and ui.frame:IsShown() end })

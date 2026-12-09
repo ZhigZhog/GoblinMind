@@ -1010,10 +1010,7 @@ function PQ.Solve(asks, workID)
 		step.item = workLink
 		step.commodity = isCommodity
 	end
-	-- X.D venue tag: a confident verdict rides the post steps — the
-	-- Execute guard warns when the open house disagrees. Advisory
-	-- verdicts stay untagged (they can't carry a verdict)
-	-- a mule plan (X-Scan row) is the authoritative venue tag — buy
+	-- X.D venue tag: a mule plan (X-Scan row) is authoritative — buy
 	-- at the route's house, post the advertised price at the other.
 	-- Otherwise a confident verdict rides the post steps — the
 	-- Execute guard warns when the open house disagrees. Advisory
@@ -1586,7 +1583,9 @@ local function DrawChart(entry, itemID)
 			tinsert(xpts, { x = 1.0, v = xent.p })
 		end
 		if #xpts >= 2 and ui.chart.tipLines then
-			tinsert(ui.chart.tipLines, "faint line: neutral market")
+			tinsert(ui.chart.tipLines, "faint line: "
+				.. (GM.XHouse and GM.XHouse() or "neutral")
+				.. " market")
 		end
 	elseif not seriesMode and xent then
 		if xent.hist then tinsert(xpts, { x = 0.05, v = xent.hist }) end
@@ -1721,7 +1720,8 @@ local function DrawChart(entry, itemID)
 		-- provenance, never folded into the primary readouts
 		local xm = xent and (xent.mkt or xent.mb)
 		if xm then
-			tinsert(reads, "neutral " .. GM.Money(xm)
+			tinsert(reads, (GM.XHouse and GM.XHouse() or "neutral")
+				.. " " .. GM.Money(xm)
 				.. (xent.vel and xent.vel > 0
 					and " · vel "
 						.. (GM.VelRate and GM.VelRate(xent.vel)
