@@ -54,6 +54,19 @@ class ScopeMigrationTests(unittest.TestCase):
         self.assertEqual(gb.canon_scopes({spaced, REALM})[spaced],
                          REALM)
 
+    def test_neutral_scopes_stay_segregated(self):
+        # goblin-house books are their own market: '-Neutral' folds
+        # only into a named Neutral scope, never into the faction one
+        neutral = 'CAMWOWUS1Realm5PvE-Neutral'
+        canon = gb.canon_scopes({'-Neutral', neutral, '-Alliance', REALM})
+        self.assertEqual(canon['-Neutral'], neutral)
+        self.assertEqual(canon['-Alliance'], REALM)
+        self.assertEqual(canon[neutral], neutral)
+        # with no named Neutral scope the orphan keeps itself —
+        # folding it into the Alliance scope would merge two markets
+        self.assertEqual(gb.canon_scopes({'-Neutral', REALM})['-Neutral'],
+                         '-Neutral')
+
     def test_fold_merges_without_double_count(self):
         hist = {'-Alliance': {'7': [[100, 5, 1, 1], [200, 6, 1, 1]],
                               '8': [[100, 9, 2, 1]]},

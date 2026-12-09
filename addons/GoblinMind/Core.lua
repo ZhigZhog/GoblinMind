@@ -891,6 +891,19 @@ function GM.Faction()
 	return "?"
 end
 
+-- The market half of GM.Scope(): the player's faction normally,
+-- "Neutral" while standing at a goblin/neutral house. Those are
+-- cross-faction markets — their books, emits, and histories must
+-- stay their own scope or neutral scans poison the faction book's
+-- series (the dark-window -Alliance fold already showed what a
+-- mixed market does to the charts).
+function GM.MarketFaction()
+	if GM.AH and GM.AH.open and GM.AH.neutralHouse then
+		return "Neutral"
+	end
+	return GM.Faction()
+end
+
 -- Forever surnames: UnitName returns the base name ("Unstable") but
 -- mail delivery needs the full "Unstable Haberdasher". FirstName
 -- normalizes any form to the base for identity compares; FullName
@@ -1217,7 +1230,7 @@ function GM.Scope()
 		realm = GM.RealmName():gsub("%s", "")
 	end
 	if realm == "" then realm = "Realm" end
-	return realm .. "-" .. GM.Faction()
+	return realm .. "-" .. GM.MarketFaction()
 end
 
 -- Seconds since the newest upstream data the generated file used; nil if none.

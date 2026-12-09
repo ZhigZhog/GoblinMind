@@ -376,6 +376,22 @@ check('faction recovered from book scope suffix',
 check('Scope answers the canonical scope under dark faction API',
       g.GM.Scope() == SCOPE)
 
+# neutral-house scope segregation: a goblin AH scan must write its
+# own market scope, never the faction book. The sim doesn't load
+# AH.lua — drive the same state AUCTION_HOUSE_SHOW sets.
+lua.execute('GM.AH = GM.AH or {}'
+            ' GM.AH.open = true GM.AH.neutralHouse = true')
+check('neutral house switches the market scope',
+      g.GM.Scope() == 'CAMWOWUS1Realm5PvE-Neutral')
+check('player faction unchanged at a neutral house',
+      g.GM.Faction() == 'Alliance')
+lua.execute('GM.AH.open = false GM.AH.neutralHouse = nil')
+check('closing the AH restores the faction scope',
+      g.GM.Scope() == SCOPE)
+lua.execute('GM.AH.open = true GM.AH.neutralHouse = false')
+check('faction house keeps the faction scope',
+      g.GM.Scope() == SCOPE)
+
 print('== command API dispatch ==')
 lua.execute('''
 _TEST = {}
