@@ -92,6 +92,14 @@ function V.Best(itemID, qty)
 	end
 	local xNet = netProceeds(xp, V.Cut(xHouse), qty, dep)
 	local ownRate, xRate = own.vel or 0, x.vel or 0
+	-- a sibling price that exists only to move gold can't host a
+	-- verdict — house stays home, the why names the suspicion
+	if V.SuspectSell(itemID, xp, own.mkt or own.p) then
+		return { house = ownHouse, net = ownNet, vel = ownRate,
+			conf = "low", hasX = true, suspect = true,
+			why = format("%s price looks manufactured — laundering?",
+				xHouse) }
+	end
 	if not confident(x) then
 		-- a sibling read that can't carry a verdict is still worth
 		-- surfacing — as the advisory it is, not as a destination
@@ -122,6 +130,33 @@ end
 -- profit under ~5g isn't worth the flight to the other house.
 local MIN_SPREAD = 0.10
 local MIN_TOT = 50000
+
+-- Laundering detection: a "spread" whose sell side is >20× the
+-- buy-side market AND >50× vendor isn't demand — it's a gold
+-- transfer parked on a junk item (the classic cross-faction wash:
+-- list trash at 5g on Blackwater, the accomplice buys it). Bait is
+-- always vendor-floor stock — real goods hold value across houses,
+-- so the double-anchor check can't flag a legitimately dear item.
+local LAUNDER_MULT = 20
+local LAUNDER_VENDOR = 50
+
+-- Is this sell price manufactured? Needs at least one real anchor
+-- (buy-side market, vendor floor) — and EVERY anchor present must
+-- fail to clear the multiple. No anchors → no evidence → not suspect.
+function V.SuspectSell(itemID, sellPrice, anchorMkt)
+	if not (sellPrice and sellPrice > 0) then return false end
+	local vendor = GM.VendorSellPrice and GM.VendorSellPrice(itemID)
+	local ev = false
+	if vendor and vendor > 0 then
+		if sellPrice <= vendor * LAUNDER_VENDOR then return false end
+		ev = true
+	end
+	if anchorMkt and anchorMkt > 0 then
+		if sellPrice <= anchorMkt * LAUNDER_MULT then return false end
+		ev = true
+	end
+	return ev
+end
 
 -- The planner's venue warning — the armed-step gate. Returns warn
 -- text when the open house is the WRONG venue for the armed step:
@@ -178,7 +213,7 @@ function V.Spreads()
 	local t = GM.EmittedItems and GM.EmittedItems()
 	local xt = xscope and GM.EmittedItemsFor
 		and GM.EmittedItemsFor(xscope)
-	if not (t and xt) then return {} end
+	if not (t and xt) then return {}, 0 end
 	local gold = (GetMoney and GetMoney()) or 0
 	-- e is the own-market row, x the sibling — venue names/cuts bind
 	-- by position: at a goblin house own IS neutral
@@ -186,7 +221,7 @@ function V.Spreads()
 	local ownL, xL = atN and "N" or "F", atN and "F" or "N"
 	local ownCut = V.Cut(atN and "neutral" or "faction")
 	local xCut = V.Cut(atN and "faction" or "neutral")
-	local out = {}
+	local out, nSuspect = {}, 0
 	for id, e in pairs(t) do
 		if type(id) == "number" and e then
 			local x = xt[id]
@@ -199,31 +234,37 @@ function V.Spreads()
 				local xSell = xp * (1 - xCut)
 				local gO2X = oAsk and xSell - oAsk
 				local gX2O = xAsk and oSell - xAsk
-				local dir, buy, sell, gain, bSup, sVel
+				local dir, buy, sell, gain, bSup, sVel, bMkt
 				if gO2X and (not gX2O or gO2X >= gX2O) then
 					dir = "b" .. ownL .. ">s" .. xL
 					buy, sell, gain = oAsk, xSell, gO2X
-					bSup, sVel = e.sup, x.vel or 0
+					bSup, sVel, bMkt = e.sup, x.vel or 0, e.mkt or e.p
 				elseif gX2O then
 					dir = "b" .. xL .. ">s" .. ownL
 					buy, sell, gain = xAsk, oSell, gX2O
-					bSup, sVel = x.sup, e.vel or 0
+					bSup, sVel, bMkt = x.sup, e.vel or 0, x.mkt or x.p
 				end
 				if gain and buy and buy > 0
 					and gain / buy >= MIN_SPREAD then
-					local qty = math.min(floor(gold / buy),
-						math.max(floor(sVel), 1))
-					if bSup then qty = math.min(qty, bSup) end
-					local tot = gain * qty
-					if qty >= 1 and tot >= MIN_TOT then
-						out[#out + 1] = {
-							id = id, dir = dir, buy = buy, sell = sell,
-							qty = qty, gain = gain, tot = tot,
-							pct = gain / buy,
-							vel = math.min(e.vel or 0, x.vel or 0),
-							conf = (confident(e) and confident(x))
-								and "high" or "low",
-						}
+					-- a sell side that only exists to move gold isn't
+					-- a route — count it, don't list it
+					if V.SuspectSell(id, sell, bMkt) then
+						nSuspect = nSuspect + 1
+					else
+						local qty = math.min(floor(gold / buy),
+							math.max(floor(sVel), 1))
+						if bSup then qty = math.min(qty, bSup) end
+						local tot = gain * qty
+						if qty >= 1 and tot >= MIN_TOT then
+							out[#out + 1] = {
+								id = id, dir = dir, buy = buy,
+								sell = sell, qty = qty, gain = gain,
+								tot = tot, pct = gain / buy,
+								vel = math.min(e.vel or 0, x.vel or 0),
+								conf = (confident(e) and confident(x))
+									and "high" or "low",
+							}
+						end
 					end
 				end
 			end
@@ -233,5 +274,5 @@ function V.Spreads()
 		if a.tot ~= b.tot then return a.tot > b.tot end
 		return a.pct > b.pct
 	end)
-	return out
+	return out, nSuspect
 end

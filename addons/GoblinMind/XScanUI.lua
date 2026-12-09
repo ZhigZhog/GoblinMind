@@ -118,14 +118,17 @@ end
 -- view-model: the ranked mule routes plus the summary aggregates —
 -- all model reads, no frame writes
 local function Data()
-	local rows = (GM.Venue and GM.Venue.Spreads) and GM.Venue.Spreads()
-		or {}
+	local rows, nSus = 0, 0
+	if GM.Venue and GM.Venue.Spreads then
+		rows, nSus = GM.Venue.Spreads()
+	end
+	rows = rows or {}
 	local best, nHi = nil, 0
 	for _, r in ipairs(rows) do
 		if not best or r.tot > best then best = r.tot end
 		if r.conf == "high" then nHi = nHi + 1 end
 	end
-	return { rows = rows, best = best, nHi = nHi }
+	return { rows = rows, best = best, nHi = nHi, nSus = nSus }
 end
 
 function XU.Refresh(vm)
@@ -133,10 +136,13 @@ function XU.Refresh(vm)
 	vm = vm or Data()
 	local rows = vm.rows
 	ui.summary:SetText(format(
-		"%d route%s · %d confirmed · best %s total%s",
+		"%d route%s · %d confirmed · best %s total%s%s",
 		#rows, #rows == 1 and "" or "s", vm.nHi,
 		vm.best and GM.Money(vm.best) or "—",
-		#rows == 0 and "" or " · neutral market live"))
+		#rows == 0 and "" or " · neutral market live",
+		(vm.nSus or 0) > 0
+			and format(" · %d laundering suspect%s hidden", vm.nSus,
+				vm.nSus == 1 and "" or "s") or ""))
 	ui.empty:SetText(#rows == 0
 		and (GM.XScope and GM.XScope()
 			and "no mule runs past the margin + trip floors — "

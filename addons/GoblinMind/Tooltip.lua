@@ -459,11 +459,16 @@ local function P_XMarket(t, id)
 	local x = GM.XEntry and GM.XEntry(id, CtxKey(id))
 	local v = x and (x.mkt or x.p or x.mb)
 	if not v then return end
+	local e = GM.ItemEntry and GM.ItemEntry(id, CtxKey(id))
+	local suspect = GM.Venue and GM.Venue.SuspectSell
+		and GM.Venue.SuspectSell(id, v, e and (e.mkt or e.p))
 	t:AddTextLine("Neutral market", GM.CC("textDim") .. MoneyFmt(v)
 		.. (x.vel and x.vel > 0
 			and (" · vel " .. (GM.VelRate and GM.VelRate(x.vel)
 				or x.vel) .. "/d")
-			or "") .. "|r")
+			or "")
+		.. (suspect and (GM.CC("warn") .. " · laundering?|r") or "")
+		.. "|r")
 end
 
 local function P_Reset(t, id)

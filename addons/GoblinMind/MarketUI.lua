@@ -665,6 +665,10 @@ local function RefreshIntel(vm)
 		tinsert(lines, GM.CC("textDim")
 			.. "book stale — marks may be outdated|r")
 	end
+	if vm.xSuspect then
+		tinsert(lines, GM.CC("warn") .. "neutral price looks "
+			.. "manufactured — suspected laundering|r")
+	end
 	if live and marks and marks.bait then
 		tinsert(lines, GM.CC("err") .. "bait lot live — cheapest ask is a drag|r")
 	end
@@ -793,10 +797,17 @@ end
 -- fallback dot series, and mb bounds were dead code
 local function Data()
 	local id = M.itemID
+	local xentry = id and GM.XEntry and GM.XEntry(id)
+	local entry = id and (M.ctx and M.ctx.entry or GM.ItemEntry(id))
 	return {
-		entry = id and (M.ctx and M.ctx.entry
-			or GM.ItemEntry(id)),
-		xentry = id and GM.XEntry and GM.XEntry(id),
+		entry = entry,
+		xentry = xentry,
+		-- laundering flag: the sibling market's price vs THIS
+		-- market's truth — a manufactured sell price isn't data
+		xSuspect = id and GM.Venue and GM.Venue.SuspectSell
+			and GM.Venue.SuspectSell(id,
+				xentry and (xentry.p or xentry.mkt or xentry.mb),
+				entry and (entry.mkt or entry.p)),
 		hist = id and GM.History and GM.History.Points(id, WEEK),
 		marks = id and GM.Intel and GM.Intel.Mark
 			and GM.Intel.Mark(M.ctx and M.ctx.bookKey or id),
