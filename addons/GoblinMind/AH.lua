@@ -139,9 +139,30 @@ local function PollResults(itemID, waited)
 	else GM.AH.CollectItemAsks() end
 end
 
+-- Goblin houses are cross-faction markets — a scan there must land
+-- in the realm's "-Neutral" scope, never the faction book. The
+-- auctioneer's faction group names the house: anything that isn't
+-- Alliance/Horde counts as neutral (cartel names included). Read at
+-- AUCTION_HOUSE_SHOW while the interact unit is still targeted.
+local function HouseFactionGroup()
+	if not UnitFactionGroup then return nil end
+	for _, unit in ipairs({ "npc", "target", "mouseover" }) do
+		local fac = UnitFactionGroup(unit)
+		if fac and fac ~= "" then return fac end
+	end
+end
+function GM.AH.IsNeutralHouse()
+	local fac = HouseFactionGroup()
+	return fac ~= nil and fac ~= "Alliance" and fac ~= "Horde"
+end
+
 f:SetScript("OnEvent", function(_, event, ...)
 	if event == "AUCTION_HOUSE_SHOW" then
 		GM.AH.open = true
+		-- market scope switches to the house BEFORE its book restores —
+		-- a neutral house loads "-Neutral" data, faction stays clean
+		GM.AH.neutralHouse = GM.AH.IsNeutralHouse()
+		GM.AH.RestoreBook()
 		-- follow the Blizzard AH window like a normal panel
 		GM.PlanQueue.Show()
 		-- auto-scan only when no book exists or it's a day old — full
@@ -161,6 +182,10 @@ f:SetScript("OnEvent", function(_, event, ...)
 		end
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		GM.AH.open = false
+		GM.AH.neutralHouse = nil
+		-- the in-memory book was the house's — put the faction book
+		-- back so post-close reads stop quoting the neutral market
+		GM.AH.RestoreBook()
 		CancelFinish()
 		GM.AH.asks = nil
 		local pc = GM.AH.pendingConfirm
@@ -1146,7 +1171,13 @@ function GM.AH.RestoreBook()
 	local s = GM.db and (
 		(GM.db.books and GM.db.books[GM.Scope()])
 		or GM.db.book) -- legacy flat book: no scope = accept once
-	if not (s and s.items) then return end
+	if not (s and s.items) then
+		-- multi-house: no book for THIS scope means clear, not keep —
+		-- else a neutral book survives the walk back to the faction AH
+		GM.AH.book, GM.AH.bookT, GM.AH.bookKind = nil, nil, nil
+		GM.AH.bookLots, GM.AH.bookLotsT = nil, nil
+		return
+	end
 	local book = {}
 	for id, e in pairs(s.items) do
 		book[tonumber(id) or id] = { mb = e.mb,
