@@ -1606,12 +1606,33 @@ def _api_book(data, now):
     return {'t': now, 'items': items, 'lots': lots, 'api': True}
 
 
+# Forever scope -> ruleset id. The tag rides the realm part's tail:
+# 'CAMWOWUS1Realm5PvE-Alliance' -> PvE -> ruleset 2. RPPVP must test
+# before RP/PVP — 'RPPVP' ends with both.
+FOREVER_RULESET_TAGS = (('RPPVP', 15), ('PVE', 2), ('PVP', 1), ('RP', 3))
+FOREVER_HOUSE_GROUPS = {
+    'alliance': 'Alliance Auction House',
+    'horde': 'Horde Auction House',
+    'neutral': 'Blackwater Auction House',
+}
+
+
+def api_scope_ruleset(scope):
+    """Ruleset id from a Forever scope's realm tag, or None when the
+    scope isn't Forever-shaped ('Icecrown-Alliance' etc.)."""
+    realm = str(scope).rsplit('-', 1)[0].upper()
+    for tag, rs in FOREVER_RULESET_TAGS:
+        if realm.endswith(tag):
+            return rs
+    return None
+
+
 def api_house_map(cfg):
     """feeds.json api 'houses' block -> {scope: (ruleset, house)}.
     Forever hangs its AH off rulesets, not realms — each ruleset's
     auctions index lists houses by faction (Alliance/Horde/
-    Blackwater). Value shape: [ruleset, house] or
-    {ruleset, house}."""
+    Blackwater). Value shape: [ruleset, house] or {ruleset, house};
+    'auto' resolves via api_resolve_houses below."""
     out = {}
     for scope, spec in (cfg.get('houses') or {}).items():
         if isinstance(spec, (list, tuple)) and len(spec) == 2:
@@ -1627,6 +1648,127 @@ def api_house_map(cfg):
     return out
 
 
+def api_house_index(cfg, rs):
+    """ruleset's auction-house index -> {house name: [ids]}, cached in
+    api_state for a day — Blizzard's numbering is stable, but nobody
+    documented it, so the index is fetched rather than assumed."""
+    st = _load_api_state()
+    cache = (st.get('house_index') or {}).get(str(rs)) or {}
+    if cache.get('at', 0) > time.time() - 86400 and cache.get('groups'):
+        return {g: list(ids) for g, ids in cache['groups'].items()}
+    idx = _api_get(cfg, '/data/wow/ruleset/%d/auctions/' % rs,
+                   {'namespace': cfg.get('namespace', 'dynamic-us'),
+                    'locale': 'en_US'})
+    groups = {}
+    for h in idx.get('auctions', []):
+        name = h.get('name') or ''
+        groups.setdefault(name, []).append(int(h['id']))
+    st = _load_api_state()
+    st.setdefault('house_index', {})[str(rs)] = {
+        'at': int(time.time()), 'groups': groups}
+    _save_api_state(st)
+    return groups
+
+
+def api_house_match(cfg, rs, hids, book_items):
+    """Score each candidate house against a local book — the fraction
+    of the book's priced items whose dump min-buyout agrees within
+    15%. One dump per candidate; the caller decides the threshold."""
+    scored = []
+    for hid in hids:
+        d = _api_get(cfg, '/data/wow/ruleset/%d/auctions/%d' % (rs, hid),
+                     {'namespace': cfg.get('namespace', 'dynamic-us'),
+                      'locale': 'en_US'})
+        amb = {}
+        for a in d.get('auctions', []):
+            iid = (a.get('item') or {}).get('id')
+            u = a.get('unit_price')
+            if u is None:
+                bo = a.get('buyout') or 0
+                q = int(a.get('quantity') or 1)
+                u = bo / q if bo else None
+            if iid and u:
+                amb[iid] = min(amb.get(iid, float('inf')), u)
+        hit = sum(1 for iid, mb in book_items.items()
+                  if iid in amb
+                  and abs(amb[iid] - mb) / max(amb[iid], 1) < 0.15)
+        scored.append((hit, hid))
+    scored.sort(reverse=True)
+    return scored
+
+
+def api_resolve_houses(cfg, scopes, books_hint):
+    """'auto' house resolution — adapt the artifact to the data: a
+    scope's own book (a local scan, or a backend-pulled book which is
+    market truth by construction) fingerprints its market; the
+    ruleset's faction houses are scored against it and the winner
+    pins. Scopes without a book resolve by cluster ordinal — the
+    index groups houses (A,H,B) per shard cluster, so a pinned
+    Alliance house at ordinal i means Horde and Blackwater at ordinal
+    i serve the same market. Pins persist in api_state.house_ids —
+    explicit `houses` config always wins. Returns scopes resolved
+    this pass."""
+    st = _load_api_state()
+    pinned = st.setdefault('house_ids', {})
+    resolved = {}
+    # pass 1: data-match every auto scope that has a book
+    for scope in scopes:
+        if scope in pinned:
+            continue
+        rs = api_scope_ruleset(scope)
+        fac = str(scope).rsplit('-', 1)[-1].lower()
+        group = FOREVER_HOUSE_GROUPS.get(fac)
+        book = (books_hint or {}).get(scope) or {}
+        items = {int(k): (v.get('mb') or 0) for k, v in
+                 (book.get('items') or {}).items()
+                 if (v or {}).get('mb')}
+        if rs is None or group is None or not items:
+            continue
+        groups = api_house_index(cfg, rs)
+        cands = groups.get(group) or []
+        if not cands:
+            continue
+        scored = api_house_match(cfg, rs, cands, items)
+        best, runner = scored[0], scored[1] if len(scored) > 1 else (0, 0)
+        # decisive: >=40% of the book agrees AND clearly ahead of the
+        # runner-up — a weak winner means the baseline book is stale
+        if best[0] >= max(50, len(items) * 0.4) and best[0] >= runner[0] * 1.5:
+            pinned[scope] = [rs, best[1]]
+            resolved[scope] = (rs, best[1])
+            LOG.info('api house auto: %s -> ruleset %d house %d '
+                     '(%d/%d items agree)', scope, rs, best[1],
+                     best[0], len(items))
+    # pass 2: ordinal inference for bookless scopes — same-ordinal
+    # houses across the ruleset's faction groups form a cluster
+    for scope in scopes:
+        if scope in pinned:
+            continue
+        rs = api_scope_ruleset(scope)
+        fac = str(scope).rsplit('-', 1)[-1].lower()
+        group = FOREVER_HOUSE_GROUPS.get(fac)
+        if rs is None or group is None:
+            continue
+        groups = api_house_index(cfg, rs)
+        siblings = groups.get(group) or []
+        for pscope, (prs, phid) in list(pinned.items()):
+            if prs != rs:
+                continue
+            for gname, ids in groups.items():
+                if phid in ids and ids.index(phid) < len(siblings):
+                    pinned[scope] = [rs, siblings[ids.index(phid)]]
+                    resolved[scope] = (rs, siblings[ids.index(phid)])
+                    LOG.info('api house auto: %s -> ruleset %d house %d '
+                             '(cluster ordinal from %s)', scope, rs,
+                             siblings[ids.index(phid)], pscope)
+                    break
+            else:
+                continue
+            break
+    if resolved:
+        _save_api_state(st)
+    return resolved
+
+
 def api_poll(cfg=None):
     """Pull each configured auction dump — connected-realm on retail,
     ruleset-house on Forever — and store the newest snapshot in
@@ -1636,7 +1778,20 @@ def api_poll(cfg=None):
     if not cfg.get('client_id'):
         return {}
     realm_map = api_resolve_realms(cfg)
+    # explicit config > api_state pin > auto-resolve. Auto scopes use
+    # whatever books this install already holds — backend pulls are
+    # market truth, so a fresh install resolves on its first pull.
     house_map = api_house_map(cfg)
+    pinned = {s: tuple(v) for s, v in
+              (_load_api_state().get('house_ids') or {}).items()}
+    for s, rh in pinned.items():
+        house_map.setdefault(s, rh)
+    auto = [s for s, v in (cfg.get('houses') or {}).items()
+            if v == 'auto' or v is True]
+    unresolved = [s for s in auto if s not in house_map]
+    if unresolved:
+        resolved = api_resolve_houses(cfg, unresolved, api_books())
+        house_map.update(resolved)
     if not realm_map and not house_map:
         return {}
     now = int(time.time())

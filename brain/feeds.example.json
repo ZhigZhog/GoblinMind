@@ -19,10 +19,11 @@
    "YOURREALM-Faction": 0
   },
   "houses": {
-   "CAMWOWUS1Realm5PvE-Alliance": [2, 111],
-   "CAMWOWUS1Realm5PvE-Horde": [2, 114],
-   "CAMWOWUS1Realm5PvE-Neutral": [2, 117]
+   "CAMWOWUS1Realm5PvE-Alliance": "auto",
+   "CAMWOWUS1Realm5PvE-Horde": "auto",
+   "CAMWOWUS1Realm5PvE-Neutral": "auto"
   },
+  "_comment_houses": "houses: [ruleset, house] pins an exact house; 'auto' makes the install figure it out — ruleset and faction come from the scope name, then the install's own book (a scan or a backend pull — both are market truth) is scored against the ruleset's house dumps and the decisive winner pins to api_state. Bookless sibling scopes resolve by cluster ordinal once one house is known. Re-resolution happens automatically when api_state has no pin — explicit pins never re-resolve.",
   "poll_minutes": 30
  },
  "_comment_backend": "backend block = the crowdsourced GoblinMind feed (WoWVault/Proposals/api-feed-proposal.md). url points at a goblin_server.py instance; the bearer token auto-registers into api_state.json on first use \u2014 no player setup, no shipped secret. scopes = your GM.Scope() names. upload=false makes a read-only client. Machine-local \u2014 never shipped. key = the shared secret ONLY when the host gates registration via goblin_server.json (trusted LAN default); open backends leave it unset.",
