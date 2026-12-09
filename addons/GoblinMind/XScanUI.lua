@@ -195,10 +195,14 @@ function XU.Toggle()
 	if ui.frame:IsShown() then ui.frame:Hide() else XU.Show() end
 end
 
--- repaint when item names/icons resolve asynchronously
+-- repaint when item names/icons resolve asynchronously — the scan
+-- touches hundreds of items, so resolution storms in per-item
+-- bursts; coalesce to one repaint instead of a refresh per resolve
 if GM.OnItemInfoLoaded then
 	GM.OnItemInfoLoaded(function()
-		if ui and ui.frame and ui.frame:IsShown() then XU.Refresh() end
+		if ui and ui.frame and ui.frame:IsShown() then
+			GM.Time.Coalesced("xscan-ii", 0.3, XU.Refresh)
+		end
 	end)
 end
 

@@ -142,20 +142,36 @@ local LAUNDER_VENDOR = 50
 
 -- Is this sell price manufactured? Needs at least one real anchor
 -- (buy-side market, vendor floor) — and EVERY anchor present must
--- fail to clear the multiple. No anchors → no evidence → not suspect.
+-- fail to clear the multiple. No anchors → no evidence → fall back
+-- to the memoized verdict (WoW evicts GetItemInfo under pressure;
+-- re-judging on missing anchors is what flipped the scan between
+-- two states frame to frame).
+local suspectMemo = {}
 function V.SuspectSell(itemID, sellPrice, anchorMkt)
-	if not (sellPrice and sellPrice > 0) then return false end
+	if not (sellPrice and sellPrice > 0) then
+		return suspectMemo[itemID] or false
+	end
 	local vendor = GM.VendorSellPrice and GM.VendorSellPrice(itemID)
 	local ev = false
 	if vendor and vendor > 0 then
-		if sellPrice <= vendor * LAUNDER_VENDOR then return false end
+		if sellPrice <= vendor * LAUNDER_VENDOR then
+			suspectMemo[itemID] = false
+			return false
+		end
 		ev = true
 	end
 	if anchorMkt and anchorMkt > 0 then
-		if sellPrice <= anchorMkt * LAUNDER_MULT then return false end
+		if sellPrice <= anchorMkt * LAUNDER_MULT then
+			suspectMemo[itemID] = false
+			return false
+		end
 		ev = true
 	end
-	return ev
+	if ev then
+		suspectMemo[itemID] = true
+		return true
+	end
+	return suspectMemo[itemID] or false
 end
 
 -- The planner's venue warning — the armed-step gate. Returns warn
