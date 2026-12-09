@@ -154,13 +154,23 @@ local LAUNDER_VENDOR = 50
 -- can't reverse it, but fresh evidence always re-judges.
 local suspectMemo = {}
 local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
+-- Forever throws (not nils) on unresolvable item ids — an unguarded
+-- call inside the scan turns every bad id into a per-bucket error
+local function infoResolved(id)
+	if not GetInfo then return false end
+	local ok, r = pcall(GetInfo, id)
+	return ok and r ~= nil
+end
 function V.SuspectSell(itemID, sellPrice, anchorMkt)
 	if not (sellPrice and sellPrice > 0) then
 		return suspectMemo[itemID] or false
 	end
-	local resolved = GetInfo and GetInfo(itemID) ~= nil
-	local vendor = resolved and GM.VendorSellPrice
-		and GM.VendorSellPrice(itemID)
+	local resolved = infoResolved(itemID)
+	local vendor
+	if resolved and GM.VendorSellPrice then
+		local ok, v = pcall(GM.VendorSellPrice, itemID)
+		vendor = ok and v or nil
+	end
 	if vendor and vendor > 0
 		and sellPrice <= vendor * LAUNDER_VENDOR then
 		suspectMemo[itemID] = false
@@ -298,12 +308,23 @@ local function scanSpreads()
 	return { out, nSuspect }
 end
 
--- the whole emitted table + suspect checks are a real scan — the
--- bucket contract keeps repaints (wheel ticks, intel redraws) from
--- rescanning per call; 250ms staleness is invisible on hourly data
-local cachedSpreads = GM.BucketCache and GM.BucketCache(scanSpreads)
-
+-- the whole emitted table + suspect checks are a real scan — don't
+-- re-pay it on a clock. The only inputs are the market pair, the
+-- player's gold (load size), and the emit payload itself (dataAge
+-- minute ticks on a fresh emit); recompute when the signature
+-- moves, serve the cached rows otherwise.
+local lastKey, lastRes
 function V.Spreads()
-	local r = cachedSpreads and cachedSpreads() or scanSpreads()
-	return r[1], r[2]
+	local scope = GM.Scope()
+	local xs = otherScope()
+	local gold = (GetMoney and GetMoney()) or 0
+	local key = format("%s|%s|%d|%d|%d",
+		tostring(scope), tostring(xs), floor(gold / 10000),
+		floor((GM.DataAgeFor and GM.DataAgeFor(scope) or 0) / 60),
+		floor((xs and GM.DataAgeFor and GM.DataAgeFor(xs) or 0) / 60))
+	if key ~= lastKey then
+		lastKey = key
+		lastRes = scanSpreads()
+	end
+	return lastRes[1], lastRes[2]
 end
