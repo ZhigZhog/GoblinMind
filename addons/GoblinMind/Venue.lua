@@ -200,16 +200,35 @@ function V.Warn(step, key)
 	if not (step and GM.AH and GM.AH.open) then return nil end
 	local atNeutral = GM.MarketFaction() == "Neutral"
 	if step.kind == "post" and step.itemID then
-		local v = V.Best(step.itemID, step.qty)
-		if not (v and v.hasX and v.conf == "high") then return nil end
 		local open = atNeutral and "neutral" or "faction"
-		if v.house == open then return nil end
+		-- a tagged step (mule route or verdict) IS the intent — warn
+		-- even when the model would disagree; untagged steps fall
+		-- back to the confident verdict like before
+		local want = step.house
+		local v = V.Best(step.itemID, step.qty)
+		if not want and v and v.hasX and v.conf == "high" then
+			want = v.house
+		end
+		if not want or want == open then return nil end
+		local name = want == "neutral" and "BLACKWATER" or "FACTION"
 		-- "neutral +26% net · slower" → "BLACKWATER +26% net · slower"
-		return format("%s %s",
-			v.house == "neutral" and "BLACKWATER" or "FACTION",
-			v.why and v.why:gsub("^%S+%s*", "") or "wins")
+		if v and v.house == want and v.why then
+			return format("%s %s", name,
+				v.why:gsub("^%S+%s*", ""))
+		end
+		return format("POST AT %s", name)
 	end
 	if step.kind == "buy" and step.itemID then
+		-- mule plans tag buyHouse — buying at the wrong house buys
+		-- the wrong market's asks entirely
+		if step.house then
+			local open = atNeutral and "neutral" or "faction"
+			if step.house ~= open then
+				return format("BUY AT %s", step.house == "neutral"
+					and "BLACKWATER" or "FACTION")
+			end
+			return nil
+		end
 		local here = GM.ItemEntry
 			and GM.ItemEntry(step.itemID, key)
 		local other = otherScope()
@@ -250,8 +269,10 @@ local function scanSpreads()
 	-- by position: at a goblin house own IS neutral
 	local atN = GM.MarketFaction() == "Neutral"
 	local ownL, xL = atN and "N" or "F", atN and "F" or "N"
-	local ownCut = V.Cut(atN and "neutral" or "faction")
-	local xCut = V.Cut(atN and "faction" or "neutral")
+	local ownH, xH = atN and "neutral" or "faction",
+		atN and "faction" or "neutral"
+	local ownCut = V.Cut(ownH)
+	local xCut = V.Cut(xH)
 	local out, nSuspect = {}, 0
 	for id, e in pairs(t) do
 		if type(id) == "number" and e then
@@ -265,15 +286,17 @@ local function scanSpreads()
 				local xSell = xp * (1 - xCut)
 				local gO2X = oAsk and xSell - oAsk
 				local gX2O = xAsk and oSell - xAsk
-				local dir, buy, sell, gain, bSup, sVel, bMkt
+				local dir, buy, sell, gain, bSup, sVel, bMkt, bH, sH, pU
 				if gO2X and (not gX2O or gO2X >= gX2O) then
 					dir = "b" .. ownL .. ">s" .. xL
 					buy, sell, gain = oAsk, xSell, gO2X
 					bSup, sVel, bMkt = e.sup, x.vel or 0, e.mkt or e.p
+					bH, sH, pU = ownH, xH, xp
 				elseif gX2O then
 					dir = "b" .. xL .. ">s" .. ownL
 					buy, sell, gain = xAsk, oSell, gX2O
 					bSup, sVel, bMkt = x.sup, e.vel or 0, x.mkt or x.p
+					bH, sH, pU = xH, ownH, fp
 				end
 				if gain and buy and buy > 0
 					and gain / buy >= MIN_SPREAD then
@@ -291,6 +314,8 @@ local function scanSpreads()
 								id = id, dir = dir, buy = buy,
 								sell = sell, qty = qty, gain = gain,
 								tot = tot, pct = gain / buy,
+								buyHouse = bH, sellHouse = sH,
+								postUnit = pU,
 								vel = math.min(e.vel or 0, x.vel or 0),
 								conf = (confident(e) and confident(x))
 									and "high" or "low",

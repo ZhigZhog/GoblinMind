@@ -771,7 +771,7 @@ function PQ.SetScanPlan(plan)
 	return ok, err
 end
 
-function PQ.SetItem(itemID, itemLink, key)
+function PQ.SetItem(itemID, itemLink, key, mule)
 	Build()
 	local ctx = GM.Ctx(itemID, itemLink, key)
 	if not ctx then return end
@@ -785,6 +785,7 @@ function PQ.SetItem(itemID, itemLink, key)
 	PQ.item = ctx.link
 	PQ.scan = nil
 	PQ.scanMode = nil -- retargeting supersedes "rerun last scan"
+	PQ.mule = mule -- X-Scan route pin: {buyHouse, house, postUnit}
 	PQ.itemFresh = true -- and outranks the armed plan's mode on rescan
 	-- inspecting an item must not erase work: a plan with unfinished
 	-- steps survives — the step list keeps running while the stats
@@ -978,7 +979,7 @@ function PQ.Solve(asks, workID)
 		minProfitMargin = (tonumber(sOps.belowPct) or 10) / 100,
 		commodity = isCommodity,
 		owned = GM.BagCount(workID) + transit,
-		normal = ev("normal"),
+		normal = (PQ.mule and PQ.mule.postUnit) or ev("normal"),
 		minP = ev("min"),
 		maxP = ev("max"),
 		postCap = tonumber(aOps.postCap),
@@ -1007,10 +1008,19 @@ function PQ.Solve(asks, workID)
 	-- X.D venue tag: a confident verdict rides the post steps — the
 	-- Execute guard warns when the open house disagrees. Advisory
 	-- verdicts stay untagged (they can't carry a verdict)
+	-- a mule plan (X-Scan row) is the authoritative venue tag — buy
+	-- at the route's house, post the advertised price at the other.
+	-- Otherwise a confident verdict rides the post steps — the
+	-- Execute guard warns when the open house disagrees. Advisory
+	-- verdicts stay untagged (they can't carry a verdict)
+	local mule = PQ.mule
 	local venue = GM.Venue and GM.Venue.Best(workID)
-	if venue and venue.conf == "high" then
-		for _, step in ipairs(plan.steps) do
-			if step.kind == "post" then step.house = venue.house end
+	for _, step in ipairs(plan.steps) do
+		if step.kind == "post" then
+			step.house = (mule and mule.house)
+				or (venue and venue.conf == "high" and venue.house)
+		elseif step.kind == "buy" and mule then
+			step.house = mule.buyHouse
 		end
 	end
 	-- goods owed to the bags ride the mailbox — insert a collect step

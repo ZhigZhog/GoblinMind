@@ -74,7 +74,13 @@ local function Build()
 		keyFn = function(r) return r.id end,
 		onRowClick = function(r)
 			if IsModifiedClick() then return end
-			GM.TargetItem(r.id)
+			-- the route is a plan: buy at the cheaper house, post the
+			-- advertised price at the other — house tags ride the steps
+			GM.TargetItem(r.id, nil, nil, {
+				buyHouse = r.buyHouse,
+				house = r.sellHouse,
+				postUnit = r.postUnit,
+			})
 		end,
 		makeRow = function(row)
 			local rf = row.frame

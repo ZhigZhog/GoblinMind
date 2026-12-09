@@ -5,10 +5,10 @@ local GetIDByInfo = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
 
 -- Every input path funnels here: target the item, surface the window,
 -- and read the book when we're already at the AH.
-function GM.TargetItem(itemID, link, key)
+function GM.TargetItem(itemID, link, key, mule)
 	local ctx = GM.Ctx(itemID, link, key)
 	if not ctx then return end
-	GM.PlanQueue.SetItem(ctx)
+	GM.PlanQueue.SetItem(ctx, nil, nil, mule)
 	-- AH planning lives in the market terminal while the session
 	-- window is up; the standalone plan window keeps everything else
 	if GM.AH.open and GM.AHUI and GM.AHUI.IsOpen and GM.AHUI.IsOpen() then
