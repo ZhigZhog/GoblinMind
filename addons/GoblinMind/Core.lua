@@ -616,6 +616,7 @@ Cmd("bankdebug", function()
 	GM.Print("bank debug " .. (GM.Banking.debug and "ON" or "off"))
 end, true)
 Cmd("destroy", function() GM.View.Toggle("destroy") end, true)
+Cmd({ "xscan", "arb" }, function() GM.View.Toggle("xscan") end, true)
 Cmd("destroydemo", function()
 	if GM.Destroying.demo then
 		GM.Destroying.demo = nil
