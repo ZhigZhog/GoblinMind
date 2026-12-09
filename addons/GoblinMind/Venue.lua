@@ -208,12 +208,12 @@ end
 --   {id, dir, buy, sell, qty, gain, tot, pct, vel, conf}
 -- conf = "high" only when BOTH legs clear the veln floor.
 -- Read-only: surfaces flags, never plans.
-function V.Spreads()
+local function scanSpreads()
 	local xscope = otherScope()
 	local t = GM.EmittedItems and GM.EmittedItems()
 	local xt = xscope and GM.EmittedItemsFor
 		and GM.EmittedItemsFor(xscope)
-	if not (t and xt) then return {}, 0 end
+	if not (t and xt) then return { {}, 0 } end
 	local gold = (GetMoney and GetMoney()) or 0
 	-- e is the own-market row, x the sibling — venue names/cuts bind
 	-- by position: at a goblin house own IS neutral
@@ -274,5 +274,15 @@ function V.Spreads()
 		if a.tot ~= b.tot then return a.tot > b.tot end
 		return a.pct > b.pct
 	end)
-	return out, nSuspect
+	return { out, nSuspect }
+end
+
+-- the whole emitted table + suspect checks are a real scan — the
+-- bucket contract keeps repaints (wheel ticks, intel redraws) from
+-- rescanning per call; 250ms staleness is invisible on hourly data
+local cachedSpreads = GM.BucketCache and GM.BucketCache(scanSpreads)
+
+function V.Spreads()
+	local r = cachedSpreads and cachedSpreads() or scanSpreads()
+	return r[1], r[2]
 end
