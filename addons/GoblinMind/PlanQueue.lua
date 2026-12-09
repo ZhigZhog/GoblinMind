@@ -618,6 +618,7 @@ function PQ.Dequeue(how)
 	PQ.budgetWarn = nil
 	PQ.venueConfirm = nil
 	PQ.venueWarn = nil
+	PQ.venueBlock = nil
 	if how == "clear" then
 		PQ.protectedOk = {}
 		PQ.itemFresh = nil
@@ -724,6 +725,12 @@ function PQ.Enqueue(plan)
 		if not step.qty then step.qty = 1 end
 	end
 	Build()
+	-- book binding: scan plans' buy legs price off the open house's
+	-- book — bind them so a different market can't execute them
+	if GM.AH.open then
+		plan.house = plan.house
+			or (GM.AH.neutralHouse and "neutral" or "faction")
+	end
 	PQ.plan = plan
 	PQ.scanMode = (plan.mode == "postscan" or plan.mode == "cancelscan"
 		or plan.mode == "shopscan") and plan.mode or nil
@@ -735,6 +742,7 @@ function PQ.Enqueue(plan)
 	PQ.lossConfirm = nil
 	PQ.venueConfirm = nil
 	PQ.venueWarn = nil
+	PQ.venueBlock = nil
 	PQ.protectedOk = {}
 	-- scroll state is per-plan: stepIndex matching the old plan's by
 	-- coincidence must not keep the old view offset
@@ -798,6 +806,7 @@ function PQ.SetItem(itemID, itemLink, key, mule)
 		PQ.lossConfirm = nil
 		PQ.venueConfirm = nil
 		PQ.venueWarn = nil
+		PQ.venueBlock = nil
 		PQ.protectedOk = {}
 	end
 	PQ.Refresh()
@@ -1028,6 +1037,10 @@ function PQ.Solve(asks, workID)
 			step.house = mule.buyHouse
 		end
 	end
+	-- book binding: the plan's asks came from THIS market's book —
+	-- buy legs are only executable while it's the open one
+	plan.house = GM.AH.open
+		and (GM.AH.neutralHouse and "neutral" or "faction") or nil
 	-- goods owed to the bags ride the mailbox — insert a collect step
 	-- before the post leg whenever transit is expected (buys in this
 	-- plan OR the mirror already shows mail for the work item), so a
@@ -1215,6 +1228,24 @@ function PQ.ExecuteNext()
 	end
 	local step = PQ.plan and PQ.plan.steps[PQ.stepIndex]
 	if not step then return end
+	-- book binding: a buy leg prices off the book it was scanned
+	-- from — the other market's asks don't exist here, so this is a
+	-- hard block, not a bypassable warn (a post can always post your
+	-- own price "here anyway"; a buy can't buy asks that aren't here)
+	local legHouse = step.house or (PQ.plan and PQ.plan.house)
+	local openHouse = GM.AH.open
+		and (GM.AH.neutralHouse and "neutral" or "faction")
+	if step.kind == "buy" and openHouse and legHouse
+		and legHouse ~= openHouse then
+		GM.Print(GM.CC("warn") .. format(
+			"this leg buys at the %s AH — travel first",
+			legHouse) .. "|r")
+		PQ.venueBlock = format("BUY AT %s",
+			legHouse == "neutral" and "BLACKWATER" or "FACTION")
+		PQ.Refresh()
+		return
+	end
+	PQ.venueBlock = nil
 	-- venue gate: the X.D verdict (post) or the cross-market ask (buy)
 	-- says the OTHER house is the better venue — arm a confirm, the
 	-- second click falls through to the normal loss/budget checks.
@@ -1232,6 +1263,7 @@ function PQ.ExecuteNext()
 		return
 	end
 	PQ.venueWarn = nil
+	PQ.venueBlock = nil
 	-- expected-loss gate: a "bad" verdict holds the plan until one
 	-- explicit confirm click. Single-item plans only — scan plans have
 	-- their own economics (a cancelscan's ev is 0 by design) and would
@@ -1452,6 +1484,7 @@ function PQ.SkipStep()
 	PQ.budgetWarn = nil
 	PQ.venueConfirm = nil
 	PQ.venueWarn = nil
+	PQ.venueBlock = nil
 	local plan = PQ.plan
 	local step = plan and plan.steps[PQ.stepIndex]
 	if step and step.kind == "buy" and not plan.mode then
@@ -2178,6 +2211,8 @@ function PQ.Refresh(vm)
 			ui.exec.text:SetText(pcPending.sent and "PURCHASE PENDING"
 				or pcPending.marketAsk and "QUOTE · ASK BOOK"
 				or pcMatch and "REQUESTING QUOTE…" or "QUOTE · OTHER ITEM")
+		elseif PQ.venueBlock then
+			ui.exec.text:SetText(PQ.venueBlock)
 		elseif PQ.venueWarn then
 			ui.exec.text:SetText(PQ.venueWarn .. " · CONFIRM")
 		elseif PQ.budgetWarn then

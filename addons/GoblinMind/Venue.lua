@@ -212,16 +212,10 @@ function V.Warn(step, key)
 		return format("POST AT %s", name)
 	end
 	if step.kind == "buy" and step.itemID then
-		-- mule plans tag buyHouse — buying at the wrong house buys
-		-- the wrong market's asks entirely
-		if step.house then
-			local open = atNeutral and "neutral" or "faction"
-			if step.house ~= open then
-				return format("BUY AT %s", step.house == "neutral"
-					and "BLACKWATER" or "FACTION")
-			end
-			return nil
-		end
+		-- house-tagged buys are the caller's hard block (ExecuteNext's
+		-- book binding) — this gate only compares the two markets'
+		-- asks for UNTAGGED buys
+		if step.house then return nil end
 		local here = GM.ItemEntry
 			and GM.ItemEntry(step.itemID, key)
 		local other = GM.XScope()
