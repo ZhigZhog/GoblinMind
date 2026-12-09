@@ -854,10 +854,15 @@ function GM.AH.MergeOwnAsks(asks, key)
 		end
 	end
 	local suffix = key.itemSuffix or 0
+	-- house-scoped: the owned cache can still hold the OTHER market's
+	-- listings (enum only refreshed when its house was last open) —
+	-- merging those would plan a cancel+relist of auctions this book
+	-- doesn't contain. Untagged rows are unprovenanced — skip them
+	local openHouse = GM.AH.neutralHouse and "neutral" or "faction"
 	local cand, merged = 0, 0
 	for _, a in pairs(GM.Inventory.auctions) do
 		local k = a.itemKey
-		if a.itemID == key.itemID and a.buyout
+		if a.house == openHouse and a.itemID == key.itemID and a.buyout
 			and (k and (k.itemSuffix or 0) or 0) == suffix then
 			cand = cand + 1
 			if not (a.aid and have[a.aid])

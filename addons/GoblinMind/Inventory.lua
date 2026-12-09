@@ -308,9 +308,16 @@ end
 -- cache entry — the cancel step in AH.Execute goes through this
 function GM.Inventory.OwnedByKey(key)
 	local e = auctionCache[key]
-	if e then return e end
-	local fp = aidIndex[key]
-	return fp and auctionCache[fp] or nil
+	if not e then
+		local fp = aidIndex[key]
+		e = fp and auctionCache[fp] or nil
+	end
+	-- an auctionID means something only at the house that enumerated
+	-- it — the same raw id at the other market is a different listing
+	if e and e.house
+		and e.house ~= (GM.AH.neutralHouse and "neutral" or "faction")
+		then return nil end
+	return e
 end
 
 GM.Inventory.bids = {}
@@ -476,7 +483,8 @@ local function SaveOwned()
 			rows[fp] = { itemID = a.itemID, qty = a.qty,
 				buyout = a.buyout, tLeft = a.tLeft, at = a.at,
 				n = a.n, dep = a.dep, aid = a.aid, name = a.name,
-				itemKey = a.itemKey, itemLink = a.itemLink }
+				itemKey = a.itemKey, itemLink = a.itemLink,
+				house = a.house }
 		end
 	end
 	local bs = {}
@@ -511,7 +519,8 @@ local function LoadOwned()
 			-- suffix data must survive hydration: MergeOwnAsks
 			-- matches owned lots to the scan under their exact
 			-- itemKey, and the merged ask's link feeds step labels
-			itemKey = a.itemKey, itemLink = a.itemLink }
+			itemKey = a.itemKey, itemLink = a.itemLink,
+			house = a.house }
 		-- a snapshot row whose listing deadline elapsed while offline
 		-- is dead on arrival — hydrating it counts an expired auction
 		-- as live wealth until the first enum corrects it (a flat
@@ -655,6 +664,10 @@ function GM.Inventory.RefreshOwned()
 		else postDep[fp] = d.dep end
 	end
 	wipe(aidIndex)
+	-- the owned enum answers for the OPEN house only — rows carry the
+	-- house so a stale snapshot can't leak the other market's
+	-- listings into this one's scans (MergeOwnAsks, cancel resolve)
+	local enumHouse = GM.AH.neutralHouse and "neutral" or "faction"
 	for _, r in ipairs(infos) do
 		local i, info = r.i, r.info
 		local id = (info.itemKey and info.itemKey.itemID) or info.itemID
@@ -723,7 +736,7 @@ function GM.Inventory.RefreshOwned()
 						or info.bidAmount or 0)]
 					or (GM.AH and GM.AH.DepositCost
 						and GM.AH.DepositCost(id, info.quantity or 1)) or 0,
-				aid = aid, idx = i, n = 1,
+				aid = aid, idx = i, n = 1, house = enumHouse,
 			}
 			e.fp = EntryFp(e)
 			local prev = now[e.fp]

@@ -40,6 +40,20 @@ local function confident(e)
 	return (e and e.veln or 0) >= MIN_VEL_EVENTS
 end
 
+-- the ACHIEVABLE sell unit: model price capped by the observed ask
+-- wall — posting above the cheapest non-own lot moves nothing, so a
+-- stale/thin-scope model price (neutral p can sit 20x over the real
+-- market) can't inflate a verdict or a route's advertised sell.
+-- mbx (cheapest excluding ours) is the wall — own posts never bound
+-- us; its math.huge sentinel falls through to the model read.
+local function sellRef(e)
+	if not e then return nil end
+	local p = e.p or e.mkt
+	local wall = (e.mbx and e.mbx < math.huge) and e.mbx or e.mb
+	if p and wall then return math.min(p, wall) end
+	return p or wall
+end
+
 -- the OTHER market relative to position is GM.XScope() — position-
 -- aware since the goblin-house self-comparison fix: standing at a
 -- neutral house the sibling is the faction scope
@@ -64,7 +78,7 @@ end
 function V.Best(itemID, qty)
 	qty = (qty and qty > 0) and qty or 1
 	local own = GM.ItemEntry and GM.ItemEntry(itemID)
-	local fp = own and (own.p or own.mkt or own.mb)
+	local fp = own and sellRef(own)
 	if not fp then return nil end
 	-- position-aware: standing at a goblin house, "your market" IS
 	-- neutral — own side takes its cut, the sibling is the faction
@@ -77,7 +91,8 @@ function V.Best(itemID, qty)
 	local xscope = GM.XScope()
 	local x = xscope and GM.ItemEntryFor
 		and GM.ItemEntryFor(xscope, itemID)
-	local xp = x and (x.p or x.mkt or x.mb)
+	local xpRaw = x and (x.p or x.mkt or x.mb)
+	local xp = x and sellRef(x)
 	if not xp then
 		return { house = ownHouse, net = ownNet, vel = own.vel or 0,
 			conf = confident(own) and "high" or "low", hasX = false,
@@ -87,7 +102,7 @@ function V.Best(itemID, qty)
 	local ownRate, xRate = own.vel or 0, x.vel or 0
 	-- a sibling price that exists only to move gold can't host a
 	-- verdict — house stays home, the why names the suspicion
-	if V.SuspectSell(itemID, xp, own.mkt or own.p) then
+	if V.SuspectSell(itemID, xpRaw, own.mkt or own.p) then
 		return { house = ownHouse, net = ownNet, vel = ownRate,
 			conf = "low", hasX = true, suspect = true,
 			why = format("%s price looks manufactured — laundering?",
@@ -264,8 +279,11 @@ local function scanSpreads()
 	for id, e in pairs(t) do
 		if type(id) == "number" and e then
 			local x = xt[id]
-			local fp = e.p or e.mkt
-			local xp = x and (x.p or x.mkt)
+			-- model row required to qualify (book-only items can't
+			-- price a route), then the achievable sell caps at the
+			-- observed ask wall
+			local fp = (e.p or e.mkt) and sellRef(e)
+			local xp = x and (x.p or x.mkt) and sellRef(x)
 			local oAsk, xAsk = e.mb, x and x.mb
 			if fp and xp then
 				-- each direction: gain = sellNet − buyAsk
