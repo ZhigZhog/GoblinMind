@@ -140,20 +140,53 @@ local function PollResults(itemID, waited)
 end
 
 -- Goblin houses are cross-faction markets — a scan there must land
--- in the realm's "-Neutral" scope, never the faction book. The
--- auctioneer's faction group names the house: anything that isn't
--- Alliance/Horde counts as neutral (cartel names included). Read at
--- AUCTION_HOUSE_SHOW while the interact unit is still targeted.
-local function HouseFactionGroup()
-	if not UnitFactionGroup then return nil end
-	for _, unit in ipairs({ "npc", "target", "mouseover" }) do
-		local fac = UnitFactionGroup(unit)
-		if fac and fac ~= "" then return fac end
+-- in the realm's "-Neutral" scope, never the faction book. Detection
+-- is layered because the client's unit API is unreliable here: the
+-- auctioneer's faction group if UnitFactionGroup answers for the
+-- interact unit, else the auctioneer's NAME against the known
+-- Steamwheedle/neutral list. Every probe is captured into the SV so
+-- a miss shows exactly what the client reported.
+local NEUTRAL_AUCTIONEERS = {
+	["Auctioneer Beardo"] = true,   -- Gadgetzan
+	["Auctioneer Grizzle"] = true,
+	["Auctioneer Grimful"] = true,
+	["Auctioneer Kresky"] = true,
+	["Auctioneer Cain"] = true,
+	["Auctioneer Graves"] = true,
+}
+local HOUSE_UNITS = { "npc", "target", "mouseover" }
+local function HouseProbe()
+	local p = {}
+	for _, unit in ipairs(HOUSE_UNITS) do
+		local name = UnitName and UnitName(unit)
+		local guid = UnitGUID and UnitGUID(unit)
+		local fac = UnitFactionGroup and UnitFactionGroup(unit)
+		if name or guid or fac then
+			p[unit] = { name = name, guid = guid, fac = fac }
+		end
 	end
+	p.zone = GetRealZoneText and GetRealZoneText()
+	p.sub = GetSubZoneText and GetSubZoneText()
+	return p
 end
 function GM.AH.IsNeutralHouse()
-	local fac = HouseFactionGroup()
-	return fac ~= nil and fac ~= "Alliance" and fac ~= "Horde"
+	local probe = HouseProbe()
+	if GM.db then GM.db.ahHouseProbe = probe end
+	-- faction group on the interact unit: anything that isn't
+	-- Alliance/Horde is a neutral house
+	local npc = probe.npc
+	if npc and npc.fac and npc.fac ~= ""
+		and npc.fac ~= "Alliance" and npc.fac ~= "Horde" then
+		return true
+	end
+	-- name check across the units — auctioneer names are unique
+	for _, unit in ipairs(HOUSE_UNITS) do
+		local u = probe[unit]
+		if u and u.name and NEUTRAL_AUCTIONEERS[u.name] then
+			return true
+		end
+	end
+	return false
 end
 
 f:SetScript("OnEvent", function(_, event, ...)
