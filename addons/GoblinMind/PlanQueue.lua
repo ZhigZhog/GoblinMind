@@ -2278,7 +2278,7 @@ function PQ.Refresh(vm)
 				or kind == "note" and (curStep.recipeID
 					and format("CRAFT · %d/%d", curStep.crafted or 0,
 						curStep.qty or 1)
-					or "DONE")
+					or (curStep.verb == "TRAVEL" and "ARRIVED" or "DONE"))
 				or kind == "fetch" and format("FETCH · %d/%d",
 					GM.Banking and GM.Banking.FetchDone
 						and GM.Banking.FetchDone(curStep) or 0,
@@ -2342,12 +2342,29 @@ local mev = CreateFrame("Frame")
 pcall(mev.RegisterEvent, mev, "MERCHANT_SHOW")
 pcall(mev.RegisterEvent, mev, "MERCHANT_UPDATE")
 pcall(mev.RegisterEvent, mev, "MERCHANT_CLOSED")
+pcall(mev.RegisterEvent, mev, "AUCTION_HOUSE_SHOW")
 pcall(mev.RegisterEvent, mev, "BAG_UPDATE_DELAYED")
 pcall(mev.RegisterEvent, mev, "PLAYER_REGEN_DISABLED")
 pcall(mev.RegisterEvent, mev, "PLAYER_REGEN_ENABLED")
 mev:SetScript("OnEvent", function(_, e)
 	if e == "BAG_UPDATE_DELAYED" then
 		CheckVendorBuy(CurrentVendorBuy())
+		return
+	end
+	if e == "AUCTION_HOUSE_SHOW" then
+		-- a TRAVEL step completes itself when its destination house
+		-- opens: the buy legs it gated re-emit from the right book on
+		-- the rescan. Beat-delayed so AH.lua's open-house mirror
+		-- lands first (its handler may run after ours on the event)
+		GM.Time.After(0.3, function()
+			local pl = PQ.plan
+			local s = pl and pl.steps[PQ.stepIndex]
+			if s and s.kind == "note" and s.verb == "TRAVEL" and s.house
+				and PQ.itemID == pl.itemID and GM.AH.open
+				and s.house == (GM.AH.IsNeutralHouse()
+					and "neutral" or "faction")
+			then PQ.Rescan() end
+		end)
 		return
 	end
 	-- combat locks input to addon frames on this client — a dead
