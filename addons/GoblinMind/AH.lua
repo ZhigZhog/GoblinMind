@@ -1479,6 +1479,42 @@ function GM.AH.FreshenBook(bookKey, asks)
 	return e
 end
 
+-- a landed buyout shrinks the stored row NOW — between our purchase
+-- and the next live scan, the book would keep advertising the lots
+-- we just took as live supply (ItemEntry/solver/X-Scan all read it).
+-- The cached ladder (GM.AH.asks) still holds the sibling lots, so
+-- dropping the bought qty off the front — buys take cheapest first —
+-- re-derives the row exactly. A stale ladder (scanItemID moved on)
+-- just sheds the supply counts.
+function GM.AH.BookBuyout(itemID, qty, key)
+	if not (itemID and qty and qty > 0 and GM.AH.book) then return end
+	local sameScan = GM.AH.scanItemID == itemID
+	-- variant rows live under their own bookKey — prefer the scan's
+	-- key (it's this item's ladder), else the plan's; a bare itemID
+	-- fallback would decrement the itemID-wide row a variant never
+	-- wrote
+	local bk = GM.AH.BookKey(itemID,
+		(sameScan and GM.AH.scanItemKey) or key)
+	local e = bk and GM.AH.book[bk]
+	if not e then return end
+	local asks = sameScan and GM.AH.asks
+	if asks then
+		local left, kept = qty, {}
+		for _, a in ipairs(asks) do
+			if left > 0 then left = left - (a.qty or 1)
+			else kept[#kept + 1] = a end
+		end
+		if kept[1] then
+			GM.AH.FreshenBook(bk, kept)
+		else
+			e.mb, e.mbx, e.mbx2, e.sup, e.n = nil, nil, nil, 0, 0
+		end
+	else
+		e.sup = math.max(0, (e.sup or 0) - qty)
+		e.n = math.max(0, (e.n or 0) - 1)
+	end
+end
+
 local collectGen = 0
 
 -- Diagnostic: dump raw ask/book data so field meanings can be verified

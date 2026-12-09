@@ -896,7 +896,13 @@ function PQ.Rescan()
 		local workID = PQ.itemID
 		local name = GetInfo and GetInfo(workID)
 		GM.Auctioning.StopScan()
-		PQ.ScanStart()
+		-- a same-item re-solve REFRESHES the armed itinerary — the
+		-- invalidate would clear it while the query is still out, and
+		-- a failed solve would then leave nothing armed at all
+		if not (PQ.plan and PQ.plan.itemID == workID
+				and PQ.stepIndex <= #PQ.plan.steps) then
+			PQ.ScanStart()
+		end
 		GM.AH.ScanItem(workID, name, function(asks)
 			PQ.Solve(asks, workID)
 		end, workID == PQ.itemID and PQ.itemKey or nil)
@@ -919,7 +925,15 @@ function PQ.Rescan()
 		ui.summary:SetText(GM.CC("warn") .. "auction house is not open|r")
 		return
 	end
-	local mode = (PQ.plan and PQ.plan.mode) or PQ.scanMode
+	-- an armed ITEM itinerary outranks a stale scanMode — replaying
+	-- postscan/cancelscan/shopscan would stomp the mid-route plan the
+	-- rescan was meant to refresh (scan plans refresh through their
+	-- own plan.mode, which still wins here)
+	local mode = PQ.plan and PQ.plan.mode
+	if not mode and not (PQ.plan and PQ.plan.itemID
+			and PQ.stepIndex <= #PQ.plan.steps) then
+		mode = PQ.scanMode
+	end
 	if mode == "postscan" then GM.Auctioning.PostScan() return end
 	if mode == "cancelscan" then GM.Auctioning.CancelScan() return end
 	if mode == "shopscan" then GM.Auctioning.ShoppingScan() return end
@@ -938,7 +952,13 @@ function PQ.Rescan()
 	-- it or its finish lands over this plan (and it would stomp our
 	-- onScanDone slot mid-flight anyway)
 	GM.Auctioning.StopScan()
-	PQ.ScanStart() -- no stale steps armed while the query is out
+	-- a same-item re-solve REFRESHES the armed itinerary — invalidating
+	-- clears it while the query is out, and a failed/throttled solve
+	-- then leaves the player with nothing armed at all
+	if not (PQ.plan and PQ.plan.itemID == workID
+			and PQ.stepIndex <= #PQ.plan.steps) then
+		PQ.ScanStart()
+	end
 	GM.AH.ScanItem(workID, name, function(asks)
 		PQ.Solve(asks, workID)
 	end, (workID == PQ.itemID and PQ.itemKey)
@@ -1023,7 +1043,8 @@ function PQ.Solve(asks, workID)
 	end
 	if not plan then
 		ui.summary:SetText(GM.CC("warn") .. err .. "|r")
-		PQ.plan = nil
+		-- an armed itinerary survives a failed re-solve — its steps
+		-- were already priced and remain the work in flight
 		PQ.Refresh()
 		return
 	end
@@ -1169,6 +1190,13 @@ local function AdvanceExecutedStep(step)
 			or { qty = 0, base = GM.BagCount(step.itemID) }
 		pb.qty = pb.qty + (step.qty or 1)
 		PQ.pendingBuy[step.itemID] = pb
+		-- take the bought lots off the stored book NOW — until the
+		-- next scan rebuilds it, sup/mb still advertise asks we just
+		-- took, and a re-solve reads them as live supply
+		if GM.AH.BookBuyout then
+			GM.AH.BookBuyout(step.itemID, step.qty or 1,
+				PQ.plan and PQ.plan.itemKey)
+		end
 	end
 	PQ.Dequeue("exec")
 	-- Scan-mode plans don't re-query the book between clicks.
