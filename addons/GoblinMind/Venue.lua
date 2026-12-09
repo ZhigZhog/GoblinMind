@@ -140,34 +140,39 @@ local MIN_TOT = 50000
 local LAUNDER_MULT = 20
 local LAUNDER_VENDOR = 50
 
--- Is this sell price manufactured? Needs at least one real anchor
--- (buy-side market, vendor floor) — and EVERY anchor present must
--- fail to clear the multiple. No anchors → no evidence → fall back
--- to the memoized verdict (WoW evicts GetItemInfo under pressure;
--- re-judging on missing anchors is what flipped the scan between
--- two states frame to frame).
+-- Is this sell price manufactured? EVERY present anchor (buy-side
+-- market, vendor floor) must fail to clear its multiple. Crucially,
+-- an unresolved vendor is UNKNOWN, not absent — VendorSellPrice
+-- returns nil both for unvendable items and unloaded item info, and
+-- WoW evicts GetItemInfo under cache pressure. Convicting on the
+-- market anchor alone while vendor is merely unloaded is what
+-- flipped rows suspect↔listed every eviction cycle. So:
+--   vendor loaded & fails to clear   → may convict
+--   vendor known-absent (unvendable) → market alone may convict
+--   vendor unresolved                → defer to the memoized verdict
+-- Once judged on real anchors the verdict sticks — missing anchors
+-- can't reverse it, but fresh evidence always re-judges.
 local suspectMemo = {}
+local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 function V.SuspectSell(itemID, sellPrice, anchorMkt)
 	if not (sellPrice and sellPrice > 0) then
 		return suspectMemo[itemID] or false
 	end
-	local vendor = GM.VendorSellPrice and GM.VendorSellPrice(itemID)
-	local ev = false
-	if vendor and vendor > 0 then
-		if sellPrice <= vendor * LAUNDER_VENDOR then
-			suspectMemo[itemID] = false
-			return false
-		end
-		ev = true
+	local resolved = GetInfo and GetInfo(itemID) ~= nil
+	local vendor = resolved and GM.VendorSellPrice
+		and GM.VendorSellPrice(itemID)
+	if vendor and vendor > 0
+		and sellPrice <= vendor * LAUNDER_VENDOR then
+		suspectMemo[itemID] = false
+		return false
 	end
-	if anchorMkt and anchorMkt > 0 then
-		if sellPrice <= anchorMkt * LAUNDER_MULT then
-			suspectMemo[itemID] = false
-			return false
-		end
-		ev = true
+	if anchorMkt and anchorMkt > 0
+		and sellPrice <= anchorMkt * LAUNDER_MULT then
+		suspectMemo[itemID] = false
+		return false
 	end
-	if ev then
+	if (vendor and vendor > 0)
+		or (resolved and anchorMkt and anchorMkt > 0) then
 		suspectMemo[itemID] = true
 		return true
 	end
