@@ -566,6 +566,21 @@ local function Build()
 		function() return GM.Model.Pref("hideUnlearned") and true or false end,
 		function(v) GM.Model.SetPref("hideUnlearned", v and true or nil) end)
 	ui.hideUnl:SetPoint("TOPLEFT", 240, -192)
+	W.FieldLabel(gen, "Neutral AH (Blackwater)", nil, 218)
+	ui.neutralAH = W.BoolSegments(gen, Refresh,
+		function() return GM.Model.Pref("neutralAH") ~= false end,
+		function(v)
+			GM.Model.SetPref("neutralAH", v and nil or false)
+			-- the whole second-market side repaints — spread rows,
+			-- sibling reads, verdicts all hang off it
+			if GM.XScanUI and GM.XScanUI.Refresh then
+				GM.XScanUI.Refresh()
+			end
+			if GM.PlanQueue and GM.PlanQueue.Refresh then
+				GM.PlanQueue.Refresh()
+			end
+		end)
+	ui.neutralAH:SetPoint("TOPLEFT", 240, -216)
 
 	W.FieldLabel(gen, "Task list window", 320, 146, 170)
 	ui.taskList = W.BoolSegments(gen, Refresh,

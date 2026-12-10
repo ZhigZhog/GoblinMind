@@ -807,9 +807,9 @@ local function Data()
 		xentry = xentry,
 		-- laundering flag: the sibling market's price vs THIS
 		-- market's truth — a manufactured sell price isn't data
-		xSuspect = id and GM.Venue and GM.Venue.SuspectSell
+		xSuspect = xentry and id and GM.Venue and GM.Venue.SuspectSell
 			and GM.Venue.SuspectSell(id,
-				xentry and (xentry.p or xentry.mkt or xentry.mb),
+				xentry.p or xentry.mkt or xentry.mb,
 				entry and (entry.mkt or entry.p)),
 		hist = id and GM.History and GM.History.Points(id, WEEK),
 		marks = id and GM.Intel and GM.Intel.Mark

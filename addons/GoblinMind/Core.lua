@@ -1511,8 +1511,12 @@ end
 -- Second-opinion read: the cross-faction (neutral) market's row for
 -- the same item. nil when no neutral scope exists in this emit —
 -- surfaces render "no neutral data", never an inherited faction
--- number.
+-- number. nil too when the neutral side is switched off — "no
+-- sibling read" IS the projection's truth then.
 GM.XEntry = function(itemID, keyOrBk)
+	if GM.Venue and GM.Venue.Enabled and not GM.Venue.Enabled() then
+		return nil
+	end
 	local sc = GM.XScope and GM.XScope()
 	return sc and GM.ItemEntryFor(sc, itemID, keyOrBk)
 end

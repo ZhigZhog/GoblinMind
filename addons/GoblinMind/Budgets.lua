@@ -41,6 +41,7 @@ local function MergeCharSnapshots(bare, qualified)
 	latest.cls = latest.cls or older.cls
 	latest.fac = latest.fac or older.fac
 	latest.col = latest.col or older.col
+	latest.lvl = latest.lvl or older.lvl
 	return latest
 end
 
@@ -110,6 +111,10 @@ local function StampChar()
 	ch.n = name and name ~= "" and name or ch.n
 	ch.cls = cls or ch.cls
 	ch.fac = fac or ch.fac
+	-- level feeds Venue.Access's mail-alt check — the registry only
+	-- learns a level from a char we've logged, so a fresh install
+	-- sees UNKNOWN, not "no alt"
+	ch.lvl = (UnitLevel and UnitLevel("player")) or ch.lvl
 	ch.g = GetMoney and GetMoney() or 0
 	ch.t = time()
 end

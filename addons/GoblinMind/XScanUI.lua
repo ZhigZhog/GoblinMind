@@ -80,6 +80,7 @@ local function Build()
 				buyHouse = r.buyHouse,
 				house = r.sellHouse,
 				postUnit = r.postUnit,
+				mailTo = r.mailTo,
 			})
 		end,
 		makeRow = function(row)
@@ -113,7 +114,8 @@ local function Build()
 			W.Zebra(row.frame, idx)
 			row.buy:SetText(GM.Money(r.buy))
 			row.sell:SetTextColor(GM.RGB("accent"))
-			row.sell:SetText(format("%s %s", r.dir, GM.Money(r.sell)))
+			row.sell:SetText(format("%s %s%s", r.dir, GM.Money(r.sell),
+				r.mailTo and " ·alt" or ""))
 			row.qty:SetTextColor(GM.RGB("textDim"))
 			row.qty:SetText("×" .. r.qty)
 			row.gain:SetTextColor(GM.RGB("textDim"))
@@ -184,10 +186,17 @@ function XU.Refresh(vm)
 		(vm.nSus or 0) > 0
 			and format(" · %d laundering suspect%s hidden", vm.nSus,
 				vm.nSus == 1 and "" or "s") or ""))
+	local xOn = not (GM.Venue and GM.Venue.Enabled)
+		or GM.Venue.Enabled()
+	local access = xOn and GM.Venue and GM.Venue.Access
+		and GM.Venue.Access()
 	ui.empty:SetText(#rows == 0
-		and (GM.XScope and GM.XScope()
-			and "no mule runs past the margin + trip floors — "
-				.. "the markets agree"
+		and (not xOn and "neutral AH disabled in settings"
+			or xOn and not access and "no route to the goblin AH — "
+				.. "level 40, or a 40+ alt to mail through"
+			or GM.XScope and GM.XScope()
+				and "no mule runs past the margin + trip floors — "
+					.. "the markets agree"
 			or "no second-market data yet — scan or poll the other AH")
 		or "")
 	ui.list:SetItems(rows)

@@ -20,6 +20,7 @@ GM.Venue = {}
 local V = GM.Venue
 local floor = math.floor
 local format = string.format
+local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 
 -- THE names for the AH take — mirror-state rule: one semantic, one
 -- accessor. NEUTRAL_CUT is classic's goblin 15% — VERIFY on Forever:
@@ -34,6 +35,47 @@ local DEADBAND = 0.02    -- net must beat the incumbent by 2% — the
 
 function V.Cut(house)
 	return house == "neutral" and V.NEUTRAL_CUT or V.FACTION_CUT
+end
+
+-- THE neutral-side switch: one pref owns the whole goblin market.
+-- Every second-market surface — tooltip line, market sibling reads,
+-- the chart's faint series, X-Scan, verdicts, mule routes — gates
+-- on this accessor, never on the pref directly.
+function V.Enabled()
+	return not (GM.Model and GM.Model.Pref
+		and GM.Model.Pref("neutralAH") == false)
+end
+
+-- Reaching the goblin houses means surviving contested ~40
+-- territory — below that a toon can't make the trip and the only
+-- neutral leg left is mail to an alt who CAN stand there.
+-- Access answers "how does a neutral leg get executed from this
+-- seat": "self" = go yourself (level, or already standing there —
+-- presence trumps the gate, it governs REACHING not being),
+-- "mail" = the alt works the neutral leg, nil = no path.
+local SELF_LEVEL = 40
+function V.Access()
+	if (GM.MarketFaction and GM.MarketFaction() == "Neutral")
+		or (UnitLevel and UnitLevel("player") or 0) >= SELF_LEVEL then
+		return "self"
+	end
+	for ck, ch in pairs(GM.Model and GM.Model.Chars
+			and GM.Model.Chars() or {}) do
+		if type(ch) == "table" and (ch.lvl or 0) >= SELF_LEVEL
+			and not (GM.IsSelfCharKey and GM.IsSelfCharKey(ck)) then
+			return "mail", ch.n or ck
+		end
+	end
+	return nil
+end
+
+-- classic postage prices per attachment slot, and a full stack
+-- rides one slot — the mule cost is 30c per stack mailed, never
+-- per unit
+local MAIL_SLOT_COPPER = 30
+local function MailCost(itemID, qty)
+	local stack = select(8, GetInfo(itemID)) or 20
+	return MAIL_SLOT_COPPER * math.ceil(qty / math.max(stack, 1))
 end
 
 local function confident(e)
@@ -93,12 +135,27 @@ function V.Best(itemID, qty)
 		and GM.ItemEntryFor(xscope, itemID)
 	local xpRaw = x and (x.p or x.mkt or x.mb)
 	local xp = x and sellRef(x)
-	if not xp then
+	-- the neutral side can be switched off whole, or unreachable:
+	-- no route under 40 unless an alt can mail. A disabled side
+	-- hides the read entirely (hasX false); an unreachable real
+	-- read stays advisory (hasX true) with the reason named.
+	local access, mailTo = V.Access()
+	local xBlocked = xHouse == "neutral" and not V.Enabled()
+	if not xp or xBlocked then
 		return { house = ownHouse, net = ownNet, vel = own.vel or 0,
 			conf = confident(own) and "high" or "low", hasX = false,
-			why = format("no %s market data", xHouse) }
+			why = xBlocked and "neutral AH off in settings"
+				or format("no %s market data", xHouse) }
 	end
+	if xHouse == "neutral" and not access then
+		return { house = ownHouse, net = ownNet, vel = own.vel or 0,
+			conf = confident(own) and "high" or "low", hasX = true,
+			why = format("level %d or a %d+ alt to reach %s",
+				SELF_LEVEL, SELF_LEVEL, xHouse) }
+	end
+	local mailLeg = xHouse == "neutral" and access == "mail"
 	local xNet = netProceeds(xp, V.Cut(xHouse), qty, dep)
+		- (mailLeg and MailCost(itemID, qty) or 0)
 	local ownRate, xRate = own.vel or 0, x.vel or 0
 	-- a sibling price that exists only to move gold can't host a
 	-- verdict — house stays home, the why names the suspicion
@@ -122,10 +179,12 @@ function V.Best(itemID, qty)
 	if xNet and ownNet and xNet > ownNet * (1 + DEADBAND) then
 		return { house = xHouse, net = xNet, vel = xRate,
 			conf = "high", hasX = true,
-			why = format("%s %+d%% net%s", xHouse,
+			mailTo = mailLeg and mailTo or nil,
+			why = format("%s %+d%% net%s%s", xHouse,
 				floor((xNet / ownNet - 1) * 100 + 0.5),
 				xRate < ownRate and " · slower"
-					or xRate > ownRate and " · faster" or "") }
+					or xRate > ownRate and " · faster" or "",
+				mailLeg and (" · mail to " .. (mailTo or "alt")) or "") }
 	end
 	return { house = ownHouse, net = ownNet, vel = ownRate,
 		conf = "high", hasX = true,
@@ -218,6 +277,16 @@ function V.Warn(step, key)
 			want = v.house
 		end
 		if not want or want == open then return nil end
+		-- an armed neutral intent the side can't honor gets its own
+		-- text — "travel" advice for a route that can't exist is worse
+		-- than no warning
+		if want == "neutral" then
+			if not V.Enabled() then return "BLACKWATER OFF IN SETTINGS" end
+			if not V.Access() then
+				return format("BLACKWATER — LEVEL %d OR A %d+ ALT",
+					SELF_LEVEL, SELF_LEVEL)
+			end
+		end
 		local name = want == "neutral" and "BLACKWATER" or "FACTION"
 		-- "neutral +26% net · slower" → "BLACKWATER +26% net · slower"
 		if v and v.house == want and v.why then
@@ -229,8 +298,9 @@ function V.Warn(step, key)
 	if step.kind == "buy" and step.itemID then
 		-- house-tagged buys are the caller's hard block (ExecuteNext's
 		-- book binding) — this gate only compares the two markets'
-		-- asks for UNTAGGED buys
-		if step.house then return nil end
+		-- asks for UNTAGGED buys; the whole advisory dies with the
+		-- neutral side
+		if step.house or not V.Enabled() then return nil end
 		local here = GM.ItemEntry
 			and GM.ItemEntry(step.itemID, key)
 		local other = GM.XScope()
@@ -261,6 +331,11 @@ end
 -- conf = "high" only when BOTH legs clear the veln floor.
 -- Read-only: surfaces flags, never plans.
 local function scanSpreads()
+	-- the whole side can be off (toggle) or unreachable (under 40,
+	-- no registered 40+ alt) — either way no routes to show
+	if not V.Enabled() then return { {}, 0 } end
+	local access, mailTo = V.Access()
+	if not access then return { {}, 0 } end
 	local xscope = GM.XScope()
 	local t = GM.EmittedItems and GM.EmittedItems()
 	local xt = xscope and GM.EmittedItemsFor
@@ -286,11 +361,16 @@ local function scanSpreads()
 			local xp = x and (x.p or x.mkt) and sellRef(x)
 			local oAsk, xAsk = e.mb, x and x.mb
 			if fp and xp then
-				-- each direction: gain = sellNet − buyAsk
+				-- each direction: gain = sellNet − buyAsk. Under mail
+				-- access the alt only works the NEUTRAL leg — a remote
+				-- buy can't be driven from this seat, so that
+				-- candidate dies before the max picks it
 				local oSell = fp * (1 - ownCut)
 				local xSell = xp * (1 - xCut)
-				local gO2X = oAsk and xSell - oAsk
-				local gX2O = xAsk and oSell - xAsk
+				local gO2X = (ownH ~= "neutral" or access == "self")
+					and oAsk and xSell - oAsk or nil
+				local gX2O = (xH ~= "neutral" or access == "self")
+					and xAsk and oSell - xAsk or nil
 				local dir, buy, sell, gain, bSup, sVel, bMkt, bH, sH, pU
 				if gO2X and (not gX2O or gO2X >= gX2O) then
 					dir = "b" .. ownL .. ">s" .. xL
@@ -313,7 +393,10 @@ local function scanSpreads()
 						local qty = math.min(floor(gold / buy),
 							math.max(floor(sVel), 1))
 						if bSup then qty = math.min(qty, bSup) end
+						-- postage is a fixed leg cost — it shrinks the
+						-- route total, never the per-unit margin
 						local tot = gain * qty
+							- (access == "mail" and MailCost(id, qty) or 0)
 						if qty >= 1 and tot >= MIN_TOT then
 							out[#out + 1] = {
 								id = id, dir = dir, buy = buy,
@@ -321,6 +404,8 @@ local function scanSpreads()
 								tot = tot, pct = gain / buy,
 								buyHouse = bH, sellHouse = sH,
 								postUnit = pU,
+								mailTo = access == "mail"
+									and mailTo or nil,
 								vel = math.min(e.vel or 0, x.vel or 0),
 								conf = (confident(e) and confident(x))
 									and "high" or "low",
@@ -348,10 +433,13 @@ function V.Spreads()
 	local scope = GM.Scope()
 	local xs = GM.XScope()
 	local gold = (GetMoney and GetMoney()) or 0
-	local key = format("%s|%s|%d|%d|%d",
+	-- enabled/access ride the signature — a pref flip or a level-up
+	-- can't serve yesterday's routes
+	local key = format("%s|%s|%d|%d|%d|%s",
 		tostring(scope), tostring(xs), floor(gold / 10000),
 		floor((GM.DataAgeFor and GM.DataAgeFor(scope) or 0) / 60),
-		floor((xs and GM.DataAgeFor and GM.DataAgeFor(xs) or 0) / 60))
+		floor((xs and GM.DataAgeFor and GM.DataAgeFor(xs) or 0) / 60),
+		tostring(V.Enabled() and V.Access() or "off"))
 	if key ~= lastKey then
 		lastKey = key
 		lastRes = scanSpreads()

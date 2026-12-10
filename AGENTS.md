@@ -100,6 +100,24 @@ Primary data = the in-house book feed below.
   (own-post poison). Scope `dataAge` = `max(book t, realmAge)`;
   `for_release` no longer requires AppData — missing/settling feed
   degrades to a book-only emit with a warning, it doesn't fail.
+- **Second-market (neutral AH) side**: `GM.Venue` owns the goblin
+  market layer — `V.Cut` (5% faction / 15% goblin), `V.Best`
+  (venue verdict), `V.Spreads` (X-Scan mule routes), `V.Warn`
+  (armed-step house-mismatch), `sellRef` (achievable sell = model
+  capped at the non-own ask wall). **One pref owns the side**:
+  `V.Enabled()` = `Pref("neutralAH") ~= false` (General tab
+  toggle) — off means `GM.XEntry` returns nil (tooltip line,
+  MarketUI sibling chips die at the source), `V.Spreads` returns
+  {}, `V.Best` never verdicts the sibling. **Access gate**:
+  `V.Access()` = `"self"|"mail"|nil` — the goblin houses need
+  40+ or physical presence; below that a registered 40+ alt
+  (`db.chars[ck].lvl`, stamped by `Budgets.StampChar`) opens the
+  "mail" path: the alt works the neutral leg — routes keep only
+  sell-at-neutral dirs (remote buys can't be driven from this
+  seat), postage (30c/stack-slot) comes off the route total, and
+  the plan's post legs become `mail` steps to the alt + a
+  terminal note. `V.Spreads`' cache key folds enabled+access so a
+  pref flip or level-up can't serve stale routes.
 - **MapWise world-map overlays**: draw on `WorldMapFrame:GetCanvas()` in a host frame, but do NOT use a fixed `canvas+N` or a named layer — MapWise re-levels its terrain AND reveal siblings dynamically (past ~510). Chase the **topmost canvas child** (excluding our own host) every refresh; chasing `ForeverAtlasTerrainLayer`+1 lost the race to a re-leveled sibling — the "icons show on unexplored parchment, vanish on explored zones" inverse bug.
 - **Forever navigation model** (`G.NavTo`/`NavDrawMarker`): `C_Navigation` only *projects* the one super-tracked target — it renders nothing. The world marker is our own UIParent frame anchored to `C_Navigation.GetFrame():GetCenter()` per tick (the MapWise ring trick). `GetTargetState()==0` is Forever's quirk ("Invalid even with a live projected target") — gate on `HasValidScreenPosition`+`GetCenter`, not the state. `GetUserWaypoint().position` is a **plain {x,y} table** here (not a GetXY vector — `NavWaypoint` handles both). `showInGameNavigation` cvar is absent (GetCVar→nil, don't error-handle it). **A `Line` endpoint may not anchor to the protected nav frame** (`SetEndPoint: Not allowed to depend on Frame`) — `SetPoint` to it is fine; absolute UIParent coords are the workaround for lines. OnUpdate draw code must be pcall'd — a throwing ticker is an error storm (`navErr`/`routeErr` print once per distinct error, clear on success).
 - **Panel header collisions**: `ColPanel`/`Panel` put a `count`

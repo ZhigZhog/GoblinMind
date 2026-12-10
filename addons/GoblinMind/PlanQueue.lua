@@ -1097,6 +1097,35 @@ function PQ.Solve(asks, workID)
 			plan.steps = kept
 		end
 	end
+	-- mail-mode mule: the neutral leg belongs to a 40+ alt — the
+	-- post/cancel legs become a mail send to them, and their listing
+	-- stays as advisory text on the terminal note. The pin carries
+	-- mailTo for X-Scan routes; a plain venue verdict reaches it
+	-- through venue.mailTo. Collect-first ordering comes free from
+	-- the transit block below.
+	local mailAlt = (mule and mule.mailTo)
+		or (venue and venue.mailTo)
+	if mailAlt then
+		local kept, mailed = {}, 0
+		for _, s in ipairs(plan.steps) do
+			if s.kind == "post" or s.kind == "cancel" then
+				mailed = mailed + (s.qty or 0)
+			else tinsert(kept, s) end
+		end
+		if mailed > 0 then
+			tinsert(kept, { kind = "mail", itemID = workID,
+				item = workLink, qty = mailed, to = mailAlt,
+				name = "mail to " .. mailAlt })
+			tinsert(kept, { kind = "note", itemID = workID,
+				name = mailAlt .. " posts at the "
+					.. (((mule and mule.house) or "neutral") == "neutral"
+						and "Blackwater" or "faction") .. " AH · "
+					.. ((mule and mule.postUnit
+						and GM.Money(mule.postUnit))
+						or "advertised price") })
+			plan.steps = kept
+		end
+	end
 	-- goods owed to the bags ride the mailbox — insert a collect step
 	-- before the post leg whenever transit is expected (buys in this
 	-- plan OR the mirror already shows mail for the work item), so a
@@ -1104,7 +1133,8 @@ function PQ.Solve(asks, workID)
 	do
 		local firstPost
 		for i, s in ipairs(plan.steps) do
-			if s.kind == "post" and not firstPost then firstPost = i end
+			if (s.kind == "post" or s.kind == "mail")
+				and not firstPost then firstPost = i end
 		end
 		if firstPost and (firstPost > 1 or transit > 0) then
 			tinsert(plan.steps, firstPost,
@@ -1668,7 +1698,8 @@ local function DrawChart(entry, itemID)
 	-- axis — dimmed dots+segments so it reads as a sibling opinion,
 	-- never the primary line. Series mode draws its snapshot series;
 	-- anchor mode draws its own references at the same slots.
-	local xscope = GM.XScope and GM.XScope()
+	local xscope = (not (GM.Venue and GM.Venue.Enabled)
+		or GM.Venue.Enabled()) and GM.XScope and GM.XScope()
 	local xent = xscope and itemID
 		and GM.ItemEntryFor and GM.ItemEntryFor(xscope, itemID)
 	local xpts = {}
@@ -2319,6 +2350,17 @@ function PQ.Refresh(vm)
 				or kind == "vendbuy" and "VENDOR NEXT"
 				or kind == "buy" and "BUY NEXT" or "EXECUTE NEXT STEP"
 			ui.exec.text:SetText(verb)
+		end
+		-- shrink a label that outruns the button: GetStringWidth
+		-- under-measures Montserrat bold on this client (Dashboard's
+		-- VerifyFit comment), so add headroom before trusting it
+		do
+			local fs = ui.exec.text
+			fs:SetTextHeight(12)
+			local w = (fs.GetStringWidth and fs:GetStringWidth() or 0) * 1.08
+			if w > 182 then
+				fs:SetTextHeight(math.max(9, floor(12 * 182 / w)))
+			end
 		end
 		-- vendor steps (buy/sell/junk) gate on the merchant frame
 		-- the same way buy/post/cancel gate on GM.AH.open
