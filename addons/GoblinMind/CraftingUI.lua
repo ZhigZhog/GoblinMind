@@ -1928,3 +1928,14 @@ GM.View.Register("crafting", { class = "peer",
 	Data = Data,
 	Refresh = CU.Refresh,
 	IsShown = function() return ui and ui.frame and ui.frame:IsShown() end })
+
+-- ============ options ============
+GM.Options.Register("general", {
+	label = "Hide unlearned recipes", kind = "bool", order = 8,
+	get = function()
+		return GM.Model.Pref("hideUnlearned") and true or false
+	end,
+	set = function(v)
+		GM.Model.SetPref("hideUnlearned", v and true or nil)
+	end,
+})

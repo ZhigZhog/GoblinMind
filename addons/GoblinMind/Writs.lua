@@ -2524,3 +2524,24 @@ function W.MigrateShopTerms()
 		end
 	end
 end
+
+-- ============ options ============
+GM.Options.Register("general", {
+	label = "Yell memory (min)", kind = "num", order = 5,
+	get = function()
+		return GM.Model.Pref("yellTTL")
+			or (GM.Writs and GM.Writs.YellTTL and GM.Writs.YellTTL())
+			or 10
+	end,
+	set = function(v) GM.Model.SetPref("yellTTL", max(1, floor(v))) end,
+})
+GM.Options.Register("general", {
+	label = "Trade-yell listener", kind = "bool", col = 2, order = 5,
+	-- default ON; off stores explicit false, on clears the key —
+	-- can't be "v and nil or false": that idiom always yields false
+	get = function() return GM.Model.Pref("yellListen") ~= false end,
+	set = function(v)
+		if v then GM.Model.SetPref("yellListen", nil)
+		else GM.Model.SetPref("yellListen", false) end
+	end,
+})

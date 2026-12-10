@@ -182,3 +182,34 @@ function M.GateCommit(g, prev, cand, opts)
 	g.since = nil
 	return cand
 end
+
+-- ============ options registry ============
+-- Settings renders; owners register. Each feature window owns its
+-- own options-page controls — the get/set logic (and whatever
+-- repaint side-effects a toggle needs) lives with the feature, not
+-- hard-coded in Settings.lua. Registration order doesn't matter;
+-- `order` and `col` place rows deterministically.
+--
+-- def = {
+--   label    — row label (plain text, no L-key needed)
+--   kind     — "bool" | "cycle" | "num" | "action"
+--   col      — 1 = left column, 2 = right (default 1)
+--   order    — row order within the column (default 99)
+--   get/set  — bool+cycle+num: current value / commit handler
+--              (num's get returns the DISPLAY number — the owner
+--              owns unit conversion and clamping in set)
+--   domain/display — cycle: value list + per-value display map
+--   text/run — action: button label + click handler
+--   w        — control width override
+-- }
+GM.Options = { pages = {} }
+function GM.Options.Register(page, def)
+	assert(def and def.label and def.kind,
+		"GM.Options.Register needs { label, kind }")
+	local p = GM.Options.pages[page]
+	if not p then p = {} GM.Options.pages[page] = p end
+	p[#p + 1] = def
+end
+function GM.Options.For(page)
+	return GM.Options.pages[page] or {}
+end

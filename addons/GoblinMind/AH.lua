@@ -2384,3 +2384,17 @@ GM.Cmd({ "autoscan", "autosc" }, function(arg)
 		GM.AH.AutoScanOn() and GM.CC("pos") .. "on" or GM.CC("textDim") .. "off",
 		"|r"))
 end, true)
+
+-- ============ options ============
+GM.Options.Register("general", {
+	label = "Data stale after (sec)", kind = "num", order = 4,
+	get = function() return GM.Model.Pref("dataMaxAge") or "" end,
+	set = function(v)
+		GM.Model.SetPref("dataMaxAge", max(60, floor(v)))
+	end,
+})
+GM.Options.Register("general", {
+	label = "Auto-scan while AH open", kind = "bool", order = 6,
+	get = function() return GM.AH.AutoScanOn() end,
+	set = function(v) GM.AH.SetAutoScan(v) end,
+})

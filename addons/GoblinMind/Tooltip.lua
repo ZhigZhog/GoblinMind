@@ -1403,3 +1403,36 @@ elseif GameTooltip then
 		end
 	end)
 end
+
+-- ============ options ============
+GM.Options.Register("general", {
+	label = "Show beside tooltip", kind = "bool", col = 2, order = 2,
+	-- the stored flag is INVERTED (embeddedTooltip=true embeds
+	-- into the native tip); the checkbox reads as "side panel"
+	get = function()
+		return not (GM.Model.Pref("tooltip") or {}).embeddedTooltip
+	end,
+	set = function(v) TT.SetOption("embeddedTooltip", nil, not v) end,
+})
+GM.Options.Register("general", {
+	label = "Show on modifier", kind = "cycle", col = 2, order = 3,
+	get = function()
+		return (GM.Model.Pref("tooltip") or {}).tooltipShowModifier
+			or "none"
+	end,
+	set = function(v)
+		TT.SetOption("tooltipShowModifier", nil, v)
+	end,
+	domain = { "none", "alt", "ctrl" },
+	display = { none = "always", alt = "hold Alt", ctrl = "hold Ctrl" },
+})
+GM.Options.Register("general", {
+	label = "Price format", kind = "cycle", col = 2, order = 4,
+	get = function()
+		return (GM.Model.Pref("tooltip") or {}).tooltipPriceFormat
+			or "text"
+	end,
+	set = function(v) TT.SetOption("tooltipPriceFormat", nil, v) end,
+	domain = { "text", "icon" },
+	display = { text = "text", icon = "coin icons" },
+})

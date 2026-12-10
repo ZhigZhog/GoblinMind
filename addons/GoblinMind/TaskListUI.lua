@@ -256,3 +256,16 @@ if GM.OnItemInfoLoaded then
 		if TU.IsOpen() then TU.Refresh() end
 	end)
 end
+
+-- ============ options ============
+GM.Options.Register("general", {
+	label = "Task list window", kind = "bool", col = 2, order = 6,
+	get = function()
+		return GM.View.IsShown("tasks") and true or false
+	end,
+	set = function(v)
+		if v ~= (GM.View.IsShown("tasks") and true or false) then
+			GM.View.Toggle("tasks")
+		end
+	end,
+})
