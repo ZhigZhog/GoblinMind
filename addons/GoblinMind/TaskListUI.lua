@@ -138,10 +138,12 @@ local function Tasks()
 			text = format("%d profitable recipe%s craftable", crafts,
 				crafts == 1 and "" or "s"),
 			key = "pos",
-			go = "SHOPPING",
+			go = "CRAFTS",
 			fn = function()
-				GM.View.Show("market")
-				GM.Shopping.SetMode("craft")
+				GM.View.Toggle("crafting")
+				if GM.CraftingUI and GM.CraftingUI.ProfitOnly then
+					GM.CraftingUI.ProfitOnly(true)
+				end
 			end,
 		}
 	end

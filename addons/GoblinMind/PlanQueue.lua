@@ -362,12 +362,15 @@ local function Build()
 	})
 	local act = u:Row(root, { gap = "sm" })
 	root:Add(act, { height = 22 })
+	ui.actRow = act
 	local function ActBtn(fr, w)
-		act:Add(u:Adopt(fr, { width = w, height = 22 }),
-			{ width = w, height = 22 })
+		local nd = u:Adopt(fr, { width = w, height = 22 })
+		act:Add(nd, { width = w, height = 22 })
+		return nd
 	end
-	ActBtn(ui.postScan, 84) ActBtn(ui.cancelScan, 104)
-	ActBtn(ui.fullScan, 84)
+	ui.postScanNode = ActBtn(ui.postScan, 84)
+	ui.cancelScanNode = ActBtn(ui.cancelScan, 104)
+	ui.fullScanNode = ActBtn(ui.fullScan, 84)
 	-- conditional node: SetVisible(false) collapses its slot so the
 	-- strip doesn't carry a dead gap when there is no poster
 	ui.writNode = u:Adopt(ui.writBtn)
@@ -1992,23 +1995,34 @@ end
 function PQ.Refresh(vm)
 	PQ._refreshes = (PQ._refreshes or 0) + 1
 	Build()
-	if GM.View.Refresh then GM.View.Refresh("market") end
+	if GM.View.Refresh then GM.View.Refresh("crafting") end
 	vm = vm or Data()
 	-- the WRIT action rides only captures that came from another
 	-- player's chat link — id-match on the current target plus a
 	-- freshness TTL, so a stale capture can't arm a later target
+	local writArmed
 	if ui.writNode then
 		local lf = GM.LinkFrom
-		local armed = lf and lf.id == PQ.itemID
+		writArmed = lf and lf.id == PQ.itemID
 			and (time() - (lf.t or 0)) < 120
-		ui.writNode:SetVisible(armed and true or false)
-		if armed then
+		ui.writNode:SetVisible(writArmed and true or false)
+		if writArmed then
 			ui.writBtn.text:SetText("WRIT » "
 				.. (lf.char:match("^[^-]+") or lf.char))
 		else
 			ui.writPop:Hide()
 		end
 	end
+	-- the scan buttons are AH-bound — all three gate on GM.AH.open
+	-- and just print "open the auction house first" otherwise; the
+	-- AH window's own toolbar carries the in-window copies. The
+	-- whole strip collapses when neither an open house nor a writ
+	-- target gives it anything to do
+	local ahOpen = vm.ahOpen and true or false
+	if ui.postScanNode then ui.postScanNode:SetVisible(ahOpen) end
+	if ui.cancelScanNode then ui.cancelScanNode:SetVisible(ahOpen) end
+	if ui.fullScanNode then ui.fullScanNode:SetVisible(ahOpen) end
+	if ui.actRow then ui.actRow:SetVisible(ahOpen or writArmed) end
 	-- home mode: dashboard panels replace the plan inspector
 	if ui.home then
 		local h = PQ.homeMode
@@ -2413,6 +2427,7 @@ pcall(mev.RegisterEvent, mev, "MERCHANT_SHOW")
 pcall(mev.RegisterEvent, mev, "MERCHANT_UPDATE")
 pcall(mev.RegisterEvent, mev, "MERCHANT_CLOSED")
 pcall(mev.RegisterEvent, mev, "AUCTION_HOUSE_SHOW")
+pcall(mev.RegisterEvent, mev, "AUCTION_HOUSE_CLOSED")
 pcall(mev.RegisterEvent, mev, "BAG_UPDATE_DELAYED")
 pcall(mev.RegisterEvent, mev, "PLAYER_REGEN_DISABLED")
 pcall(mev.RegisterEvent, mev, "PLAYER_REGEN_ENABLED")
@@ -2435,6 +2450,14 @@ mev:SetScript("OnEvent", function(_, e)
 					and "neutral" or "faction")
 			then PQ.Rescan() end
 		end)
+		return
+	end
+	if e == "AUCTION_HOUSE_CLOSED" then
+		-- AH.lua flips GM.AH.open in its own handler — ordering vs
+		-- ours isn't guaranteed, so re-check on a beat (the same
+		-- race the merchant events carry below)
+		PQ.Refresh()
+		GM.Time.After(0.3, function() PQ.Refresh() end)
 		return
 	end
 	-- combat locks input to addon frames on this client — a dead

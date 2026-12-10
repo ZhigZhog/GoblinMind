@@ -264,7 +264,6 @@ function N.Collect(rows, _, checkpoint)
 	-- through it too — otherwise the last "evaluating" line stays
 	-- frozen in the AH footer / planner summary
 	GM.PlanQueue.ScanStatus(GM.CC("textDim") .. msg .. "|r")
-	GM.View.Refresh("market")
 	GM.View.Refresh("sniper")
 end
 

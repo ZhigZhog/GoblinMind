@@ -13,7 +13,7 @@ local W = GM.Widgets
 local TABS = {
 	{ key = "dash", label = "HOME", short = "HOME", hint = "Tasks and an account snapshot." },
 	{ key = "plan", label = "PLAN", short = "PLAN", hint = "Target an item and execute queued steps." },
-	{ key = "market", label = "SHOPPING", short = "SHOP", hint = "Scan the target's listings or find profitable recipes." },
+
 	{ key = "groups", label = "GROUPS", short = "GRPS", hint = "Organize items and assign operations." },
 	{ key = "ops", label = "OPS", short = "OPS", hint = "Configure shopping, auctioning and other operations." },
 	{ key = "crafting", label = "CRAFT", short = "CRFT", hint = "Browse recipes, check materials and queue crafts." },
@@ -180,7 +180,7 @@ local function TaskLines()
 	local hits = (GM.Sniper.PendingCount and GM.Sniper.PendingCount())
 		or raw
 	if hits > 0 or raw > 0 then
-		out[#out + 1] = format("%s%d sniper hit%s%s|r — SHOPPING · SNIPER",
+		out[#out + 1] = format("%s%d sniper hit%s%s|r — SNIPER",
 			hits > 0 and GM.CC("pos") or GM.CC("textDim"), hits,
 			hits == 1 and "" or "s",
 			raw > hits and GM.CC("textDim") ..
@@ -198,7 +198,7 @@ local function TaskLines()
 		end
 	end
 	if crafts > 0 then
-		out[#out + 1] = format("%d profitable recipe%s craftable — SHOPPING · CRAFT",
+		out[#out + 1] = format("%d profitable recipe%s craftable — CRAFT · PROFITABLE",
 			crafts, crafts == 1 and "" or "s")
 	end
 	if #out == 0 then

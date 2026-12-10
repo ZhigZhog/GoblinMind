@@ -49,7 +49,7 @@ local cancelLedger = {} -- [key] = {count, cap, t}
 
 local function RefreshUIs()
 	GM.View.Refresh("planner")
-	GM.View.Refresh("market")
+	GM.View.Refresh("crafting")
 	if GM.MarketUI then GM.MarketUI.Refresh() end
 end
 
