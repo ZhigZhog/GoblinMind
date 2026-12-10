@@ -363,18 +363,17 @@ function OV.RefreshChart()
 	local cutoff = WIN_SECS[ui.chartWin or "ALL"]
 	cutoff = cutoff and (time() - cutoff) or -math.huge
 
-	-- per-account signed-balance series in darker shades of the char
-	-- color. Shade index bi runs a bit-reversed (van der Corput)
-	-- fraction — bisecting the shade band each new account keeps any
-	-- count evenly spread: ½, ¼, ¾, ⅛, ⅝, ⅜, ⅞… Point lists are
-	-- built at draw time — they need the wealth axis' tMin/tMax
+	-- per-account signed-balance series in shades of each OWNER's
+	-- char color: the account list below nests every owner's rows
+	-- already, and "which char is which" is only readable if the
+	-- other chars' lines exist to be read. Shade index bi runs a
+	-- bit-reversed (van der Corput) fraction — bisecting the shade
+	-- band each new account keeps any count evenly spread:
+	-- ½, ¼, ¾, ⅛, ⅝, ⅜, ⅞… Point lists are built at draw time —
+	-- they need the wealth axis' tMin/tMax
 	local accts, bi = {}, 0
-	local vk = ViewChar()
 	for _, a in ipairs(GM.Budget and GM.Budget.List() or {}) do
-		local ok = GM.Budget.OwnerKey and GM.Budget.OwnerKey(a)
-		if a.hist and #a.hist > 0
-			and (ok == vk or (ok or ""):gsub("%-.*$", "")
-				== (vk or ""):gsub("%-.*$", "")) then
+		if a.hist and #a.hist > 0 then
 			bi = bi + 1
 			local j, f, p = bi, 0, 0.5
 			while j > 0 do
@@ -382,7 +381,8 @@ function OV.RefreshChart()
 				p = p / 2
 				j = floor(j / 2)
 			end
-			accts[#accts + 1] = { a = a, shade = 0.30 + f * 0.55 }
+			accts[#accts + 1] = { a = a, shade = 0.30 + f * 0.55,
+				ck = GM.Budget.OwnerKey and GM.Budget.OwnerKey(a) }
 		end
 	end
 
@@ -624,7 +624,10 @@ function OV.RefreshChart()
 	-- return — branch explicitly so cg/cb survive
 	local cr, cg, cb
 	if GM.Budget.CharRGB then
-		cr, cg, cb = GM.Budget.CharRGB(ViewChar())
+		-- the samples are the CURRENT char's (IsSelfCharKey filter
+		-- above) — the line wears that char's color even while the
+		-- char switcher views another char's ledger
+		cr, cg, cb = GM.Budget.CharRGB(GM.CharKey())
 	else
 		cr, cg, cb = GM.RGB("accent")
 	end
@@ -664,8 +667,9 @@ function OV.RefreshChart()
 	end
 	-- account series beneath the wealth line: each envelope's signed
 	-- balance normalized to its own window range — magnitudes differ
-	-- too far for the shared axis (a −8s hole next to 52g); the
-	-- right-edge labels key which shade is which account
+	-- too far for the shared axis (a −8s hole next to 52g); hue keys
+	-- the owning char, shade the envelope within a char, and the
+	-- right-edge labels spell the identity out
 	for _, s in ipairs(accts) do
 		-- points are clipped to the drawn axis: every sample older
 		-- than tMin collapses into one entry point at the left edge —
@@ -693,7 +697,11 @@ function OV.RefreshChart()
 			local cv = math.max(loA, math.min(hiA, v))
 			return gy + h * 0.04 + (cv - loA) / spanA * h * 0.92
 		end
-		s.cc = { cr * s.shade, cg * s.shade, cb * s.shade }
+		local ocr, ocg, ocb = cr, cg, cb
+		if s.ck and GM.Budget.CharRGB then
+			ocr, ocg, ocb = GM.Budget.CharRGB(s.ck)
+		end
+		s.cc = { ocr * s.shade, ocg * s.shade, ocb * s.shade }
 		local ax, ayv
 		for _, p in ipairs(Decimate(pts)) do
 			local x = gx + (p.t - axisMin) / (tMax - axisMin) * w
@@ -741,7 +749,8 @@ function OV.RefreshChart()
 		end
 	end
 	-- right-gutter end labels: a dash in the series shade keys the
-	-- line, the name + live balance carry the identity and the
+	-- line, the name paints in the owner's full char color — the
+	-- at-a-glance identity — and the live balance carries the
 	-- magnitude the per-series normalization drops. Sorted by
 	-- endpoint, pushed down to a 9px minimum gap
 	table.sort(accts, function(a, b) return a.endY > b.endY end)
@@ -754,9 +763,11 @@ function OV.RefreshChart()
 			gx + w + 5, y)
 		fs:SetJustifyH("LEFT")
 		fs:SetWordWrap(false)
-		fs:SetText(format("|cff%02x%02x%02x—|r %s %s",
+		fs:SetText(format("|cff%02x%02x%02x—|r %s%s|r %s",
 			floor(s.cc[1] * 255 + 0.5), floor(s.cc[2] * 255 + 0.5),
-			floor(s.cc[3] * 255 + 0.5), s.a.name or "?",
+			floor(s.cc[3] * 255 + 0.5),
+			s.ck and GM.Budget.CharCC and GM.Budget.CharCC(s.ck) or "",
+			s.a.name or "?",
 			GM.MoneyShort(GM.Budget.Balance(s.a))))
 		tinsert(ui.art, fs)
 		nextTop = y
