@@ -34,6 +34,12 @@ local emptyArmed = nil  -- timestamp of the first zero report; an
 local partialSince = nil -- first incomplete-read timestamp — the same
                          -- sustained-state gate shape as emptyArmed
 local rearmQueued = false -- dedupe the incomplete-read retry arm
+local rcblCand, rcblArmed = nil, nil -- sustained-candidate gate for the
+                         -- rcbl snap — enum/invoice reads flap for one
+                         -- refresh (aid-less sold rows + orphan invoices
+                         -- double-count a sale into a ~2× phantom), and
+                         -- each flap stamped a giant wealth sample
+local rcblRecheck = false -- dedupe the 15s re-verify arm
 local postedDep = {}      -- fp -> {dep, t}: execute-time deposit truth
 local postUntil = 0       -- posts are only ledgered inside this window —
                           -- enumeration ghost rows (sold/history rows the
@@ -611,6 +617,9 @@ function GM.Inventory.RefreshOwned()
 	local now = {}
 	local soldNow = {}
 	local seenAid = {}
+	local soldAidSeen = {} -- inactive-side dup guard (ghost sold rows)
+	local rowPend = {}     -- sold-row contributions awaiting the
+	                       -- invoice amount-join below
 	-- receivable truth = "sold AND proceeds not yet collected".
 	-- Forever keeps status~=0 rows flagged AFTER the proceeds mail
 	-- is taken — a wholesale snap then resurrects collected
@@ -620,15 +629,24 @@ function GM.Inventory.RefreshOwned()
 	-- with no invoice in a live inbox is treated as collected.
 	-- Rows with no aid join stay status-quo.
 	local pending = 0  -- sold rows awaiting collection = true rcbl
-	local invAidNet, invOrphan = {}, 0
+	-- invoice truth, kept per-kind: seller = real proceeds mail;
+	-- seller_temp_invoice = the provisional "sold, payment inbound"
+	-- notice. Both describe the same sale — if they coexist under
+	-- different aids (or none) a flat sum counts the receivable TWICE
+	-- (the ~45-min ~2× phantom plateaus in the wealth series).
+	local invAidNet, invAidTmp = {}, {}
+	local orphanInv, orphanTmp = {}, {}
 	if GetInboxInvoiceInfo then
 		for i = 1, GM.MailCount() do
 			local it, _, _, bid, _, dep, con,
 				_, _, _, _, ia = GetInboxInvoiceInfo(i)
-			if it == "seller" or it == "seller_temp_invoice" then
-				local net = (bid or 0) - (con or 0) + (dep or 0)
+			local net = (bid or 0) - (con or 0) + (dep or 0)
+			if it == "seller" then
 				if ia then invAidNet[ia] = net
-				else invOrphan = invOrphan + net end
+				else orphanInv[#orphanInv + 1] = net end
+			elseif it == "seller_temp_invoice" then
+				if ia then invAidTmp[ia] = net
+				else orphanTmp[#orphanTmp + 1] = net end
 			end
 		end
 	end
@@ -694,15 +712,31 @@ function GM.Inventory.RefreshOwned()
 					itemLink = info.itemLink,
 				}
 			end
-			local mailInTransit = (info.timeLeftSeconds or 0) > 0
-			if aid and invAidNet[aid] then
-				-- sold, invoice still uncollected — its net is the
-				-- exact receivable
-				pending = pending + invAidNet[aid]
-			elseif not (aid and inboxLive and journaledSell[aid]
-				and not mailInTransit) then
-				pending = pending + (info.buyoutAmount or info.buyout
-					or info.bidAmount or 0)
+			-- sold-row contributions park in rowPend — invoices that
+			-- couldn't join by aid claim them by amount below, so a
+			-- sale seen as BOTH a flagged row and an unmatched mail
+			-- counts once. Ghost rows (duplicate aids — the client
+			-- emits them, seenAid exists for the active side) add
+			-- their buyout only once.
+			local dupSold = aid and soldAidSeen[aid]
+			if aid then soldAidSeen[aid] = true end
+			if not dupSold then
+				local mailInTransit = (info.timeLeftSeconds or 0) > 0
+				if aid and invAidNet[aid] then
+					-- sold, invoice still uncollected — its net is
+					-- the exact receivable
+					pending = pending + invAidNet[aid]
+				elseif aid and invAidTmp[aid] then
+					-- provisional notice joined by aid: the row is
+					-- the committed truth — consume the notice
+					invAidTmp[aid] = nil
+					rowPend[#rowPend + 1] = info.buyoutAmount
+						or info.buyout or info.bidAmount or 0
+				elseif not (aid and inboxLive and journaledSell[aid]
+					and not mailInTransit) then
+					rowPend[#rowPend + 1] = info.buyoutAmount
+						or info.buyout or info.bidAmount or 0
+				end
 			end
 		end
 		if id and not dupAid and not inactive then
@@ -790,12 +824,70 @@ function GM.Inventory.RefreshOwned()
 	-- resolutions that released unjournaled deposits (pre-feed posts)
 	-- converge back to the live count
 	-- seller invoices with no flagged row still owe proceeds — the
-	-- row can drop from the enum while its mail lives
-	pending = pending + invOrphan
+	-- row can drop from the enum while its mail lives. But an
+	-- unmatched invoice may also be the OTHER half of an aid-join
+	-- failure (row aid ≠ mail ia on this client): pair unmatched
+	-- invoices against unclaimed row contributions by amount —
+	-- net ≈ buyout − consignment + deposit ⇒ ~20% band — each
+	-- invoice claims at most one row, so the sale counts once.
+	local invPend = orphanInv
 	for a, net in pairs(invAidNet) do
-		if not rowAids[a] then pending = pending + net end
+		if not rowAids[a] then invPend[#invPend + 1] = net end
 	end
+	local function Near(x, y)
+		return math.abs(x - y) <= math.max(x, y) * 0.20 + 500
+	end
+	for _, net in ipairs(invPend) do
+		for k, bo in ipairs(rowPend) do
+			if Near(bo, net) then
+				tremove(rowPend, k)
+				break
+			end
+		end
+		pending = pending + net
+	end
+	-- provisional notices claim leftover rows the same way but lose
+	-- the match — while the mail is inbound the enum row is the
+	-- committed truth, so a matched temp adds nothing
+	local function JoinTmp(net)
+		local hit
+		for k, bo in ipairs(rowPend) do
+			if Near(bo, net) then hit = k break end
+		end
+		if hit then tremove(rowPend, hit)
+		else pending = pending + net end
+	end
+	for _, net in pairs(invAidTmp) do JoinTmp(net) end
+	for _, net in ipairs(orphanTmp) do JoinTmp(net) end
+	for _, bo in ipairs(rowPend) do pending = pending + bo end
 	if GM.Ledger and GM.Ledger.Adjust then
+		-- the rcbl snap rides the same sustain contract as the enum
+		-- swap: a sold-row/invoice read that lasts one refresh is
+		-- flap, not a receivable. A changed candidate must persist
+		-- 15s (and be re-read) before it may overwrite rcbl — a real
+		-- receivable outlives the window, proceeds mail takes minutes
+		local cur = (GM.Ledger.Accounts
+			and GM.Ledger.Accounts() or {}).rcbl or 0
+		if pending ~= cur then
+			if rcblCand == pending and rcblArmed
+				and t - rcblArmed >= 15 then
+				rcblArmed, rcblCand = nil
+			else
+				if rcblCand ~= pending then
+					rcblCand, rcblArmed = pending, t
+					if not rcblRecheck then
+						rcblRecheck = true
+						GM.Time.After(16, function()
+							rcblRecheck = nil
+							GM.Inventory.RefreshOwned()
+						end)
+					end
+				end
+				pending = cur -- hold the last sustained value
+			end
+		else
+			rcblArmed, rcblCand = nil
+		end
 		GM.Ledger.Adjust("rcbl", pending, "reconcile")
 		local depLive = 0
 		for _, e in pairs(now) do

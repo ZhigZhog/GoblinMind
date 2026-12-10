@@ -826,35 +826,86 @@ function B.MigrateKeys()
 	end
 end
 
--- one-shot wealth-buffer repair: the enum-flap era left single-
--- sample excursions in the persisted series — a or g spiking for
--- ONE sample while the neighbors hold an identical vector. A real
--- wealth event can't make that shape: buys/sells/posts move two
--- fields at once, and single-field events (expires, loot) persist
--- into the next sample instead of snapping back. Interior samples
--- whose neighbors match each other on every field are deleted —
--- multi-sample flap runs need a few passes to collapse.
+-- one-shot wealth-buffer repair: enum/invoice flaps stamp impossible
+-- field values into the persisted series. Two shapes, two rules:
+--
+--   g/a/h/d single-sample reads — one wrong enum pass writes a value
+--   the next sample corrects. Multi-sample deviations are REAL state
+--   (the client can't sustain a wrong cache for minutes), so these
+--   fields only scrub interior samples whose same-char neighbors
+--   re-meet within jitter while the middle one clearly departed.
+--
+--   r runs — the doubled-receivable phantom (enum sold-row + unjoined
+--   invoice counting one sale twice) persists the whole mail-transit
+--   window, ~an hour of elevated samples. Scrubbed when the run ends
+--   in snap-back, or in a collapse the gold delta can't cover —
+--   collected proceeds ALWAYS arrive as g; a receivable that
+--   evaporates without conversion was never owed.
+--
+-- Scrubbed fields are rewritten to the interpolated anchor value —
+-- the sample survives so honest co-moving fields (real gold drift
+-- inside the window) stay true.
 local function RepairWealthHist()
 	local w = GM.db.wealthHist
 	if not w or #w < 3 then return end
-	local changed, passes = true, 0
-	while changed and passes < 8 do
-		changed = false
-		passes = passes + 1
-		local i = 2
-		while i < #w do
+	local function tol(x, y)
+		return math.max(5000, 0.05 * math.max(x or 0, y or 0))
+	end
+	local function near(x, y)
+		return math.abs((x or 0) - (y or 0)) <= tol(x, y)
+	end
+	local function dev(pf, af)
+		return math.abs((pf or 0) - (af or 0))
+			> math.max(20000, 0.20 * (af or 0))
+	end
+	-- pass 1: single-sample scrubs for the read-once fields
+	for _, f in ipairs({ "g", "a", "h", "d" }) do
+		for i = 2, #w - 1 do
 			local p, n1, n2 = w[i], w[i - 1], w[i + 1]
 			if (p.c or "") == (n1.c or "")
 				and (n1.c or "") == (n2.c or "")
-				and n1.g == n2.g and n1.a == n2.a and n1.h == n2.h
-				and (n1.d or 0) == (n2.d or 0)
-				and (p.g ~= n1.g or p.a ~= n1.a or p.h ~= n1.h
-					or (p.d or 0) ~= (n1.d or 0)) then
-				tremove(w, i)
-				changed = true
-			else
-				i = i + 1
+				and near(n1[f], n2[f]) and dev(p[f], n1[f]) then
+				p[f] = n1[f] or 0
 			end
+		end
+	end
+	-- pass 2: receivable-run scrubs (deviation is upward-only — a real
+	-- receivable never spikes below its baseline)
+	local i = 2
+	while i < #w do
+		local a = w[i - 1]
+		if (w[i].c or "") == (a.c or "")
+			and (w[i].r or 0) - (a.r or 0) > tol(a.r, w[i].r) then
+			local j = i + 1
+			while j <= #w and j - i < 24
+				and (w[j].c or "") == (a.c or "")
+				and (w[j].r or 0) - (a.r or 0) > tol(a.r, w[j].r)
+				and w[j].t - a.t <= 7200 do j = j + 1 end
+			local b = j <= #w and w[j] or nil
+			local scrub = false
+			if b and (b.c or "") == (a.c or "") then
+				if near(b.r, a.r) then
+					scrub = true -- receivable snapped back
+				else
+					local peak = a.r or 0
+					for k = i, j - 1 do
+						peak = math.max(peak, w[k].r or 0)
+					end
+					local drop = peak - (b.r or 0)
+					scrub = drop > tol(peak, b.r)
+						and ((b.g or 0) - (a.g or 0)) < drop * 0.8
+				end
+			end
+			if scrub then
+				for k = i, j - 1 do
+					local fr = (w[k].t - a.t) / (b.t - a.t)
+					w[k].r = math.floor((a.r or 0)
+						+ ((b.r or 0) - (a.r or 0)) * fr + 0.5)
+				end
+			end
+			i = j
+		else
+			i = i + 1
 		end
 	end
 end
