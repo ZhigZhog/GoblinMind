@@ -153,7 +153,21 @@ function ctxMT.__index:L(key)
 	-- is noise (extract-lkeys.py's plausible() is the contract)
 	if type(key) == "string" and #key > 1
 		and key:find("%a") and not key:find("[|\\]") then
-		Report(self, "L:" .. key, "unregistered L key '" .. key .. "'")
+		-- first non-GoblinUI frame is the callsite — an unattributed
+		-- warning forces a source hunt (the "500 yd" case)
+		local src = ""
+		local ok, st = pcall(debugstack, 4)
+		if ok and type(st) == "string" then
+			for line in st:gmatch("[^\n]+") do
+				local p = line:match("(Interface/AddOns/[^:]+:%d+)")
+				if p and not p:find("GoblinUI") then
+					src = " @" .. p
+					break
+				end
+			end
+		end
+		Report(self, "L:" .. key,
+			"unregistered L key '" .. key .. "'" .. src)
 	end
 	return key
 end

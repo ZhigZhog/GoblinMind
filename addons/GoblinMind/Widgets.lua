@@ -442,9 +442,9 @@ end
 
 -- text segment button (toggle-strip member) + selected-state paint.
 -- Was an identical Segment/PaintSeg pair in GroupsUI/OpsUI.
-function W.Segment(parent, label, w, h)
+function W.Segment(parent, label, w, h, raw)
 	return W.Button(parent, { w = w, h = h or 18, label = label,
-		fill = "contLowest", selectedFill = "contHighest",
+		raw = raw, fill = "contLowest", selectedFill = "contHighest",
 		selectedColor = "accent", textWidth = w - 8, wrap = false })
 end
 

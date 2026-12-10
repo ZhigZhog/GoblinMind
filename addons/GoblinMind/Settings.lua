@@ -779,7 +779,7 @@ local function Build()
 				end
 			end
 			for i, v in ipairs(steps) do
-				local seg = W.Segment(hp, fmt(v), 52, 18)
+				local seg = W.Segment(hp, fmt(v), 52, 18, true)
 				seg:SetPoint("TOPLEFT", 116 + (i - 1) * 56, -(y - 2))
 				seg:SetAction(function() set(v) paint() end)
 				segs[i] = seg
@@ -824,7 +824,7 @@ local function Build()
 			end
 			for i, s in ipairs(steps) do
 				local seg = W.Segment(ov,
-					format("%d%%", s * 100), 52, 18)
+					format("%d%%", s * 100), 52, 18, true)
 				seg:SetPoint("TOPLEFT",
 					116 + (i - 1) * 56, -(y - 2))
 				seg:SetAction(function()
