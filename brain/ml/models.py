@@ -29,50 +29,90 @@ class ValueModel:
     name = 'value'
     targets = ('next_mb',)
     TAUS = (0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95)
+    HYPER = {'hidden': 16, 'lr': 0.002, 'epochs': 24, 'batch': 1024}
 
-    def fit(self, examples, scope, device='cpu'):
+    def fit(self, examples, scope, device='cpu', backend='torch',
+            hyper=None):
         import math
-        import torch
-        from torch import nn
+        import numpy as np
         from value_model import FEATURES, OPTIONAL, Predictor, finite
 
-        torch.manual_seed(42)
+        h = dict(self.HYPER)
+        h.update(hyper or {})
+        taus = tuple(h.get('taus') or self.TAUS)
+        dropped = set(h.get('drop') or ())
         rows = [e for e in examples if e.row is not None]
         indices = [
             i for i, f in enumerate(FEATURES)
-            if f not in OPTIONAL or sum(finite(e.row[1][i]) for e in rows)
-            >= 0.9 * len(rows)
+            if f not in dropped
+            and (f not in OPTIONAL
+                 or sum(finite(e.row[1][i]) for e in rows)
+                 >= 0.9 * len(rows))
         ]
         rows = [e for e in rows if all(finite(e.row[1][i]) for i in indices)]
         if not rows:
             raise ValueError('no complete value-model training rows')
-        x = torch.tensor([[e.row[1][i] for i in indices] for e in rows],
-                         dtype=torch.float64)
-        mean = x.mean(0)
-        std = x.std(0, unbiased=False)
+        x = np.array([[e.row[1][i] for i in indices] for e in rows],
+                     dtype=np.float64)
+        mean, std = x.mean(0), x.std(0)
         std[std < 1e-8] = 1.0
-        stats = torch.stack((mean, std, x.amin(0), x.amax(0)), dim=1).tolist()
-        x = ((x - mean) / std).float().to(device)
-        y = torch.tensor([math.log(e.target / e.row[0]) for e in rows],
-                         dtype=torch.float32, device=device).unsqueeze(1)
-        moved = (y.abs() > 1e-9).float().squeeze(1)
+        stats = np.stack((mean, std, x.min(0), x.max(0)), axis=1).tolist()
+        x = ((x - mean) / std).astype(np.float32)
+        y = np.array([math.log(e.target / e.row[0]) for e in rows],
+                     dtype=np.float32).reshape(-1, 1)
+        moved = (np.abs(y[:, 0]) > 1e-9).astype(np.float32)
+        layers = h['hidden'] if isinstance(h['hidden'], (list, tuple)) \
+            else (h['hidden'],)
+        sizes = [len(indices), *layers, 1 + len(taus)]
+        if backend == 'numpy':
+            from ml import npnet
+            net = npnet.fit(sizes, x,
+                            npnet.value_loss(moved, y, taus),
+                            epochs=h['epochs'], batch=h['batch'],
+                            lr=h['lr'])
+            first, last = npnet.export_matrices(net)
+        else:
+            if len(sizes) != 3:
+                raise ValueError('torch backend supports one hidden layer')
+            first, last = self._fit_torch(x, y, moved, sizes, taus,
+                                          h['epochs'], h['batch'],
+                                          h['lr'], device)
+        weights = {'scope': scope, 'features': [FEATURES[i] for i in indices],
+                   'stats': stats, 'hidden': (layers[0] if len(layers) == 1
+                                              else list(layers)),
+                   'taus': list(taus), 'first': first, 'last': last,
+                   'backend': backend,
+                   'hyper': {k: h[k] for k in ('hidden', 'lr', 'epochs',
+                                               'batch')}}
+        if h.get('conformal'):
+            weights['conformal'] = h['conformal']
+        Predictor(weights)
+        return weights
+
+    @staticmethod
+    def _fit_torch(x_np, y_np, moved_np, sizes, taus, epochs, batch, lr,
+                   device):
+        import torch
+        from torch import nn
+
+        torch.manual_seed(42)
+        x = torch.tensor(x_np, dtype=torch.float32, device=device)
+        y = torch.tensor(y_np, dtype=torch.float32, device=device)
+        moved = torch.tensor(moved_np, dtype=torch.float32, device=device)
         move_idx = moved.nonzero().squeeze(1)
-        hidden = 16
-        heads = 1 + len(self.TAUS)
-        net = nn.Sequential(nn.Linear(len(indices), hidden), nn.ReLU(),
-                            nn.Linear(hidden, heads)).to(device)
-        opt = torch.optim.Adam(net.parameters(), lr=0.002)
-        quantiles = torch.tensor(self.TAUS, device=device)
-        n_taus = len(self.TAUS)
-        for _ in range(24):
-            for batch in torch.randperm(len(x), device=device).split(1024):
-                out = net(x[batch])
+        net = nn.Sequential(nn.Linear(sizes[0], sizes[1]), nn.ReLU(),
+                            nn.Linear(sizes[1], sizes[2])).to(device)
+        opt = torch.optim.Adam(net.parameters(), lr=lr)
+        quantiles = torch.tensor(taus, device=device)
+        for _ in range(epochs):
+            for b in torch.randperm(len(x), device=device).split(batch):
+                out = net(x[b])
                 bce = torch.nn.functional.binary_cross_entropy_with_logits(
-                    out[:, 0], moved[batch])
-                mask = torch.isin(batch, move_idx)
+                    out[:, 0], moved[b])
+                mask = torch.isin(b, move_idx)
                 if mask.any():
                     q_out = out[mask][:, 1:].sort(dim=1).values
-                    error = y[batch][mask] - q_out
+                    error = y[b][mask] - q_out
                     pin = torch.maximum(
                         quantiles * error, (quantiles - 1) * error).mean()
                     loss = bce + pin
@@ -85,11 +125,7 @@ class ValueModel:
         def matrix(layer):
             return torch.cat((layer.bias[:, None], layer.weight), 1).tolist()
 
-        weights = {'scope': scope, 'features': [FEATURES[i] for i in indices],
-                   'stats': stats, 'hidden': hidden, 'taus': list(self.TAUS),
-                   'first': matrix(net[0]), 'last': matrix(net[2])}
-        Predictor(weights)
-        return weights
+        return matrix(net[0]), matrix(net[2])
 
 class DemandModel:
     """M.C demand model v1: expected units/day conditioned on price.
@@ -120,19 +156,20 @@ class DemandModel:
     name = 'demand'
     targets = ('units_next_k', 'sale_price_next_k')
     HIDDEN = 16
+    HYPER = {'hidden': HIDDEN, 'lr': 0.002, 'epochs': 30, 'batch': 2048}
     SHRINK = 4.0          # pseudo-events the pooled prior counts for
     ELASTICITY_CLIP = (-4., 0.)
     DEFAULT_ELASTICITY = -1.
 
-    def fit(self, X, Y, norm, device='cpu', keys=None):
+    def fit(self, X, Y, norm, device='cpu', keys=None, backend='torch',
+            hyper=None):
         import math
         import numpy as np
-        import torch
-        from torch import nn
         import demand_model
         from ml import features as F
 
-        torch.manual_seed(42)
+        h = dict(self.HYPER)
+        h.update(hyper or {})
         rng = np.random.default_rng(42)
         if tuple(F.FEATURE_NAMES) != demand_model.FEATURES:
             raise ValueError('demand feature contract drifted from '
@@ -158,39 +195,29 @@ class DemandModel:
                           rows)
             return np.nan_to_num((xt - means) / stds, nan=0.)
 
-        x = torch.tensor(normed(X[tr]), dtype=torch.float32,
-                         device=device)
-        yu = torch.tensor(np.log1p(np.clip(Y[tr, ui], 0, None)),
-                          dtype=torch.float32, device=device)
+        x_np = normed(X[tr]).astype(np.float32)
+        yu_np = np.log1p(np.clip(Y[tr, ui], 0, None)).astype(np.float32)
         price_ok = ~np.isnan(Y[tr, pi])
-        yp = torch.tensor(np.nan_to_num(
-            np.log1p(np.clip(Y[tr, pi], 0, None))),
-            dtype=torch.float32, device=device)
-        pmask = torch.tensor(price_ok, dtype=torch.bool, device=device)
-        net = nn.Sequential(nn.Linear(X.shape[1], self.HIDDEN), nn.ReLU(),
-                            nn.Linear(self.HIDDEN, 2)).to(device)
-        opt = torch.optim.Adam(net.parameters(), lr=0.002)
-        for _ in range(30):
-            for batch in torch.randperm(len(x), device=device).split(2048):
-                out = net(x[batch])
-                loss = ((out[:, 0] - yu[batch]) ** 2).mean()
-                pm = pmask[batch]
-                if pm.any():
-                    loss = loss + ((out[pm, 1] - yp[batch][pm]) ** 2).mean()
-                opt.zero_grad()
-                loss.backward()
-                opt.step()
-
-        with torch.no_grad():
-            xh = torch.tensor(normed(X[hold]), dtype=torch.float32,
-                              device=device)
-            pred_u = net(xh)[:, 0].cpu().numpy()
+        yp_np = np.nan_to_num(
+            np.log1p(np.clip(Y[tr, pi], 0, None))).astype(np.float32)
+        if backend == 'numpy':
+            from ml import npnet
+            net = npnet.fit([X.shape[1], h['hidden'], 2], x_np,
+                            npnet.demand_loss(yu_np, yp_np, price_ok),
+                            epochs=h['epochs'], batch=h['batch'],
+                            lr=h['lr'])
+            pred_u = net.forward(normed(X[hold]).astype(np.float32))[0][:, 0]
+            first, last = npnet.export_matrices(net)
+        else:
+            first, last, pred_u = self._fit_torch(
+                x_np, yu_np, yp_np, price_ok, normed(X[hold]), h, device)
         # within-item first-difference elasticity — the identified
         # estimate. keys row = [item idx, base iid, day]; consecutive
         # days of the same item give Δlog(price ratio) vs Δlog(units),
         # which differences out composition. Restricted to training
         # rows so the holdout stays untouched.
         elasticity = self.DEFAULT_ELASTICITY
+        e_raw = e_pairs = None
         if keys is not None:
             anchor_names = ('sale_price_med_7d', 'mb_med_7d', 'tsm_hist')
             anchors = np.stack([X[:, F.FEATURE_NAMES.index(n)]
@@ -213,33 +240,79 @@ class DemandModel:
             if ok.sum() >= 300:
                 e_hat = float(np.sum(dr[ok] * du[ok])
                               / np.sum(dr[ok] ** 2))
+                e_raw, e_pairs = e_hat, int(ok.sum())
                 elasticity = min(self.ELASTICITY_CLIP[1],
                                  max(self.ELASTICITY_CLIP[0], e_hat))
 
-        # gate: held-out rows must beat "recent rate continues"
+        # gate: held-out rows must beat "recent rate continues".
+        # su7 is structurally NaN on a retained window's first days
+        # (no 7d lookback exists yet) — score on the baseline's
+        # support or a NaN pool silently refuses every fit
         su7 = X[hold, F.FEATURE_NAMES.index('sale_units_7d')]
-        base = np.log1p(np.clip(su7 / 7. * 3., 0, None))
-        actual = np.log1p(np.clip(Y[hold, ui], 0, None))
-        mae = float(np.abs(pred_u - actual).mean())
+        ok = np.isfinite(su7)
+        if ok.sum() < 500:
+            return None
+        base = np.log1p(np.clip(su7[ok] / 7. * 3., 0, None))
+        actual = np.log1p(np.clip(Y[hold, ui][ok], 0, None))
+        mae = float(np.abs(pred_u[ok] - actual).mean())
         base_mae = float(np.abs(base - actual).mean())
         self.eval_metrics = {
             'labels': int(labeled.sum()), 'holdout': int(hold.size),
+            'gate_rows': int(ok.sum()),
             'mae_log_units': round(mae, 4),
             'baseline_mae_log_units': round(base_mae, 4),
             'elasticity': round(elasticity, 4),
+            'elasticity_raw': (round(e_raw, 4) if e_raw is not None
+                               else None),
+            'elasticity_pairs': e_pairs,
             'price_labels': int(price_ok.sum()),
         }
         if not mae < base_mae:
             return None
 
+        weights = {'k': 3, 'norm': norm, 'hidden': h['hidden'],
+                   'elasticity': elasticity, 'shrink': self.SHRINK,
+                   'first': first, 'last': last, 'backend': backend,
+                   'hyper': {k: h[k] for k in ('hidden', 'lr', 'epochs',
+                                               'batch')}}
+        demand_model.Predictor(weights | {'scope': 'x'})
+        return weights
+
+    @staticmethod
+    def _fit_torch(x_np, yu_np, yp_np, price_ok, x_hold_np, h, device):
+        import numpy as np
+        import torch
+        from torch import nn
+
+        torch.manual_seed(42)
+        x = torch.tensor(x_np, dtype=torch.float32, device=device)
+        yu = torch.tensor(yu_np, dtype=torch.float32, device=device)
+        yp = torch.tensor(yp_np, dtype=torch.float32, device=device)
+        pmask = torch.tensor(price_ok, dtype=torch.bool, device=device)
+        net = nn.Sequential(nn.Linear(x_np.shape[1], h['hidden']),
+                            nn.ReLU(),
+                            nn.Linear(h['hidden'], 2)).to(device)
+        opt = torch.optim.Adam(net.parameters(), lr=h['lr'])
+        for _ in range(h['epochs']):
+            for b in torch.randperm(len(x), device=device).split(
+                    h['batch']):
+                out = net(x[b])
+                loss = ((out[:, 0] - yu[b]) ** 2).mean()
+                pm = pmask[b]
+                if pm.any():
+                    loss = loss + ((out[pm, 1] - yp[b][pm]) ** 2).mean()
+                opt.zero_grad()
+                loss.backward()
+                opt.step()
+        with torch.no_grad():
+            xh = torch.tensor(x_hold_np, dtype=torch.float32,
+                              device=device)
+            pred_u = net(xh)[:, 0].cpu().numpy()
+
         def matrix(layer):
             return torch.cat((layer.bias[:, None], layer.weight), 1).tolist()
 
-        weights = {'k': 3, 'norm': norm, 'hidden': self.HIDDEN,
-                   'elasticity': elasticity, 'shrink': self.SHRINK,
-                   'first': matrix(net[0]), 'last': matrix(net[2])}
-        demand_model.Predictor(weights | {'scope': 'x'})
-        return weights
+        return matrix(net[0]), matrix(net[2]), pred_u
 
 
 REGISTRY = {m.name: m for m in (ValueModel, DemandModel)}

@@ -21,10 +21,13 @@ import goblin_brain as gb  # noqa: E402
 MODEL_V = gb.ML_MODEL_V
 
 
-def artifact(weights, metrics, trained_t=None):
-    return {'model_v': MODEL_V,
-            'trained_t': int(time.time() if trained_t is None else trained_t),
-            'metrics': metrics, 'weights': weights}
+def artifact(weights, metrics, trained_t=None, provenance=None):
+    art = {'model_v': MODEL_V,
+           'trained_t': int(time.time() if trained_t is None else trained_t),
+           'metrics': metrics, 'weights': weights}
+    if provenance:
+        art['provenance'] = provenance
+    return art
 
 
 def write(art, path):

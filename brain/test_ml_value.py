@@ -244,7 +244,7 @@ class ValueBacktestTests(unittest.TestCase):
             with patch.object(backtest, 'run',
                               return_value=(None, {'accepted': False}, 'FAIL')):
                 with self.assertRaisesRegex(ValueError, 'holdout gate failed'):
-                    train.run(td, out, device='cpu', log=lambda _: None)
+                    train.run(td, out, device='cpu', log=lambda _: None, record=False)
             self.assertEqual(out.read_text(encoding='utf-8'), 'last-good')
 
     def test_passed_gate_exports_the_frozen_model(self):
@@ -255,7 +255,7 @@ class ValueBacktestTests(unittest.TestCase):
             metrics = {'accepted': True}
             with patch.object(backtest, 'run',
                               return_value=(weights(), metrics, 'PASS')):
-                art = train.run(td, out, device='cpu', log=lambda _: None)
+                art = train.run(td, out, device='cpu', log=lambda _: None, record=False)
             self.assertEqual(json.loads(out.read_text(encoding='utf-8')), art)
             self.assertEqual(art['weights']['value'], weights())
             self.assertEqual(art['metrics']['models']['value'], metrics)

@@ -19,13 +19,13 @@ Baselines, same held-out rows — MAE of the net's raw median (`mb·e^mid`, conf
 
 Permutation importance — net-median MAE when a feature family is shuffled across rows:
 
-| Feature family | MAE | Δ vs model |
-| --- | ---: | ---: |
-| book stats 1d | 3,536 | +3.9% |
-| book stats 3d | 3,503 | +2.9% |
-| book stats 7d | 3,909 | +14.8% |
-| cadence gap | 3,407 | +0.0% |
-| statics | 3,395 | -0.3% |
+| Feature family |   MAE | Δ vs model |
+| -------------- | ----: | ---------: |
+| book stats 1d  | 3,536 |      +3.9% |
+| book stats 3d  | 3,503 |      +2.9% |
+| book stats 7d  | 3,909 |     +14.8% |
+| cadence gap    | 3,407 |      +0.0% |
+| statics        | 3,395 |      -0.3% |
 
 Feature selection under noise — live data is dirty: scans land in the wrong market, APIs go dark for days, snapshots gap out. The defense is *learned soft selection* plus explicit staleness plumbing, and the table above is the receipt:
 

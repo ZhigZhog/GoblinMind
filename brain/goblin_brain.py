@@ -4880,14 +4880,31 @@ def _run_ml_train(argv):
         sys.exit(f'ml-train requires {exc.name}; install it in the training environment')
 
 
+def _run_ml_sweep(argv):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        from ml import sweep
+    except ImportError as e:
+        sys.exit('ml-sweep needs the brain/ml/ package and numpy '
+                 '(dev tree only): %s' % e)
+    try:
+        sweep.main(argv)
+    except ModuleNotFoundError as exc:
+        if exc.name not in ('numpy', 'torch'):
+            raise
+        sys.exit(f'ml-sweep requires {exc.name}; install it in the training environment')
+
+
 def main():
     argv = sys.argv[1:]
     if not argv:
         argv = _bare_watch_args()
     if argv[0] == 'ml-train':
         return _run_ml_train(argv[1:])
+    if argv[0] == 'ml-sweep':
+        return _run_ml_sweep(argv[1:])
     ap = argparse.ArgumentParser(
-        epilog='Additional command: ml-train (see ml-train --help).')
+        epilog='Additional commands: ml-train, ml-sweep (see --help).')
     ap.add_argument('cmd', choices=sorted(COMMANDS))
     ap.add_argument('appdata', nargs='?',
                     help='feed name from feeds.json, an AppData.lua '

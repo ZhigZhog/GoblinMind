@@ -130,6 +130,17 @@ class Predictor:
         self.taus = taus
         self.first = self._matrix(model['first'], hidden, len(self.names) + 1)
         self.last = self._matrix(model['last'], 1 + len(taus), hidden + 1)
+        # conformal params ride the artifact when tuned (ml-sweep);
+        # absent = the documented constants
+        conf = model.get('conformal') or {}
+        self.rank = conf.get('rank', CONFORMAL_RANK)
+        self.min_scores = conf.get('min', MIN_SCORES)
+        self.max_scores = conf.get('max', MAX_SCORES)
+        self.window = conf.get('window', CALIBRATION_WINDOW)
+        if (not 0.5 < self.rank < 1 or self.min_scores < 1
+                or self.min_scores > self.max_scores
+                or self.max_scores > 50000 or self.window <= 0):
+            raise ValueError('invalid conformal parameters')
         self.calibration_start = self.seed_asof = None
         self.seed_offsets = self._calibration = None
         if 'calibration' in model:
@@ -153,19 +164,19 @@ class Predictor:
         if self._calibration is None or self._calibration[0] != asof:
             scores = self._history_scores(asof, history, vendor_inf, drops,
                                           priors, prior_at)
-            offsets = conformal_offsets(scores)
-            if offsets is None and asof - self.seed_asof < CALIBRATION_WINDOW:
+            offsets = conformal_offsets(scores, self.rank)
+            if offsets is None and asof - self.seed_asof < self.window:
                 offsets = self.seed_offsets
             self._calibration = asof, offsets
         return self._calibration[1]
 
     def _history_scores(self, asof, history, vendor_inf, drops, priors, prior_at):
-        """The most recent MAX_SCORES changed-label residuals before
+        """The most recent max_scores changed-label residuals before
         asof. The lookback starts at the trailing day and widens once
         when it comes back thin — a snapshot gap shouldn't starve
         conformal when older residuals exist."""
         for span in (1, 4):
-            since = max(self.calibration_start, asof - span * CALIBRATION_WINDOW)
+            since = max(self.calibration_start, asof - span * self.window)
             scored = []
             for iid, records in history.items():
                 series = sorted((r for r in records if r and finite(r[0]) and r[0] > 0),
@@ -189,9 +200,9 @@ class Predictor:
                     # and would drown the move tail's residuals
                     if offsets is not None and label[1] != row[0]:
                         scored.append((label_at, residuals(row[0], offsets, label[1])))
-            if len(scored) >= MIN_SCORES or span == 4:
+            if len(scored) >= self.min_scores or span == 4:
                 scored.sort(key=lambda s: s[0])
-                return [r for _, r in scored[-MAX_SCORES:]]
+                return [r for _, r in scored[-self.max_scores:]]
 
     @staticmethod
     def _matrix(rows, height, width):

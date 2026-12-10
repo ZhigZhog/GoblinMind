@@ -525,11 +525,11 @@ class TrainScaffoldTests(unittest.TestCase):
                                         log=lines.append))
             self.assertFalse(os.path.exists(out))
             self.assertIn('dry run', lines[-1])
-            art = train.run(td, out, only=['demand'], log=lines.append)
+            art = train.run(td, out, only=['demand'], log=lines.append, record=False)
             with open(out) as fh:
                 self.assertEqual(json.load(fh), art)
             self.assertEqual(set(art), {'model_v', 'trained_t', 'metrics',
-                                        'weights'})
+                                        'weights', 'provenance'})
             self.assertEqual(art['metrics']['rows'], 4)
             # demand is implemented now — a 4-row fixture is under the
             # 1000-label floor, so it refuses rather than stubbing
@@ -541,7 +541,7 @@ class TrainScaffoldTests(unittest.TestCase):
             fitted = dict(art, weights={'value': {'scope': REALM}})
             Path(out).write_text(json.dumps(fitted), encoding='utf-8')
             original = Path(out).read_bytes()
-            self.assertIsNone(train.run(td, out, only=['demand'], log=lines.append))
+            self.assertIsNone(train.run(td, out, only=['demand'], log=lines.append, record=False))
             self.assertEqual(Path(out).read_bytes(), original)
             self.assertIn('existing artifact left unchanged', lines[-1])
 

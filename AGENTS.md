@@ -100,6 +100,28 @@ Primary data = the in-house book feed below.
   (own-post poison). Scope `dataAge` = `max(book t, realmAge)`;
   `for_release` no longer requires AppData — missing/settling feed
   degrades to a book-only emit with a warning, it doesn't fail.
+- **ML pipeline (`brain/ml/`)**: `ml-train` (train.py), `ml-sweep`
+  (sweep.py), `proof.py` — dev-tree only, never on the watcher path
+  (`_run_ml_train` lazy-imports; a test asserts the watcher stays
+  stdlib). **Backends**: `--backend numpy` uses `ml/npnet.py`, the
+  owned trainer reproducing torch's math (U(±1/√fan_in) init, Adam
+  b1 .9/b2 .999, BCE-logits + sorted-pinball, masked MSE) — no torch
+  dependency; `torch` remains the reference backend. Model `fit()`
+  takes `hyper=` ({hidden, lr, epochs, batch, taus, drop, conformal})
+  — `hidden` may be a list for sweep depth-probing but the artifact
+  contract ships exactly two matrices (one hidden layer).
+  **Artifact carries its conformal params**: `weights.value.conformal
+  {rank,min,max,window}` — Predictor + backtest.evaluate honor them,
+  absent = the module constants. **Provenance** (`ml/provenance.py`):
+  every train stamps `art['provenance']` (code_rev+dirty, backend,
+  device, data window) and appends `brain/ml/proofs/ledger.jsonl`;
+  report.md/proof.md snapshot to `proofs/<stem>-<trained_t>.md`.
+  `train.run(..., record=False)` opts out (tests). Value fit data
+  ends ~25% before the timeline (calibration reserve + held-out
+  tail) — retrain decisions live on that boundary. Demand
+  elasticity: within-item first-diff estimate `e_raw` records the
+  raw slope (+0.235 on 12/10 data — composition confounding, not a
+  demand curve) clipped to `(-4,0]` → 0 = honestly flat curve.
 - **Second-market (neutral AH) side**: `GM.Venue` owns the goblin
   market layer — `V.Cut` (5% faction / 15% goblin), `V.Best`
   (venue verdict), `V.Spreads` (X-Scan mule routes), `V.Warn`

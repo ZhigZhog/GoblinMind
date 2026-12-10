@@ -75,24 +75,50 @@ def _merge_previous(art, out):
 
 
 def run(data_dir, out, dry_run=False, device='auto', only=None, k=3,
-        log=print, report_path=None):
+        log=print, report_path=None, backend='torch', record=True):
     t0 = time.time()
     if not dry_run and (not only or 'value' in only):
-        from ml import backtest
+        from ml import backtest, provenance
 
         if not os.path.isfile(os.path.join(data_dir, 'book_history.json')):
             raise ValueError('value training requires the raw book_history.json '
                              'for chronological replay')
         report_path = report_path or os.path.join(BRAIN, 'ml', 'report.md')
         weights, metrics, body = backtest.run(
-            data_dir, models.ValueModel(), _device(device), report_path)
+            data_dir, models.ValueModel(), _device(device), report_path,
+            backend=backend)
         log(body)
         log('wrote %s' % report_path)
         if not metrics['accepted']:
             raise ValueError('value-model holdout gate failed; existing '
                              'artifact left unchanged')
-        art = _merge_previous(export.artifact({"value": weights}, {"models": {"value": metrics}}), out)
+        prov = provenance.collect(
+            {'value': backend},
+            {'scope': metrics.get('scope'),
+             'train_rows': metrics.get('train_n'),
+             'holdout_rows': metrics.get('n'), 'cut': metrics.get('cut'),
+             'end': metrics.get('end')}, device)
+        art = _merge_previous(
+            export.artifact({"value": weights},
+                            {"models": {"value": metrics}},
+                            provenance=prov), out)
         export.write(art, out)
+        snap = (provenance.snapshot(report_path, art['trained_t'])
+                if record else None)
+        if record:
+            provenance.record({
+            't': art['trained_t'], 'kind': 'train', 'model_v': art['model_v'],
+                'code_rev': prov['code_rev'],
+                'backend': {'value': backend},
+                'models': {'value': {'accepted': metrics['accepted'],
+                                     'p50_mae': metrics.get('p50_mae'),
+                                     'heuristic_mae': metrics.get(
+                                         'heuristic_mae'),
+                                     'changed_coverage': metrics.get(
+                                         'changed_coverage')}},
+                'report': snap})
+        if snap:
+            log('archived %s' % snap)
         log('wrote %s (model_v %d, %.1fs)' % (out, art['model_v'],
                                              time.time() - t0))
         return art
@@ -126,7 +152,8 @@ def run(data_dir, out, dry_run=False, device='auto', only=None, k=3,
             continue
         try:
             model = cls()
-            w = model.fit(X, Y, norm, _device(device), keys=keys)
+            w = model.fit(X, Y, norm, _device(device), keys=keys,
+                          backend=backend)
             if w is None:
                 log('model %-7s refused: failed its holdout gate'
                     % name)
@@ -149,8 +176,25 @@ def run(data_dir, out, dry_run=False, device='auto', only=None, k=3,
             and os.path.exists(out):
         log('no models trained; existing artifact left unchanged')
         return None
-    art = _merge_previous(export.artifact(weights, metrics), out)
+    from ml import provenance
+    prov = provenance.collect(
+        {n: backend for n, m in metrics['models'].items()
+         if m['status'] == 'trained'},
+        {'scope': meta.get('scope'), 'rows': int(X.shape[0]),
+         'days': meta.get('days')}, device)
+    art = _merge_previous(export.artifact(weights, metrics,
+                                        provenance=prov), out)
     export.write(art, out)
+    if record:
+        provenance.record({
+            't': art['trained_t'], 'kind': 'train',
+            'model_v': art['model_v'],
+            'code_rev': prov['code_rev'],
+            'backend': prov['backend'],
+            'models': {n: {k: m[k] for k in ('status', 'elasticity',
+                                             'mae_log_units', 'labels')
+                           if k in m}
+                       for n, m in metrics['models'].items()}})
     log('wrote %s (model_v %d, %.1fs)' % (out, art['model_v'],
                                          time.time() - t0))
     return art
@@ -177,10 +221,12 @@ def main(argv=None):
     ap.add_argument('--report', help='value backtest report path (default brain/ml/report.md)')
     ap.add_argument('--k', type=int, default=3,
                     help='label horizon in days for a raw bundle')
+    ap.add_argument('--backend', choices=('torch', 'numpy'), default='torch',
+                    help='training backend (default torch)')
     a = ap.parse_args(argv)
     try:
         run(a.data, a.out, a.dry_run, a.device, a.model, a.k,
-            report_path=a.report)
+            report_path=a.report, backend=a.backend)
     except (ValueError, OSError) as e:
         ap.exit(1, f'{e}\n')
 

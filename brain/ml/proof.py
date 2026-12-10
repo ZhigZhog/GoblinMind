@@ -139,7 +139,8 @@ def _demand_probe(dpredictor):
     return pts
 
 
-def run(bundle, artifact_path=None, out_path=None, log=print):
+def run(bundle, artifact_path=None, out_path=None, log=print,
+        record=True):
     artifact_path = artifact_path or os.path.join(bundle, 'ml_models.json')
     out_path = out_path or os.path.join(HERE, 'proof.md')
     art = json.load(open(artifact_path, encoding='utf-8'))
@@ -367,6 +368,18 @@ def run(bundle, artifact_path=None, out_path=None, log=print):
     passed = sum(1 for *_, ok in checks if ok)
     log('wrote %s (%d/%d checks pass)'
         % (out_path, passed, len(checks)))
+    from ml import provenance
+    snap = (provenance.snapshot(out_path, art.get('trained_t'))
+            if record else None)
+    if record:
+        provenance.record({
+            't': art.get('trained_t'), 'kind': 'proof',
+            'code_rev': (art.get('provenance') or {}).get('code_rev'),
+            'model_v': art.get('model_v'),
+            'checks_passed': passed, 'checks_total': len(checks),
+            'proof': snap})
+    if snap:
+        log('archived %s' % snap)
     return checks
 
 
