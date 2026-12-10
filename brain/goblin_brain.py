@@ -2993,7 +2993,18 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 # idempotent — a re-run on the same flush must not
                 # double-count the snapshot
                 if not any(r and r[0] == snap_t for r in rec):
-                    rec.append([snap_t, e.get('mb'), e.get('sup'),
+                    # the price series is mbx — the cheapest ask
+                    # EXCLUDING the player's own. mb is own-inclusive,
+                    # so the player's posts write their asking price
+                    # into history as "the market" and _market_value
+                    # learns it back (60 posts at ~1g taught
+                    # "squid = 1g" while real asks sat at 11s).
+                    # mbx=-1 = own-only wall: no non-own read exists,
+                    # so the price stays nil rather than record own
+                    _pr = e.get('mbx')
+                    if not isinstance(_pr, (int, float)) or _pr <= 0:
+                        _pr = None if _pr == -1 else e.get('mb')
+                    rec.append([snap_t, _pr, e.get('sup'),
                                 e.get('n')])
     if not for_release:
         tier_book_hist(hist, int(now))
@@ -3106,6 +3117,27 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 [(t, pr) for t, pr in samples
                  if now - t <= 3 * 86400], now)
             hist_p = _median([pr for _, pr in samples if pr])
+            # bound the emitted model by the observed non-own wall —
+            # a poisoned or stale window can't advertise past ~3x the
+            # cheapest live ask. mbx2 preferred (the price behind a
+            # lone dump lot re-anchors nothing); mbx=-1 means own-only
+            # asks = no market read = no bound. Same ±3x trim factor
+            # _market_value applies inside the series.
+            wall = e.get('mbx2')
+            if not isinstance(wall, (int, float)) or wall <= 0:
+                wall = e.get('mbx')
+            if not isinstance(wall, (int, float)) or wall <= 0:
+                wall = None if e.get('mbx') == -1 else e.get('mb')
+            # hist stays uncapped on purpose: "the series ran high
+            # while the wall sits low" is ALSO the dump/reversion
+            # shape the reset signal exists to catch — capping the
+            # anchor would erase its reversion target. The two
+            # shapes are indistinguishable in the data; the fix for
+            # the poisoned case is the mbx fold above, not a cap.
+            if wall and wall > 0:
+                _cap = wall * 3
+                if p: p = min(p, _cap)
+                if recent: recent = min(recent, _cap)
             ds = dstats.get(iid) or {}
             items[iid] = {
                 'mb': e.get('mb'),
