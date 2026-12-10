@@ -135,8 +135,7 @@ class ValueEmitTests(unittest.TestCase):
                 ({'supply': 'sup=999999,'}, 100),  # out of training support
                 ({'scope': 'Other-Alliance'}, 100),
                 ({'trained': NOW - MAX_MODEL_AGE}, 100),
-                ({'model': {'scope': SCOPE}}, 100),
-                ({'age': 0}, 200)):  # fresher TSM remains authoritative
+                ({'model': {'scope': SCOPE}}, 100)):
             with self.subTest(options=options):
                 row = self.emit(**options)
                 self.assertEqual(row['p'], expected)

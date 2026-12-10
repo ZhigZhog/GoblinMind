@@ -46,13 +46,13 @@ class OwnPoisonTests(unittest.TestCase):
         fixtures.start()
         self.addCleanup(fixtures.stop)
 
-    def emit(self, item_row, hist_seed=None):
+    def emit(self, item_row, hist_seed=None, book_t=None):
         if hist_seed is not None:
             self.hist.write_text(json.dumps(
                 {SCOPE: {str(ITEM): hist_seed}}), encoding='utf-8')
         self.sv.write_text(
             f'GoblinMindSettings = {{ books = {{ ["{SCOPE}"] = '
-            f'{{ t = {int(time.time())}, items = '
+            f'{{ t = {book_t or int(time.time())}, items = '
             f'{{ [{ITEM}] = {item_row} }} }} }} }}', encoding='utf-8')
         gb.cmd_book(str(self.root / 'AppData.lua'), [str(self.out)],
                     root=str(self.root), realm=SCOPE)
@@ -84,23 +84,25 @@ class OwnPoisonTests(unittest.TestCase):
         # signals bet on; the two are indistinguishable in the data
         self.assertEqual(row.get('hist'), 10152)
 
-    def test_wall_cap_survives_feed_fresh_merge(self):
-        # a feed-fresher TSM marketValue (90000) must not re-inflate
-        # past the live book wall (100) — the bound rides the merge
+    def test_book_row_wins_over_feed(self):
+        # demotion: the book row is the market of record — a feed-
+        # fresher marketValue (90000) can never overwrite its fields
         now = int(time.time())
         self.tsm = ({SCOPE: {ITEM: {'mkt': 90000}}}, now + 100,
                     now + 100, 0)
         row = self.emit('{ mb = 100, mbx = 100 }')
-        self.assertEqual(row.get('mkt'), 300)
+        self.assertEqual(row.get('mkt'), 100)
 
-    def test_wall_prefers_mbx2(self):
-        # the price behind a lone dump lot is the wall — cap rides
-        # the second rung, not the bait
+    def test_feed_fill_still_wall_bounded(self):
+        # a book row sampled >3d ago has no recent of its own — the
+        # feed fills it, still under the observed wall, and the wall
+        # prefers mbx2 (the price behind a lone dump lot)
         now = int(time.time())
-        self.tsm = ({SCOPE: {ITEM: {'mkt': 90000}}}, now + 100,
-                    now + 100, 0)
-        row = self.emit('{ mb = 100, mbx = 100, mbx2 = 800 }')
-        self.assertEqual(row.get('mkt'), 2400)
+        self.tsm = ({SCOPE: {ITEM: {'mkt': 90000, 'recent': 90000}}},
+                    now + 100, now + 100, 0)
+        row = self.emit('{ mb = 100, mbx = 100, mbx2 = 800 }',
+                        book_t=now - 5 * 86400)
+        self.assertEqual(row.get('recent'), 2400)
 
 
 if __name__ == '__main__':

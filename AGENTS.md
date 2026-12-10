@@ -83,16 +83,23 @@ Primary data = the in-house book feed below.
   RESCAN re-reads the ladder instead of re-solving. Target =
   max(anchor, basis x (1 + minProfitMargin)). Prefs `resetStaleDays`
   (3) / `resetDefendPct` (0.02) edit in the panel footer.
-- **TSM-backend merge precedence** (per scope, inside `cmd_book`):
-  TSM-only fields (`hist`/`recent`/`rmkt`/`rhist`/`rsale`/`rsalep`)
-  always come from the feed; book-only fields (`mbx`/`n`)
-  always come from scans; shared fields (`mb`/`sup`/`p`/`mkt`/`vel`)
-  follow freshness — fresher **book** (`latest_t >= realmAge`) wins
-  them outright, fresher **feed** wins but book values still fill
-  gaps where the feed has nothing for that item. Scope `dataAge` =
-  `max(book t, realmAge)`. This is what the user meant by "backend =
-  source of truth when most current, active full scan = authority
-  when current."
+- **TSM-backend merge precedence** (per scope, inside `cmd_book`) —
+  **the feed is demoted to coverage-filler** (2026-12-09): a book
+  row is the market of record for every field it produces —
+  `mbx`/`mbx2`/`n`/`mb`/`sup`/`p`/`mkt`/`vel`/`hist`/`recent`/
+  `rsale`/`rsalep` all overlay the feed row unconditionally when
+  non-nil; the feed survives only on fields the book didn't produce
+  (`p10`/`p90` band) and whole rows for items the book never saw.
+  `veln` rides only with OUR measured vel. The old freshness war
+  (`latest_t >= realmAge`) let a stale feed overwrite live book
+  values — gone. Book rows also bound `p`/`mkt`/`recent` at 3× the
+  observed non-own wall via `_obs_wall` (`mbx2` preferred); `hist`
+  stays uncapped (high-series + low-wall is also the dump/reversion
+  shape reset signals need). History folds `mbx` (ex-own) — `mb`
+  wrote the player's own posts into the series as "the market"
+  (own-post poison). Scope `dataAge` = `max(book t, realmAge)`;
+  `for_release` no longer requires AppData — missing/settling feed
+  degrades to a book-only emit with a warning, it doesn't fail.
 - **MapWise world-map overlays**: draw on `WorldMapFrame:GetCanvas()` in a host frame, but do NOT use a fixed `canvas+N` or a named layer — MapWise re-levels its terrain AND reveal siblings dynamically (past ~510). Chase the **topmost canvas child** (excluding our own host) every refresh; chasing `ForeverAtlasTerrainLayer`+1 lost the race to a re-leveled sibling — the "icons show on unexplored parchment, vanish on explored zones" inverse bug.
 - **Forever navigation model** (`G.NavTo`/`NavDrawMarker`): `C_Navigation` only *projects* the one super-tracked target — it renders nothing. The world marker is our own UIParent frame anchored to `C_Navigation.GetFrame():GetCenter()` per tick (the MapWise ring trick). `GetTargetState()==0` is Forever's quirk ("Invalid even with a live projected target") — gate on `HasValidScreenPosition`+`GetCenter`, not the state. `GetUserWaypoint().position` is a **plain {x,y} table** here (not a GetXY vector — `NavWaypoint` handles both). `showInGameNavigation` cvar is absent (GetCVar→nil, don't error-handle it). **A `Line` endpoint may not anchor to the protected nav frame** (`SetEndPoint: Not allowed to depend on Frame`) — `SetPoint` to it is fine; absolute UIParent coords are the workaround for lines. OnUpdate draw code must be pcall'd — a throwing ticker is an error storm (`navErr`/`routeErr` print once per distinct error, clear on success).
 - **Panel header collisions**: `ColPanel`/`Panel` put a `count`

@@ -3061,19 +3061,29 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     tsm_realm_age = tsm_region_age = 0
     if os.path.basename(sv_arg).lower() != 'goblinmind.lua' \
             and os.path.exists(sv_arg):
+        # feed is a coverage-filler, not a source of record — a torn
+        # or settling AppData degrades to a book-only emit rather
+        # than failing the release
+        settled = True
         if for_release:
             before = os.stat(sv_arg)
-            if time.time() - before.st_mtime < APPDATA_SETTLE_SECONDS:
-                raise ValueError(f'AppData.lua is still settling; retry after '
-                                 f'{APPDATA_SETTLE_SECONDS} seconds: {sv_arg}')
-        tsm_by_scope, _, tsm_realm_age, tsm_region_age = \
-            tsm_items(read_chunks(sv_arg), realm)
-        if for_release:
-            after = os.stat(sv_arg)
-            if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
-                raise ValueError(f'AppData.lua changed during the book emit; retry: {sv_arg}')
+            settled = (time.time() - before.st_mtime
+                       >= APPDATA_SETTLE_SECONDS)
+            if not settled:
+                LOG.warning('AppData.lua still settling — '
+                            'book-only emit: %s', sv_arg)
+        if settled:
+            tsm_by_scope, _, tsm_realm_age, tsm_region_age = \
+                tsm_items(read_chunks(sv_arg), realm)
+            if for_release:
+                after = os.stat(sv_arg)
+                if (before.st_mtime_ns, before.st_size) != (
+                        after.st_mtime_ns, after.st_size):
+                    LOG.warning('AppData.lua changed during the emit '
+                                '— dropping feed rows: %s', sv_arg)
+                    tsm_by_scope = {}
     if for_release and not any(tsm_by_scope.values()):
-        raise ValueError(f'no auction items in {sv_arg}')
+        LOG.warning('no auction items in %s — book-only emit', sv_arg)
 
     # TSM scope names differ from the addon's GM.Scope() names —
     # TSM normalizes realms its own way ('Normal-Alliance' vs
@@ -3172,7 +3182,6 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         tsm_scope_items = tsm_main if same_faction else {}
         if tsm_scope_items:
             tsm_consumed.add(realm)
-        book_fresh = latest_t >= tsm_realm_age or not tsm_scope_items
         tsm_asof = max(tsm_realm_age, tsm_region_age)
         model_scope = hist_scope[scope]
         model_history = hist.get(model_scope, {})
@@ -3198,42 +3207,23 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         for iid, e in items.items():
             prior = tsm_scope_items.get(iid) or {}
             m = dict(prior)
-            # cross-source sanity: our weighted mean diverging >25x
-            # from TSM's own marketValue/historical is a data bug
-            # (poisoned sample, stale emit), never a real market —
-            # keep TSM's number for the price fields
-            p_sane = True
+            # feed demoted to coverage-filler: a book row is the market
+            # of record for every field it produces — the old freshness
+            # war let a stale feed overwrite live book values wholesale
+            # (and re-inflate past the wall cap). Fields the book can't
+            # make (the p10/p90 band) ride through from prior.
+            # anchor survives for accepts_interval's prior-divergence
+            # check on the value-model prediction
             anchor = m.get('mkt') or m.get('hist')
-            if e.get('p') and anchor and (
-                    e['p'] > anchor * 25 or e['p'] < anchor / 25):
-                p_sane = False
-            for k in ('mbx', 'n'):
+            for k in ('mbx', 'mbx2', 'n', 'mb', 'sup', 'p', 'mkt', 'vel',
+                      'hist', 'recent', 'rsale', 'rsalep'):
                 if e.get(k) is not None:
                     m[k] = e[k]
-            # our self-computed fields (hist/recent/rsale/rsalep)
-            # follow the same freshness rule as the shared fields —
-            # fresher book wins outright, fresher feed keeps its own.
-            # veln is handled separately below: it must only ride when
-            # OUR vel won — TSM's regionSoldPerDay wearing our event
-            # count reads as measured, not inherited
-            own = ('hist', 'recent', 'rsale', 'rsalep')
-            feed_vel = m.get('vel')
-            if book_fresh:
-                for k in ('mb', 'sup', 'p', 'mkt', 'vel') + own:
-                    if e.get(k) is not None and (
-                            k not in ('p', 'mkt') or p_sane):
-                        m[k] = e[k]
-            else:
-                # backend newer — book listing fields still fill gaps
-                # where the feed has nothing for this item
-                for k in ('mb', 'sup', 'p', 'mkt', 'vel') + own:
-                    if m.get(k) is None and e.get(k) is not None:
-                        m[k] = e[k]
             # the merged row rides under the same observed-wall bound —
-            # a feed-fresh p/mkt re-inflating past a live book wall is
-            # the same manufactured price the book-side cap exists for.
-            # The wall reads the RAW book row — the emitted dict drops
-            # mbx2, and the second rung is the preferred bound
+            # a feed-persisted p/mkt re-inflating past a live book wall
+            # is the same manufactured price the book-side cap exists
+            # for. The wall reads the RAW book row — the emitted dict
+            # drops mbx2, and the second rung is the preferred bound
             wall = _obs_wall(latest.get(iid) or e)
             if wall:
                 _cap = wall * 3
@@ -3241,7 +3231,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                     if m.get(k):
                         m[k] = min(m[k], _cap)
             if (calibration is not None
-                    and (book_fresh or not any(
+                    and (e.get('p') is not None or not any(
                         prior.get(k) is not None for k in ('p', 'mkt')))):
                 # A TSM snapshot observed after this book cannot be its prior.
                 row = value_model.feature_row(
@@ -3252,20 +3242,10 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 q = predictor.infer(model_scope, row, calibration)
                 if value_model.accepts_interval(q, anchor):
                     m.update(q)
-            # vel divergence bound: TSM's regionSoldPerDay is a REGION
-            # figure — it can sit orders of magnitude from a realm-
-            # measured delta vel (ammo showed 22M/day feed vs ~30k/day
-            # measured). Same >25x cross-source rule as p/mkt: a gap
-            # that large means the feed number isn't about this
-            # market — our measured vel wins and veln pairs with it.
-            vel_diverged = False
-            if (m.get('vel') and e.get('vel') and e['vel'] > 0 and
-                    (m['vel'] > e['vel'] * 25 or
-                     m['vel'] < e['vel'] / 25)):
-                m['vel'] = e['vel']
-                vel_diverged = True
-            our_vel_won = e.get('vel') is not None and (
-                book_fresh or vel_diverged or feed_vel is None)
+            # veln rides only where OUR measured vel won — TSM's
+            # regionSoldPerDay wearing our event count reads as
+            # measured, not inherited
+            our_vel_won = e.get('vel') is not None
             if our_vel_won and e.get('veln') is not None:
                 m['veln'] = e['veln']
             else:
