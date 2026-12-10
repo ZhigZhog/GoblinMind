@@ -1806,24 +1806,39 @@ local function DrawChart(entry, itemID)
 			GM.Money(xpts[#xpts].v), "textDim", 10, "RIGHT")
 	end
 
+	-- faction colors: Blackwater is always goblin gold; a faction
+	-- book carries the player's banner — Alliance blue, Horde red.
+	-- Per-scope, not per-line: standing at a goblin house swaps
+	-- which series is primary and which is the sibling opinion
+	local function VenKey(house)
+		if house == "neutral" then return "accent" end
+		local f = GM.Faction()
+		return (f == "Horde" and "horde")
+			or (f == "Alliance" and "alliance") or "accent"
+	end
+	local priKey = VenKey(GM.MarketFaction() == "Neutral"
+		and "neutral" or "faction")
+	local xKey = VenKey(GM.XHouse and GM.XHouse() or "neutral")
+
 	-- the second opinion paints UNDER the primary line
 	for i = 2, #xpts do
 		Segment(ui.chart, xpts[i - 1].px, xpts[i - 1].py,
-			xpts[i].px, xpts[i].py, "textDim")
+			xpts[i].px, xpts[i].py, xKey)
 	end
 	for i, p in ipairs(xpts) do
 		if not seriesMode or i == 1 or i == #xpts then
-			Dot(ui.chart, p.px, p.py, 3, "textDim")
+			Dot(ui.chart, p.px, p.py, 3, xKey)
 		end
 	end
 	for i = 2, #pts do
-		Segment(ui.chart, pts[i - 1].px, pts[i - 1].py, pts[i].px, pts[i].py)
+		Segment(ui.chart, pts[i - 1].px, pts[i - 1].py, pts[i].px, pts[i].py,
+			priKey)
 	end
 	for i, p in ipairs(pts) do
 		local endpoint = i == 1 or i == #pts
 		local hot = (seriesMode and i == #pts) or p.tag == "est"
 		if not seriesMode or endpoint then
-			Dot(ui.chart, p.px, p.py, hot and 5 or 4, hot and "accent" or "textDim")
+			Dot(ui.chart, p.px, p.py, hot and 5 or 4, hot and priKey or "textDim")
 			-- the latest price anchors in the gutter at its own y —
 			-- never centered on the dot, never bleeding the plot
 			if hot then
