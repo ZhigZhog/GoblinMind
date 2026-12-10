@@ -256,8 +256,9 @@ function V.SuspectSell(itemID, sellPrice, anchorMkt)
 	return suspectMemo[itemID] or false
 end
 
--- The planner's venue warning — the armed-step gate. Returns warn
--- text when the open house is the WRONG venue for the armed step:
+-- The planner's venue warning — the armed-step gate. Returns
+-- button text + hover detail when the open house is the WRONG
+-- venue for the armed step:
 --   post steps — the X.D verdict's house vs the open house
 --   buy steps  — the other market's ask is meaningfully cheaper
 -- Advisory by construction: a low-confidence verdict or missing
@@ -281,19 +282,24 @@ function V.Warn(step, key)
 		-- text — "travel" advice for a route that can't exist is worse
 		-- than no warning
 		if want == "neutral" then
-			if not V.Enabled() then return "BLACKWATER OFF IN SETTINGS" end
+			if not V.Enabled() then
+				return "BLACKWATER OFF",
+					"neutral AH is off in settings"
+			end
 			if not V.Access() then
-				return format("BLACKWATER — LEVEL %d OR A %d+ ALT",
-					SELF_LEVEL, SELF_LEVEL)
+				return "BLACKWATER UNREACHABLE",
+					format("needs level %d or a %d+ alt to reach",
+						SELF_LEVEL, SELF_LEVEL)
 			end
 		end
 		local name = want == "neutral" and "BLACKWATER" or "FACTION"
-		-- "neutral +26% net · slower" → "BLACKWATER +26% net · slower"
-		if v and v.house == want and v.why then
-			return format("%s %s", name,
-				v.why:gsub("^%S+%s*", ""))
-		end
-		return format("POST AT %s", name)
+		-- two returns: button label + hover detail. The exec button is
+		-- a fixed 190px — "FACTION +11% net · slower · CONFIRM" still
+		-- bled past both edges even shrunk to 9px, so the why (net %,
+		-- velocity, mail leg) lives on the tooltip instead
+		return "POST AT " .. name,
+			(v and v.house == want and v.why
+				and v.why:gsub("^%S+%s*", "")) or nil
 	end
 	if step.kind == "buy" and step.itemID then
 		-- house-tagged buys are the caller's hard block (ExecuteNext's
@@ -308,9 +314,9 @@ function V.Warn(step, key)
 			and GM.ItemEntryFor(other, step.itemID, key)
 		local ha, ta = here and here.mb, there and there.mb
 		if ha and ta and ha > 0 and ta < ha * 0.95 then
-			return format("%s ASK −%d%%",
-				atNeutral and "FACTION" or "BLACKWATER",
-				floor((1 - ta / ha) * 100 + 0.5))
+			return "BUY AT " .. (atNeutral and "FACTION" or "BLACKWATER"),
+				format("asks −%d%% on the other market",
+					floor((1 - ta / ha) * 100 + 0.5))
 		end
 	end
 	return nil

@@ -319,6 +319,18 @@ local function Build()
 		disabledFill = "contHigh", disabledColor = "textDim",
 		onClick = function() PQ.ExecuteNext() end,
 	})
+	-- the exec label stays imperative-short — the WHY (venue net %,
+	-- budget deficit) hovers instead of bleeding past a 190px button
+	GM.Widgets.Tip(ui.exec, function()
+		if PQ.venueWarnTip then
+			return { PQ.venueWarn .. " · CONFIRM", PQ.venueWarnTip }
+		end
+		if PQ.budgetWarn then
+			return { "OVER BUDGET · CONFIRM",
+				"spend exceeds the account by "
+					.. GM.Money(PQ.budgetWarn) }
+		end
+	end)
 	ui.rescan = GM.Widgets.Button(frame, {
 		w = 104, h = 30, font = GM.FONT_MED, size = 11, wrap = false, raw = true, label = "RESCAN",
 		fill = "contHigh", textColor = "text", hoverFill = "contHighest", busyColor = "textDim",
@@ -623,7 +635,7 @@ function PQ.Dequeue(how)
 	PQ.budgetConfirm = nil
 	PQ.budgetWarn = nil
 	PQ.venueConfirm = nil
-	PQ.venueWarn = nil
+	PQ.venueWarn, PQ.venueWarnTip = nil, nil
 	PQ.venueBlock = nil
 	if how == "clear" then
 		PQ.protectedOk = {}
@@ -753,7 +765,7 @@ function PQ.Enqueue(plan)
 	PQ.budgetWarn = nil
 	PQ.lossConfirm = nil
 	PQ.venueConfirm = nil
-	PQ.venueWarn = nil
+	PQ.venueWarn, PQ.venueWarnTip = nil, nil
 	PQ.venueBlock = nil
 	PQ.protectedOk = {}
 	-- scroll state is per-plan: stepIndex matching the old plan's by
@@ -821,7 +833,7 @@ function PQ.SetItem(itemID, itemLink, key, mule)
 		PQ.stepIndex = 1
 		PQ.lossConfirm = nil
 		PQ.venueConfirm = nil
-		PQ.venueWarn = nil
+		PQ.venueWarn, PQ.venueWarnTip = nil, nil
 		PQ.venueBlock = nil
 		PQ.protectedOk = {}
 	end
@@ -1348,17 +1360,18 @@ function PQ.ExecuteNext()
 	-- Only fires with the AH open (a house you can't see can't be
 	-- wrong) and only on confident verdicts — advisory reads inform
 	-- the sub-line, they don't hold the button.
-	local vw = GM.Venue and GM.Venue.Warn and GM.Venue.Warn(step,
+	local vw, vwTip = GM.Venue and GM.Venue.Warn
+		and GM.Venue.Warn(step,
 		(PQ.plan and PQ.plan.itemKey
 			and step.itemID == PQ.plan.itemID and PQ.plan.itemKey)
 			or nil)
 	if vw and PQ.venueConfirm ~= PQ.stepIndex then
 		PQ.venueConfirm = PQ.stepIndex
-		PQ.venueWarn = vw
+		PQ.venueWarn, PQ.venueWarnTip = vw, vwTip
 		PQ.Refresh()
 		return
 	end
-	PQ.venueWarn = nil
+	PQ.venueWarn, PQ.venueWarnTip = nil, nil
 	PQ.venueBlock = nil
 	-- expected-loss gate: a "bad" verdict holds the plan until one
 	-- explicit confirm click. Single-item plans only — scan plans have
@@ -1579,7 +1592,7 @@ function PQ.SkipStep()
 	PQ.budgetConfirm = nil
 	PQ.budgetWarn = nil
 	PQ.venueConfirm = nil
-	PQ.venueWarn = nil
+	PQ.venueWarn, PQ.venueWarnTip = nil, nil
 	PQ.venueBlock = nil
 	local plan = PQ.plan
 	local step = plan and plan.steps[PQ.stepIndex]
@@ -2339,8 +2352,7 @@ function PQ.Refresh(vm)
 		elseif PQ.venueWarn then
 			ui.exec.text:SetText(PQ.venueWarn .. " · CONFIRM")
 		elseif PQ.budgetWarn then
-			ui.exec.text:SetText("OVER BUDGET −" ..
-				GM.Money(PQ.budgetWarn) .. " · CONFIRM")
+			ui.exec.text:SetText("OVER BUDGET · CONFIRM")
 		elseif badPlan then
 			ui.exec.text:SetText("EXPECTED LOSS · CONFIRM")
 		else
