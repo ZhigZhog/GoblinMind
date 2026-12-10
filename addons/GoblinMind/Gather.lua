@@ -1104,7 +1104,11 @@ local function SubZone()
 	local fn = GetSubZoneText or GetMinimapZoneText
 	if not fn then return nil end
 	local ok, t = pcall(fn)
-	if ok and t and t ~= "" then return t end
+	-- a secret subzone name can't even survive the ~="" compare
+	if ok and t and not (issecretvalue and issecretvalue(t))
+		and t ~= "" then
+		return t
+	end
 end
 
 -- tally the kill's subzone so a camp labels itself by the landmark
@@ -1223,7 +1227,12 @@ local function MergeZone(p, kind, items, mob, mobMoney, fam)
 			local fn = GetRealZoneText or GetZoneText
 			local ok, t
 			if fn then ok, t = pcall(fn) end
-			return ok and t or nil
+			-- a secret zone name in zn.area would poison the SV —
+			-- nil is safer than an unconvertible string
+			if ok and t and not (issecretvalue
+				and issecretvalue(t)) then
+				return t
+			end
 		end)(),
 	}
 	if mob then zn.mobs = { [mob] = 1 } zn.lastMob = mob end
@@ -3385,9 +3394,11 @@ local function ProbeSnap(tag)
 	end
 	if UnitName then
 		local okM, mo = pcall(UnitName, "mouseover")
-		if okM and mo then s.mo = mo end
+		if okM and mo and not (issecretvalue
+			and issecretvalue(mo)) then s.mo = mo end
 		local okT, tg = pcall(UnitName, "target")
-		if okT and tg then s.tgt = tg end
+		if okT and tg and not (issecretvalue
+			and issecretvalue(tg)) then s.tgt = tg end
 	end
 	if GetMouseFocus then
 		local okF, f = pcall(GetMouseFocus)
@@ -3395,7 +3406,8 @@ local function ProbeSnap(tag)
 			local okN, nm = pcall(function()
 				return f.GetName and f:GetName()
 			end)
-			if okN and nm then s.focus = nm end
+			if okN and nm and not (issecretvalue
+				and issecretvalue(nm)) then s.focus = nm end
 		end
 	end
 	dbgRing[#dbgRing + 1] = s
@@ -3668,7 +3680,12 @@ local function OnLoot()
 				srcDead, srcCorpse = true, true
 				if UnitCreatureType then
 					local okC, ft = pcall(UnitCreatureType, u)
-					if okC and ft then srcFam = ft end
+					-- a pcall'd API still returns secrets fine —
+					-- filter the value, not just the throw
+					if okC and ft and not (issecretvalue
+						and issecretvalue(ft)) then
+						srcFam = ft
+					end
 				end
 				local nm = UnitName and UnitName(u)
 				if nm and not (issecretvalue
@@ -3692,7 +3709,10 @@ local function OnLoot()
 				and issecretvalue(nm))
 				and nm == srcName and SrcAtk(u) then
 				local okC, ft = pcall(UnitCreatureType, u)
-				if okC and ft then srcFam = ft end
+				if okC and ft and not (issecretvalue
+					and issecretvalue(ft)) then
+					srcFam = ft
+				end
 				break
 			end
 		end
@@ -3932,7 +3952,8 @@ evf:SetScript("OnEvent", function(_, e, ...)
 			-- Forever can omit spellID / ship alternates — fall
 			-- back to the spell's name before giving up
 			local ok, nm = pcall(GetSpellInfo, spellID)
-			if ok and type(nm) == "string" then
+			if ok and type(nm) == "string"
+				and not (issecretvalue and issecretvalue(nm)) then
 				local l = nm:lower()
 				for k, pat in pairs(CAST_NAME) do
 					if l:find(pat, 1, true) then kind = k break end
@@ -3956,7 +3977,10 @@ evf:SetScript("OnEvent", function(_, e, ...)
 		if UnitChannelInfo then
 			local ok, nm, a4, a5, a6, a7, a8, a9, a10 =
 				pcall(UnitChannelInfo, "player")
-			if ok and nm then
+			-- a secret channel name can't lower/find/concat —
+			-- drop it entirely rather than a tainted journal row
+			if ok and nm and not (issecretvalue
+				and issecretvalue(nm)) then
 				cnm = nm
 				local l = nm:lower()
 				for k, pat in pairs(CAST_NAME) do

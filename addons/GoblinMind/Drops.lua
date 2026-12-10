@@ -33,7 +33,10 @@ local PREFIX = { Creature = "c", Vehicle = "c", GameObject = "o",
 	Item = "i" }
 
 local function SrcKey(guid)
-	if not guid then return end
+	-- a secret GUID can't split — strsplit is a conversion
+	if not guid or (issecretvalue and issecretvalue(guid)) then
+		return
+	end
 	local t, _, _, _, _, id = strsplit("-", guid)
 	-- modern GUID: Type-0-server-inst-zoneUID-unitID-spawnUID —
 	-- field 6 is the type's numeric id for every mapped prefix
@@ -333,7 +336,10 @@ f:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGIN" then
 		-- The first character's GUID seeds a key shared via account SV.
 		if GM.db and UnitGUID then
-			GM.db.dropsAccount = GM.db.dropsAccount or UnitGUID("player")
+			local g = UnitGUID("player")
+			if g and not (issecretvalue and issecretvalue(g)) then
+				GM.db.dropsAccount = GM.db.dropsAccount or g
+			end
 		end
 		return
 	end
