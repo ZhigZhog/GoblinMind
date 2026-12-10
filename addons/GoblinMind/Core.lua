@@ -25,7 +25,9 @@ end
 GM.frame = CreateFrame("Frame")
 pcall(GM.frame.RegisterEvent, GM.frame, "ADDON_LOADED")
 pcall(GM.frame.RegisterEvent, GM.frame, "PLAYER_LOGIN")
-GM.frame:SetScript("OnEvent", function(_, event, arg1)
+pcall(GM.frame.RegisterEvent, GM.frame, "ADDON_ACTION_FORBIDDEN")
+pcall(GM.frame.RegisterEvent, GM.frame, "ADDON_ACTION_BLOCKED")
+GM.frame:SetScript("OnEvent", function(_, event, arg1, arg2)
 	if event == "ADDON_LOADED" and arg1 == addonName then
 		GoblinMindSettings = GoblinMindSettings or {}
 		ApplyDefaults(GoblinMindSettings, DEFAULTS)
@@ -56,6 +58,12 @@ GM.frame:SetScript("OnEvent", function(_, event, arg1)
 		-- second shot after Prewarm once the client is fully up
 		if GM.FixupFonts then GM.Time.After(1, GM.FixupFonts) end
 		GM.Print("loaded — /goblin for the plan window")
+	elseif event == "ADDON_ACTION_FORBIDDEN"
+		or event == "ADDON_ACTION_BLOCKED" then
+		-- the generic toast hides which addon erred and what it
+		-- tried — the event args name both (addon, protected fn)
+		GM.Print(GM.CC("err") .. event .. ": " .. tostring(arg1)
+			.. " tried " .. tostring(arg2) .. "|r")
 	end
 end)
 
