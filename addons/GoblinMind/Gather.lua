@@ -331,6 +331,14 @@ local function PosNow()
 			end
 		end
 	end
+	if not p.map and p.c > 1 then
+		-- instance interiors resolve no map frame (GetBestMapForUnit
+		-- is nil inside ZF) — UnitPosition's 4th return names the
+		-- space (209 there vs 1 on the main world) and n,w are
+		-- already real yards in it, so "i<id>" keys records with
+		-- no projection ever needed
+		p.map = "i" .. p.c
+	end
 	return p
 end
 
