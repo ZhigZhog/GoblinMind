@@ -213,6 +213,7 @@ def main(argv=None):
         results = run(a)
         body = report(results, a.out)
         provenance.record({'t': int(time.time()), 'kind': 'sweep',
+                           'codename': export.CODENAME,
                            'code_rev': provenance.code_rev()[0],
                            'cells': len(results), 'out': a.out,
                            'best': min(

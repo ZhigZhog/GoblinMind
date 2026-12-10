@@ -377,6 +377,7 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
     if record:
         provenance.record({
             't': art.get('trained_t'), 'kind': 'proof',
+            'codename': art.get('codename'),
             'code_rev': (art.get('provenance') or {}).get('code_rev'),
             'model_v': art.get('model_v'),
             'checks_passed': passed, 'checks_total': len(checks),

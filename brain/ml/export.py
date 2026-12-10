@@ -20,11 +20,17 @@ import goblin_brain as gb  # noqa: E402
 
 MODEL_V = gb.ML_MODEL_V
 
+# The artifact's codename — every trained bundle carries it at top
+# level and in provenance; the watcher ignores unknown fields, so it
+# is pure metadata for humans, the ledger, and the spec.
+CODENAME = 'gallywix'
+
 
 def artifact(weights, metrics, trained_t=None, provenance=None):
     art = {'model_v': MODEL_V,
            'trained_t': int(time.time() if trained_t is None else trained_t),
-           'metrics': metrics, 'weights': weights}
+           'metrics': metrics, 'weights': weights,
+           'codename': CODENAME}
     if provenance:
         art['provenance'] = provenance
     return art

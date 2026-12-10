@@ -109,6 +109,7 @@ def run(data_dir, out, dry_run=False, device='auto', only=None, k=3,
         if record:
             provenance.record({
             't': art['trained_t'], 'kind': 'train', 'model_v': art['model_v'],
+                'codename': art.get('codename'),
                 'code_rev': prov['code_rev'],
                 'backend': {'value': backend},
                 'models': {'value': {'accepted': metrics['accepted'],
@@ -190,6 +191,7 @@ def run(data_dir, out, dry_run=False, device='auto', only=None, k=3,
         provenance.record({
             't': art['trained_t'], 'kind': 'train',
             'model_v': art['model_v'],
+            'codename': art.get('codename'),
             'code_rev': prov['code_rev'],
             'backend': prov['backend'],
             'models': {n: {k: m[k] for k in ('status', 'elasticity',

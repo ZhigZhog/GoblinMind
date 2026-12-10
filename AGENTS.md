@@ -114,7 +114,10 @@ Primary data = the in-house book feed below.
   {rank,min,max,window}` — Predictor + backtest.evaluate honor them,
   absent = the module constants. **Provenance** (`ml/provenance.py`):
   every train stamps `art['provenance']` (code_rev+dirty, backend,
-  device, data window). **Reports live in the Second Brain** —
+  device, data window). **The artifact is named Gallywix** —
+  `export.CODENAME` rides `art['codename']`, `provenance.codename`,
+  and every ledger entry (pure metadata; watcher ignores unknown
+  fields). **Reports live in the Second Brain** —
   `reports_dir()` = `D:\Second Brain\Projects\GoblinMind\ml\` when
   the vault is mounted, else `brain/ml/`: report.md/proof.md/
   sweep.md + `proofs/` snapshots (`<stem>-<trained_t>.md`) and the

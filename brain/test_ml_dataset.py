@@ -529,7 +529,8 @@ class TrainScaffoldTests(unittest.TestCase):
             with open(out) as fh:
                 self.assertEqual(json.load(fh), art)
             self.assertEqual(set(art), {'model_v', 'trained_t', 'metrics',
-                                        'weights', 'provenance'})
+                                        'weights', 'provenance',
+                                        'codename'})
             self.assertEqual(art['metrics']['rows'], 4)
             # demand is implemented now — a 4-row fixture is under the
             # 1000-label floor, so it refuses rather than stubbing
@@ -586,7 +587,8 @@ class ModelArtifactTests(unittest.TestCase):
         art = export.artifact({'norm': {}}, {'rows': 0}, trained_t=5)
         self.assertEqual(art, {'model_v': gb.ML_MODEL_V, 'trained_t': 5,
                                'metrics': {'rows': 0},
-                               'weights': {'norm': {}}})
+                               'weights': {'norm': {}},
+                               'codename': export.CODENAME})
         self.assertEqual(self.load(art), art)
         with tempfile.TemporaryDirectory() as td,                 self.assertRaises(ValueError):
             export.write(dict(art, metrics={'mae': float('nan')}),

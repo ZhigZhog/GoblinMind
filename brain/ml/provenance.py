@@ -56,9 +56,11 @@ def code_rev(root=ROOT):
 
 def collect(backend_by_model, data, device):
     """The provenance block stamped on one artifact."""
+    from ml import export
     rev, dirty = code_rev()
     return {'code_rev': rev, 'code_dirty': dirty,
             'trained_at': int(time.time()),
+            'codename': export.CODENAME,
             'backend': backend_by_model,
             'device': device, 'data': data}
 
