@@ -3444,9 +3444,14 @@ end
 local function LootLedger(msg)
 	if type(msg) ~= "string" or not (GM.Ledger and GM.Ledger.Record) then return end
 	local a, b
-	if lootSelfMultiple then a, b = msg:match(lootSelfMultiple) end
-	if not a and lootSelf then a = msg:match(lootSelf) end
-	if not a then return end
+	-- the receipt string can arrive secret under taint — :match on
+	-- it throws; a secret receipt is a missed ledger row, not an
+	-- error storm
+	local okM = pcall(function()
+		if lootSelfMultiple then a, b = msg:match(lootSelfMultiple) end
+		if not a and lootSelf then a = msg:match(lootSelf) end
+	end)
+	if not okM or not a then return end
 	local qty = tonumber(a) or tonumber(b) or 1
 	local link = tonumber(a) and b or a
 	local id = tonumber(link:match("|Hitem:(%d+)[:|]")
@@ -3611,7 +3616,11 @@ local function OnLoot()
 	local winName
 	for _, unit in ipairs({ "target", "mouseover" }) do
 		local nm = UnitName and UnitName(unit)
-		if nm then winName = nm break end
+		-- a secret name can store but never convert or compare —
+		-- skip it so srcDead/classification see a plain string
+		if nm and not (issecretvalue and issecretvalue(nm)) then
+			winName = nm break
+		end
 	end
 
 	-- corpse scan FIRST: it gates both the gather-vs-kill
@@ -3662,7 +3671,10 @@ local function OnLoot()
 					if okC and ft then srcFam = ft end
 				end
 				local nm = UnitName and UnitName(u)
-				if nm then srcName = nm break end
+				if nm and not (issecretvalue
+					and issecretvalue(nm)) then
+					srcName = nm break
+				end
 			end
 		end
 		if not srcName then srcName = winName end
@@ -3676,7 +3688,9 @@ local function OnLoot()
 	if not srcFam and srcName and UnitCreatureType then
 		for _, u in ipairs({ "target", "mouseover" }) do
 			local okN, nm = pcall(UnitName, u)
-			if okN and nm == srcName and SrcAtk(u) then
+			if okN and nm and not (issecretvalue
+				and issecretvalue(nm))
+				and nm == srcName and SrcAtk(u) then
 				local okC, ft = pcall(UnitCreatureType, u)
 				if okC and ft then srcFam = ft end
 				break

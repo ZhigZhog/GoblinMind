@@ -43,8 +43,15 @@ end
 
 local function ItemOfLink(link)
 	if type(link) ~= "string" then return end
-	return tonumber(link:match("item:(%d+)"))
-		or (GetItemInfoInstant and GetItemInfoInstant(link))
+	if issecretvalue and issecretvalue(link) then
+		-- a secret link can't be pattern-matched, but the item API
+		-- consumes secrets — the ID comes back a plain number
+		return GetItemInfoInstant and GetItemInfoInstant(link)
+	end
+	local ok, id = pcall(function()
+		return tonumber(link:match("item:(%d+)"))
+	end)
+	return (ok and id) or (GetItemInfoInstant and GetItemInfoInstant(link))
 end
 
 -- keep a src map to MAX_SOURCES entries by hit count; called after
@@ -73,9 +80,20 @@ local function WinSource()
 	for _, unit in ipairs({ "target", "mouseover" }) do
 		local g = UnitGUID and UnitGUID(unit)
 		local k = g and SrcKey(g)
-		if k then return k, UnitName(unit) end
+		if k then
+			-- the display name can be a secret under taint —
+			-- store nil rather than hand the caller a value
+			-- that throws on any conversion
+			local nm = UnitName and UnitName(unit)
+			return k, (nm and not (issecretvalue
+				and issecretvalue(nm))) and nm or nil
+		end
 		local nm = UnitName and UnitName(unit)
-		if nm then return "n" .. nm, nm end
+		if nm and not (issecretvalue and issecretvalue(nm)) then
+			-- "n"..name: the key embeds the name, so it must be
+			-- a plain string — a secret name can't concat
+			return "n" .. nm, nm
+		end
 	end
 end
 
@@ -111,7 +129,9 @@ function D.ReadWindow()
 		local id = ItemOfLink(link) or ItemOfLink(lName)
 		if id and not isQuest then
 			firstID = firstID or id
-			local q = tonumber(lQty) or 1
+			-- secret quantity can't convert — the parse is pcall'd
+			local okQ, q0 = pcall(tonumber, lQty)
+			local q = (okQ and q0) or 1
 			items[id] = (items[id] or 0) + q
 			local src = SlotSource(i) or winSrc
 			if src then
