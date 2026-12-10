@@ -837,9 +837,33 @@ end
 function GM.AH.MergeOwnAsks(asks, key)
 	if not (key and key.itemID and GM.Inventory
 		and GM.Inventory.auctions) then return end
+	local suffix = key.itemSuffix or 0
+	-- house-scoped: the owned cache can still hold the OTHER market's
+	-- listings (enum only refreshed when its house was last open) —
+	-- merging those would plan a cancel+relist of auctions this book
+	-- doesn't contain. Untagged rows are unprovenanced — skip them
+	local openHouse = GM.AH.neutralHouse and "neutral" or "faction"
+	-- pre-pass: the owned enum knows our auctionIDs even when the
+	-- query never flagged them (search results on this client carry
+	-- no owner fields — own posts land as plain asks). Flag the ask
+	-- row own — just deduping the cache copy leaves it unflagged
+	-- and the solver plans a buy of our own listing
+	local ownSet, owned = {}, {}
+	for _, a in pairs(GM.Inventory.auctions) do
+		local k = a.itemKey
+		if a.house == openHouse and a.itemID == key.itemID and a.buyout
+			and (k and (k.itemSuffix or 0) or 0) == suffix then
+			owned[#owned + 1] = a
+			if a.aid then ownSet[a.aid] = true end
+			for _, aid in ipairs(a.keys or {}) do ownSet[aid] = true end
+		end
+	end
 	local have, priced, apiOwn = {}, {}, 0
 	for _, a in ipairs(asks) do
-		if a.id then have[a.id] = true end
+		if a.id then
+			if ownSet[a.id] then a.own = true end
+			have[a.id] = true
+		end
 		-- an API-flagged own row already occupies its price/qty
 		-- slot — the owned cache's matching lot must not duplicate
 		-- it. The old any-own early return skipped the REST of our
@@ -853,19 +877,10 @@ function GM.AH.MergeOwnAsks(asks, key)
 			end
 		end
 	end
-	local suffix = key.itemSuffix or 0
-	-- house-scoped: the owned cache can still hold the OTHER market's
-	-- listings (enum only refreshed when its house was last open) —
-	-- merging those would plan a cancel+relist of auctions this book
-	-- doesn't contain. Untagged rows are unprovenanced — skip them
-	local openHouse = GM.AH.neutralHouse and "neutral" or "faction"
 	local cand, merged = 0, 0
-	for _, a in pairs(GM.Inventory.auctions) do
-		local k = a.itemKey
-		if a.house == openHouse and a.itemID == key.itemID and a.buyout
-			and (k and (k.itemSuffix or 0) or 0) == suffix then
-			cand = cand + 1
-			if not (a.aid and have[a.aid])
+	for _, a in ipairs(owned) do
+		cand = cand + 1
+		if not (a.aid and have[a.aid])
 				and not priced[(a.qty or 1) .. ":" .. a.buyout] then
 				-- identical listings fold into one cache entry with n
 				-- count + a keys list — emit a row per lot so each
@@ -881,7 +896,6 @@ function GM.AH.MergeOwnAsks(asks, key)
 							and GM.OwnName()) or UnitName("player"),
 						link = a.itemLink })
 				end
-			end
 		end
 	end
 	return apiOwn, cand, merged
