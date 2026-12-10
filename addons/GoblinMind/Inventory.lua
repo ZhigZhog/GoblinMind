@@ -24,6 +24,28 @@ local aidIndex = {}       -- [raw auctionID or enum index] = fp — resolves
 local recentCancels = {}  -- [fp or raw id] = time()
 local soldMarks = {}      -- [fp] = time() — ERR_AUCTION_SOLD marks
 local expireMarks = {}    -- [fp] = time() — AuctionExpired notif marks
+local failedAsk = {}      -- [itemID] = ring of {qty, ask, t} — the
+                          -- asking price of a lot that came back
+                          -- unsold; the expire/cancel mail journal
+                          -- attaches it as x.ask so the dataset knows
+                          -- WHICH price failed, not just that one did
+local function PushFailedAsk(itemID, qty, ask)
+	if not (itemID and ask and ask > 0) then return end
+	local l = failedAsk[itemID]
+	if not l then l = {} failedAsk[itemID] = l end
+	l[#l + 1] = { qty = qty or 1, ask = ask, t = time() }
+	if #l > 8 then tremove(l, 1) end
+end
+local function PopFailedAsk(itemID, qty)
+	local l = failedAsk[itemID]
+	if not l then return nil end
+	for k, e in ipairs(l) do
+		if e.qty == qty and time() - e.t < 86400 then
+			tremove(l, k)
+			return e.ask
+		end
+	end
+end
 local removedMarks = {}   -- [fp] = time() — AuctionRemoved (cancel)
                           -- survive until the enum drops the row
 local ownedPrimed = false -- first refresh just populates — everything
@@ -269,6 +291,7 @@ local function scanAuctionMail()
 						else
 							GM.Ledger.Record(kind, { itemID = id, qty = qty,
 								nm = subject,
+								ask = PopFailedAsk(id, qty),
 								t = daysLeft and math.floor(
 									time() + (daysLeft - 30) * 86400) })
 							MailMark(fp)
@@ -396,7 +419,10 @@ function GM.Inventory.MarkExpired(key)
 	if not key or key == "" then return end
 	local t = time()
 	for fp, e in pairs(auctionCache) do
-		if e.aid == key or NameMatches(e, key) then expireMarks[fp] = t end
+		if e.aid == key or NameMatches(e, key) then
+			expireMarks[fp] = t
+			PushFailedAsk(e.itemID, e.qty, e.buyout)
+		end
 	end
 end
 
@@ -404,7 +430,10 @@ function GM.Inventory.MarkRemoved(key)
 	if not key or key == "" then return end
 	local t = time()
 	for fp, e in pairs(auctionCache) do
-		if e.aid == key or NameMatches(e, key) then removedMarks[fp] = t end
+		if e.aid == key or NameMatches(e, key) then
+			removedMarks[fp] = t
+			PushFailedAsk(e.itemID, e.qty, e.buyout)
+		end
 	end
 end
 

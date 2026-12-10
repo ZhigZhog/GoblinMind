@@ -1544,6 +1544,20 @@ function C.Queue(recipeID, qty)
 		recipeID = recipeID, qty = qty })
 end
 
+-- mats the purse must actually cover for qty crafts — every tracked
+-- stock location offsets (C.Available), priced through C.MatPrice.
+-- nil mat price counts as 0: missing data can't prove unaffordable.
+local function BuyCost(r, qty)
+	local cost = 0
+	for _, m in ipairs(r.mats or {}) do
+		local short = qty * (m.qty or 1) - C.Available(m.id)
+		if short > 0 then
+			cost = cost + short * (C.MatPrice(m.id) or 0)
+		end
+	end
+	return cost
+end
+
 -- list for the market window CRAFT mode
 -- List() prices every recipe's economics + craftability — ~200
 -- recipes × ~6 mats of inventory lookups. Dashboard, CraftingUI,
@@ -1574,6 +1588,34 @@ function C.List()
 			else
 				suggest = max(craftable, 1)
 			end
+			-- sell-through cap: queueing past what the market absorbs in
+			-- the horizon strands crafted stock — the "60 goggles at 30
+			-- vel" ask. Everything already owned/posted competes for the
+			-- same sales, so it counts against the cap; fails since the
+			-- last sale (the ledger's own record) divide it further.
+			local vel = GM.Trade and GM.Trade.PlanVelocity
+				and GM.Trade.PlanVelocity(r.itemID, 5)
+			if vel then
+				local days = GM.Model.Pref("craftQueueDays") or 2
+				local cap = max(0, floor(vel * days)
+					- C.Available(r.itemID))
+				local st = GM.Ledger and GM.Ledger.Stats
+					and GM.Ledger.Stats(r.itemID)
+				local fails = st and ((st.expireSinceSell or 0)
+					+ (st.cancelSinceSell or 0)) or 0
+				suggest = min(suggest, floor(cap / (1 + fails)))
+			end
+			-- affordability: a suggestion the purse can't mat-fund is
+			-- noise. Buy cost is monotone in crafts — bisect for the
+			-- largest affordable count
+			local gold = GetMoney and GetMoney() or 0
+			local lo, hi = 0, suggest
+			while lo < hi do
+				local mid = floor((lo + hi + 1) / 2)
+				if BuyCost(r, mid) <= gold then lo = mid
+				else hi = mid - 1 end
+			end
+			suggest = lo
 		end
 		tinsert(out, {
 			recipeID = id, itemID = r.itemID, name = r.name,
@@ -2222,3 +2264,14 @@ function C.QueueEmit()
 		source = "craft:queue" })
 	return true
 end
+
+-- ============ options ============
+GM.Options.Register("general", {
+	label = "Craft queue horizon (days)", kind = "num", order = 9,
+	get = function()
+		return GM.Model.Pref("craftQueueDays") or 2
+	end,
+	set = function(v)
+		GM.Model.SetPref("craftQueueDays", max(1, floor(v)))
+	end,
+})

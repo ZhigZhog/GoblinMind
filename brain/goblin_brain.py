@@ -964,6 +964,25 @@ def ledger_sells(bychar):
                        int(row.get('q') or 1), row.get('u'))
 
 
+def ledger_failures(bychar):
+    """Per-transaction UNSOLD truth — expire/cancel rows journaled by
+    the addon's mail scan and AuctionExpired/Removed notifications.
+    x.ask carries the asking price that failed (when the enum row was
+    still in the cache), so the dataset knows WHICH price didn't
+    clear, not just that a listing came back. Yields
+    (char_key, itemID, ts, qty, kind, ask)."""
+    for ck, char in bychar.items():
+        tx = (char or {}).get('transactions') or {}
+        for row in (tx.values() if isinstance(tx, dict) else tx):
+            if (isinstance(row, dict)
+                    and row.get('ty') in ('expire', 'cancel')
+                    and row.get('i')):
+                x = row.get('x') or {}
+                yield (ck, int(row['i']), int(row.get('t') or 0),
+                       int(row.get('q') or 1), row['ty'],
+                       x.get('ask') if isinstance(x, dict) else None)
+
+
 def canon_scopes(scopes):
     """{scope: canonical scope}. On Forever GetNormalizedRealmName can
     answer "", so GM.Scope() writes '-Alliance' while the realm's own
@@ -3040,6 +3059,22 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             v = vel.setdefault(s, {})
             v[iid] = v.get(iid, 0) + qty
 
+    # failed listings per scope — expired/cancelled quantities over the
+    # same window. The addon's planner already divides suggestions by
+    # fails-since-last-sale; expn gives the emit + datasets the raw
+    # measure (x.ask = the price that didn't clear, in the txn stream)
+    fails = {}
+    for ck, iid, t, qty, _kind, _ask in ledger_failures(ledger_bychar):
+        if now - t >= VEL_DAYS * 86400:
+            continue
+        crealm = ck.rsplit('-', 1)[-1] if '-' in ck else ''
+        targets = [s for s in books_by_scope
+                   if _norm(s.rsplit('-', 1)[0])
+                   == _norm(crealm)] or list(books_by_scope)
+        for s in targets:
+            f = fails.setdefault(s, {})
+            f[iid] = f.get(iid, 0) + qty
+
     # clobber guard: a parse that found no books means the SV was
     # read mid-write, the addon migrated formats, or the player just
     # hasn't scanned yet — refuse to overwrite a populated DB
@@ -3171,6 +3206,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 # market-wide delta velocity wins; personal ledger
                 # rate remains when the delta engine has no window yet
                 'vel': ds.get('vel') or vel.get(scope, {}).get(iid),
+                'expn': fails.get(scope, {}).get(iid),
             }
         # merge over the TSM backend for this scope: TSM-only fields
         # (hist/recent/region stats/reset) always come from TSM; the

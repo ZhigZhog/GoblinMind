@@ -1256,13 +1256,19 @@ function CU.Refresh(vm)
 				local extra = (row.craftableAll or 0) - (row.craftable or 0)
 				r.can:SetText("bags " .. (row.craftable or 0)
 					.. (extra > 0 and " +" .. extra or ""))
-				-- +N queues the suggested amount; ×N shows it's queued
+				-- +N queues the suggested amount; ×N shows it's queued.
+				-- a 0-suggest row (over-stocked vs sell-through, or
+				-- mats the purse can't cover) greys the button — the
+				-- click still queues 1 as an explicit override
 				if row.queued > 0 then
 					r.qbtn.text:SetText("×" .. row.queued)
 					r.qbtn.text:SetTextColor(GM.RGB("warn"))
-				else
-					r.qbtn.text:SetText("+" .. max(1, row.suggest or 1))
+				elseif (row.suggest or 0) > 0 then
+					r.qbtn.text:SetText("+" .. row.suggest)
 					r.qbtn.text:SetTextColor(GM.RGB("accent"))
+				else
+					r.qbtn.text:SetText("—")
+					r.qbtn.text:SetTextColor(GM.RGB("textDim"))
 				end
 				local id2, sug = row.recipeID, row.suggest
 				r.qbtn:SetAction(function()
