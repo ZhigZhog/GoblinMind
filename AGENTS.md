@@ -252,9 +252,13 @@ Primary data = the in-house book feed below.
     fallback keeps direct callers working. Converted: tasks,
     bank, gbank, mail, vendor, crafting, auctions, destroy.
     **After any UI-string pass run `python
-    scripts\extract-lkeys.py`** — labels reaching `LT`/`L()`
-    with no literal `L("x")` site warn "unregistered L key"
-    until the enUS table regenerates.
+    scripts\extract-lkeys.py`** — `L()` **self-registers**
+    first-sight keys (identity mapping into the locale table,
+    deduped into `ctx._autoL`) so the lookup can never warn twice.
+    `/goblin lkeys` dumps the session's auto-registered keys (merge
+    into enUS.lua); `/goblin lstrict` re-enables warnings for dev.
+    Literal sites still matter — they keep keys translatable and
+    extractor-visible.
   - **`GM.Model`** (Model.lua): the view layer's data front door.
     `Item/Price/ItemName/Gold/Posted/Receivable/Mine/Bids/
     Wealth/WealthHist/Chars/CharKey/Accounts/TxFor` delegate to

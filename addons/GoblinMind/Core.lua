@@ -476,6 +476,20 @@ end)
 Cmd("status", function()
 	if GM.Mesh and GM.Mesh.Status then GM.Mesh.Status() end
 end)
+-- runtime-registered L keys: L() self-registers misses, so this
+-- dumps what extract-lkeys couldn't see — merge into enUS.lua
+Cmd("lkeys", function()
+	if not (GM.ui and GM.ui.AutoKeys) then return end
+	local keys = GM.ui:AutoKeys()
+	GM.Print(format("lkeys: %d auto-registered", #keys))
+	for _, k in ipairs(keys) do GM.Print("  " .. k) end
+end)
+Cmd("lstrict", function()
+	if not GM.ui then return end
+	GM.ui.strictL = not GM.ui.strictL
+	GM.Print("lstrict " .. (GM.ui.strictL and "on — new keys warn"
+		or "off — new keys register silently"))
+end)
 -- live mesh verification counters — reset opens a clean window so
 -- a two-install test reads only its own traffic
 Cmd("meshprobe", function(arg)
