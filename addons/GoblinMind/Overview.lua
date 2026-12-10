@@ -372,8 +372,18 @@ function OV.RefreshChart()
 	-- ½, ¼, ¾, ⅛, ⅝, ⅜, ⅞… Point lists are built at draw time —
 	-- they need the wealth axis' tMin/tMax
 	local accts, bi = {}, 0
+	-- a lone pool IS the purse — its line can only restate the wealth
+	-- line's cash component, so it draws nothing until a second
+	-- envelope on that owner gives it a contrast to measure against
+	local perOwner = {}
 	for _, a in ipairs(GM.Budget and GM.Budget.List() or {}) do
-		if a.hist and #a.hist > 0 then
+		local ok = GM.Budget.OwnerKey and GM.Budget.OwnerKey(a)
+		perOwner[ok or "?"] = (perOwner[ok or "?"] or 0) + 1
+	end
+	for _, a in ipairs(GM.Budget and GM.Budget.List() or {}) do
+		local ok = GM.Budget.OwnerKey and GM.Budget.OwnerKey(a)
+		if a.hist and #a.hist > 0
+			and (perOwner[ok or "?"] or 0) > 1 then
 			bi = bi + 1
 			local j, f, p = bi, 0, 0.5
 			while j > 0 do
