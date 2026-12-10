@@ -1585,10 +1585,10 @@ end
 -- the next batch — sales between waves are what replenish the gold
 -- the next wave spends. The purse is cash + settled-sale mail on the
 -- way (both collectible inside the route).
-local function EmitChunked(steps, stock, e)
+local function EmitChunked(steps, stock, e, qty)
 	local purse = (GetMoney and GetMoney() or 0)
 		+ (GM.Model.Receivable and GM.Model.Receivable() or 0)
-	local left = e.qty
+	local left = qty or e.qty
 	while left > 0 do
 		local batch = left
 		local per = CostPerCraft(
@@ -2280,7 +2280,10 @@ function C.QueueEmit()
 			end
 			if e then
 				emitted[rid] = true
-				EmitCraftSegment(steps, stock, e, batch.qty)
+				-- level-plan batches obey the same purse bound: a
+				-- ×60 seq batch is still one spend wave to a small
+				-- purse — split it the way the plain queue splits
+				EmitChunked(steps, stock, e, batch.qty)
 			end
 		end
 		for _, entry in ipairs(entries) do
