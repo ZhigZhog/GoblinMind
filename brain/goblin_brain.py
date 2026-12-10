@@ -1354,6 +1354,19 @@ def _market_value(samples, now):
     return int(sum(x * p for x, p in mid) / sum(x for x, _ in mid))
 
 
+def _obs_wall(e):
+    """The item row's observed non-own ask wall: mbx2 preferred (the
+    price behind a lone dump lot — one cheap bait re-anchors nothing),
+    mbx next, mb last. mbx=-1 means own-only asks — the player's own
+    price is no market read, so there is no bound."""
+    wall = e.get('mbx2')
+    if not isinstance(wall, (int, float)) or wall <= 0:
+        wall = e.get('mbx')
+    if not isinstance(wall, (int, float)) or wall <= 0:
+        wall = None if e.get('mbx') == -1 else e.get('mb')
+    return wall if isinstance(wall, (int, float)) and wall > 0 else None
+
+
 def _sv_root(path, root=None):
     """WoW install root: feeds.json `root` if given, else derived —
     3 ups from an AppData.lua path, 4 from a SavedVariables file."""
@@ -3119,22 +3132,16 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             hist_p = _median([pr for _, pr in samples if pr])
             # bound the emitted model by the observed non-own wall —
             # a poisoned or stale window can't advertise past ~3x the
-            # cheapest live ask. mbx2 preferred (the price behind a
-            # lone dump lot re-anchors nothing); mbx=-1 means own-only
-            # asks = no market read = no bound. Same ±3x trim factor
-            # _market_value applies inside the series.
-            wall = e.get('mbx2')
-            if not isinstance(wall, (int, float)) or wall <= 0:
-                wall = e.get('mbx')
-            if not isinstance(wall, (int, float)) or wall <= 0:
-                wall = None if e.get('mbx') == -1 else e.get('mb')
+            # cheapest live ask. Same ±3x trim factor _market_value
+            # applies inside the series.
+            wall = _obs_wall(e)
             # hist stays uncapped on purpose: "the series ran high
             # while the wall sits low" is ALSO the dump/reversion
             # shape the reset signal exists to catch — capping the
             # anchor would erase its reversion target. The two
             # shapes are indistinguishable in the data; the fix for
             # the poisoned case is the mbx fold above, not a cap.
-            if wall and wall > 0:
+            if wall:
                 _cap = wall * 3
                 if p: p = min(p, _cap)
                 if recent: recent = min(recent, _cap)
@@ -3142,6 +3149,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             items[iid] = {
                 'mb': e.get('mb'),
                 'mbx': None if e.get('mbx') == -1 else e.get('mbx'),
+                'mbx2': None if e.get('mbx2') == -1 else e.get('mbx2'),
                 'sup': e.get('sup'),
                 'n': e.get('n'),
                 'p': p, 'mkt': p,
@@ -3221,6 +3229,17 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 for k in ('mb', 'sup', 'p', 'mkt', 'vel') + own:
                     if m.get(k) is None and e.get(k) is not None:
                         m[k] = e[k]
+            # the merged row rides under the same observed-wall bound —
+            # a feed-fresh p/mkt re-inflating past a live book wall is
+            # the same manufactured price the book-side cap exists for.
+            # The wall reads the RAW book row — the emitted dict drops
+            # mbx2, and the second rung is the preferred bound
+            wall = _obs_wall(latest.get(iid) or e)
+            if wall:
+                _cap = wall * 3
+                for k in ('p', 'mkt', 'recent'):
+                    if m.get(k):
+                        m[k] = min(m[k], _cap)
             if (calibration is not None
                     and (book_fresh or not any(
                         prior.get(k) is not None for k in ('p', 'mkt')))):

@@ -30,6 +30,7 @@ class OwnPoisonTests(unittest.TestCase):
         sv = self.root / 'WTF' / 'Account' / '1' / 'SavedVariables'
         sv.mkdir(parents=True)
         self.sv = sv / 'GoblinMind.lua'
+        self.tsm = ({SCOPE: {}}, 0, 0, 0)
         fixtures = patch.multiple(
             gb, _backend_cfg=lambda: {}, _backend_req=Mock(),
             _install_uuid=lambda: 'test-install',
@@ -40,7 +41,7 @@ class OwnPoisonTests(unittest.TestCase):
             HIST_DAILY_PATH=str(self.root / 'daily.json'),
             FILED_PATH=str(self.root / 'filed.json'),
             read_chunks=lambda path: {},
-            tsm_items=lambda chunks, realm=None: ({SCOPE: {}}, 0, 0, 0),
+            tsm_items=lambda chunks, realm=None: self.tsm,
             delta_stats=lambda scope, sales=None, scopes=(): {})
         fixtures.start()
         self.addCleanup(fixtures.stop)
@@ -82,6 +83,24 @@ class OwnPoisonTests(unittest.TestCase):
         # series + low wall is ALSO the dump/reversion shape reset
         # signals bet on; the two are indistinguishable in the data
         self.assertEqual(row.get('hist'), 10152)
+
+    def test_wall_cap_survives_feed_fresh_merge(self):
+        # a feed-fresher TSM marketValue (90000) must not re-inflate
+        # past the live book wall (100) — the bound rides the merge
+        now = int(time.time())
+        self.tsm = ({SCOPE: {ITEM: {'mkt': 90000}}}, now + 100,
+                    now + 100, 0)
+        row = self.emit('{ mb = 100, mbx = 100 }')
+        self.assertEqual(row.get('mkt'), 300)
+
+    def test_wall_prefers_mbx2(self):
+        # the price behind a lone dump lot is the wall — cap rides
+        # the second rung, not the bait
+        now = int(time.time())
+        self.tsm = ({SCOPE: {ITEM: {'mkt': 90000}}}, now + 100,
+                    now + 100, 0)
+        row = self.emit('{ mb = 100, mbx = 100, mbx2 = 800 }')
+        self.assertEqual(row.get('mkt'), 2400)
 
 
 if __name__ == '__main__':
