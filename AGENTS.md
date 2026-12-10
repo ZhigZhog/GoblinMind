@@ -114,8 +114,12 @@ Primary data = the in-house book feed below.
   {rank,min,max,window}` — Predictor + backtest.evaluate honor them,
   absent = the module constants. **Provenance** (`ml/provenance.py`):
   every train stamps `art['provenance']` (code_rev+dirty, backend,
-  device, data window) and appends `brain/ml/proofs/ledger.jsonl`;
-  report.md/proof.md snapshot to `proofs/<stem>-<trained_t>.md`.
+  device, data window). **Reports live in the Second Brain** —
+  `reports_dir()` = `D:\Second Brain\Projects\GoblinMind\ml\` when
+  the vault is mounted, else `brain/ml/`: report.md/proof.md/
+  sweep.md + `proofs/` snapshots (`<stem>-<trained_t>.md`) and the
+  append-only `ledger.jsonl`. The repo carries no report copies;
+  `package-release.py` sources the latest from the vault.
   `train.run(..., record=False)` opts out (tests). Value fit data
   ends ~25% before the timeline (calibration reserve + held-out
   tail) — retrain decisions live on that boundary. Demand

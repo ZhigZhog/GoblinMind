@@ -83,7 +83,8 @@ def run(data_dir, out, dry_run=False, device='auto', only=None, k=3,
         if not os.path.isfile(os.path.join(data_dir, 'book_history.json')):
             raise ValueError('value training requires the raw book_history.json '
                              'for chronological replay')
-        report_path = report_path or os.path.join(BRAIN, 'ml', 'report.md')
+        report_path = report_path or os.path.join(
+            provenance.reports_dir(), 'report.md')
         weights, metrics, body = backtest.run(
             data_dir, models.ValueModel(), _device(device), report_path,
             backend=backend)
@@ -218,7 +219,9 @@ def main(argv=None):
                     help="torch device: auto, cpu, cuda (default auto)")
     ap.add_argument('--model', action='append', choices=sorted(models.REGISTRY),
                     help='train only this model (repeatable)')
-    ap.add_argument('--report', help='value backtest report path (default brain/ml/report.md)')
+    ap.add_argument('--report', help='value backtest report path '
+                    '(default: reports dir — vault Projects/GoblinMind/ml/ '
+                    'when mounted)')
     ap.add_argument('--k', type=int, default=3,
                     help='label horizon in days for a raw bundle')
     ap.add_argument('--backend', choices=('torch', 'numpy'), default='torch',

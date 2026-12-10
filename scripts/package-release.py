@@ -38,8 +38,22 @@ BRAIN_FILES = ("goblin_brain.py", "vendor_buy.json",
                "feeds.example.json", "goblin_server.example.json",
                "ml/__init__.py", "ml/backtest.py", "ml/dataset.py",
                "ml/export.py", "ml/features.py", "ml/models.py",
-               "ml/proof.py", "ml/train.py",
+               "ml/npnet.py", "ml/proof.py", "ml/provenance.py",
+               "ml/sweep.py", "ml/train.py",
                "ml/proof.md", "ml/report.md")
+
+# generated reports live in the Second Brain when the vault is
+# mounted (ml/provenance.py reports_dir()); the repo copies are the
+# fallback for machines without it
+VAULT_REPORTS = os.path.join("D:\\", "Second Brain", "Projects",
+                             "GoblinMind", "ml")
+
+
+def _brain_src(fn):
+    if fn in ("ml/proof.md", "ml/report.md") \
+            and os.path.isdir(VAULT_REPORTS):
+        return os.path.join(VAULT_REPORTS, fn.split("/", 1)[1])
+    return os.path.join(ROOT, "brain", fn)
 
 
 def emit_release_data(source, destination):
@@ -91,7 +105,7 @@ def main():
             for fn in BRAIN_FILES:
                 src = (args.models
                        if fn == "ml_models.json" and args.models
-                       else os.path.join(ROOT, "brain", fn))
+                       else _brain_src(fn))
                 z.write(src, f"GoblinMind/brain/{fn}")
             count = len(z.namelist())
     print(f"{out} — {count} entries")

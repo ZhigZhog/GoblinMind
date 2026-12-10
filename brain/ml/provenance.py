@@ -5,7 +5,10 @@ train stamps a provenance block (code revision, backend, data
 window, hyperparameters) and every run snapshots its report into
 brain/ml/proofs/ with a ledger.jsonl line, so any ml_models.json
 can be traced back to the exact code, data, and gate that produced
-it. proof.md/report.md remain the "latest" copies for readers.
+it. proof.md/report.md/sweep.md remain the "latest" copies for
+readers. All of it lives in the Second Brain
+(Projects/GoblinMind/ml/) when the vault is mounted —
+reports_dir() — so the scientific record isn't repo content.
 """
 import json
 import os
@@ -15,8 +18,25 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))       # repo root
-PROOFS = os.path.join(HERE, 'proofs')
-LEDGER = os.path.join(PROOFS, 'ledger.jsonl')
+
+# Reports + proof history live in the Second Brain when the vault
+# is mounted — the scientific record isn't repo content. On a
+# machine without it the repo's ml/ dir is the fallback so the
+# pipeline still works.
+VAULT = os.path.join('D:' + os.sep, 'Second Brain', 'Projects',
+                     'GoblinMind', 'ml')
+
+
+def reports_dir():
+    return VAULT if os.path.isdir(VAULT) else HERE
+
+
+def proofs_dir():
+    return os.path.join(reports_dir(), 'proofs')
+
+
+def ledger_path():
+    return os.path.join(proofs_dir(), 'ledger.jsonl')
 
 
 def code_rev(root=ROOT):
@@ -43,10 +63,11 @@ def collect(backend_by_model, data, device):
             'device': device, 'data': data}
 
 
-def snapshot(src, tag, out_dir=PROOFS):
+def snapshot(src, tag, out_dir=None):
     """proofs/<stem>-<tag>.md — an immutable copy of a run's output."""
     if not src or not os.path.isfile(src):
         return None
+    out_dir = out_dir or proofs_dir()
     os.makedirs(out_dir, exist_ok=True)
     dst = os.path.join(out_dir, '%s-%s.md' % (
         os.path.splitext(os.path.basename(src))[0], tag))
@@ -54,8 +75,9 @@ def snapshot(src, tag, out_dir=PROOFS):
     return dst
 
 
-def record(entry, ledger=LEDGER):
+def record(entry, ledger=None):
     """Append one ledger line — train runs, proof runs, sweeps."""
+    ledger = ledger or ledger_path()
     os.makedirs(os.path.dirname(ledger), exist_ok=True)
     with open(ledger, 'a', encoding='utf-8') as fh:
         fh.write(json.dumps(entry, sort_keys=True) + '\n')

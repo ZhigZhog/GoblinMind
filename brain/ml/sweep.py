@@ -19,7 +19,8 @@ Grid axes (comma lists, repeatable):
 Every cell is scored on the held-out tail; `contract` marks whether
 value_model.Predictor accepts the weights (ablations dropping
 non-optional features score net-only via npnet — research rows, not
-shippable artifacts). Writes --out (default brain/ml/sweep.md) and a
+shippable artifacts). Writes --out (default: reports dir's
+sweep.md — vault Projects/GoblinMind/ml/ when mounted) and a
 proofs ledger line.
 """
 import argparse
@@ -205,7 +206,8 @@ def main(argv=None):
     ap.add_argument('--drop', action='append',
                     help='ablate this feature family: %s'
                          % ' '.join(sorted(FAMILIES)))
-    ap.add_argument('--out', default=os.path.join(BRAIN, 'ml', 'sweep.md'))
+    ap.add_argument('--out', default=os.path.join(
+        provenance.reports_dir(), 'sweep.md'))
     a = ap.parse_args(argv)
     try:
         results = run(a)

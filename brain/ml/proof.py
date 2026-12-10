@@ -1,6 +1,7 @@
 """Proof battery — is the artifact a trained model or a dressed-up
 heuristic? Runs the trained weights through objective checks on the
-held-out tail and writes brain/ml/proof.md.
+held-out tail and writes proof.md to the reports dir
+(vault Projects/GoblinMind/ml/ when mounted, else brain/ml/).
 
 Checks: weight degeneracy (a random-init or zero net can't pass),
 dead-unit count, held-out MAE vs three baselines (TSM heuristic,
@@ -141,8 +142,10 @@ def _demand_probe(dpredictor):
 
 def run(bundle, artifact_path=None, out_path=None, log=print,
         record=True):
+    from ml import provenance
     artifact_path = artifact_path or os.path.join(bundle, 'ml_models.json')
-    out_path = out_path or os.path.join(HERE, 'proof.md')
+    out_path = out_path or os.path.join(provenance.reports_dir(),
+                                        'proof.md')
     art = json.load(open(artifact_path, encoding='utf-8'))
     weights, metrics = art['weights'], art.get('metrics', {})
 
