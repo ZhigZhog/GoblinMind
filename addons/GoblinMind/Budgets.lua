@@ -319,12 +319,30 @@ function B.Add(name, kind, alloc)
 	return a
 end
 
--- the pool is the char's purse itself — undeletable, unbindable,
--- un-rekindable. Data-level guards so no caller (row widgets
+-- the pool is the char's purse itself — unbindable, un-rekindable,
+-- and undeletable by its owner: the ledger's spend math has no home
+-- without it. An account owned by ANOTHER char is fair game from any
+-- session — a deleted char's records are orphans otherwise, and if
+-- the char still exists its own login's hasPool check re-creates the
+-- purse there, not here. Data-level guards so no caller (row widgets
 -- included) can violate the invariants.
 function B.Del(i)
 	local a = DB()[i]
-	if a and not a.pool then tremove(DB(), i) end
+	if not (a and (not a.pool or not IsSelf(a))) then return end
+	local ok = OwnerKey(a)
+	tremove(DB(), i)
+	-- removed owner's last account → drop its registry snapshots (both
+	-- bare + qualified spellings) — no accounts means OwnerGold can
+	-- never read ch.g again, and the combined strip + view-char cycle
+	-- shouldn't reach for a char the user removed
+	if ok and not GM.IsSelfCharKey(ok) then
+		for _, r in ipairs(DB()) do
+			if SameKey(OwnerKey(r), ok) then return end
+		end
+		for ck in pairs(Chars()) do
+			if SameKey(ck, ok) then Chars()[ck] = nil end
+		end
+	end
 end
 
 -- rename keeps the account record (spent/income/group all survive) —

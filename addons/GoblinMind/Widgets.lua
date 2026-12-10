@@ -1506,7 +1506,8 @@ function W.PaintAcctRow(row, a, idx, opts)
 	if selfOwned then
 		row.flow:SetPoint("RIGHT", row.warn, "LEFT", -8, 0)
 	else
-		row.flow:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+		-- alt rows still carry del (remote cleanup) — flow lands on it
+		row.flow:SetPoint("RIGHT", row.del, "LEFT", -4, 0)
 	end
 	local label = a.name
 	if ck then
@@ -1535,14 +1536,16 @@ function W.PaintAcctRow(row, a, idx, opts)
 	row.nameBtn.pad = row._measure:GetStringWidth() or 0
 	row.nameBtn.Layout()
 	row.kind.text:SetText(a.pool and "POOL" or GM.Budget.KINDS[a.kind])
-	-- the pool IS every group — it can't be deleted or rebound, so
-	-- both controls hide on pool rows; a stale binding left by the
-	-- old cycler gets cleared for honesty
+	-- the pool IS every group — it can't be rebound, so the control
+	-- hides on pool rows; a stale binding left by the old cycler gets
+	-- cleared for honesty. Your own pool also can't be deleted (the
+	-- purse) — an alt's can: a removed char's record never leaves
+	-- otherwise
 	if a.pool and a.group then
 		a.group = nil
 	end
 	row.grp:SetShown(not a.pool)
-	row.del:SetShown(selfOwned and not a.pool)
+	row.del:SetShown(not a.pool or not selfOwned)
 	row.grp.text:SetText(a.group or "—")
 	row.grp.text:SetTextColor(GM.RGB(a.group and "accent" or "textDim"))
 	row.alloc:SetText(GM.Budget.AllocText(a))
