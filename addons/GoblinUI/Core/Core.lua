@@ -148,8 +148,13 @@ function ctxMT.__index:L(key)
 			if loc and loc[key] ~= nil then return loc[key] end
 		end
 	end
-	Report(self, "L:" .. tostring(key),
-		"unregistered L key '" .. tostring(key) .. "'")
+	-- extractor-plausible keys only — single chars, glyphs, and
+	-- escape-coded strings can never register, so warning on them
+	-- is noise (extract-lkeys.py's plausible() is the contract)
+	if type(key) == "string" and #key > 1
+		and key:find("%a") and not key:find("[|\\]") then
+		Report(self, "L:" .. key, "unregistered L key '" .. key .. "'")
+	end
 	return key
 end
 

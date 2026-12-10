@@ -29,11 +29,11 @@ local PROF_ROWS, LIST_ROWS = 16, 21
 local QUEUE_DETAIL_ROWS = 9
 
 local EditBox = W.EditBox
-local SEARCH_HINT = "filter recipes…"
+local SEARCH_HINT = L("filter recipes…")
 
 local function RecipeQuery()
 	local text = ui.search:GetText() or ""
-	return text == L(SEARCH_HINT) and "" or text:lower()
+	return text == SEARCH_HINT and "" or text:lower()
 end
 
 local ItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
@@ -228,8 +228,8 @@ local function BuildUI()
 	clearFilters:SetAction(function()
 		ui.matsOnly, ui.skillUp, ui.canLearn, ui.recOff = nil, nil, nil, 0
 		ui.search:ClearFocus()
-		if ui.search:GetText() ~= L(SEARCH_HINT) then
-			ui.search:SetText(L(SEARCH_HINT)) -- OnTextChanged repaints
+		if ui.search:GetText() ~= SEARCH_HINT then
+			ui.search:SetText(SEARCH_HINT) -- OnTextChanged repaints
 			ui.search:SetTextColor(GM.RGB("textDim"))
 		else
 			CU.Refresh()
