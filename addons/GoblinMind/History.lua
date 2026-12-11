@@ -53,13 +53,35 @@ function GM.History.Snapshot()
 	local items = GM.EmittedItems()
 	if not items then return end
 	local startMs = NowMs()
-	PruneRemoved(db.items, items, now)
 	db.lastT = now
 	local book = GM.AH and GM.AH.book
-	local keys, n = {}, 0
-	for id in pairs(items) do
-		n = n + 1
-		keys[n] = id
+	-- series sets: the active scope keeps writing db.items (legacy
+	-- shape consumers already read); every OTHER emitted scope writes
+	-- db.xitems[scope] — X.B's second line needs a real neutral
+	-- series, not just the emit's scalar anchors
+	db.xitems = db.xitems or {}
+	local ownScope = GM.Scope()
+	local sets = { { tbl = db.items, items = items, own = true } }
+	local realms = GoblinMindDB and GoblinMindDB.realms
+	if realms then
+		for scope, rd in pairs(realms) do
+			if scope ~= ownScope and rd.items then
+				local tbl = db.xitems[scope] or {}
+				db.xitems[scope] = tbl
+				sets[#sets + 1] = { tbl = tbl, items = rd.items,
+					scope = scope }
+			end
+		end
+	end
+	-- flatten to a (set, id) work queue — the chunk budget is shared
+	-- across scopes
+	local jobs, n = {}, 0
+	for _, set in ipairs(sets) do
+		PruneRemoved(set.tbl, set.items, now)
+		for id in pairs(set.items) do
+			n = n + 1
+			jobs[n] = { set = set, id = id }
+		end
 	end
 	snapGen = snapGen + 1
 	local gen = snapGen
@@ -76,15 +98,30 @@ function GM.History.Snapshot()
 		firstDeadline = nil
 		local checks = 0
 		while i <= n do
-			local id = keys[i]
+			local job = jobs[i]
 			i = i + 1
-			local p = GM.Price("dbmarket", id)
+			local id, set = job.id, job.set
+			local p, b
+			if set.own then
+				p = GM.Price("dbmarket", id)
+				b = book and book[id]
+			else
+				-- foreign scope: its own emitted row via the X.A read
+				-- layer; supply tail from ITS stored book, never the
+				-- live one
+				local e = GM.ItemEntryFor
+					and GM.ItemEntryFor(set.scope, id)
+				p = e and (e.p or e.mkt)
+				local sb = GM.db and GM.db.books
+					and GM.db.books[set.scope]
+				b = sb and sb.items
+					and (sb.items[id] or sb.items[tostring(id)])
+			end
 			if p then
-				local b = book and book[id]
 				local tail = b and ("." .. (b.sup or 0) .. "." .. (b.n or 0))
 					or ""
-				local s = db.items[id]
-				db.items[id] = GM.History.Prune(
+				local s = set.tbl[id]
+				set.tbl[id] = GM.History.Prune(
 					(s and s .. "," or "") .. now .. "." .. floor(p) .. tail, now)
 			end
 			checks = checks + 1
@@ -122,8 +159,7 @@ end
 
 -- { {t, p, s, n}, ... } ascending over the last maxAge seconds —
 -- s/n are nil on points written before the supply fields existed
-function GM.History.Points(itemID, maxAge)
-	local s = GM.History.db and GM.History.db.items[itemID]
+local function parsePoints(s, maxAge)
 	if not s then return {} end
 	local cutoff = time() - (maxAge or MAX_AGE)
 	local out = {}
@@ -137,4 +173,21 @@ function GM.History.Points(itemID, maxAge)
 	end
 	table.sort(out, function(a, b) return a.t < b.t end)
 	return out
+end
+
+function GM.History.Points(itemID, maxAge)
+	return parsePoints(GM.History.db and GM.History.db.items[itemID],
+		maxAge)
+end
+
+-- Points for ANY scope — the active scope reads db.items, foreign
+-- scopes read db.xitems[scope]. Empty table when the scope has no
+-- series (no neutral data is a blank line, never a faction one).
+function GM.History.PointsFor(scope, itemID, maxAge)
+	if not scope or scope == GM.Scope() then
+		return GM.History.Points(itemID, maxAge)
+	end
+	local s = GM.History.db and GM.History.db.xitems
+		and GM.History.db.xitems[scope]
+	return parsePoints(s and s[itemID], maxAge)
 end
