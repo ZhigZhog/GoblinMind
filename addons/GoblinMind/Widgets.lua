@@ -1065,6 +1065,7 @@ function W.PopupMenu(btn, entries, opts)
 		host._gmMenu = m
 	end
 	if not (entries and #entries > 0) then return end
+	m._l10nExempt = opts.l10nExempt and true or nil
 	-- auto-size to the widest entry when no explicit width is given —
 	-- dynamic content (group paths) runs long; the cap stops a
 	-- monster entry from eating the screen
@@ -1160,6 +1161,11 @@ function W.PopupMenu(btn, entries, opts)
 				e.cb()
 			end)
 			b:Show()
+		end
+		-- exempt menus keep every label raw — buttons can mint on
+		-- later filtered paints, so this must re-walk each time
+		if m._l10nExempt and GM.LangExemptTree then
+			GM.LangExemptTree(m)
 		end
 	end
 	m:EnableMouseWheel(true)

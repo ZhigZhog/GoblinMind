@@ -303,16 +303,22 @@ end
 -- placeholders — scrambling any of them breaks the string, not
 -- just looks funny. [link text] still translates: it's display.
 
-local function Xform(langId, s)
-	if type(s) ~= "string" or langId == "enUS" or not LANG[langId] then
-		return s
+local strCache = {}   -- langId -> { input -> xformed } — repaints hit cache
+
+local function Xform(langId, input)
+	if type(input) ~= "string" or langId == "enUS"
+		or not LANG[langId] then
+		return input
 	end
+	local sc = strCache[langId]
+	local hit = sc and sc[input]
+	if hit ~= nil then return hit end
 	local stash = {}
 	local function keep(m)
 		stash[#stash + 1] = m
 		return "\1" .. #stash .. "\2"
 	end
-	s = s:gsub("|c%x%x%x%x%x%x%x%x", keep) -- color codes (hex body!)
+	local s = input:gsub("|c%x%x%x%x%x%x%x%x", keep) -- color codes
 	s = s:gsub("|H[^|]*|h", keep)   -- link payload
 	s = s:gsub("|T[^|]*|t", keep)   -- texture ref
 	s = s:gsub("|A[^|]*|a", keep)   -- atlas member ref
@@ -324,6 +330,8 @@ local function Xform(langId, s)
 	-- lead byte of UTF-8 punctuation (·, –) on some runtimes
 	s = s:gsub("[A-Za-z]+", function(w) return PseudoWord(langId, w) end)
 	s = s:gsub("\1(%d+)\2", function(i) return stash[tonumber(i)] end)
+	if not sc then sc = {} strCache[langId] = sc end
+	sc[input] = s
 	return s
 end
 
@@ -367,16 +375,95 @@ for id, l in pairs(LANG) do
 	wordCache[id] = {}
 end
 
--- ============ localizer hook ============
--- ctx:L patched as an instance field — the GetLocalizer closure
--- and ctx:Format call self:L dynamically, so the shadow covers
--- every path without touching the lib or other contexts. File
--- bindings (local L = GM.L) keep working since they hold the
--- closure, which dispatches here at call time.
+-- ============ fontstring interception ============
+-- The translation seam is SetText, not L(): every painted string
+-- (baked chrome, dynamic data, registered keys or not) renders
+-- transformed, and the stored _orig lets a language switch re-
+-- render every known fontstring live — no reload, no view repaints.
+--
+-- _nolang exempts a fontstring (the language picker itself must
+-- stay readable or you can't find English again); GetText keeps
+-- returning the original so comparisons never see translated text.
+
+local wrapped = setmetatable({}, { __mode = "k" })  -- fs -> true
+
+local function WrapFS(fs)
+	if not fs or wrapped[fs] then return fs end
+	wrapped[fs] = true
+	local rawSet = fs.SetText
+	local rawFmt = fs.SetFormattedText
+	local rawGet = fs.GetText
+	fs._l10n = rawGet(fs)
+	fs.SetText = function(self, s)
+		self._l10n = s
+		return rawSet(self, self._nolang and s or Xform(curLang, s))
+	end
+	if rawFmt then
+		-- go through rawSet: formatting then rendering the
+		-- result avoids a double transform hop
+		fs.SetFormattedText = function(self, fmt, ...)
+			local s = format(fmt, ...)
+			self._l10n = s
+			return rawSet(self, self._nolang and s or Xform(curLang, s))
+		end
+	end
+	fs.GetText = function(self)
+		return self._l10n
+	end
+	return fs
+end
+
+GM.LangWrapFS = WrapFS
+
+-- mark a fontstring l10n-immune and re-render its stored orig raw
+function GM.LangExempt(fs)
+	if not fs then return end
+	WrapFS(fs)
+	fs._nolang = true
+	if fs._l10n ~= nil then fs:SetText(fs._l10n) end
+end
+
+-- walk a subtree: every fontstring under it is exempt. Used for
+-- the language menu — entries must stay readable in any tongue.
+function GM.LangExemptTree(f)
+	if not f then return end
+	if f.GetObjectType and f:GetObjectType() == "FontString" then
+		GM.LangExempt(f)
+		return
+	end
+	if f.GetRegions then
+		for _, r in ipairs({ f:GetRegions() }) do
+			if r.GetObjectType and r:GetObjectType() == "FontString" then
+				GM.LangExempt(r)
+			end
+		end
+	end
+	if f.GetChildren then
+		for _, c in ipairs({ f:GetChildren() }) do
+			GM.LangExemptTree(c)
+		end
+	end
+end
+
+-- ============ mint seams ============
+-- 370+ call sites mint through MakeFontString; wrapping the
+-- factory's product covers nearly the whole UI. GoblinUI Text
+-- nodes mint their fontString inside the lib — shadow ctx:Text
+-- and wrap node.fontString. Stragglers (measure probes, the
+-- lib's own tooltip pair, a handful of raw CreateFontString
+-- callsites) either wrap at their site or stay English.
+
+local origMFS = GM.MakeFontString
+GM.MakeFontString = function(...)
+	return WrapFS(origMFS(...))
+end
+
 if GM.ui then
-	local origL = GM.ui.L
-	GM.ui.L = function(self, key)
-		return Xform(curLang, origL(self, key))
+	local origText = GM.ui.Text
+	GM.ui.Text = function(self, parent, opts)
+		local node = origText(self, parent, opts)
+		if node and node.fontString then WrapFS(node.fontString) end
+		return node
 	end
 end
 
@@ -390,12 +477,11 @@ for _, id in ipairs(ORDER) do DISPLAY[id] = GM.LanguageName(id) end
 
 local function ApplyLang(v)
 	GM.LanguageSet(v)
-	-- every open window repaints its labels through L(); views
-	-- with baked-at-build text repaint on their next open
-	if GM.View then
-		for _, k in ipairs(GM.View.Keys()) do
-			if GM.View.IsShown(k) then GM.View.Refresh(k) end
-		end
+	-- re-render every wrapped fontstring under the new language —
+	-- the registry IS the repaint, views needn't know. SetText
+	-- re-runs the shadow which re-transforms the stored orig.
+	for fs in pairs(wrapped) do
+		if fs._l10n ~= nil then fs:SetText(fs._l10n) end
 	end
 end
 
@@ -417,6 +503,7 @@ GM.Options.Register("general", {
 	label = "Language",
 	kind = "dropdown",
 	search = true,
+	l10nExempt = true,   -- the picker must stay readable in any tongue
 	order = 90,
 	w = 96,
 	get = function() return curLang end,

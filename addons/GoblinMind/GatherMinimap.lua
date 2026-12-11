@@ -175,6 +175,7 @@ local function putStr(kind)
 	if not fs then
 		fs = host:CreateFontString(nil, "OVERLAY")
 		fs:SetFont(GM.FONT, 8, "OUTLINE")
+		if GM.LangWrapFS then GM.LangWrapFS(fs) end
 	end
 	pool[#pool] = nil
 	fs:ClearAllPoints()

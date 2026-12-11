@@ -524,9 +524,13 @@ local function Build()
 					}
 				end
 				W.PopupMenu(ctl, entries,
-					{ raw = true, search = d.search })
+					{ raw = true, search = d.search,
+					  l10nExempt = d.l10nExempt })
 			end)
 			ctl.paint()
+			if d.l10nExempt and GM.LangExemptTree then
+				GM.LangExemptTree(ctl)
+			end
 		elseif d.kind == "action" then
 			ctl = W.ActionBtn(gen, d.text or "run", d.w or 76, 18)
 			ctl:SetAction(d.run)
