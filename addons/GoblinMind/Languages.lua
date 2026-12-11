@@ -1,4 +1,4 @@
-local _, GM = ...
+local addonName, GM = ...
 
 -- ================================================================
 -- Languages.lua — pseudo-localization: render the UI in Warcraft
@@ -399,9 +399,19 @@ local function ApplyLang(v)
 	end
 end
 
--- restore the persisted choice before anything paints
-ApplyLang(GM.Model and GM.Model.Pref and GM.Model.Pref("ui_lang")
-	or "enUS")
+-- restore the persisted choice: GM.db only exists from
+-- ADDON_LOADED (our addon) onward — reading the pref at parse
+-- time always misses, which is how the language reverted to
+-- English on every reload. Apply once the SV is bound; every
+-- window still builds after this event.
+local initFrame = CreateFrame("Frame")
+initFrame:RegisterEvent("ADDON_LOADED")
+initFrame:SetScript("OnEvent", function(_, e, a)
+	if e == "ADDON_LOADED" and a == addonName then
+		GM.LanguageSet(GM.Model.Pref("ui_lang", "enUS"))
+		initFrame:UnregisterAllEvents()
+	end
+end)
 
 GM.Options.Register("general", {
 	label = "Language",
