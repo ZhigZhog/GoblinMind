@@ -405,7 +405,8 @@ ApplyLang(GM.Model and GM.Model.Pref and GM.Model.Pref("ui_lang")
 
 GM.Options.Register("general", {
 	label = "Language",
-	kind = "cycle",
+	kind = "dropdown",
+	search = true,
 	order = 90,
 	w = 96,
 	get = function() return curLang end,

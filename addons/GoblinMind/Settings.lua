@@ -496,6 +496,37 @@ local function Build()
 		elseif d.kind == "cycle" then
 			ctl = W.CycleButton(gen, Refresh, d.w or 76,
 				d.get, d.set, d.domain, d.display)
+		elseif d.kind == "dropdown" then
+			-- domain -> searchable PopupMenu: cycle is blind past a
+			-- handful of values, a menu shows the whole list and
+			-- d.search filters it live
+			ctl = W.Button(gen, { w = d.w or 92, h = 18,
+				font = GM.FONT_MED, fill = "contHigh",
+				textColor = "text" })
+			function ctl.paint()
+				ctl:SetControlText(d.display and d.display[d.get()]
+					or tostring(d.get()))
+			end
+			ctl:SetAction(function()
+				local entries = {}
+				for _, v in ipairs(d.domain or {}) do
+					local val = v
+					entries[#entries + 1] = {
+						label = d.display and d.display[v]
+							or tostring(v),
+						raw = true,
+						checked = d.get() == val,
+						cb = function()
+							d.set(val)
+							ctl.paint()
+							S.Refresh()
+						end,
+					}
+				end
+				W.PopupMenu(ctl, entries,
+					{ raw = true, search = d.search })
+			end)
+			ctl.paint()
 		elseif d.kind == "action" then
 			ctl = W.ActionBtn(gen, d.text or "run", d.w or 76, 18)
 			ctl:SetAction(d.run)
