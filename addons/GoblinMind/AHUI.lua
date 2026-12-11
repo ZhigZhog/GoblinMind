@@ -26,6 +26,8 @@ local ui
 local ROW_H = 24
 local VISIBLE = 14
 local ASK_VISIBLE = 12
+local MINE_VISIBLE = 6
+local MINE_PANE_H = 22 + MINE_VISIBLE * ROW_H + 8
 local tinsert, sort = tinsert, table.sort
 local format = format
 
@@ -215,6 +217,117 @@ local function BuyAsk(a)
 	AU.Refresh()
 end
 
+-- ============ row pools ============
+-- Pools mint the starting count at Build and grow to the pane's live
+-- fit in Refresh — the reset dock's height reflows the fill slots
+-- under us, so a fixed row count both truncates a tall pane and
+-- paints rows past a shrunken bottom edge (the panes don't clip).
+
+local function MakeShopRow(i)
+	local row = W.RowButton(ui.lp, { w = 396, h = ROW_H - 2,
+		stripe = i, highlight = true, itemField = "tipID" })
+	row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
+	row.icon = row:CreateTexture(nil, "ARTWORK")
+	row.icon:SetSize(16, 16)
+	row.icon:SetPoint("LEFT", 4, 0)
+	row.name = GM.MakeFontString(row, GM.FONT, 10, "text")
+	row.name:SetPoint("LEFT", 26, 0)
+	row.name:SetWidth(140)
+	row.name:SetJustifyH("LEFT")
+	row.c1 = GM.MakeFontString(row, GM.FONT, 10, "text")
+	row.c1:SetPoint("LEFT", 170, 0)
+	row.c1:SetWidth(58)
+	row.c1:SetJustifyH("LEFT")
+	row.c1:SetWordWrap(false)
+	row.c2 = GM.MakeFontString(row, GM.FONT, 10, "textDim")
+	row.c2:SetPoint("LEFT", 234, 0)
+	row.c2:SetWidth(104)
+	row.c2:SetJustifyH("LEFT")
+	row.c2:SetWordWrap(false)
+	row.name:SetWordWrap(false)
+	local act = W.Button(row, { w = 50, h = 16,
+		size = 8, textColor = "warn", fill = "contHigh" })
+	act:SetPoint("RIGHT", -4, 0)
+	row.act = act
+	ui.rows[i] = row
+end
+
+local function MakeAskRow(i)
+	local row = W.RowButton(ui.rp, { h = ROW_H - 2, stripe = i,
+		highlight = true })
+	-- dual-anchored so rows always span pane-width minus the 8px
+	-- inset each side, whatever the fill slot resolves to
+	row:SetPoint("TOPLEFT", 8, -34 - ((i - 1) * ROW_H))
+	row:SetPoint("TOPRIGHT", -8, -34 - ((i - 1) * ROW_H))
+	row.c1 = GM.MakeFontString(row, GM.FONT, 10, "text")
+	row.c1:SetPoint("LEFT", 8, 0)
+	row.c1:SetWidth(58)
+	row.c1:SetJustifyH("LEFT")
+	row.c1:SetWordWrap(false)
+	row.c2 = GM.MakeFontString(row, GM.FONT, 10, "accent")
+	row.c2:SetPoint("LEFT", 72, 0)
+	row.c2:SetWidth(84)
+	row.c2:SetJustifyH("LEFT")
+	row.c2:SetWordWrap(false)
+	row.c3 = GM.MakeFontString(row, GM.FONT, 9, "textDim")
+	row.c3:SetPoint("LEFT", 162, 0)
+	row.c3:SetWidth(104)
+	row.c3:SetJustifyH("LEFT")
+	row.c3:SetWordWrap(false)
+	local act = W.Button(row, { w = 52, h = 16,
+		size = 8, textColor = "accent", fill = "contHigh" })
+	act:SetPoint("RIGHT", -4, 0)
+	row.act = act
+	ui.askRows[i] = row
+end
+
+local function MakeBidRow(i)
+	local row = W.RowButton(ui.bp, { h = ROW_H - 2, stripe = i,
+		highlight = true, itemField = "tipID" })
+	row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
+	row:SetPoint("TOPRIGHT", -8, -22 - ((i - 1) * ROW_H))
+	row.icon = row:CreateTexture(nil, "ARTWORK")
+	row.icon:SetSize(16, 16)
+	row.icon:SetPoint("LEFT", 4, 0)
+	row.name = GM.MakeFontString(row, GM.FONT, 10, "text")
+	row.name:SetPoint("LEFT", 26, 0)
+	row.name:SetWidth(184)
+	row.name:SetJustifyH("LEFT")
+	row.our = GM.MakeFontString(row, GM.FONT, 10, "text")
+	row.our:SetPoint("LEFT", 218, 0)
+	row.cur = GM.MakeFontString(row, GM.FONT, 10, "text")
+	row.cur:SetPoint("LEFT", 300, 0)
+	row.bo = GM.MakeFontString(row, GM.FONT, 9, "textDim")
+	row.bo:SetPoint("LEFT", 390, 0)
+	row.name:SetWordWrap(false)
+	row.time = GM.MakeFontString(row, GM.FONT, 9, "textDim")
+	row.time:SetPoint("LEFT", 480, 0)
+	row.stat = GM.MakeFontString(row, GM.FONT_BOLD, 9, "textDim")
+	row.stat:SetPoint("LEFT", 560, 0)
+	row.stat:SetWidth(130)
+	row.stat:SetJustifyH("LEFT")
+	row.stat:SetWidth(40)
+	row.stat:SetJustifyH("LEFT")
+	row.stat:SetWordWrap(false)
+	local act = W.Button(row, { w = 56, h = 16,
+		size = 8, textColor = "accent", fill = "contHigh" })
+	act:SetPoint("RIGHT", -4, 0)
+	act.text:SetText("REBID")
+	row.act = act
+	ui.bRows[i] = row
+end
+
+-- how many rows fit a pane right now, counting down from its header
+-- strip; the fallback count covers the read before the first arrange
+local function PaneFit(panel, top, fallback)
+	local h = panel:GetHeight() or 0
+	if h <= 0 then return fallback end
+	return math.max(0, math.floor((h - top - 8) / ROW_H))
+end
+local function ShopWant() return PaneFit(ui.lp, 22, VISIBLE) end
+local function AskWant() return PaneFit(ui.rp, 34, ASK_VISIBLE) end
+local function BidWant() return PaneFit(ui.bp, 22, MINE_VISIBLE) end
+
 -- ============ window ============
 
 local function Build()
@@ -386,34 +499,7 @@ local function Build()
 		AU.Refresh()
 	end)
 	ui.rows = {}
-	for i = 1, VISIBLE do
-		local row = W.RowButton(lp, { w = 396, h = ROW_H - 2,
-			stripe = i, highlight = true, itemField = "tipID" })
-		row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
-		row.icon = row:CreateTexture(nil, "ARTWORK")
-		row.icon:SetSize(16, 16)
-		row.icon:SetPoint("LEFT", 4, 0)
-		row.name = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.name:SetPoint("LEFT", 26, 0)
-		row.name:SetWidth(140)
-		row.name:SetJustifyH("LEFT")
-		row.c1 = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.c1:SetPoint("LEFT", 170, 0)
-		row.c1:SetWidth(58)
-		row.c1:SetJustifyH("LEFT")
-		row.c1:SetWordWrap(false)
-		row.c2 = GM.MakeFontString(row, GM.FONT, 10, "textDim")
-		row.c2:SetPoint("LEFT", 234, 0)
-		row.c2:SetWidth(104)
-		row.c2:SetJustifyH("LEFT")
-		row.c2:SetWordWrap(false)
-		row.name:SetWordWrap(false)
-		local act = W.Button(row, { w = 50, h = 16,
-			size = 8, textColor = "warn", fill = "contHigh" })
-		act:SetPoint("RIGHT", -4, 0)
-		row.act = act
-		ui.rows[i] = row
-	end
+	for i = 1, VISIBLE do MakeShopRow(i) end
 	ui.lEmpty = GM.MakeFontString(lp, GM.FONT, 10, "textDim")
 	ui.lEmpty:SetPoint("CENTER", 0, -10)
 
@@ -444,33 +530,7 @@ local function Build()
 	end)
 	ui.rp = rp
 	ui.askRows = {}
-	for i = 1, ASK_VISIBLE do
-		local row = W.RowButton(rp, { h = ROW_H - 2, stripe = i, highlight = true })
-		-- dual-anchored so rows always span pane-width minus the 8px
-		-- inset each side, whatever the fill slot resolves to
-		row:SetPoint("TOPLEFT", 8, -34 - ((i - 1) * ROW_H))
-		row:SetPoint("TOPRIGHT", -8, -34 - ((i - 1) * ROW_H))
-		row.c1 = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.c1:SetPoint("LEFT", 8, 0)
-		row.c1:SetWidth(58)
-		row.c1:SetJustifyH("LEFT")
-		row.c1:SetWordWrap(false)
-		row.c2 = GM.MakeFontString(row, GM.FONT, 10, "accent")
-		row.c2:SetPoint("LEFT", 72, 0)
-		row.c2:SetWidth(84)
-		row.c2:SetJustifyH("LEFT")
-		row.c2:SetWordWrap(false)
-		row.c3 = GM.MakeFontString(row, GM.FONT, 9, "textDim")
-		row.c3:SetPoint("LEFT", 162, 0)
-		row.c3:SetWidth(104)
-		row.c3:SetJustifyH("LEFT")
-		row.c3:SetWordWrap(false)
-		local act = W.Button(row, { w = 52, h = 16,
-			size = 8, textColor = "accent", fill = "contHigh" })
-		act:SetPoint("RIGHT", -4, 0)
-		row.act = act
-		ui.askRows[i] = row
-	end
+	for i = 1, ASK_VISIBLE do MakeAskRow(i) end
 	ui.rEmpty = GM.MakeFontString(rp, GM.FONT, 10, "textDim")
 	ui.rEmpty:SetPoint("CENTER", 0, -10)
 
@@ -493,9 +553,8 @@ local function Build()
 	ui.buyN.text:SetTextColor(GM.RGB("accent"))
 
 	-- MINE page splits top/bottom: POSTED (owned auctions) on top,
-	-- BIDS (auctions we're in) underneath. MINE_VISIBLE rows each.
-	local MINE_VISIBLE = 6
-	local MINE_PANE_H = 22 + MINE_VISIBLE * ROW_H + 8
+	-- BIDS (auctions we're in) underneath. POSTED is a fixed-height
+	-- pane; BIDS fills and its pool refits like the shop rows.
 	local fp = W.Panel(f, { fill = "contLowest" })
 	fp:EnableMouseWheel(true)
 	fp:SetScript("OnMouseWheel", function(_, d)
@@ -585,40 +644,7 @@ local function Build()
 	ui.bCount = GM.MakeFontString(bp, GM.FONT, 9, "textDim")
 	ui.bCount:SetPoint("TOPRIGHT", -8, -7)
 	ui.bRows = {}
-	for i = 1, MINE_VISIBLE do
-		local row = W.RowButton(bp, { h = ROW_H - 2, stripe = i, highlight = true, itemField = "tipID" })
-		row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
-		row:SetPoint("TOPRIGHT", -8, -22 - ((i - 1) * ROW_H))
-		row.icon = row:CreateTexture(nil, "ARTWORK")
-		row.icon:SetSize(16, 16)
-		row.icon:SetPoint("LEFT", 4, 0)
-		row.name = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.name:SetPoint("LEFT", 26, 0)
-		row.name:SetWidth(184)
-		row.name:SetJustifyH("LEFT")
-		row.our = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.our:SetPoint("LEFT", 218, 0)
-		row.cur = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.cur:SetPoint("LEFT", 300, 0)
-		row.bo = GM.MakeFontString(row, GM.FONT, 9, "textDim")
-		row.bo:SetPoint("LEFT", 390, 0)
-		row.name:SetWordWrap(false)
-		row.time = GM.MakeFontString(row, GM.FONT, 9, "textDim")
-		row.time:SetPoint("LEFT", 480, 0)
-		row.stat = GM.MakeFontString(row, GM.FONT_BOLD, 9, "textDim")
-		row.stat:SetPoint("LEFT", 560, 0)
-		row.stat:SetWidth(130)
-		row.stat:SetJustifyH("LEFT")
-		row.stat:SetWidth(40)
-		row.stat:SetJustifyH("LEFT")
-		row.stat:SetWordWrap(false)
-		local act = W.Button(row, { w = 56, h = 16,
-			size = 8, textColor = "accent", fill = "contHigh" })
-		act:SetPoint("RIGHT", -4, 0)
-		act.text:SetText("REBID")
-		row.act = act
-		ui.bRows[i] = row
-	end
+	for i = 1, MINE_VISIBLE do MakeBidRow(i) end
 	ui.bEmpty = GM.MakeFontString(bp, GM.FONT, 10, "textDim")
 	ui.bEmpty:SetPoint("CENTER", 0, -10)
 
@@ -1336,11 +1362,14 @@ function AU.Refresh(vm)
 			or (#rows == 0 and (GM.AH.shop.searchedAt
 				and "no matches" or "search for an item") or ""))
 		ui.lEmpty:SetShown(#rows == 0)
-		local maxScroll = math.max(0, #rows - VISIBLE)
+		local want = ShopWant()
+		for i = #ui.rows + 1, want do MakeShopRow(i) end
+		local maxScroll = math.max(0, #rows - want)
 		ui.scroll = math.min(ui.scroll or 0, maxScroll)
-		W.ScrollText(ui.lCount, ui.scroll, VISIBLE, #rows)
-		for i = 1, VISIBLE do
-			local row, r = ui.rows[i], rows[i + ui.scroll]
+		W.ScrollText(ui.lCount, ui.scroll, want, #rows)
+		for i = 1, #ui.rows do
+			local row, r = ui.rows[i],
+				i <= want and rows[i + ui.scroll] or nil
 			if r then
 				row:Show()
 				row.tipID = r.id
@@ -1404,13 +1433,16 @@ function AU.Refresh(vm)
 			or not ui.sel and "pick a result to list asks"
 			or ui.status or (#asks == 0 and "no listings" or ""))
 		ui.rEmpty:SetShown(#asks == 0)
-		local askMax = math.max(0, #asks - ASK_VISIBLE)
+		local want = AskWant()
+		for i = #ui.askRows + 1, want do MakeAskRow(i) end
+		local askMax = math.max(0, #asks - want)
 		ui.askScroll = math.min(ui.askScroll or 0, askMax)
-		W.ScrollText(ui.rCount, ui.askScroll, ASK_VISIBLE, #asks)
+		W.ScrollText(ui.rCount, ui.askScroll, want, #asks)
 		-- cheapest non-own level gets the pos flag — that's the buy point
 		local cheapest = vm.cheapest
-		for i = 1, ASK_VISIBLE do
-			local row, a = ui.askRows[i], asks[i + ui.askScroll]
+		for i = 1, #ui.askRows do
+			local row, a = ui.askRows[i],
+				i <= want and asks[i + ui.askScroll] or nil
 			if a then
 				row:Show()
 				row.c1:SetText("×" .. (a.qty or 1))
@@ -1524,11 +1556,14 @@ function AU.Refresh(vm)
 		ui.bEmpty:SetText(not open and ""
 			or (#bids == 0 and "no bids placed this session" or ""))
 		ui.bEmpty:SetShown(#bids == 0)
-		local bMax = math.max(0, #bids - #ui.bRows)
+		local want = BidWant()
+		for i = #ui.bRows + 1, want do MakeBidRow(i) end
+		local bMax = math.max(0, #bids - want)
 		ui.bidScroll = math.min(ui.bidScroll or 0, bMax)
-		W.ScrollText(ui.bCount, ui.bidScroll, #ui.bRows, #bids)
+		W.ScrollText(ui.bCount, ui.bidScroll, want, #bids)
 		for i = 1, #ui.bRows do
-			local row, r = ui.bRows[i], bids[i + ui.bidScroll]
+			local row, r = ui.bRows[i],
+				i <= want and bids[i + ui.bidScroll] or nil
 			if r then
 				row:Show()
 				row.tipID = r.id
