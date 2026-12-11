@@ -575,6 +575,10 @@ local function BuildUI()
 		for _, b in ipairs(ui.pageSegs) do
 			head:Add(u:Adopt(b), { width = 50, height = 18 })
 		end
+		-- trailing spacer: the close X owns the -6..-22 corner —
+		-- right-packed segs at the pad edge (-10) overlapped it
+		head:Add(u:Adopt(CreateFrame("Frame", nil, f),
+			{ width = 16, height = 1 }), { width = 16, height = 1 })
 		ui.itemsNode = u:Adopt(items)
 		root:Add(ui.itemsNode, { width = "fill", height = "fill" })
 		ui.opsNode = u:Adopt(ops)
