@@ -59,6 +59,15 @@ local function BuildRow(parent, i)
 	return row
 end
 
+-- the list fills the column's slack between the fixed panes and the
+-- pinned summary/buttons — rows fit the pane's live height and the
+-- pool grows to it in paint; ROWS is the pre-arrange fallback
+local function ListWant()
+	local h = ui.list:GetHeight() or 0
+	if h <= 0 then return ROWS end
+	return math.max(1, math.floor((h - 8) / 22))
+end
+
 -- grouped label/value rows for the stats column. First element is the
 -- internal English key (indexes ui.statText/statLabel); second is the
 -- literal L() display label so the extractor registers it. The source
@@ -272,7 +281,7 @@ local function Build()
 	ui.list:EnableMouseWheel(true)
 	ui.list:SetScript("OnMouseWheel", function(_, d)
 		local maxOff = math.max(0,
-			(PQ.plan and #PQ.plan.steps or 0) - ROWS)
+			(PQ.plan and #PQ.plan.steps or 0) - ListWant())
 		ui.manualOff = math.min(math.max(
 			(ui.stepOff or 0) - d * 2, 0), maxOff)
 		PQ.Refresh()
@@ -400,10 +409,9 @@ local function Build()
 	LeftPanel(ui.item, 56)
 	LeftPanel(ui.chart, 150)
 	LeftPanel(ui.header, 18)
-	LeftPanel(ui.list, ROWS * 22 + 8)
-	-- the summary strip + action buttons pin to the column's bottom
-	-- edge — a fill leaf eats the slack the fixed panes don't take
-	left:Add(u:Leaf(left), { height = "fill" })
+	-- the list takes the column's slack and its row pool refits to it —
+	-- the summary strip + action buttons stay pinned to the bottom edge
+	left:Add(u:Adopt(ui.list, { width = LEFT_W }), { height = "fill" })
 	LeftPanel(ui.sumBar, 42)
 	local btns = u:Row(left, { gap = "sm", justify = "end" })
 	left:Add(btns, { height = 30 })
@@ -2177,7 +2185,9 @@ function PQ.Refresh(vm)
 	local nSteps = vm.nSteps
 	ui.planFrac = vm.planFrac
 	ApplyProg()
-	local maxOff = math.max(0, nSteps - ROWS)
+	local want = ListWant()
+	for i = #ui.rows + 1, want do ui.rows[i] = BuildRow(ui.list, i) end
+	local maxOff = math.max(0, nSteps - want)
 	if ui.lastStep ~= PQ.stepIndex then
 		ui.lastStep = PQ.stepIndex
 		ui.manualOff = nil
@@ -2185,10 +2195,10 @@ function PQ.Refresh(vm)
 	end
 	local off = math.min(ui.manualOff or ui.stepOff or 0, maxOff)
 	ui.stepOff = off
-	for i = 1, ROWS do
+	for i = 1, #ui.rows do
 		local row = ui.rows[i]
 		local n = i + off
-		local step = PQ.plan and PQ.plan.steps[n]
+		local step = i <= want and PQ.plan and PQ.plan.steps[n] or nil
 		if step then
 			row:Show()
 			local active = n == PQ.stepIndex
