@@ -408,7 +408,11 @@ local function WrapFS(fs)
 		end
 	end
 	fs.GetText = function(self)
-		return self._l10n
+		-- engine parity: GetText returns a string ("" for empty),
+		-- not nil or a raw number — _l10n stores whatever SetText
+		-- received, so normalize on the way out
+		if self._l10n == nil then return rawGet(self) end
+		return tostring(self._l10n)
 	end
 	return fs
 end
