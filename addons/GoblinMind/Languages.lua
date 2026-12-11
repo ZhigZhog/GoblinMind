@@ -425,24 +425,43 @@ end
 
 -- walk a subtree: every fontstring under it is exempt. Used for
 -- the language menu — entries must stay readable in any tongue.
-function GM.LangExemptTree(f)
+local function SetFSExempt(fs, on)
+	WrapFS(fs)
+	on = not not on
+	if (fs._nolang and true or false) == on then return end
+	fs._nolang = on or nil
+	if fs._l10n ~= nil then fs:SetText(fs._l10n) end
+end
+
+local function SetExemptTree(f, on)
 	if not f then return end
 	if f.GetObjectType and f:GetObjectType() == "FontString" then
-		GM.LangExempt(f)
+		SetFSExempt(f, on)
 		return
 	end
 	if f.GetRegions then
 		for _, r in ipairs({ f:GetRegions() }) do
 			if r.GetObjectType and r:GetObjectType() == "FontString" then
-				GM.LangExempt(r)
+				SetFSExempt(r, on)
 			end
 		end
 	end
 	if f.GetChildren then
 		for _, c in ipairs({ f:GetChildren() }) do
-			GM.LangExemptTree(c)
+			SetExemptTree(c, on)
 		end
 	end
+end
+
+function GM.LangExemptTree(f)
+	SetExemptTree(f, true)
+end
+
+-- PopupMenu pools its entry buttons across opens — the exempt flag
+-- must track the CURRENT open, or one exempt menu leaves the shared
+-- buttons rendering English in every later menu.
+function GM.LangSetExemptTree(f, on)
+	SetExemptTree(f, on)
 end
 
 -- ============ mint seams ============

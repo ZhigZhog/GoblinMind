@@ -1163,9 +1163,11 @@ function W.PopupMenu(btn, entries, opts)
 			b:Show()
 		end
 		-- exempt menus keep every label raw — buttons can mint on
-		-- later filtered paints, so this must re-walk each time
-		if m._l10nExempt and GM.LangExemptTree then
-			GM.LangExemptTree(m)
+		-- later filtered paints, so this must re-walk each time;
+		-- the toggle is bidirectional: the pooled buttons belong to
+		-- the next open too, so a non-exempt open must unmark them
+		if GM.LangSetExemptTree then
+			GM.LangSetExemptTree(m, m._l10nExempt)
 		end
 	end
 	m:EnableMouseWheel(true)
