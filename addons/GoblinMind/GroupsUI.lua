@@ -495,11 +495,13 @@ local function BuildUI()
 
 	-- ============ GoblinUI managed layout ============
 	-- items surface fills the column; footer pins the bottom edge.
-	-- Pane innards keep their anchors.
+	-- pad.top clears the window chrome (title -10 / X -6..-22) — the
+	-- old head row provided that clearance; without it the surface
+	-- must pad past the header itself. Pane innards keep anchors.
 	local u = GM.ui
 	if u then
 		local root = u:AttachRoot(f, { direction = "column", gap = 4,
-			pad = { top = 6, left = 10, right = 10, bottom = 8 } })
+			pad = { top = 34, left = 10, right = 10, bottom = 8 } })
 		ui.itemsNode = u:Adopt(items)
 		root:Add(ui.itemsNode, { width = "fill", height = "fill" })
 		root:Add(u:Adopt(ui.footer), { width = "fill", height = 12 })
