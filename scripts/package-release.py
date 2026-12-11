@@ -12,11 +12,14 @@ Canonical layout (must match scripts/sync-addons.bat):
                            rebuild; ships beside the two above)
 
 Usage: python scripts/package-release.py <version> [<feed-or-AppData.lua>]
-       [--models <trained ml_models.json>]
+       [--models <trained ml_models.json>] [--lean]
        The source defaults to the "forever" feed in brain/feeds.json.
        Both AppData.lua and the WoW install's SavedVariables book are required.
        --models ships a trained artifact in place of the tracked empty stub
        (the stub stays the default so public releases carry no local weights).
+       --lean ships without the dev-only training harness (brain/ml/*.py —
+       ml-train/ml-sweep exit with a clean "dev tree only" note there); the
+       addon and watcher are byte-identical to the full build.
 """
 import argparse
 import os
@@ -27,6 +30,14 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ADDONS = ("GoblinMind", "GoblinMind_Data", "GoblinUI")
 DATA_PATH = os.path.join("GoblinMind_Data", "Data.lua")
+# dev-only training harness — dropped by --lean. The proof/report docs
+# stay: they're the shipped artifact's provenance, not harness code
+ML_FILES = ("ml/__init__.py", "ml/backtest.py", "ml/dataset.py",
+            "ml/export.py", "ml/features.py", "ml/models.py",
+            "ml/npnet.py", "ml/proof.py", "ml/provenance.py",
+            "ml/sweep.py", "ml/train.py")
+ML_DOCS = ("ml/proof.md", "ml/report.md")
+
 BRAIN_FILES = ("goblin_brain.py", "vendor_buy.json",
                "vendor_inf.json",
                "recipe_sources.json", "recipe_bands.json",
@@ -36,11 +47,7 @@ BRAIN_FILES = ("goblin_brain.py", "vendor_buy.json",
                "solver.py",
                "goblin_server.py", "install.py",
                "feeds.example.json", "goblin_server.example.json",
-               "ml/__init__.py", "ml/backtest.py", "ml/dataset.py",
-               "ml/export.py", "ml/features.py", "ml/models.py",
-               "ml/npnet.py", "ml/proof.py", "ml/provenance.py",
-               "ml/sweep.py", "ml/train.py",
-               "ml/proof.md", "ml/report.md")
+               ) + ML_FILES + ML_DOCS
 
 # generated reports live in the Second Brain when the vault is
 # mounted (ml/provenance.py reports_dir()); the repo copies are the
@@ -84,6 +91,8 @@ def main():
     parser.add_argument("--models", metavar="PATH",
                         help="trained ml_models.json to ship instead of the "
                              "tracked empty stub")
+    parser.add_argument("--lean", action="store_true",
+                        help="ship without the brain/ml/*.py training harness")
     args = parser.parse_args()
     if args.models and not os.path.isfile(args.models):
         sys.exit(f"--models not found: {args.models}")
@@ -102,7 +111,10 @@ def main():
                         if relative != DATA_PATH:
                             z.write(p, relative)
             z.write(generated, DATA_PATH)
+            skip = ML_FILES if args.lean else ()
             for fn in BRAIN_FILES:
+                if fn in skip:
+                    continue
                 src = (args.models
                        if fn == "ml_models.json" and args.models
                        else _brain_src(fn))
