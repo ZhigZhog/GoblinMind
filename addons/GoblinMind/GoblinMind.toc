@@ -82,3 +82,4 @@ Import.lua
 Onboarding.lua
 Minimap.lua
 Ticker.lua
+Languages.lua
