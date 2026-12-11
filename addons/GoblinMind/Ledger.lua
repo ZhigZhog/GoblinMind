@@ -100,42 +100,60 @@ function GM.Ledger.Init()
 	-- only seeds + snaps cash to truth — early reads can be 0.
 	local mf = CreateFrame("Frame")
 	pcall(mf.RegisterEvent, mf, "PLAYER_MONEY")
-	local last, acc, flushing
+	local confirmed, flushing
 	local function SeedMoney(now)
-		last = now
+		confirmed = now
 		GM.Ledger.Adjust("cash", now, "reconcile")
 	end
 	function GM.Ledger.SeedMoney()
-		if last then return end
+		if confirmed then return end
 		SeedMoney(GetMoney and GetMoney() or 0)
 	end
 	local function FlushMoney(retries)
+		local now = GetMoney and GetMoney() or 0
 		-- A bid's money can move before its auction-specific acknowledgement.
-		if (acc or 0) < 0 and retries > 0
+		if retries > 0 and now < (confirmed or 0)
 			and GM.AH and GM.AH.HasPendingBid and GM.AH.HasPendingBid() then
 			GM.Time.After(0.25, function() FlushMoney(retries - 1) end)
 			return
 		end
+		-- Journal the CONFIRMED delta, not accumulated event reads.
+		-- Forever emits transient money values inside a trainer
+		-- purchase — the sum telescopes mid-window but a bogus LAST
+		-- read poisons both this flush and the next one (giant
+		-- spike, giant counter-spike). Hold for 0.1s: two reads
+		-- that agree flush; a still-moving stream burns a retry.
+		if retries > 0 then
+			GM.Time.After(0.1, function()
+				local verify = GetMoney and GetMoney() or 0
+				if verify == now then
+					flushing = nil
+					local d = verify - (confirmed or verify)
+					confirmed = verify
+					if d ~= 0 then GM.Ledger.Gold(d, "money") end
+				else
+					FlushMoney(retries - 1)
+				end
+			end)
+			return
+		end
 		flushing = nil
-		local d = acc or 0
-		acc = 0
+		local d = now - (confirmed or now)
+		confirmed = now
 		if d ~= 0 then GM.Ledger.Gold(d, "money") end
 	end
 	mf:SetScript("OnEvent", function()
 		local now = GetMoney and GetMoney() or 0
-		if last then
-			acc = (acc or 0) + (now - last)
-		else
+		if not confirmed then
 			-- snap replayed cash to real gold once: every inflow
 			-- the pre-feed history missed lands on ext
 			SeedMoney(now)
 		end
-		last = now
 		-- deltas flush on a short fuse: a buy's money event can beat
 		-- its purchase-confirm journal, and only the journal knows
 		-- the spend was modeled. Coalescing the window lets
 		-- pendingOut fill first regardless of event order
-		if acc and acc ~= 0 and not flushing then
+		if not flushing then
 			flushing = true
 			GM.Time.After(0.25, function() FlushMoney(20) end)
 		end
