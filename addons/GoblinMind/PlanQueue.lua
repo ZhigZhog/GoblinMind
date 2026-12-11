@@ -616,6 +616,8 @@ function PQ.Dequeue(how)
 	PQ.lossConfirm = nil
 	PQ.budgetConfirm = nil
 	PQ.budgetWarn = nil
+	PQ.venueConfirm = nil
+	PQ.venueWarn = nil
 	if how == "clear" then
 		PQ.protectedOk = {}
 		PQ.itemFresh = nil
@@ -731,6 +733,8 @@ function PQ.Enqueue(plan)
 	PQ.budgetConfirm = nil
 	PQ.budgetWarn = nil
 	PQ.lossConfirm = nil
+	PQ.venueConfirm = nil
+	PQ.venueWarn = nil
 	PQ.protectedOk = {}
 	-- scroll state is per-plan: stepIndex matching the old plan's by
 	-- coincidence must not keep the old view offset
@@ -788,6 +792,8 @@ function PQ.SetItem(itemID, itemLink, key)
 	if not (PQ.plan and PQ.stepIndex <= #PQ.plan.steps) then
 		PQ.plan = nil
 		PQ.lossConfirm = nil
+		PQ.venueConfirm = nil
+		PQ.venueWarn = nil
 		PQ.protectedOk = {}
 	end
 	PQ.Refresh()
@@ -1194,6 +1200,23 @@ function PQ.ExecuteNext()
 	end
 	local step = PQ.plan and PQ.plan.steps[PQ.stepIndex]
 	if not step then return end
+	-- venue gate: the X.D verdict (post) or the cross-market ask (buy)
+	-- says the OTHER house is the better venue — arm a confirm, the
+	-- second click falls through to the normal loss/budget checks.
+	-- Only fires with the AH open (a house you can't see can't be
+	-- wrong) and only on confident verdicts — advisory reads inform
+	-- the sub-line, they don't hold the button.
+	local vw = GM.Venue and GM.Venue.Warn and GM.Venue.Warn(step,
+		(PQ.plan and PQ.plan.itemKey
+			and step.itemID == PQ.plan.itemID and PQ.plan.itemKey)
+			or nil)
+	if vw and PQ.venueConfirm ~= PQ.stepIndex then
+		PQ.venueConfirm = PQ.stepIndex
+		PQ.venueWarn = vw
+		PQ.Refresh()
+		return
+	end
+	PQ.venueWarn = nil
 	-- expected-loss gate: a "bad" verdict holds the plan until one
 	-- explicit confirm click. Single-item plans only — scan plans have
 	-- their own economics (a cancelscan's ev is 0 by design) and would
@@ -1412,6 +1435,8 @@ function PQ.SkipStep()
 	if pc and not pc.marketAsk and not pc.sent then GM.AH.pendingConfirm = nil end
 	PQ.budgetConfirm = nil
 	PQ.budgetWarn = nil
+	PQ.venueConfirm = nil
+	PQ.venueWarn = nil
 	local plan = PQ.plan
 	local step = plan and plan.steps[PQ.stepIndex]
 	if step and step.kind == "buy" and not plan.mode then
@@ -2127,6 +2152,8 @@ function PQ.Refresh(vm)
 			ui.exec.text:SetText(pcPending.sent and "PURCHASE PENDING"
 				or pcPending.marketAsk and "QUOTE · ASK BOOK"
 				or pcMatch and "REQUESTING QUOTE…" or "QUOTE · OTHER ITEM")
+		elseif PQ.venueWarn then
+			ui.exec.text:SetText(PQ.venueWarn .. " · CONFIRM")
 		elseif PQ.budgetWarn then
 			ui.exec.text:SetText("OVER BUDGET −" ..
 				GM.Money(PQ.budgetWarn) .. " · CONFIRM")

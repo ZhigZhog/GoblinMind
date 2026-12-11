@@ -40,6 +40,17 @@ local function confident(e)
 	return (e and e.veln or 0) >= MIN_VEL_EVENTS
 end
 
+-- The OTHER house relative to where you'd post: normally the neutral
+-- scope, but standing at a goblin house the active scope IS -Neutral —
+-- the sibling then is the faction house. XScope alone self-compares
+-- neutral-vs-neutral there, and the cut delta alone manufactures a
+-- phantom 10% verdict.
+local function otherScope()
+	local xscope = GM.XScope and GM.XScope()
+	if xscope and xscope ~= GM.Scope() then return xscope end
+	return GM.ScopeFac and GM.ScopeFac(GM.Faction())
+end
+
 -- expected proceeds for qty units at a house: price × (1 − cut) −
 -- deposit. The deposit figure is house-blind here — the client's
 -- own calc only knows the open house, and guessing a neutral
@@ -62,100 +73,164 @@ function V.Best(itemID, qty)
 	local own = GM.ItemEntry and GM.ItemEntry(itemID)
 	local fp = own and (own.p or own.mkt or own.mb)
 	if not fp then return nil end
+	-- position-aware: standing at a goblin house, "your market" IS
+	-- neutral — own side takes its cut, the sibling is the faction
+	-- house. At the faction AH it's the mirror image.
+	local atN = GM.MarketFaction() == "Neutral"
+	local ownHouse = atN and "neutral" or "faction"
+	local xHouse = atN and "faction" or "neutral"
 	local dep = GM.AH.DepositCost and GM.AH.DepositCost(itemID, qty) or 0
-	local fNet = netProceeds(fp, V.FACTION_CUT, qty, dep)
-	local xscope = GM.XScope and GM.XScope()
+	local ownNet = netProceeds(fp, V.Cut(ownHouse), qty, dep)
+	local xscope = otherScope()
 	local x = xscope and GM.ItemEntryFor
 		and GM.ItemEntryFor(xscope, itemID)
 	local xp = x and (x.p or x.mkt or x.mb)
 	if not xp then
-		return { house = "faction", net = fNet, vel = own.vel or 0,
+		return { house = ownHouse, net = ownNet, vel = own.vel or 0,
 			conf = confident(own) and "high" or "low", hasX = false,
-			why = "no neutral market data" }
+			why = format("no %s market data", xHouse) }
 	end
-	local nNet = netProceeds(xp, V.NEUTRAL_CUT, qty, dep)
-	local fRate, nRate = own.vel or 0, x.vel or 0
+	local xNet = netProceeds(xp, V.Cut(xHouse), qty, dep)
+	local ownRate, xRate = own.vel or 0, x.vel or 0
 	if not confident(x) then
-		-- a neutral read that can't carry a verdict is still worth
+		-- a sibling read that can't carry a verdict is still worth
 		-- surfacing — as the advisory it is, not as a destination
-		local pct = nNet and fNet and fNet > 0
-			and (nNet / fNet - 1) * 100 or nil
-		return { house = "faction", net = fNet, vel = fRate,
+		local pct = xNet and ownNet and ownNet > 0
+			and (xNet / ownNet - 1) * 100 or nil
+		return { house = ownHouse, net = ownNet, vel = ownRate,
 			conf = "low", hasX = true,
-			why = pct and format("neutral %+d%% net · unproven sales",
-					floor(pct + 0.5))
-				or "neutral velocity unproven" }
+			why = pct and format("%s %+d%% net · unproven sales",
+					xHouse, floor(pct + 0.5))
+				or format("%s velocity unproven", xHouse) }
 	end
-	if nNet and fNet and nNet > fNet * (1 + DEADBAND) then
-		return { house = "neutral", net = nNet, vel = nRate,
+	if xNet and ownNet and xNet > ownNet * (1 + DEADBAND) then
+		return { house = xHouse, net = xNet, vel = xRate,
 			conf = "high", hasX = true,
-			why = format("neutral %+d%% net%s",
-				floor((nNet / fNet - 1) * 100 + 0.5),
-				nRate < fRate and " · slower"
-					or nRate > fRate and " · faster" or "") }
+			why = format("%s %+d%% net%s", xHouse,
+				floor((xNet / ownNet - 1) * 100 + 0.5),
+				xRate < ownRate and " · slower"
+					or xRate > ownRate and " · faster" or "") }
 	end
-	return { house = "faction", net = fNet, vel = fRate,
-		conf = "high", hasX = true, why = "faction AH wins" }
+	return { house = ownHouse, net = ownNet, vel = ownRate,
+		conf = "high", hasX = true,
+		why = format("%s AH wins", ownHouse) }
 end
 
 -- MIN_SPREAD: the disagreement floor. An arb must clear 10% on the
 -- buy price to make the list — below that, posting risk + deposit +
--- the second trip eat the margin.
+-- the second trip eat the margin. MIN_TOT: the trip floor — realizable
+-- profit under ~5g isn't worth the flight to the other house.
 local MIN_SPREAD = 0.10
+local MIN_TOT = 50000
+
+-- The planner's venue warning — the armed-step gate. Returns warn
+-- text when the open house is the WRONG venue for the armed step:
+--   post steps — the X.D verdict's house vs the open house
+--   buy steps  — the other market's ask is meaningfully cheaper
+-- Advisory by construction: a low-confidence verdict or missing
+-- asks can't warn. The caller arms a confirm; the second click
+-- falls through to the normal loss/budget checks.
+function V.Warn(step, key)
+	if not (step and GM.AH and GM.AH.open) then return nil end
+	local atNeutral = GM.MarketFaction() == "Neutral"
+	if step.kind == "post" and step.itemID then
+		local v = V.Best(step.itemID, step.qty)
+		if not (v and v.hasX and v.conf == "high") then return nil end
+		local open = atNeutral and "neutral" or "faction"
+		if v.house == open then return nil end
+		-- "neutral +26% net · slower" → "BLACKWATER +26% net · slower"
+		return format("%s %s",
+			v.house == "neutral" and "BLACKWATER" or "FACTION",
+			v.why and v.why:gsub("^%S+%s*", "") or "wins")
+	end
+	if step.kind == "buy" and step.itemID then
+		local here = GM.ItemEntry
+			and GM.ItemEntry(step.itemID, key)
+		local other = otherScope()
+		local there = other and GM.ItemEntryFor
+			and GM.ItemEntryFor(other, step.itemID, key)
+		local ha, ta = here and here.mb, there and there.mb
+		if ha and ta and ha > 0 and ta < ha * 0.95 then
+			return format("%s ASK −%d%%",
+				atNeutral and "FACTION" or "BLACKWATER",
+				floor((1 - ta / ha) * 100 + 0.5))
+		end
+	end
+	return nil
+end
 
 -- The scanner: every item where the two markets disagree enough to
--- trade on. The trade is honest — you PAY the cheaper house's ask
--- (mb) and EARN the dearer house's market net of ITS cut. Direction:
+-- make a mule run. The trade is honest — you PAY the cheaper house's
+-- ask (mb) and EARN the dearer house's market net of ITS cut.
+-- Direction:
 --   "bF>sN" = buy at faction, sell at neutral (neutral pays more)
 --   "bN>sF" = buy at neutral, sell at faction (faction pays more)
--- Ranked by per-unit gain × the thinnest leg's velocity — an arb a
--- market can't fill isn't an arb. Rows:
---   {id, dir, buy, sell, gain, pct, vel, conf}
--- buy/sell = unit prices · gain = sell − buy per unit · pct = gain/buy
--- vel = min(faction vel, neutral vel) · conf = "high" only when BOTH
--- legs clear the veln floor. Read-only: surfaces flags, never plans.
+-- Load size is the mule's reality — qty caps at the smallest of:
+--   what the player's gold buys, the buy-side book's listed supply,
+--   and what the sell-side moves in a day (its vel, min 1).
+-- Ranked by REALIZABLE profit (gain × qty) like the reset planner's
+-- opp list — per-unit margin breaks ties. Rows:
+--   {id, dir, buy, sell, qty, gain, tot, pct, vel, conf}
+-- conf = "high" only when BOTH legs clear the veln floor.
+-- Read-only: surfaces flags, never plans.
 function V.Spreads()
-	local xscope = GM.XScope and GM.XScope()
+	local xscope = otherScope()
 	local t = GM.EmittedItems and GM.EmittedItems()
 	local xt = xscope and GM.EmittedItemsFor
 		and GM.EmittedItemsFor(xscope)
 	if not (t and xt) then return {} end
+	local gold = (GetMoney and GetMoney()) or 0
+	-- e is the own-market row, x the sibling — venue names/cuts bind
+	-- by position: at a goblin house own IS neutral
+	local atN = GM.MarketFaction() == "Neutral"
+	local ownL, xL = atN and "N" or "F", atN and "F" or "N"
+	local ownCut = V.Cut(atN and "neutral" or "faction")
+	local xCut = V.Cut(atN and "faction" or "neutral")
 	local out = {}
 	for id, e in pairs(t) do
 		if type(id) == "number" and e then
 			local x = xt[id]
 			local fp = e.p or e.mkt
 			local xp = x and (x.p or x.mkt)
-			local fAsk, nAsk = e.mb, x and x.mb
+			local oAsk, xAsk = e.mb, x and x.mb
 			if fp and xp then
 				-- each direction: gain = sellNet − buyAsk
-				local gF2N = fAsk and xp * (1 - V.NEUTRAL_CUT) - fAsk
-				local gN2F = nAsk and fp * (1 - V.FACTION_CUT) - nAsk
-				local dir, buy, sell, gain
-				if gF2N and (not gN2F or gF2N >= gN2F) then
-					dir, buy, sell, gain =
-						"bF>sN", fAsk, xp * (1 - V.NEUTRAL_CUT), gF2N
-				elseif gN2F then
-					dir, buy, sell, gain =
-						"bN>sF", nAsk, fp * (1 - V.FACTION_CUT), gN2F
+				local oSell = fp * (1 - ownCut)
+				local xSell = xp * (1 - xCut)
+				local gO2X = oAsk and xSell - oAsk
+				local gX2O = xAsk and oSell - xAsk
+				local dir, buy, sell, gain, bSup, sVel
+				if gO2X and (not gX2O or gO2X >= gX2O) then
+					dir = "b" .. ownL .. ">s" .. xL
+					buy, sell, gain = oAsk, xSell, gO2X
+					bSup, sVel = e.sup, x.vel or 0
+				elseif gX2O then
+					dir = "b" .. xL .. ">s" .. ownL
+					buy, sell, gain = xAsk, oSell, gX2O
+					bSup, sVel = x.sup, e.vel or 0
 				end
 				if gain and buy and buy > 0
 					and gain / buy >= MIN_SPREAD then
-					out[#out + 1] = {
-						id = id, dir = dir, buy = buy, sell = sell,
-						gain = gain, pct = gain / buy,
-						vel = math.min(e.vel or 0, x.vel or 0),
-						conf = (confident(e) and confident(x))
-							and "high" or "low",
-					}
+					local qty = math.min(floor(gold / buy),
+						math.max(floor(sVel), 1))
+					if bSup then qty = math.min(qty, bSup) end
+					local tot = gain * qty
+					if qty >= 1 and tot >= MIN_TOT then
+						out[#out + 1] = {
+							id = id, dir = dir, buy = buy, sell = sell,
+							qty = qty, gain = gain, tot = tot,
+							pct = gain / buy,
+							vel = math.min(e.vel or 0, x.vel or 0),
+							conf = (confident(e) and confident(x))
+								and "high" or "low",
+						}
+					end
 				end
 			end
 		end
 	end
 	table.sort(out, function(a, b)
-		-- gain × thinnest velocity; a tie keeps the wider spread first
-		local sa, sb = a.gain * a.vel, b.gain * b.vel
-		if sa ~= sb then return sa > sb end
+		if a.tot ~= b.tot then return a.tot > b.tot end
 		return a.pct > b.pct
 	end)
 	return out
