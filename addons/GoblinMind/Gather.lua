@@ -233,6 +233,9 @@ local FAMILY_MERGE_YD = 300 -- same creature family doubles the reach
 local MOB_MERGE_YD = 500    -- a shared MOB NAME outreaches family —
                             -- "Magram Necromancer" in both camps is one
                             -- spawn population split across records
+local SPAWN_TOUCH_YD = 400  -- pockets this close = the spawn fields
+                            -- touch (mediates shared-name folds past
+                            -- MOB_MERGE_YD)
 local CAMP_R_MAX = 500      -- a camp's claimed radius, hard bound —
                             -- r rides the merge gates below, so an
                             -- uncapped fold snowballs a continent-
@@ -968,14 +971,37 @@ local function ZonesNear(a, b)
 		local hi = min(max(a.r or 0, b.r or 0), CAMP_R_MAX)
 		if d + lo <= hi then return true end
 	end
+	-- min pocket-to-pocket distance gathered in the same pass as the
+	-- immediate tiers — pockets are recorded kill-spots, so the
+	-- closest pair is the strongest same-cloud evidence there is
+	local pdMin
 	for _, pk in ipairs(a.pockets or {}) do
 		local pd = DistYd(pk, b)
 		if pd and pd <= ZONE_MERGE_YD then return true end
 		for _, qk in ipairs(b.pockets or {}) do
 			local dd = DistYd(pk, qk)
 			if dd and dd <= POCKET_YD * 1.5 then return true end
+			if dd and (not pdMin or dd < pdMin) then pdMin = dd end
 		end
 	end
+	-- pockets themselves interleave: a kill this close to a pocket
+	-- JOINS the camp at write time, so recorded pockets this close
+	-- are one kill-cloud minted under two names
+	if pdMin and pdMin <= ZONE_MERGE_YD then return true end
+	local shared
+	for m in pairs(a.mobs or {}) do
+		if (b.mobs or {})[m] then shared = true break end
+	end
+	-- literal shared mob name: "Groddoc Ape" credited by two camps
+	-- is the same spawn population — families span maps and reach
+	-- only 300yd, so wide spawn fields split into sibling records
+	-- without this tier
+	if shared and d and d <= MOB_MERGE_YD then return true end
+	-- same species past the name reach still folds when the
+	-- recorded kill-spots touch — a beach-wide Bloodsail field can
+	-- leave centroids 700yd apart on pockets 300yd apart
+	if shared and d and d <= CAMP_YD_MAX
+		and pdMin and pdMin <= SPAWN_TOUCH_YD then return true end
 	-- shared creature family widens the net: two Murkgill camps a
 	-- field apart are the same murloc village. FamKeys covers both
 	-- eras — fams on new records, species words from mob names on
@@ -986,15 +1012,6 @@ local function ZonesNear(a, b)
 			for f in pairs(ka) do
 				if kb[f] then return true end
 			end
-		end
-	end
-	-- literal shared mob name: "Groddoc Ape" credited by two camps
-	-- is the same spawn population — families span maps and reach
-	-- only 300yd, so wide spawn fields split into sibling records
-	-- without this tier
-	if d and d <= MOB_MERGE_YD then
-		for m in pairs(a.mobs or {}) do
-			if (b.mobs or {})[m] then return true end
 		end
 	end
 	return false
