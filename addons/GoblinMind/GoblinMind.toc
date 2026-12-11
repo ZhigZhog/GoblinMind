@@ -75,6 +75,7 @@ Drops.lua
 Gather.lua
 TaskListUI.lua
 ResetUI.lua
+XScanUI.lua
 Audit.lua
 BugReport.lua
 Import.lua

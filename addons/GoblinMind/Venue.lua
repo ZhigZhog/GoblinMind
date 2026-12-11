@@ -97,3 +97,66 @@ function V.Best(itemID, qty)
 	return { house = "faction", net = fNet, vel = fRate,
 		conf = "high", hasX = true, why = "faction AH wins" }
 end
+
+-- MIN_SPREAD: the disagreement floor. An arb must clear 10% on the
+-- buy price to make the list — below that, posting risk + deposit +
+-- the second trip eat the margin.
+local MIN_SPREAD = 0.10
+
+-- The scanner: every item where the two markets disagree enough to
+-- trade on. The trade is honest — you PAY the cheaper house's ask
+-- (mb) and EARN the dearer house's market net of ITS cut. Direction:
+--   "bF>sN" = buy at faction, sell at neutral (neutral pays more)
+--   "bN>sF" = buy at neutral, sell at faction (faction pays more)
+-- Ranked by per-unit gain × the thinnest leg's velocity — an arb a
+-- market can't fill isn't an arb. Rows:
+--   {id, dir, buy, sell, gain, pct, vel, conf}
+-- buy/sell = unit prices · gain = sell − buy per unit · pct = gain/buy
+-- vel = min(faction vel, neutral vel) · conf = "high" only when BOTH
+-- legs clear the veln floor. Read-only: surfaces flags, never plans.
+function V.Spreads()
+	local xscope = GM.XScope and GM.XScope()
+	local t = GM.EmittedItems and GM.EmittedItems()
+	local xt = xscope and GM.EmittedItemsFor
+		and GM.EmittedItemsFor(xscope)
+	if not (t and xt) then return {} end
+	local out = {}
+	for id, e in pairs(t) do
+		if type(id) == "number" and e then
+			local x = xt[id]
+			local fp = e.p or e.mkt
+			local xp = x and (x.p or x.mkt)
+			local fAsk, nAsk = e.mb, x and x.mb
+			if fp and xp then
+				-- each direction: gain = sellNet − buyAsk
+				local gF2N = fAsk and xp * (1 - V.NEUTRAL_CUT) - fAsk
+				local gN2F = nAsk and fp * (1 - V.FACTION_CUT) - nAsk
+				local dir, buy, sell, gain
+				if gF2N and (not gN2F or gF2N >= gN2F) then
+					dir, buy, sell, gain =
+						"bF>sN", fAsk, xp * (1 - V.NEUTRAL_CUT), gF2N
+				elseif gN2F then
+					dir, buy, sell, gain =
+						"bN>sF", nAsk, fp * (1 - V.FACTION_CUT), gN2F
+				end
+				if gain and buy and buy > 0
+					and gain / buy >= MIN_SPREAD then
+					out[#out + 1] = {
+						id = id, dir = dir, buy = buy, sell = sell,
+						gain = gain, pct = gain / buy,
+						vel = math.min(e.vel or 0, x.vel or 0),
+						conf = (confident(e) and confident(x))
+							and "high" or "low",
+					}
+				end
+			end
+		end
+	end
+	table.sort(out, function(a, b)
+		-- gain × thinnest velocity; a tie keeps the wider spread first
+		local sa, sb = a.gain * a.vel, b.gain * b.vel
+		if sa ~= sb then return sa > sb end
+		return a.pct > b.pct
+	end)
+	return out
+end
