@@ -2636,6 +2636,7 @@ local function NavMarker()
 	f.icon = ic
 	local d = f:CreateFontString(nil, "OVERLAY",
 		"NumberFontNormal")
+	if GM.LangWrapFS then GM.LangWrapFS(d) end
 	d:SetPoint("TOP", f, "CENTER", 0, -52)
 	d:SetTextColor(1, .82, .25)
 	d:SetJustifyH("CENTER")

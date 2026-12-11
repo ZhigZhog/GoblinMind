@@ -1057,9 +1057,15 @@ function W.PopupMenu(btn, entries, opts)
 		m = W.Panel(host, { fill = "contLow", border = "outline" })
 		m:SetFrameLevel(host:GetFrameLevel() + (opts.level or 40))
 		m.catcher = catcher
+		-- a hidden menu must not keep the filter box's key focus —
+		-- typing would sink into an invisible field
+		m:SetScript("OnHide", function(self)
+			if self._searchEb then self._searchEb:ClearFocus() end
+		end)
 		host._gmMenu = m
 	end
 	if not (entries and #entries > 0) then return end
+	m._l10nExempt = opts.l10nExempt and true or nil
 	-- auto-size to the widest entry when no explicit width is given —
 	-- dynamic content (group paths) runs long; the cap stops a
 	-- monster entry from eating the screen
@@ -1079,20 +1085,72 @@ function W.PopupMenu(btn, entries, opts)
 		w = math.min(w, opts.maxW or 420)
 	end
 	local MAX = opts.maxRows or 14
-	local vis = math.min(#entries, MAX)
 	m.btns = m.btns or {}
 	m.off = 0
-	local function Paint()
+
+	-- search row: opts.search pins a filter box at the top; the row
+	-- list runs on the filtered subset and the menu shrinks to fit —
+	-- live substring match on the DISPLAY label (LT'd unless raw)
+	local q = ""
+	local filtered = entries
+	local function Refilter()
+		if q == "" then
+			filtered = entries
+		else
+			filtered = {}
+			local needle = q:lower()
+			for _, e in ipairs(entries) do
+				local lbl = (opts.raw or e.raw) and e.label or LT(e.label)
+				if tostring(lbl):lower():find(needle, 1, true) then
+					filtered[#filtered + 1] = e
+				end
+			end
+		end
+		m.off = 0
+	end
+
+	local head = 0
+	if opts.search then
+		local eb = m._searchEb
+		if not eb then
+			eb = W.HintEdit(m, 152, "search…", function(self)
+				if m._searchFn then
+					m._searchFn(self:GetText() or "")
+				end
+			end)
+			m._searchEb = eb
+		end
+		eb:SetWidth(w - 8)
+		eb:SetPoint("TOPLEFT", 4, -4)
+		eb:SetText("")
+		eb:Show()
+		eb:SetFocus()
+		head = 20
+	elseif m._searchEb then
+		m._searchEb:Hide()
+		m._searchEb:SetText("")
+	end
+
+	local Paint
+	m._searchFn = function(text)
+		q = text
+		Refilter()
+		Paint()
+		m:SetSize(w + 4, 4 + head + math.min(#filtered, MAX) * 18)
+	end
+
+	Paint = function()
 		for _, b in ipairs(m.btns) do b:Hide() end
+		local vis = math.min(#filtered, MAX)
 		for i = 1, vis do
-			local e = entries[m.off + i]
+			local e = filtered[m.off + i]
 			if not e then break end
 			local b = m.btns[i]
 			if not b then
 				b = W.MenuEntry(m, {})
 				m.btns[i] = b
 			end
-			b:SetPoint("TOPLEFT", 2, -2 - (i - 1) * 18)
+			b:SetPoint("TOPLEFT", 2, -2 - head - (i - 1) * 18)
 			-- raw: dynamic data (group paths, zone names) — LT on
 			-- those logs "unregistered L key" against the strict
 			-- localizer for every entry, every open
@@ -1104,15 +1162,20 @@ function W.PopupMenu(btn, entries, opts)
 			end)
 			b:Show()
 		end
+		-- exempt menus keep every label raw — buttons can mint on
+		-- later filtered paints, so this must re-walk each time
+		if m._l10nExempt and GM.LangExemptTree then
+			GM.LangExemptTree(m)
+		end
 	end
 	m:EnableMouseWheel(true)
 	m:SetScript("OnMouseWheel", function(_, d)
-		m.off = math.min(math.max(0, #entries - vis),
+		m.off = math.min(math.max(0, #filtered - MAX),
 			math.max(0, m.off - d))
 		Paint()
 	end)
 	Paint()
-	m:SetSize(w + 4, 4 + vis * 18)
+	m:SetSize(w + 4, 4 + head + math.min(#filtered, MAX) * 18)
 	-- TOPRIGHT grows the menu left of the button — flip when that
 	-- would underflow the screen edge; the clamp is the hard guard
 	m:ClearAllPoints()

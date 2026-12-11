@@ -378,6 +378,7 @@ function lib:NewWidgetBackend(host)
 		ttl:SetPoint("TOPLEFT", SP.md, -SP.sm)
 		ttl:SetFont(ctx:Font("semibold"), 14 * ctx.textScale, "")
 		ttl:SetTextColor(ctx:Color("accent"))
+		if host.LangWrapFS then host.LangWrapFS(ttl) end
 		f._ttl = ttl
 
 		local body = f:CreateFontString(nil, "OVERLAY")
@@ -386,6 +387,7 @@ function lib:NewWidgetBackend(host)
 		body:SetTextColor(ctx:Color("text"))
 		body:SetWidth(280)
 		body:SetWordWrap(true)
+		if host.LangWrapFS then host.LangWrapFS(body) end
 		body:SetJustifyH("LEFT")
 		f._body = body
 		ctx._hint = f
