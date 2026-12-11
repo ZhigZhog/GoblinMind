@@ -55,9 +55,11 @@ class BookVelnMergeTests(unittest.TestCase):
         row = self.emitted({'mkt': 500}, BOOK_T + 100)
         self.assertEqual((row.get('vel'), row.get('veln')), (234, 1))
 
-    def test_fresher_feed_vel_drops_measured_veln(self):
+    def test_demoted_feed_vel_cannot_drop_measured_veln(self):
+        # feed is a coverage-filler — a fresher backend snapshot can
+        # never displace the book's own measured velocity
         row = self.emitted({'mkt': 500, 'vel': 200}, BOOK_T + 100)
-        self.assertEqual((row.get('vel'), row.get('veln')), (200, None))
+        self.assertEqual((row.get('vel'), row.get('veln')), (234, 1))
 
     def test_fresher_book_vel_keeps_measured_veln(self):
         row = self.emitted({'mkt': 500, 'vel': 200}, BOOK_T - 100)

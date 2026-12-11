@@ -112,13 +112,20 @@ function A.PriceFor(aOps, itemID, normal, cheapest, baitUnit)
 	if minP and normal < minP then normal = minP end
 	if maxP and normal > maxP then normal = maxP end
 	local unit = normal
+	-- a lone lot priced far past the op's normal isn't a wall — it's
+	-- a moon-shot, and "just under it" is a dead price. Same 3x
+	-- distrust the emit applies in reverse (model >3x wall = poison;
+	-- wall >3x model = moon). A disqualified wall leaves normal as
+	-- the reference — don't fall into the all-bait branch either.
+	local moon = cheapest and normal and cheapest > normal * 3
+	local wall = not moon and cheapest
 	-- undercut the first honest ask — with a drag lot live that's
 	-- EVERYTHING below the wall: gap posts and below-bait posts are
 	-- both dominated positions that feed the trap
-	if cheapest and (cheapest - undercut < normal
-		or (baitUnit and normal < cheapest)) then
-		unit = cheapest - undercut
-	elseif baitUnit and not cheapest and normal < baitUnit then
+	if wall and (wall - undercut < normal
+		or (baitUnit and normal < wall)) then
+		unit = wall - undercut
+	elseif baitUnit and not wall and normal < baitUnit then
 		-- all-bait book: the drag itself is the only reference —
 		-- take its queue slot by the op amount, no deeper
 		unit = baitUnit - undercut

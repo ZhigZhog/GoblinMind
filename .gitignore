@@ -25,6 +25,10 @@ dist/
 # offline lua test scratch — local only
 tmp/
 brain/api_state.json
+brain/ml/report.md
+brain/ml/proof.md
+brain/ml/sweep.md
+brain/ml/proofs/
 brain/api_book.json
 brain/goblin_backend.db
 backups/

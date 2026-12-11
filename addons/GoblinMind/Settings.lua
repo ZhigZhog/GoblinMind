@@ -470,120 +470,43 @@ local function Build()
 	-- ===== GENERAL =====
 	local gen = W.Panel(f, { w = 600, h = 232, title = "GENERAL" })
 	ui.gen = gen
-	W.FieldLabel(gen, "Risk budget (% of gold)", nil, 26)
-	ui.risk = EditBox(gen, 72)
-	ui.risk:SetPoint("TOPLEFT", 240, -22)
-	GM.Widgets.BindCommit(ui.risk, function(self)
-		local v = tonumber(self:GetText())
-		if v then GM.Model.SetPref("riskBudget", max(0, min(1, v / 100))) end
-		self:ClearFocus()
-		S.Refresh()
+	-- every control on this page is registered by its owning feature
+	-- file — see GM.Options (Model.lua). Settings renders the grid;
+	-- owners own the get/set logic and whatever repaint a toggle
+	-- needs, so a broken option reads at its own callsite.
+	ui.genCtls = {}
+	local ys = { 26, 26 }
+	local opts = GM.Options.For("general")
+	sort(opts, function(a, b)
+		return (a.order or 99) < (b.order or 99)
 	end)
-	W.FieldLabel(gen, "Min profit margin (%)", nil, 50)
-	ui.margin = EditBox(gen, 72)
-	ui.margin:SetPoint("TOPLEFT", 240, -46)
-	GM.Widgets.BindCommit(ui.margin, function(self)
-		local v = tonumber(self:GetText())
-		if v then GM.Model.SetPref("minProfitMargin", max(0, v / 100)) end
-		self:ClearFocus()
-		S.Refresh()
-	end)
-	W.FieldLabel(gen, "Max days to clear", nil, 74)
-	ui.days = EditBox(gen, 72)
-	ui.days:SetPoint("TOPLEFT", 240, -70)
-	GM.Widgets.BindCommit(ui.days, function(self)
-		local v = tonumber(self:GetText())
-		if v then GM.Model.SetPref("maxDaysToClear", max(1, floor(v))) end
-		self:ClearFocus()
-		S.Refresh()
-	end)
-	W.FieldLabel(gen, "Data stale after (sec)", nil, 98)
-	ui.age = EditBox(gen, 72)
-	ui.age:SetPoint("TOPLEFT", 240, -94)
-	GM.Widgets.BindCommit(ui.age, function(self)
-		local v = tonumber(self:GetText())
-		if v then GM.Model.SetPref("dataMaxAge", max(60, floor(v))) end
-		self:ClearFocus()
-		S.Refresh()
-	end)
-	W.FieldLabel(gen, "Yell memory (min)", nil, 122)
-	ui.yellTTL = EditBox(gen, 72)
-	ui.yellTTL:SetPoint("TOPLEFT", 240, -118)
-	GM.Widgets.BindCommit(ui.yellTTL, function(self)
-		local v = tonumber(self:GetText())
-		if v then GM.Model.SetPref("yellTTL", max(1, floor(v))) end
-		self:ClearFocus()
-		S.Refresh()
-	end)
-
-	W.FieldLabel(gen, "Minimap button", 320, 26, 170)
-	ui.mmHide = W.BoolSegments(gen, Refresh,
-		function() return not GM.Model.Pref("minimapHide") end,
-		function(v)
-			GM.Model.SetPref("minimapHide", not v)
-			if GM.minimapBtn then GM.minimapBtn:SetShown(v) end
-		end)
-	ui.mmHide:SetPoint("TOPLEFT", 500, -24)
-	W.FieldLabel(gen, "Show beside tooltip", 320, 50, 170)
-	ui.embed = W.BoolSegments(gen, Refresh,
-		-- the stored flag is INVERTED (embeddedTooltip=true embeds
-		-- into the native tip); the checkbox reads as "side panel"
-		function() return not (GM.Model.Pref("tooltip") or {}).embeddedTooltip end,
-		function(v) GM.Tooltip.SetOption("embeddedTooltip", nil, not v) end)
-	ui.embed:SetPoint("TOPLEFT", 500, -48)
-	W.FieldLabel(gen, "Show on modifier", 320, 74, 170)
-	ui.mod = W.CycleButton(gen, Refresh, 76,
-		function() return (GM.Model.Pref("tooltip") or {}).tooltipShowModifier or "none" end,
-		function(v) GM.Tooltip.SetOption("tooltipShowModifier", nil, v) end,
-		{ "none", "alt", "ctrl" },
-		{ none = "always", alt = "hold Alt", ctrl = "hold Ctrl" })
-	ui.mod:SetPoint("TOPLEFT", 500, -72)
-	W.FieldLabel(gen, "Price format", 320, 98, 170)
-	ui.fmt = W.CycleButton(gen, Refresh, 76,
-		function() return (GM.Model.Pref("tooltip") or {}).tooltipPriceFormat or "text" end,
-		function(v) GM.Tooltip.SetOption("tooltipPriceFormat", nil, v) end,
-		{ "text", "icon" }, { text = "text", icon = "coin icons" })
-	ui.fmt:SetPoint("TOPLEFT", 500, -96)
-
-	W.FieldLabel(gen, "Trade-yell listener", 320, 120, 170)
-	ui.yellListen = W.BoolSegments(gen, Refresh,
-		-- default ON; off stores explicit false, on clears the key
-		function() return GM.Model.Pref("yellListen") ~= false end,
-		function(v) GM.Model.SetPref("yellListen", v and nil or false) end)
-	ui.yellListen:SetPoint("TOPLEFT", 500, -118)
-	W.FieldLabel(gen, "Auto-scan while AH open", nil, 146)
-	ui.autoscan = W.BoolSegments(gen, Refresh,
-		function() return GM.AH.AutoScanOn() end,
-		function(v) GM.AH.SetAutoScan(v) end)
-	ui.autoscan:SetPoint("TOPLEFT", 240, -144)
-	W.FieldLabel(gen, "Market item autoscan", nil, 170)
-	ui.mktScan = W.BoolSegments(gen, Refresh,
-		function() return GM.Model.Pref("mktAutoscan") and true or false end,
-		function(v) GM.Model.SetPref("mktAutoscan", v and true or nil) end)
-	ui.mktScan:SetPoint("TOPLEFT", 240, -168)
-	W.FieldLabel(gen, "Hide unlearned recipes", nil, 194)
-	ui.hideUnl = W.BoolSegments(gen, Refresh,
-		function() return GM.Model.Pref("hideUnlearned") and true or false end,
-		function(v) GM.Model.SetPref("hideUnlearned", v and true or nil) end)
-	ui.hideUnl:SetPoint("TOPLEFT", 240, -192)
-
-	W.FieldLabel(gen, "Task list window", 320, 146, 170)
-	ui.taskList = W.BoolSegments(gen, Refresh,
-		function() return GM.View.IsShown("tasks") and true or false end,
-		function(v)
-			if v ~= (GM.View.IsShown("tasks") and true or false) then
-				GM.View.Toggle("tasks")
-			end
-		end)
-	ui.taskList:SetPoint("TOPLEFT", 500, -144)
-	W.FieldLabel(gen, "First-run guide", 320, 170, 170)
-	ui.replay = W.ActionBtn(gen, "replay", 76, 18)
-	ui.replay:SetPoint("TOPLEFT", 500, -168)
-	ui.replay:SetAction(function()
-		GM.Model.SetPref("obDone", nil)
-		GM.Model.SetPref("obDismissed", nil)
-		if GM.Onboard and GM.Onboard.MaybeShow then GM.Onboard.MaybeShow() end
-	end)
+	for _, d in ipairs(opts) do
+		local col = (d.col == 2) and 2 or 1
+		W.FieldLabel(gen, d.label,
+			col == 2 and 320 or nil, ys[col], col == 2 and 170 or nil)
+		local ctl
+		if d.kind == "num" then
+			ctl = EditBox(gen, d.w or 72)
+			GM.Widgets.BindCommit(ctl, function(self)
+				local v = tonumber(self:GetText())
+				if v then d.set(v) end
+				self:ClearFocus()
+				S.Refresh()
+			end)
+		elseif d.kind == "cycle" then
+			ctl = W.CycleButton(gen, Refresh, d.w or 76,
+				d.get, d.set, d.domain, d.display)
+		elseif d.kind == "action" then
+			ctl = W.ActionBtn(gen, d.text or "run", d.w or 76, 18)
+			ctl:SetAction(d.run)
+		else
+			ctl = W.BoolSegments(gen, Refresh, d.get, d.set)
+		end
+		ctl:SetPoint("TOPLEFT", col == 2 and 500 or 240,
+			-ys[col] + (d.kind == "num" and 4 or 2))
+		ui.genCtls[#ui.genCtls + 1] = { d = d, ctl = ctl }
+		ys[col] = ys[col] + 24
+	end
 
 	-- ===== TOOLTIP LINES =====
 	local tt = W.Panel(f, { w = 600, h = 256, title = "TOOLTIP LINES" })
@@ -764,7 +687,7 @@ local function Build()
 				end
 			end
 			for i, v in ipairs(steps) do
-				local seg = W.Segment(hp, fmt(v), 52, 18)
+				local seg = W.Segment(hp, fmt(v), 52, 18, true)
 				seg:SetPoint("TOPLEFT", 116 + (i - 1) * 56, -(y - 2))
 				seg:SetAction(function() set(v) paint() end)
 				segs[i] = seg
@@ -809,7 +732,7 @@ local function Build()
 			end
 			for i, s in ipairs(steps) do
 				local seg = W.Segment(ov,
-					format("%d%%", s * 100), 52, 18)
+					format("%d%%", s * 100), 52, 18, true)
 				seg:SetPoint("TOPLEFT",
 					116 + (i - 1) * 56, -(y - 2))
 				seg:SetAction(function()
@@ -1235,11 +1158,6 @@ local function Data()
 		end
 	end
 	return {
-		risk = GM.Model.Pref("riskBudget"),
-		margin = GM.Model.Pref("minProfitMargin"),
-		days = GM.Model.Pref("maxDaysToClear"),
-		age = GM.Model.Pref("dataMaxAge"),
-		yellTTL = GM.Model.Pref("yellTTL"),
 		tk = ui.tkW and GM.Ticker.Opts(),
 		srcNames = names, srcCs = cs,
 		impItems = impItems, impPending = impPending,
@@ -1249,16 +1167,15 @@ end
 function S.Refresh(vm)
 	if not ui then return end
 	vm = vm or Data()
-	ui.risk:SetText(tostring(floor((vm.risk or 0) * 100 + 0.5)))
-	ui.margin:SetText(tostring(floor((vm.margin or 0) * 100 + 0.5)))
-	ui.days:SetText(tostring(vm.days or ""))
-	ui.age:SetText(tostring(vm.age or ""))
-	ui.yellTTL:SetText(tostring(vm.yellTTL
-		or (GM.Writs and GM.Writs.YellTTL and GM.Writs.YellTTL())
-		or 10))
-	ui.mmHide.paint()
-	ui.embed.paint()
-	ui.mod.paint()
+	-- registry-owned controls repaint through their descriptor —
+	-- num rows SetText their display value, segments/cycles paint()
+	for _, r in ipairs(ui.genCtls or {}) do
+		if r.d.kind == "num" then
+			r.ctl:SetText(tostring(r.d.get()))
+		elseif r.ctl.paint then
+			r.ctl.paint()
+		end
+	end
 	if ui.mmLayers then
 		for _, seg in ipairs(ui.mmLayers) do seg.paint() end
 	end
@@ -1267,12 +1184,6 @@ function S.Refresh(vm)
 		ui.hudRange.paint()
 		ui.hudAlpha.paint()
 	end
-	ui.fmt.paint()
-	ui.yellListen.paint()
-	ui.autoscan.paint()
-	ui.mktScan.paint()
-	ui.hideUnl.paint()
-	ui.taskList.paint()
 	if ui.detail then ui.detail.paint() end
 	if ui.tkW then
 		local st = vm.tk

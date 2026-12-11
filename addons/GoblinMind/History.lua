@@ -45,6 +45,22 @@ function GM.History.Tick()
 	GM.Time.After(3600, GM.History.Tick)
 end
 
+-- The series store for a scope: the player's FACTION scope keeps the
+-- legacy db.items table; every other scope lives in db.xitems[scope].
+-- "Active scope writes db.items" mixed markets whenever a snapshot
+-- fired inside a goblin session — the store must answer by scope
+-- name, never by which market happened to be open.
+local function storeFor(scope, create)
+	local db = GM.History.db
+	if not db or not scope then return nil end
+	local fscope = (GM.ScopeFac and GM.ScopeFac(GM.Faction()))
+		or GM.ScopeFor(GM.Faction())
+	if scope == fscope then return db.items end
+	db.xitems = db.xitems or {}
+	if create and not db.xitems[scope] then db.xitems[scope] = {} end
+	return db.xitems[scope]
+end
+
 function GM.History.Snapshot()
 	local db = GM.History.db
 	if not db then return end
@@ -55,21 +71,21 @@ function GM.History.Snapshot()
 	local startMs = NowMs()
 	db.lastT = now
 	local book = GM.AH and GM.AH.book
-	-- series sets: the active scope keeps writing db.items (legacy
-	-- shape consumers already read); every OTHER emitted scope writes
-	-- db.xitems[scope] — X.B's second line needs a real neutral
-	-- series, not just the emit's scalar anchors
-	db.xitems = db.xitems or {}
+	-- series sets: the PLAYER-FACTION scope keeps writing db.items
+	-- (the legacy store every consumer already reads); EVERY other
+	-- scope — neutral, cross-faction — writes db.xitems[scope].
+	-- Keyed by scope, not by activity: at a goblin house the active
+	-- scope IS -Neutral, and stamping its prices into db.items was
+	-- the faction-series poisoning MarketFaction exists to prevent.
 	local ownScope = GM.Scope()
-	local sets = { { tbl = db.items, items = items, own = true } }
+	local sets = { { tbl = storeFor(ownScope, true), items = items,
+		own = true } }
 	local realms = GoblinMindDB and GoblinMindDB.realms
 	if realms then
 		for scope, rd in pairs(realms) do
 			if scope ~= ownScope and rd.items then
-				local tbl = db.xitems[scope] or {}
-				db.xitems[scope] = tbl
-				sets[#sets + 1] = { tbl = tbl, items = rd.items,
-					scope = scope }
+				sets[#sets + 1] = { tbl = storeFor(scope, true),
+					items = rd.items, scope = scope }
 			end
 		end
 	end
@@ -176,18 +192,13 @@ local function parsePoints(s, maxAge)
 end
 
 function GM.History.Points(itemID, maxAge)
-	return parsePoints(GM.History.db and GM.History.db.items[itemID],
-		maxAge)
+	return GM.History.PointsFor(GM.Scope(), itemID, maxAge)
 end
 
--- Points for ANY scope — the active scope reads db.items, foreign
--- scopes read db.xitems[scope]. Empty table when the scope has no
--- series (no neutral data is a blank line, never a faction one).
+-- Points for ANY scope — routed through storeFor so each market's
+-- series comes from its own store. Empty table when the scope has
+-- no series (no neutral data is a blank line, never a faction one).
 function GM.History.PointsFor(scope, itemID, maxAge)
-	if not scope or scope == GM.Scope() then
-		return GM.History.Points(itemID, maxAge)
-	end
-	local s = GM.History.db and GM.History.db.xitems
-		and GM.History.db.xitems[scope]
-	return parsePoints(s and s[itemID], maxAge)
+	local tbl = storeFor(scope)
+	return parsePoints(tbl and tbl[itemID], maxAge)
 end

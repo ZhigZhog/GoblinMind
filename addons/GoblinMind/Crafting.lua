@@ -1529,6 +1529,78 @@ local function BuildPlanSteps(entries, sharedStock, orderedBatch)
 end
 
 
+-- one queued recipe as an executable segment: fetch/buy legs → the
+-- craft step → the post leg that turns output back into gold. Closing
+-- the loop per item is what funds the NEXT segment — the old emit
+-- spent the whole purse on mats for recipes that hadn't sold yet,
+-- which is the "plan ate the bank" failure. The post unit is
+-- provisional: segments run hours apart, so the executor reprices at
+-- the click (`reprice`) through the post-scan decision.
+local function EmitCraftSegment(steps, stock, e, qty)
+	local r = GoblinMindCrafting.recipes[e.recipeID]
+	for _, st in ipairs(BuildPlanSteps({ {
+		recipeID = e.recipeID, qty = qty,
+		itemID = r and r.itemID,
+		name = r and r.name, prof = r and r.prof } },
+		stock, true)) do
+		tinsert(steps, st)
+	end
+	if r and r.itemID then
+		local A = GM.Auctioning
+		local unit = A and A.PostUnit
+			and A.PostUnit(r.itemID, A.MarketCheapest(r.itemID))
+			or GM.Price and GM.Price("dbmarket", r.itemID)
+		if unit and unit > 0 then
+			tinsert(steps, { kind = "post",
+				itemID = r.itemID,
+				batchPost = true,
+				reprice = true,
+				item = GM.ItemLink and GM.ItemLink(r.itemID) or nil,
+				name = (GM.ItemName and GM.ItemName(r.itemID))
+					or r.name or "item",
+				qty = (r.numMade or 1) * qty,
+				unit = unit,
+				desc = "sell the craft — proceeds fund"
+					.. " the next segment" })
+		else
+			local p = MaterialStock(stock, r.itemID)
+			p.made = p.made + (r.numMade or 1) * qty
+		end
+	end
+end
+
+-- full re-buy cost per craft — the spend-wave measure. Deliberately
+-- NOT stock-offset: batch N+1's mats all need buying, so a chunk's
+-- affordability is judged on its real cash demand, not on the stock
+-- the first batch consumed.
+local function CostPerCraft(r)
+	local c = 0
+	for _, m in ipairs(r and r.mats or {}) do
+		c = c + (m.qty or 1) * (C.MatPrice(m.id) or 0)
+	end
+	return c
+end
+
+-- an entry emits in purse-bounded batches: buy → craft → post, then
+-- the next batch — sales between waves are what replenish the gold
+-- the next wave spends. The purse is cash + settled-sale mail on the
+-- way (both collectible inside the route).
+local function EmitChunked(steps, stock, e, qty)
+	local purse = (GetMoney and GetMoney() or 0)
+		+ (GM.Model.Receivable and GM.Model.Receivable() or 0)
+	local left = qty or e.qty
+	while left > 0 do
+		local batch = left
+		local per = CostPerCraft(
+			GoblinMindCrafting.recipes[e.recipeID])
+		if per > 0 then
+			batch = min(left, max(1, floor(purse / per)))
+		end
+		EmitCraftSegment(steps, stock, e, batch)
+		left = left - batch
+	end
+end
+
 -- Emit a plan: fetch/alt/buy missing mats, then a craft step — with
 -- the same sub-craft resolution QueueEmit runs (a short mat that's
 -- cheaper to make than buy becomes its own fetch/buy/craft chain).
@@ -1536,12 +1608,27 @@ function C.Queue(recipeID, qty)
 	local r = GoblinMindCrafting.recipes[recipeID]
 	if not r then return end
 	qty = max(1, qty or 1)
-	local steps = BuildPlanSteps({ {
+	local steps = {}
+	EmitChunked(steps, {}, {
 		recipeID = recipeID, qty = qty, itemID = r.itemID,
-		name = r.name, prof = r.prof } })
+		name = r.name, prof = r.prof })
 	GM.PlanQueue.SetScanPlan({ steps = steps, itemID = r.itemID,
 		mode = "craft", source = "craft:" .. recipeID,
 		recipeID = recipeID, qty = qty })
+end
+
+-- mats the purse must actually cover for qty crafts — every tracked
+-- stock location offsets (C.Available), priced through C.MatPrice.
+-- nil mat price counts as 0: missing data can't prove unaffordable.
+local function BuyCost(r, qty)
+	local cost = 0
+	for _, m in ipairs(r.mats or {}) do
+		local short = qty * (m.qty or 1) - C.Available(m.id)
+		if short > 0 then
+			cost = cost + short * (C.MatPrice(m.id) or 0)
+		end
+	end
+	return cost
 end
 
 -- list for the market window CRAFT mode
@@ -1574,6 +1661,34 @@ function C.List()
 			else
 				suggest = max(craftable, 1)
 			end
+			-- sell-through cap: queueing past what the market absorbs in
+			-- the horizon strands crafted stock — the "60 goggles at 30
+			-- vel" ask. Everything already owned/posted competes for the
+			-- same sales, so it counts against the cap; fails since the
+			-- last sale (the ledger's own record) divide it further.
+			local vel = GM.Trade and GM.Trade.PlanVelocity
+				and GM.Trade.PlanVelocity(r.itemID, 5)
+			if vel then
+				local days = GM.Model.Pref("craftQueueDays") or 2
+				local cap = max(0, floor(vel * days)
+					- C.Available(r.itemID))
+				local st = GM.Ledger and GM.Ledger.Stats
+					and GM.Ledger.Stats(r.itemID)
+				local fails = st and ((st.expireSinceSell or 0)
+					+ (st.cancelSinceSell or 0)) or 0
+				suggest = min(suggest, floor(cap / (1 + fails)))
+			end
+			-- affordability: a suggestion the purse can't mat-fund is
+			-- noise. Buy cost is monotone in crafts — bisect for the
+			-- largest affordable count
+			local gold = GetMoney and GetMoney() or 0
+			local lo, hi = 0, suggest
+			while lo < hi do
+				local mid = floor((lo + hi + 1) / 2)
+				if BuyCost(r, mid) <= gold then lo = mid
+				else hi = mid - 1 end
+			end
+			suggest = lo
 		end
 		tinsert(out, {
 			recipeID = id, itemID = r.itemID, name = r.name,
@@ -2165,60 +2280,41 @@ function C.QueueEmit()
 			end
 			if e then
 				emitted[rid] = true
-				for _, st in ipairs(BuildPlanSteps({ {
-					recipeID = rid, qty = batch.qty,
-					itemID = r and r.itemID,
-					name = r and r.name, prof = r and r.prof } },
-					stock, true)) do
-					tinsert(steps, st)
-				end
-				-- post leg: the level plan's thesis is profit —
-				-- the output only becomes gold when it sells.
-				-- Completing the loop per item means the capital
-				-- comes back before the next segment spends it.
-				-- The unit here is provisional: segments run hours
-				-- apart, so the executor reprices at the click
-				-- (`reprice`) through the post-scan decision
-				if r and r.itemID then
-					local A = GM.Auctioning
-					local unit = A and A.PostUnit
-						and A.PostUnit(r.itemID, A.MarketCheapest(r.itemID))
-						or GM.Price and GM.Price("dbmarket", r.itemID)
-					if unit and unit > 0 then
-						tinsert(steps, { kind = "post",
-							itemID = r.itemID,
-							batchPost = true,
-							reprice = true,
-							item = GM.ItemLink
-								and GM.ItemLink(r.itemID) or nil,
-							name = (GM.ItemName
-								and GM.ItemName(r.itemID))
-								or r.name or "item",
-							qty = (r.numMade or 1) * batch.qty,
-							unit = unit,
-							desc = "sell the craft — proceeds fund"
-								.. " the next segment" })
-					else
-						local p = MaterialStock(stock, r.itemID)
-						p.made = p.made + (r.numMade or 1) * batch.qty
-					end
-				end
+				-- level-plan batches obey the same purse bound: a
+				-- ×60 seq batch is still one spend wave to a small
+				-- purse — split it the way the plain queue splits
+				EmitChunked(steps, stock, e, batch.qty)
 			end
 		end
-		local remaining = {}
 		for _, entry in ipairs(entries) do
-			if not emitted[entry.recipeID] then tinsert(remaining, entry) end
-		end
-		if #remaining > 0 then
-			for _, step in ipairs(BuildPlanSteps(remaining, stock)) do
-				tinsert(steps, step)
+			if not emitted[entry.recipeID] then
+				EmitChunked(steps, stock, entry)
 			end
 		end
 	else
-		steps = BuildPlanSteps(entries)
+		-- plain queue: same loop, chunked — each entry emits as
+		-- purse-bounded buy→craft→post waves so the plan recovers
+		-- gold between spends instead of assuming the proceeds
+		-- exist up front
+		steps = {}
+		local stock = {}
+		for _, entry in ipairs(entries) do
+			EmitChunked(steps, stock, entry)
+		end
 	end
 	if #steps == 0 then return nil, "queue is empty" end
 	GM.PlanQueue.SetScanPlan({ steps = steps, mode = "craft",
 		source = "craft:queue" })
 	return true
 end
+
+-- ============ options ============
+GM.Options.Register("general", {
+	label = "Craft queue horizon (days)", kind = "num", order = 9,
+	get = function()
+		return GM.Model.Pref("craftQueueDays") or 2
+	end,
+	set = function(v)
+		GM.Model.SetPref("craftQueueDays", max(1, floor(v)))
+	end,
+})

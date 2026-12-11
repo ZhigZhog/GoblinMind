@@ -148,9 +148,54 @@ function ctxMT.__index:L(key)
 			if loc and loc[key] ~= nil then return loc[key] end
 		end
 	end
-	Report(self, "L:" .. tostring(key),
-		"unregistered L key '" .. tostring(key) .. "'")
+	-- forced registration: a first-sight string self-registers into
+	-- the consulted table as an identity mapping — the lookup can
+	-- never miss twice, the key IS a real locale entry, and
+	-- _autoL remembers what the static extractor missed (dump it
+	-- with /goblin lkeys). The strict warn moves behind ctx.strictL
+	-- so dynamic strings can't spam chat by default.
+	if type(key) == "string" and #key > 0 then
+		local reg = internal.locales[self.owner]
+		local loc = reg and (reg[self.locale] or reg.enUS)
+		if loc then loc[key] = key end
+		-- plausible keys only join the shadow list — glyphs/single
+		-- chars still self-register above but can't be real keys
+		local plausible = #key > 1 and key:find("%a")
+			and not key:find("[|\\]")
+		if plausible then
+			local auto = self._autoL
+			if not auto then auto = {} self._autoL = auto end
+			if not auto[key] then
+				auto[key] = true
+				if self.strictL then
+					local src = ""
+					local ok, st = pcall(debugstack, 4)
+					if ok and type(st) == "string" then
+						for line in st:gmatch("[^\n]+") do
+							local p = line:match(
+								"(Interface/AddOns/[^:]+:%d+)")
+							if p and not p:find("GoblinUI") then
+								src = " @" .. p
+								break
+							end
+						end
+					end
+					Report(self, "L:" .. key,
+						"auto-registered L key '" .. key .. "'" .. src)
+				end
+			end
+		end
+	end
 	return key
+end
+
+-- ctx:AutoKeys() — sorted list of keys that self-registered this
+-- session (what extract-lkeys.py couldn't see at write time)
+function ctxMT.__index:AutoKeys()
+	local out = {}
+	for k in pairs(self._autoL or {}) do out[#out + 1] = k end
+	table.sort(out)
+	return out
 end
 
 -- the English-keyed callable the spec requires: local L =

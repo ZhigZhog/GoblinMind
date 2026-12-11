@@ -8,6 +8,8 @@ local _, GM = ...
 -- ranked by realizable total profit like the reset planner.
 -- Read-only by design — it flags routes; it does not emit plan steps.
 --
+-- Rows ride the shared u:List — pooled, rebind-only, scroll offset
+-- owned by the widget (no manual scroll math to race the layout).
 -- Row click = target the item in the plan window.
 
 GM.XScanUI = {}
@@ -15,25 +17,41 @@ local XU = GM.XScanUI
 local ui
 
 local ROW_H = 26
-local VISIBLE = 13
 
 local W = GM.Widgets
 local Btn = W.Btn
 local format = string.format
 
+-- column geometry shared by the header and the row cells
+local COLS = {
+	{ "buy", "BUY", 196, 60 },
+	{ "sell", "SELL NET", 262, 70 },
+	{ "qty", "×N", 336, 32 },
+	{ "gain", "+/EA", 372, 64 },
+	{ "tot", "TOTAL", 442, 76 },
+	{ "vel", "VEL", 524, 32 },
+	{ "conf", "CONF", 560, 30 },
+}
+
 -- ============ window ============
 
 local function Build()
 	if ui then return end
-	ui = { scroll = 0 }
+	ui = {}
+	local u = GM.ui
 	local f = GM.Widgets.Window({
 		name = "GoblinMindXScan", title = "X-SCAN",
 		w = 620, h = 430, x = 40, y = -20, tab = "xscan",
 	})
 	ui.frame = f
 
+	-- layout root first — the List node parents into it
+	local root = u:AttachRoot(f, {
+		direction = "column", gap = "sm",
+		pad = { top = 34, right = 12, bottom = 12, left = 12 },
+	})
+
 	local refresh = Btn(f, 66, "REFRESH", function()
-		ui.scroll = 0
 		XU.Refresh()
 	end)
 	ui.summary = GM.MakeFontString(f, GM.FONT, 9, "textDim")
@@ -41,51 +59,80 @@ local function Build()
 	ui.summary:SetWidth(340)
 	ui.summary:SetWordWrap(false)
 
-	-- column header
+	-- column header — plain fontstrings over the list's fixed cells
 	local hdr = CreateFrame("Frame", nil, f)
-	for _, h in ipairs({
-		{ "ITEM", 28 }, { "BUY", 196 }, { "SELL NET", 262 },
-		{ "×N", 336 }, { "+/EA", 372 }, { "TOTAL", 442 },
-		{ "VEL", 524 }, { "CONF", 560 },
-	}) do
+	for _, c in ipairs(COLS) do
 		local fs = GM.MakeFontString(hdr, GM.FONT_BOLD, 9, "secondary")
-		fs:SetPoint("LEFT", h[2], 0)
-		fs:SetText(h[1])
-	end
-	ui.count = GM.MakeFontString(hdr, GM.FONT, 9, "textDim")
-	ui.count:SetPoint("RIGHT", -2, 0)
-
-	-- scroll host
-	local host = CreateFrame("Frame", nil, f)
-	if host.SetClipsChildren then host:SetClipsChildren(true) end
-	host:EnableMouseWheel(true)
-	host:SetScript("OnMouseWheel", function(_, d)
-		ui.scroll = math.max(0, ui.scroll - d * 3)
-		XU.Refresh()
-	end)
-	ui.host = host
-
-	ui.rows = {}
-	for i = 1, VISIBLE do
-		local row = W.ColumnRow(host, {
-			h = ROW_H - 2, w = 588, icon = 18, nameW = 164,
-			cols = {
-				{ key = "buy", x = 196, w = 60 },
-				{ key = "sell", x = 262, w = 70, color = "accent" },
-				{ key = "qty", x = 336, w = 32, color = "textDim" },
-				{ key = "gain", x = 372, w = 64, color = "textDim" },
-				{ key = "tot", x = 442, w = 76, color = "pos" },
-				{ key = "vel", x = 524, w = 32, color = "textDim" },
-				{ key = "conf", x = 560, w = 30, size = 9,
-					color = "textDim" },
-			},
-		})
-		row:SetPoint("TOPLEFT", 0, -((i - 1) * ROW_H))
-		row:SetZebra(i)
-		ui.rows[i] = row
+		fs:SetPoint("LEFT", c[3], 0)
+		fs:SetText(c[2])
 	end
 
-	ui.empty = GM.MakeFontString(host, GM.FONT, 10, "textDim")
+	-- the list owns the scroll contract: offset, clamp, wheel steps,
+	-- row pooling — repaints rebind visible rows, never create
+	ui.list = u:List(root, {
+		rowHeight = ROW_H,
+		keyFn = function(r) return r.id end,
+		onRowClick = function(r)
+			if IsModifiedClick() then return end
+			-- the route is a plan: buy at the cheaper house, post the
+			-- advertised price at the other — house tags ride the steps
+			GM.TargetItem(r.id, nil, nil, {
+				buyHouse = r.buyHouse,
+				house = r.sellHouse,
+				postUnit = r.postUnit,
+				mailTo = r.mailTo,
+			})
+		end,
+		makeRow = function(row)
+			local rf = row.frame
+			row.icon = rf:CreateTexture(nil, "ARTWORK")
+			row.icon:SetSize(18, 18)
+			row.icon:SetPoint("LEFT", 4, 0)
+			row.name = GM.MakeFontString(rf, GM.FONT, 10, "text")
+			row.name:SetPoint("LEFT", 28, 0)
+			row.name:SetWidth(160)
+			row.name:SetJustifyH("LEFT")
+			row.name:SetWordWrap(false)
+			for _, c in ipairs(COLS) do
+				local fs = GM.MakeFontString(rf, GM.FONT,
+					c[1] == "conf" and 9 or 10, "text")
+				fs:SetPoint("LEFT", c[3], 0)
+				fs:SetWidth(c[4])
+				fs:SetJustifyH("LEFT")
+				fs:SetWordWrap(false)
+				row[c[1]] = fs
+			end
+			W.ItemTooltip(rf, function() return row.id end)
+			GM.ui:HoverTint(rf, { a = 0.07 })
+		end,
+		bindRow = function(row, r, idx)
+			row.id = r.id
+			row.icon:SetTexture(GM.ItemIcon and GM.ItemIcon(r.id)
+				or "Interface\\Icons\\INV_Misc_QuestionMark")
+			row.name:SetText(GM.ItemNameOr(r.id) or "")
+			row.name:SetTextColor(GM.NameColor(r.id))
+			W.Zebra(row.frame, idx)
+			row.buy:SetText(GM.Money(r.buy))
+			row.sell:SetTextColor(GM.RGB("accent"))
+			row.sell:SetText(format("%s %s%s", r.dir, GM.Money(r.sell),
+				r.mailTo and " ·alt" or ""))
+			row.qty:SetTextColor(GM.RGB("textDim"))
+			row.qty:SetText("×" .. r.qty)
+			row.gain:SetTextColor(GM.RGB("textDim"))
+			row.gain:SetText(format("+%s · %d%%", GM.Money(r.gain),
+				math.floor(r.pct * 100 + 0.5)))
+			row.tot:SetTextColor(GM.RGB("pos"))
+			row.tot:SetText(GM.Money(r.tot))
+			row.vel:SetTextColor(GM.RGB("textDim"))
+			row.vel:SetText(r.vel > 0
+				and format("%.1f", r.vel) or "—")
+			row.conf:SetText(r.conf)
+			row.conf:SetTextColor(GM.RGB(r.conf == "high"
+				and "pos" or "warn"))
+		end,
+	})
+
+	ui.empty = GM.MakeFontString(ui.list.frame, GM.FONT, 10, "textDim")
 	ui.empty:SetPoint("CENTER")
 
 	ui.foot = GM.MakeFontString(f, GM.FONT, 9, "textDim")
@@ -93,13 +140,8 @@ local function Build()
 		.. "bN>sF = buy neutral, post faction · ×N = load a mule can "
 		.. "carry (gold, supply, daily vel) · click row = target item")
 
-	-- layout wiring — same AttachRoot/Row/Adopt contract as the
-	-- other flat windows
-	local u = GM.ui
-	local root = u:AttachRoot(f, {
-		direction = "column", gap = "sm",
-		pad = { top = 34, right = 12, bottom = 12, left = 12 },
-	})
+	-- layout wiring — same Adopt-for-frames / Add-for-nodes contract
+	-- as the other windows; the List fills the scroll region itself
 	local bar = u:Row(root, { gap = "sm" })
 	root:Add(bar, { height = 20 })
 	bar:Add(u:Adopt(refresh, { width = 66, height = 18 }),
@@ -107,8 +149,7 @@ local function Build()
 	bar:Add(u:Adopt(ui.summary, { width = 340, height = 14 }),
 		{ width = "fill", height = 14, align = "center" })
 	root:Add(u:Adopt(hdr, { width = 596, height = 16 }), { height = 16 })
-	root:Add(u:Adopt(host, { width = 596, height = VISIBLE * ROW_H + 4 }),
-		{ height = "fill" })
+	root:Add(ui.list, { width = "fill", height = "fill" })
 	root:Add(u:Adopt(ui.foot, { width = 596, height = 12 }),
 		{ height = 12 })
 end
@@ -118,14 +159,17 @@ end
 -- view-model: the ranked mule routes plus the summary aggregates —
 -- all model reads, no frame writes
 local function Data()
-	local rows = (GM.Venue and GM.Venue.Spreads) and GM.Venue.Spreads()
-		or {}
+	local rows, nSus = 0, 0
+	if GM.Venue and GM.Venue.Spreads then
+		rows, nSus = GM.Venue.Spreads()
+	end
+	rows = rows or {}
 	local best, nHi = nil, 0
 	for _, r in ipairs(rows) do
 		if not best or r.tot > best then best = r.tot end
 		if r.conf == "high" then nHi = nHi + 1 end
 	end
-	return { rows = rows, best = best, nHi = nHi }
+	return { rows = rows, best = best, nHi = nHi, nSus = nSus }
 end
 
 function XU.Refresh(vm)
@@ -133,45 +177,29 @@ function XU.Refresh(vm)
 	vm = vm or Data()
 	local rows = vm.rows
 	ui.summary:SetText(format(
-		"%d route%s · %d confirmed · best %s total%s",
+		"%d route%s · %d confirmed · best %s total%s%s",
 		#rows, #rows == 1 and "" or "s", vm.nHi,
 		vm.best and GM.Money(vm.best) or "—",
-		#rows == 0 and "" or " · neutral market live"))
+		#rows == 0 and "" or " · "
+			.. (GM.XHouse and GM.XHouse() or "neutral")
+			.. " market live",
+		(vm.nSus or 0) > 0
+			and format(" · %d laundering suspect%s hidden", vm.nSus,
+				vm.nSus == 1 and "" or "s") or ""))
+	local xOn = not (GM.Venue and GM.Venue.Enabled)
+		or GM.Venue.Enabled()
+	local access = xOn and GM.Venue and GM.Venue.Access
+		and GM.Venue.Access()
 	ui.empty:SetText(#rows == 0
-		and (GM.XScope and GM.XScope()
-			and "no mule runs past the margin + trip floors — "
-				.. "the markets agree"
-			or "no neutral market data yet — scan or poll a goblin house")
+		and (not xOn and "neutral AH disabled in settings"
+			or xOn and not access and "no route to the goblin AH — "
+				.. "level 40, or a 40+ alt to mail through"
+			or GM.XScope and GM.XScope()
+				and "no mule runs past the margin + trip floors — "
+					.. "the markets agree"
+			or "no second-market data yet — scan or poll the other AH")
 		or "")
-	local maxScroll = math.max(0, #rows - VISIBLE)
-	ui.scroll = math.min(ui.scroll or 0, maxScroll)
-	W.ScrollText(ui.count, ui.scroll, VISIBLE, #rows)
-	for i = 1, VISIBLE do
-		local row = ui.rows[i]
-		local r = rows[i + ui.scroll]
-		if r then
-			row:Show()
-			row:SetItem(r.id)
-			row.buy:SetText(GM.Money(r.buy))
-			row.sell:SetText(format("%s %s", r.dir, GM.Money(r.sell)))
-			row.qty:SetText("×" .. r.qty)
-			row.gain:SetText(format("+%s · %d%%", GM.Money(r.gain),
-				math.floor(r.pct * 100 + 0.5)))
-			row.tot:SetText(GM.Money(r.tot))
-			row.vel:SetText(r.vel > 0
-				and format("%.1f", r.vel) or "—")
-			row.conf:SetText(r.conf)
-			row.conf:SetTextColor(GM.RGB(r.conf == "high"
-				and "pos" or "warn"))
-			local id = r.id
-			row:SetAction(function()
-				if IsModifiedClick() then return end
-				GM.TargetItem(id)
-			end)
-		else
-			row:Hide()
-		end
-	end
+	ui.list:SetItems(rows)
 end
 
 function XU.Show()
@@ -189,14 +217,40 @@ function XU.Toggle()
 	if ui.frame:IsShown() then ui.frame:Hide() else XU.Show() end
 end
 
--- repaint when item names/icons resolve asynchronously
+-- repaint when item names/icons resolve asynchronously — the scan
+-- touches hundreds of items, so resolution storms in per-item
+-- bursts; coalesce to one repaint instead of a refresh per resolve
 if GM.OnItemInfoLoaded then
 	GM.OnItemInfoLoaded(function()
-		if ui and ui.frame and ui.frame:IsShown() then XU.Refresh() end
+		if ui and ui.frame and ui.frame:IsShown() then
+			GM.Time.Coalesced("xscan-ii", 0.3, XU.Refresh)
+		end
 	end)
 end
 
 GM.View.Register("xscan", { class = "peer",
 	Show = XU.Show, Hide = XU.Hide, Toggle = XU.Toggle,
 	Refresh = XU.Refresh,
+	-- ×N sizes against player gold — repaint when it moves
+	events = { "PLAYER_MONEY" },
 	IsShown = function() return ui and ui.frame:IsShown() end })
+
+-- ============ options ============
+GM.Options.Register("general", {
+	label = "Neutral AH (Blackwater)", kind = "bool", order = 9,
+	-- default ON; off stores explicit false, on clears the key —
+	-- can't be "v and nil or false": that idiom always yields false
+	get = function() return GM.Model.Pref("neutralAH") ~= false end,
+	set = function(v)
+		if v then GM.Model.SetPref("neutralAH", nil)
+		else GM.Model.SetPref("neutralAH", false) end
+		-- the whole second-market side repaints — spread rows,
+		-- sibling reads, verdicts all hang off it
+		if GM.XScanUI and GM.XScanUI.Refresh then
+			GM.XScanUI.Refresh()
+		end
+		if GM.PlanQueue and GM.PlanQueue.Refresh then
+			GM.PlanQueue.Refresh()
+		end
+	end,
+})

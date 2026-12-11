@@ -1,6 +1,7 @@
 """Proof battery — is the artifact a trained model or a dressed-up
 heuristic? Runs the trained weights through objective checks on the
-held-out tail and writes brain/ml/proof.md.
+held-out tail and writes proof.md to the reports dir
+(vault Projects/GoblinMind/ml/ when mounted, else brain/ml/).
 
 Checks: weight degeneracy (a random-init or zero net can't pass),
 dead-unit count, held-out MAE vs three baselines (TSM heuristic,
@@ -139,9 +140,12 @@ def _demand_probe(dpredictor):
     return pts
 
 
-def run(bundle, artifact_path=None, out_path=None, log=print):
+def run(bundle, artifact_path=None, out_path=None, log=print,
+        record=True):
+    from ml import provenance
     artifact_path = artifact_path or os.path.join(bundle, 'ml_models.json')
-    out_path = out_path or os.path.join(HERE, 'proof.md')
+    out_path = out_path or os.path.join(provenance.reports_dir(),
+                                        'proof.md')
     art = json.load(open(artifact_path, encoding='utf-8'))
     weights, metrics = art['weights'], art.get('metrics', {})
 
@@ -367,6 +371,19 @@ def run(bundle, artifact_path=None, out_path=None, log=print):
     passed = sum(1 for *_, ok in checks if ok)
     log('wrote %s (%d/%d checks pass)'
         % (out_path, passed, len(checks)))
+    from ml import provenance
+    snap = (provenance.snapshot(out_path, art.get('trained_t'))
+            if record else None)
+    if record:
+        provenance.record({
+            't': art.get('trained_t'), 'kind': 'proof',
+            'codename': art.get('codename'),
+            'code_rev': (art.get('provenance') or {}).get('code_rev'),
+            'model_v': art.get('model_v'),
+            'checks_passed': passed, 'checks_total': len(checks),
+            'proof': snap})
+    if snap:
+        log('archived %s' % snap)
     return checks
 
 

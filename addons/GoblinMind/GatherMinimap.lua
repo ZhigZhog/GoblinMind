@@ -262,7 +262,12 @@ local function Player()
 		local okM, m = pcall(C_Map.GetBestMapForUnit, "player")
 		if okM then mapID = m end
 	end
-	if not mapID then return nil end
+	if not mapID then
+		-- instance interiors resolve no map frame — UnitPosition's
+		-- 4th return names the space and records key under "i<id>"
+		if not (c and c > 1) then return nil end
+		return n, w, c, "i" .. c
+	end
 	-- UnitPosition's 4th is the instance id, not the continent —
 	-- the map API reports the same id the record gates compare
 	-- against (Forever returns 1 everywhere for it, making every

@@ -619,3 +619,16 @@ pcall(ev.RegisterEvent, ev, "PLAYER_LOGIN")
 ev:SetScript("OnEvent", function()
 	if GM.Time then GM.Time.After(6, OB.MaybeShow) end
 end)
+
+-- ============ options ============
+GM.Options.Register("general", {
+	label = "First-run guide", kind = "action", col = 2, order = 7,
+	text = "replay",
+	run = function()
+		GM.Model.SetPref("obDone", nil)
+		GM.Model.SetPref("obDismissed", nil)
+		if GM.Onboard and GM.Onboard.MaybeShow then
+			GM.Onboard.MaybeShow()
+		end
+	end,
+})

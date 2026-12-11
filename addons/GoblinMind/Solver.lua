@@ -45,9 +45,22 @@ function GM.Solver.Plan(asks, p50, p90, gold, vel, opts)
 	-- sniper collects the discount). Wall-undercut sits behind the
 	-- bait at near-market and sells the moment it clears
 	local wall, baitUnit = GM.Auctioning.Cheapest(asks)
-	if baitUnit then
-		local ref = wall or baitUnit -- all-bait book: the drag itself
-		-- is the only reference left
+	-- fixedPost (mule routes): the target IS the other market's price —
+	-- the local book's bait/wall must not touch it
+	if baitUnit and not opts.fixedPost then
+		local ref = wall or baitUnit -- all-bait book: the drag
+		-- itself is the only reference left
+		-- a lone lot priced far past the model isn't a wall — it's a
+		-- moon-shot. Flooring the post to just under a dead price
+		-- buys its queue position at a price nobody pays, and the
+		-- relist flow would drag our own honest listings up behind
+		-- it. Same 3x distrust the emit applies in reverse (a model
+		-- >3x the wall is poison; a wall >3x the model is a moon):
+		-- the disqualified wall leaves the target itself as the
+		-- reference — post at the market you actually believe in.
+		if wall and postTarget and wall > postTarget * 3 then
+			ref = postTarget
+		end
 		if guard < ref then
 			guard = ref - (opts.undercut or 0)
 			if opts.maxP then guard = math.min(guard, opts.maxP) end

@@ -165,7 +165,7 @@ def evaluate(weights, scope, replay, cut, cal_start):
     predictor = Predictor(weights)
     gap_index = FEATURES.index(GAP_FEATURE)
     _, _, gap_min, gap_max = predictor.stats[predictor.names.index(GAP_FEATURE)]
-    pending, resolved = [], deque(maxlen=MAX_SCORES)
+    pending, resolved = [], deque(maxlen=predictor.max_scores)
     seed = None
     seed_time = calibration_time(cut)
     asof = calibration = None
@@ -181,17 +181,18 @@ def evaluate(weights, scope, replay, cut, cal_start):
         # the emit's contract: most-recent-K residuals, never older
         # than its widest lookback (4x the base window) — a deeper
         # gap means abstention live, and the gate must see it too
-        while resolved and resolved[0][0] < t - 4 * CALIBRATION_WINDOW:
+        while resolved and resolved[0][0] < t - 4 * predictor.window:
             resolved.popleft()
         scores = [score for _, score in resolved]
         # and when the trailing day is dense the emit uses only it —
         # the wide window is a starvation fallback, not the pool
         dense = sum(1 for label_at, _ in resolved
-                    if label_at >= t - CALIBRATION_WINDOW)
-        if dense >= MIN_SCORES:
+                    if label_at >= t - predictor.window)
+        if dense >= predictor.min_scores:
             scores = [score for label_at, score in resolved
-                      if label_at >= t - CALIBRATION_WINDOW]
-        return conformal_offsets(scores[-MAX_SCORES:])
+                      if label_at >= t - predictor.window]
+        return conformal_offsets(scores[-predictor.max_scores:],
+                                 predictor.rank)
 
     for seq, e in enumerate(sorted(replay, key=lambda e: e.at)):
         if e.at < cal_start:
@@ -208,7 +209,7 @@ def evaluate(weights, scope, replay, cut, cal_start):
         offsets = predictor.log_quantiles(scope, e.row)
         if e.at >= cut:
             local = calibration
-            if local is None and asof - seed_time < CALIBRATION_WINDOW:
+            if local is None and asof - seed_time < predictor.window:
                 local = seed['offsets']
             q = (predictor.prices(e.row[0], offsets, local)
                  if offsets is not None and local is not None else None)
@@ -255,9 +256,9 @@ Calibration begins {utc(m['calibration']['start'])}. Pre-tail seed as of
 {utc(m['calibration']['as_of'])}: lower {m['calibration']['offsets'][0]:+.6f},
 upper {m['calibration']['offsets'][1]:+.6f} (signed log-price adjustments).
 No tail labels enter the fit or exported seed. During replay, each side
-uses a {CONFORMAL_RANK:.0%} conformal order statistic on the most recent
-{MAX_SCORES} residuals from labels resolved strictly before the hour —
-time-bounded to the trailing {CALIBRATION_WINDOW // 3600}h when dense,
+uses a {m['conformal']['rank']:.0%} conformal order statistic on the most recent
+{m['conformal']['max']} residuals from labels resolved strictly before the hour —
+time-bounded to the trailing {m['conformal']['window'] // 3600}h when dense,
 count-bounded across snapshot gaps.
 The interval includes the current ask and the predicted median; residuals
 account for those bounds. The point estimator stays frozen.
@@ -314,7 +315,8 @@ coverage. Exported features:
     return body
 
 
-def run(data_dir, model, device, report_path):
+def run(data_dir, model, device, report_path, backend='torch',
+        hyper=None):
     inputs = dataset.load_inputs(data_dir)
     scope = dataset.pick_scope({'hist': inputs['hist']})
     rows = list(examples(inputs, scope, tsm_snapshot(data_dir, scope))) if scope else []
@@ -325,10 +327,15 @@ def run(data_dir, model, device, report_path):
     fit, validation, cal_start = calibration_split(train, cut)
     if not fit or not validation:
         raise ValueError('value training requires a separate pre-tail calibration window')
-    weights = model.fit(fit, scope, device)
+    weights = model.fit(fit, scope, device, backend=backend, hyper=hyper)
     metrics, seed = evaluate(weights, scope, rows, cut, cal_start)
     weights['calibration'] = seed
+    conformal = weights.get('conformal') or {}
     metrics = dict(metrics, scope=scope, cut=cut, calibration=seed,
                    end=end, train_n=len(fit), device=device,
-                   features=weights['features'])
+                   features=weights['features'],
+                   conformal={'rank': conformal.get('rank', CONFORMAL_RANK),
+                              'max': conformal.get('max', MAX_SCORES),
+                              'window': conformal.get('window',
+                                                      CALIBRATION_WINDOW)})
     return weights, metrics, report(metrics, report_path)

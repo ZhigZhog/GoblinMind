@@ -319,6 +319,18 @@ local function Build()
 		disabledFill = "contHigh", disabledColor = "textDim",
 		onClick = function() PQ.ExecuteNext() end,
 	})
+	-- the exec label stays imperative-short — the WHY (venue net %,
+	-- budget deficit) hovers instead of bleeding past a 190px button
+	GM.Widgets.Tip(ui.exec, function()
+		if PQ.venueWarnTip then
+			return { PQ.venueWarn .. " · CONFIRM", PQ.venueWarnTip }
+		end
+		if PQ.budgetWarn then
+			return { "OVER BUDGET · CONFIRM",
+				"spend exceeds the account by "
+					.. GM.Money(PQ.budgetWarn) }
+		end
+	end)
 	ui.rescan = GM.Widgets.Button(frame, {
 		w = 104, h = 30, font = GM.FONT_MED, size = 11, wrap = false, raw = true, label = "RESCAN",
 		fill = "contHigh", textColor = "text", hoverFill = "contHighest", busyColor = "textDim",
@@ -362,12 +374,15 @@ local function Build()
 	})
 	local act = u:Row(root, { gap = "sm" })
 	root:Add(act, { height = 22 })
+	ui.actRow = act
 	local function ActBtn(fr, w)
-		act:Add(u:Adopt(fr, { width = w, height = 22 }),
-			{ width = w, height = 22 })
+		local nd = u:Adopt(fr, { width = w, height = 22 })
+		act:Add(nd, { width = w, height = 22 })
+		return nd
 	end
-	ActBtn(ui.postScan, 84) ActBtn(ui.cancelScan, 104)
-	ActBtn(ui.fullScan, 84)
+	ui.postScanNode = ActBtn(ui.postScan, 84)
+	ui.cancelScanNode = ActBtn(ui.cancelScan, 104)
+	ui.fullScanNode = ActBtn(ui.fullScan, 84)
 	-- conditional node: SetVisible(false) collapses its slot so the
 	-- strip doesn't carry a dead gap when there is no poster
 	ui.writNode = u:Adopt(ui.writBtn)
@@ -610,6 +625,9 @@ function PQ.Dequeue(how)
 		PQ.stepIndex = 1
 	elseif PQ.plan and PQ.stepIndex <= #PQ.plan.steps then
 		PQ.stepIndex = PQ.stepIndex + 1
+		if PQ.stepIndex > #PQ.plan.steps then
+			PQ.mule = nil -- route finished — don't re-pin stale solves
+		end
 	end
 	-- per-exit guard reset: confirms are per-step intent — a step
 	-- leaving must never spend them on its successor
@@ -617,10 +635,12 @@ function PQ.Dequeue(how)
 	PQ.budgetConfirm = nil
 	PQ.budgetWarn = nil
 	PQ.venueConfirm = nil
-	PQ.venueWarn = nil
+	PQ.venueWarn, PQ.venueWarnTip = nil, nil
+	PQ.venueBlock = nil
 	if how == "clear" then
 		PQ.protectedOk = {}
 		PQ.itemFresh = nil
+		PQ.mule = nil
 	elseif how == "invalidate" then
 		PQ.protectedOk = {}
 	end
@@ -724,6 +744,17 @@ function PQ.Enqueue(plan)
 		if not step.qty then step.qty = 1 end
 	end
 	Build()
+	-- a plan for a different item supersedes the route pin — it
+	-- belongs to the item it was clicked for
+	if PQ.mule and plan.itemID and plan.itemID ~= PQ.itemID then
+		PQ.mule = nil
+	end
+	-- book binding: scan plans' buy legs price off the open house's
+	-- book — bind them so a different market can't execute them
+	if GM.AH.open then
+		plan.house = plan.house
+			or (GM.AH.neutralHouse and "neutral" or "faction")
+	end
 	PQ.plan = plan
 	PQ.scanMode = (plan.mode == "postscan" or plan.mode == "cancelscan"
 		or plan.mode == "shopscan") and plan.mode or nil
@@ -734,7 +765,8 @@ function PQ.Enqueue(plan)
 	PQ.budgetWarn = nil
 	PQ.lossConfirm = nil
 	PQ.venueConfirm = nil
-	PQ.venueWarn = nil
+	PQ.venueWarn, PQ.venueWarnTip = nil, nil
+	PQ.venueBlock = nil
 	PQ.protectedOk = {}
 	-- scroll state is per-plan: stepIndex matching the old plan's by
 	-- coincidence must not keep the old view offset
@@ -771,11 +803,12 @@ function PQ.SetScanPlan(plan)
 	return ok, err
 end
 
-function PQ.SetItem(itemID, itemLink, key)
+function PQ.SetItem(itemID, itemLink, key, mule)
 	Build()
 	local ctx = GM.Ctx(itemID, itemLink, key)
 	if not ctx then return end
 	PQ.homeMode = false
+	local sameItem = ctx.id == PQ.itemID
 	PQ.itemID = ctx.id
 	PQ.ctx = ctx
 	-- ctx owns normalization: the key resolves (suffix-0 scans
@@ -785,15 +818,23 @@ function PQ.SetItem(itemID, itemLink, key)
 	PQ.item = ctx.link
 	PQ.scan = nil
 	PQ.scanMode = nil -- retargeting supersedes "rerun last scan"
+	-- X-Scan route pin: {buyHouse, house, postUnit} — survives
+	-- retargets to the SAME item (inspecting it in a tooltip or the
+	-- market pane isn't a new intent); a different item drops it
+	PQ.mule = mule or (sameItem and PQ.mule) or nil
 	PQ.itemFresh = true -- and outranks the armed plan's mode on rescan
 	-- inspecting an item must not erase work: a plan with unfinished
 	-- steps survives — the step list keeps running while the stats
-	-- pane shows the inspected item. Only a finished/empty plan clears.
-	if not (PQ.plan and PQ.stepIndex <= #PQ.plan.steps) then
+	-- pane shows the inspected item. A mule pin is new work though —
+	-- the armed plan was solved without the route's house tags and
+	-- advertised price, so it must NOT survive the pin.
+	if mule or not (PQ.plan and PQ.stepIndex <= #PQ.plan.steps) then
 		PQ.plan = nil
+		PQ.stepIndex = 1
 		PQ.lossConfirm = nil
 		PQ.venueConfirm = nil
-		PQ.venueWarn = nil
+		PQ.venueWarn, PQ.venueWarnTip = nil, nil
+		PQ.venueBlock = nil
 		PQ.protectedOk = {}
 	end
 	PQ.Refresh()
@@ -870,7 +911,13 @@ function PQ.Rescan()
 		local workID = PQ.itemID
 		local name = GetInfo and GetInfo(workID)
 		GM.Auctioning.StopScan()
-		PQ.ScanStart()
+		-- a same-item re-solve REFRESHES the armed itinerary — the
+		-- invalidate would clear it while the query is still out, and
+		-- a failed solve would then leave nothing armed at all
+		if not (PQ.plan and PQ.plan.itemID == workID
+				and PQ.stepIndex <= #PQ.plan.steps) then
+			PQ.ScanStart()
+		end
 		GM.AH.ScanItem(workID, name, function(asks)
 			PQ.Solve(asks, workID)
 		end, workID == PQ.itemID and PQ.itemKey or nil)
@@ -893,7 +940,15 @@ function PQ.Rescan()
 		ui.summary:SetText(GM.CC("warn") .. "auction house is not open|r")
 		return
 	end
-	local mode = (PQ.plan and PQ.plan.mode) or PQ.scanMode
+	-- an armed ITEM itinerary outranks a stale scanMode — replaying
+	-- postscan/cancelscan/shopscan would stomp the mid-route plan the
+	-- rescan was meant to refresh (scan plans refresh through their
+	-- own plan.mode, which still wins here)
+	local mode = PQ.plan and PQ.plan.mode
+	if not mode and not (PQ.plan and PQ.plan.itemID
+			and PQ.stepIndex <= #PQ.plan.steps) then
+		mode = PQ.scanMode
+	end
 	if mode == "postscan" then GM.Auctioning.PostScan() return end
 	if mode == "cancelscan" then GM.Auctioning.CancelScan() return end
 	if mode == "shopscan" then GM.Auctioning.ShoppingScan() return end
@@ -912,7 +967,13 @@ function PQ.Rescan()
 	-- it or its finish lands over this plan (and it would stomp our
 	-- onScanDone slot mid-flight anyway)
 	GM.Auctioning.StopScan()
-	PQ.ScanStart() -- no stale steps armed while the query is out
+	-- a same-item re-solve REFRESHES the armed itinerary — invalidating
+	-- clears it while the query is out, and a failed/throttled solve
+	-- then leaves the player with nothing armed at all
+	if not (PQ.plan and PQ.plan.itemID == workID
+			and PQ.stepIndex <= #PQ.plan.steps) then
+		PQ.ScanStart()
+	end
 	GM.AH.ScanItem(workID, name, function(asks)
 		PQ.Solve(asks, workID)
 	end, (workID == PQ.itemID and PQ.itemKey)
@@ -978,9 +1039,14 @@ function PQ.Solve(asks, workID)
 		minProfitMargin = (tonumber(sOps.belowPct) or 10) / 100,
 		commodity = isCommodity,
 		owned = GM.BagCount(workID) + transit,
-		normal = ev("normal"),
-		minP = ev("min"),
-		maxP = ev("max"),
+		normal = (PQ.mule and PQ.mule.postUnit) or ev("normal"),
+		-- a mule post prices to the OTHER market — the local ops'
+		-- min/max clamps and the faction cut don't apply there
+		minP = not PQ.mule and ev("min") or nil,
+		maxP = not PQ.mule and ev("max") or nil,
+		ahCut = PQ.mule and GM.Venue
+			and GM.Venue.Cut(PQ.mule.house) or nil,
+		fixedPost = PQ.mule ~= nil,
 		postCap = tonumber(aOps.postCap),
 		stackSize = tonumber(aOps.stackSize),
 		undercut = tonumber(ev("undercut")),
@@ -992,7 +1058,8 @@ function PQ.Solve(asks, workID)
 	end
 	if not plan then
 		ui.summary:SetText(GM.CC("warn") .. err .. "|r")
-		PQ.plan = nil
+		-- an armed itinerary survives a failed re-solve — its steps
+		-- were already priced and remain the work in flight
 		PQ.Refresh()
 		return
 	end
@@ -1004,13 +1071,74 @@ function PQ.Solve(asks, workID)
 		step.item = workLink
 		step.commodity = isCommodity
 	end
-	-- X.D venue tag: a confident verdict rides the post steps — the
+	-- X.D venue tag: a mule plan (X-Scan row) is authoritative — buy
+	-- at the route's house, post the advertised price at the other.
+	-- Otherwise a confident verdict rides the post steps — the
 	-- Execute guard warns when the open house disagrees. Advisory
 	-- verdicts stay untagged (they can't carry a verdict)
+	local mule = PQ.mule
 	local venue = GM.Venue and GM.Venue.Best(workID)
-	if venue and venue.conf == "high" then
-		for _, step in ipairs(plan.steps) do
-			if step.kind == "post" then step.house = venue.house end
+	for _, step in ipairs(plan.steps) do
+		if step.kind == "post" then
+			step.house = (mule and mule.house)
+				or (venue and venue.conf == "high" and venue.house)
+		elseif step.kind == "buy" and mule then
+			step.house = mule.buyHouse
+		end
+	end
+	-- book binding: the plan's asks came from THIS market's book —
+	-- buy legs are only executable while it's the open one
+	plan.house = GM.AH.open
+		and (GM.AH.neutralHouse and "neutral" or "faction") or nil
+	-- wrong-book buys: when the route's buy leg lives at the OTHER
+	-- house, this book's asks can't produce honest buy steps for it —
+	-- they'd execute stale or block on the binding. Strip them and
+	-- gate on travel; rescans at the buy house emit the real legs.
+	local openHouse = GM.AH.open
+		and (GM.AH.neutralHouse and "neutral" or "faction")
+	if mule and openHouse and mule.buyHouse
+		and mule.buyHouse ~= openHouse then
+		local kept, dropped = {}, false
+		for _, s in ipairs(plan.steps) do
+			if s.kind == "buy" then dropped = true
+			else tinsert(kept, s) end
+		end
+		if dropped then
+			tinsert(kept, 1, { kind = "note", verb = "TRAVEL",
+				itemID = workID, item = workLink, house = mule.buyHouse,
+				name = "buy leg is at the "
+					.. (mule.buyHouse == "neutral" and "Blackwater"
+						or "faction") .. " AH — travel and rescan" })
+			plan.steps = kept
+		end
+	end
+	-- mail-mode mule: the neutral leg belongs to a 40+ alt — the
+	-- post/cancel legs become a mail send to them, and their listing
+	-- stays as advisory text on the terminal note. The pin carries
+	-- mailTo for X-Scan routes; a plain venue verdict reaches it
+	-- through venue.mailTo. Collect-first ordering comes free from
+	-- the transit block below.
+	local mailAlt = (mule and mule.mailTo)
+		or (venue and venue.mailTo)
+	if mailAlt then
+		local kept, mailed = {}, 0
+		for _, s in ipairs(plan.steps) do
+			if s.kind == "post" or s.kind == "cancel" then
+				mailed = mailed + (s.qty or 0)
+			else tinsert(kept, s) end
+		end
+		if mailed > 0 then
+			tinsert(kept, { kind = "mail", itemID = workID,
+				item = workLink, qty = mailed, to = mailAlt,
+				name = "mail to " .. mailAlt })
+			tinsert(kept, { kind = "note", itemID = workID,
+				name = mailAlt .. " posts at the "
+					.. (((mule and mule.house) or "neutral") == "neutral"
+						and "Blackwater" or "faction") .. " AH · "
+					.. ((mule and mule.postUnit
+						and GM.Money(mule.postUnit))
+						or "advertised price") })
+			plan.steps = kept
 		end
 	end
 	-- goods owed to the bags ride the mailbox — insert a collect step
@@ -1020,7 +1148,8 @@ function PQ.Solve(asks, workID)
 	do
 		local firstPost
 		for i, s in ipairs(plan.steps) do
-			if s.kind == "post" and not firstPost then firstPost = i end
+			if (s.kind == "post" or s.kind == "mail")
+				and not firstPost then firstPost = i end
 		end
 		if firstPost and (firstPost > 1 or transit > 0) then
 			tinsert(plan.steps, firstPost,
@@ -1106,6 +1235,13 @@ local function AdvanceExecutedStep(step)
 			or { qty = 0, base = GM.BagCount(step.itemID) }
 		pb.qty = pb.qty + (step.qty or 1)
 		PQ.pendingBuy[step.itemID] = pb
+		-- take the bought lots off the stored book NOW — until the
+		-- next scan rebuilds it, sup/mb still advertise asks we just
+		-- took, and a re-solve reads them as live supply
+		if GM.AH.BookBuyout then
+			GM.AH.BookBuyout(step.itemID, step.qty or 1,
+				PQ.plan and PQ.plan.itemKey)
+		end
 	end
 	PQ.Dequeue("exec")
 	-- Scan-mode plans don't re-query the book between clicks.
@@ -1200,23 +1336,43 @@ function PQ.ExecuteNext()
 	end
 	local step = PQ.plan and PQ.plan.steps[PQ.stepIndex]
 	if not step then return end
+	-- book binding: a buy leg prices off the book it was scanned
+	-- from — the other market's asks don't exist here, so this is a
+	-- hard block, not a bypassable warn (a post can always post your
+	-- own price "here anyway"; a buy can't buy asks that aren't here)
+	local legHouse = step.house or (PQ.plan and PQ.plan.house)
+	local openHouse = GM.AH.open
+		and (GM.AH.neutralHouse and "neutral" or "faction")
+	if step.kind == "buy" and openHouse and legHouse
+		and legHouse ~= openHouse then
+		GM.Print(GM.CC("warn") .. format(
+			"this leg buys at the %s AH — travel first",
+			legHouse) .. "|r")
+		PQ.venueBlock = format("BUY AT %s",
+			legHouse == "neutral" and "BLACKWATER" or "FACTION")
+		PQ.Refresh()
+		return
+	end
+	PQ.venueBlock = nil
 	-- venue gate: the X.D verdict (post) or the cross-market ask (buy)
 	-- says the OTHER house is the better venue — arm a confirm, the
 	-- second click falls through to the normal loss/budget checks.
 	-- Only fires with the AH open (a house you can't see can't be
 	-- wrong) and only on confident verdicts — advisory reads inform
 	-- the sub-line, they don't hold the button.
-	local vw = GM.Venue and GM.Venue.Warn and GM.Venue.Warn(step,
+	local vw, vwTip = GM.Venue and GM.Venue.Warn
+		and GM.Venue.Warn(step,
 		(PQ.plan and PQ.plan.itemKey
 			and step.itemID == PQ.plan.itemID and PQ.plan.itemKey)
 			or nil)
 	if vw and PQ.venueConfirm ~= PQ.stepIndex then
 		PQ.venueConfirm = PQ.stepIndex
-		PQ.venueWarn = vw
+		PQ.venueWarn, PQ.venueWarnTip = vw, vwTip
 		PQ.Refresh()
 		return
 	end
-	PQ.venueWarn = nil
+	PQ.venueWarn, PQ.venueWarnTip = nil, nil
+	PQ.venueBlock = nil
 	-- expected-loss gate: a "bad" verdict holds the plan until one
 	-- explicit confirm click. Single-item plans only — scan plans have
 	-- their own economics (a cancelscan's ev is 0 by design) and would
@@ -1436,7 +1592,8 @@ function PQ.SkipStep()
 	PQ.budgetConfirm = nil
 	PQ.budgetWarn = nil
 	PQ.venueConfirm = nil
-	PQ.venueWarn = nil
+	PQ.venueWarn, PQ.venueWarnTip = nil, nil
+	PQ.venueBlock = nil
 	local plan = PQ.plan
 	local step = plan and plan.steps[PQ.stepIndex]
 	if step and step.kind == "buy" and not plan.mode then
@@ -1453,9 +1610,11 @@ function PQ.SkipStep()
 				if plan.daysToClear and old > 0 then
 					plan.daysToClear = plan.daysToClear * s.qty / old
 				end
-				-- reprice to the book, TSM-style: cheapest minus undercut
+				-- reprice to the book, TSM-style: cheapest minus undercut.
+				-- A mule post is priced to the OTHER market — the local
+				-- book must not drag it back down
 				local uc = plan.undercut or 0
-				if cheapest and s.unit > cheapest - uc then
+				if cheapest and not PQ.mule and s.unit > cheapest - uc then
 					s.unit = math.max(1, cheapest - uc)
 				end
 				revenue = revenue + floor(s.unit * 0.95) * s.qty
@@ -1555,7 +1714,8 @@ local function DrawChart(entry, itemID)
 	-- axis — dimmed dots+segments so it reads as a sibling opinion,
 	-- never the primary line. Series mode draws its snapshot series;
 	-- anchor mode draws its own references at the same slots.
-	local xscope = GM.XScope and GM.XScope()
+	local xscope = (not (GM.Venue and GM.Venue.Enabled)
+		or GM.Venue.Enabled()) and GM.XScope and GM.XScope()
 	local xent = xscope and itemID
 		and GM.ItemEntryFor and GM.ItemEntryFor(xscope, itemID)
 	local xpts = {}
@@ -1569,7 +1729,9 @@ local function DrawChart(entry, itemID)
 			tinsert(xpts, { x = 1.0, v = xent.p })
 		end
 		if #xpts >= 2 and ui.chart.tipLines then
-			tinsert(ui.chart.tipLines, "faint line: neutral market")
+			tinsert(ui.chart.tipLines, "faint line: "
+				.. (GM.XHouse and GM.XHouse() or "neutral")
+				.. " market")
 		end
 	elseif not seriesMode and xent then
 		if xent.hist then tinsert(xpts, { x = 0.05, v = xent.hist }) end
@@ -1657,24 +1819,39 @@ local function DrawChart(entry, itemID)
 			GM.Money(xpts[#xpts].v), "textDim", 10, "RIGHT")
 	end
 
+	-- faction colors: Blackwater is always goblin gold; a faction
+	-- book carries the player's banner — Alliance blue, Horde red.
+	-- Per-scope, not per-line: standing at a goblin house swaps
+	-- which series is primary and which is the sibling opinion
+	local function VenKey(house)
+		if house == "neutral" then return "accent" end
+		local f = GM.Faction()
+		return (f == "Horde" and "horde")
+			or (f == "Alliance" and "alliance") or "accent"
+	end
+	local priKey = VenKey(GM.MarketFaction() == "Neutral"
+		and "neutral" or "faction")
+	local xKey = VenKey(GM.XHouse and GM.XHouse() or "neutral")
+
 	-- the second opinion paints UNDER the primary line
 	for i = 2, #xpts do
 		Segment(ui.chart, xpts[i - 1].px, xpts[i - 1].py,
-			xpts[i].px, xpts[i].py, "textDim")
+			xpts[i].px, xpts[i].py, xKey)
 	end
 	for i, p in ipairs(xpts) do
 		if not seriesMode or i == 1 or i == #xpts then
-			Dot(ui.chart, p.px, p.py, 3, "textDim")
+			Dot(ui.chart, p.px, p.py, 3, xKey)
 		end
 	end
 	for i = 2, #pts do
-		Segment(ui.chart, pts[i - 1].px, pts[i - 1].py, pts[i].px, pts[i].py)
+		Segment(ui.chart, pts[i - 1].px, pts[i - 1].py, pts[i].px, pts[i].py,
+			priKey)
 	end
 	for i, p in ipairs(pts) do
 		local endpoint = i == 1 or i == #pts
 		local hot = (seriesMode and i == #pts) or p.tag == "est"
 		if not seriesMode or endpoint then
-			Dot(ui.chart, p.px, p.py, hot and 5 or 4, hot and "accent" or "textDim")
+			Dot(ui.chart, p.px, p.py, hot and 5 or 4, hot and priKey or "textDim")
 			-- the latest price anchors in the gutter at its own y —
 			-- never centered on the dot, never bleeding the plot
 			if hot then
@@ -1704,7 +1881,8 @@ local function DrawChart(entry, itemID)
 		-- provenance, never folded into the primary readouts
 		local xm = xent and (xent.mkt or xent.mb)
 		if xm then
-			tinsert(reads, "neutral " .. GM.Money(xm)
+			tinsert(reads, (GM.XHouse and GM.XHouse() or "neutral")
+				.. " " .. GM.Money(xm)
 				.. (xent.vel and xent.vel > 0
 					and " · vel "
 						.. (GM.VelRate and GM.VelRate(xent.vel)
@@ -1845,23 +2023,34 @@ end
 function PQ.Refresh(vm)
 	PQ._refreshes = (PQ._refreshes or 0) + 1
 	Build()
-	if GM.View.Refresh then GM.View.Refresh("market") end
+	if GM.View.Refresh then GM.View.Refresh("crafting") end
 	vm = vm or Data()
 	-- the WRIT action rides only captures that came from another
 	-- player's chat link — id-match on the current target plus a
 	-- freshness TTL, so a stale capture can't arm a later target
+	local writArmed
 	if ui.writNode then
 		local lf = GM.LinkFrom
-		local armed = lf and lf.id == PQ.itemID
+		writArmed = lf and lf.id == PQ.itemID
 			and (time() - (lf.t or 0)) < 120
-		ui.writNode:SetVisible(armed and true or false)
-		if armed then
+		ui.writNode:SetVisible(writArmed and true or false)
+		if writArmed then
 			ui.writBtn.text:SetText("WRIT » "
 				.. (lf.char:match("^[^-]+") or lf.char))
 		else
 			ui.writPop:Hide()
 		end
 	end
+	-- the scan buttons are AH-bound — all three gate on GM.AH.open
+	-- and just print "open the auction house first" otherwise; the
+	-- AH window's own toolbar carries the in-window copies. The
+	-- whole strip collapses when neither an open house nor a writ
+	-- target gives it anything to do
+	local ahOpen = vm.ahOpen and true or false
+	if ui.postScanNode then ui.postScanNode:SetVisible(ahOpen) end
+	if ui.cancelScanNode then ui.cancelScanNode:SetVisible(ahOpen) end
+	if ui.fullScanNode then ui.fullScanNode:SetVisible(ahOpen) end
+	if ui.actRow then ui.actRow:SetVisible(ahOpen or writArmed) end
 	-- home mode: dashboard panels replace the plan inspector
 	if ui.home then
 		local h = PQ.homeMode
@@ -2017,13 +2206,19 @@ function PQ.Refresh(vm)
 				or step.kind == "destroy" and "VENDOR"
 				or step.kind == "vendsell" and "SELL"
 				or step.kind == "vendbuy" and "VENDOR" or "BUY")
+			-- venue tag: mule routes and confident verdicts name the
+			-- house this leg belongs to — the plan reads "BUY ·
+			-- FACTION / POST · BLACKWATER" instead of trusting memory
+			local tag = step.house and (GM.CC("textDim") .. " · "
+				.. (step.house == "neutral" and "BLACKWATER"
+					or "FACTION") .. "|r") or ""
 			if active then
-				row.act:SetText(GM.CC("accent") .. verb .. " ▶|r")
+				row.act:SetText(GM.CC("accent") .. verb .. " ▶|r" .. tag)
 			else
 				row.act:SetText(GM.CC(step.kind == "post" and "pos"
 					or step.kind == "cancel" and "warn"
 					or step.kind == "vendbuy" and "accent"
-					or step.kind == "skip" and "textDim" or "text") .. verb .. "|r")
+					or step.kind == "skip" and "textDim" or "text") .. verb .. "|r" .. tag)
 			end
 			if PQ.plan.mode then
 				-- live lookup FIRST: the emit bakes "item N" into
@@ -2152,11 +2347,12 @@ function PQ.Refresh(vm)
 			ui.exec.text:SetText(pcPending.sent and "PURCHASE PENDING"
 				or pcPending.marketAsk and "QUOTE · ASK BOOK"
 				or pcMatch and "REQUESTING QUOTE…" or "QUOTE · OTHER ITEM")
+		elseif PQ.venueBlock then
+			ui.exec.text:SetText(PQ.venueBlock)
 		elseif PQ.venueWarn then
 			ui.exec.text:SetText(PQ.venueWarn .. " · CONFIRM")
 		elseif PQ.budgetWarn then
-			ui.exec.text:SetText("OVER BUDGET −" ..
-				GM.Money(PQ.budgetWarn) .. " · CONFIRM")
+			ui.exec.text:SetText("OVER BUDGET · CONFIRM")
 		elseif badPlan then
 			ui.exec.text:SetText("EXPECTED LOSS · CONFIRM")
 		else
@@ -2182,7 +2378,7 @@ function PQ.Refresh(vm)
 				or kind == "note" and (curStep.recipeID
 					and format("CRAFT · %d/%d", curStep.crafted or 0,
 						curStep.qty or 1)
-					or "DONE")
+					or (curStep.verb == "TRAVEL" and "ARRIVED" or "DONE"))
 				or kind == "fetch" and format("FETCH · %d/%d",
 					GM.Banking and GM.Banking.FetchDone
 						and GM.Banking.FetchDone(curStep) or 0,
@@ -2195,6 +2391,17 @@ function PQ.Refresh(vm)
 				or kind == "vendbuy" and "VENDOR NEXT"
 				or kind == "buy" and "BUY NEXT" or "EXECUTE NEXT STEP"
 			ui.exec.text:SetText(verb)
+		end
+		-- shrink a label that outruns the button: GetStringWidth
+		-- under-measures Montserrat bold on this client (Dashboard's
+		-- VerifyFit comment), so add headroom before trusting it
+		do
+			local fs = ui.exec.text
+			fs:SetTextHeight(12)
+			local w = (fs.GetStringWidth and fs:GetStringWidth() or 0) * 1.08
+			if w > 182 then
+				fs:SetTextHeight(math.max(9, floor(12 * 182 / w)))
+			end
 		end
 		-- vendor steps (buy/sell/junk) gate on the merchant frame
 		-- the same way buy/post/cancel gate on GM.AH.open
@@ -2246,12 +2453,38 @@ local mev = CreateFrame("Frame")
 pcall(mev.RegisterEvent, mev, "MERCHANT_SHOW")
 pcall(mev.RegisterEvent, mev, "MERCHANT_UPDATE")
 pcall(mev.RegisterEvent, mev, "MERCHANT_CLOSED")
+pcall(mev.RegisterEvent, mev, "AUCTION_HOUSE_SHOW")
+pcall(mev.RegisterEvent, mev, "AUCTION_HOUSE_CLOSED")
 pcall(mev.RegisterEvent, mev, "BAG_UPDATE_DELAYED")
 pcall(mev.RegisterEvent, mev, "PLAYER_REGEN_DISABLED")
 pcall(mev.RegisterEvent, mev, "PLAYER_REGEN_ENABLED")
 mev:SetScript("OnEvent", function(_, e)
 	if e == "BAG_UPDATE_DELAYED" then
 		CheckVendorBuy(CurrentVendorBuy())
+		return
+	end
+	if e == "AUCTION_HOUSE_SHOW" then
+		-- a TRAVEL step completes itself when its destination house
+		-- opens: the buy legs it gated re-emit from the right book on
+		-- the rescan. Beat-delayed so AH.lua's open-house mirror
+		-- lands first (its handler may run after ours on the event)
+		GM.Time.After(0.3, function()
+			local pl = PQ.plan
+			local s = pl and pl.steps[PQ.stepIndex]
+			if s and s.kind == "note" and s.verb == "TRAVEL" and s.house
+				and PQ.itemID == pl.itemID and GM.AH.open
+				and s.house == (GM.AH.IsNeutralHouse()
+					and "neutral" or "faction")
+			then PQ.Rescan() end
+		end)
+		return
+	end
+	if e == "AUCTION_HOUSE_CLOSED" then
+		-- AH.lua flips GM.AH.open in its own handler — ordering vs
+		-- ours isn't guaranteed, so re-check on a beat (the same
+		-- race the merchant events carry below)
+		PQ.Refresh()
+		GM.Time.After(0.3, function() PQ.Refresh() end)
 		return
 	end
 	-- combat locks input to addon frames on this client — a dead
@@ -2291,3 +2524,32 @@ GM.View.Register("planner", { class = "pinned",
 	Data = function(...) return Data(...) end,
 	Refresh = function(...) return PQ.Refresh(...) end,
 	IsShown = function(...) return PQ.IsShown(...) end })
+
+-- ============ options ============
+-- the solve's three knobs — the plan window owns the tuning that
+-- shapes its own steps (Reset reads the same prefs for its signal)
+GM.Options.Register("general", {
+	label = "Risk budget (% of gold)", kind = "num", order = 1,
+	get = function()
+		return floor((GM.Model.Pref("riskBudget") or 0) * 100 + 0.5)
+	end,
+	set = function(v)
+		GM.Model.SetPref("riskBudget", max(0, min(1, v / 100)))
+	end,
+})
+GM.Options.Register("general", {
+	label = "Min profit margin (%)", kind = "num", order = 2,
+	get = function()
+		return floor((GM.Model.Pref("minProfitMargin") or 0) * 100 + 0.5)
+	end,
+	set = function(v)
+		GM.Model.SetPref("minProfitMargin", max(0, v / 100))
+	end,
+})
+GM.Options.Register("general", {
+	label = "Max days to clear", kind = "num", order = 3,
+	get = function() return GM.Model.Pref("maxDaysToClear") or "" end,
+	set = function(v)
+		GM.Model.SetPref("maxDaysToClear", max(1, floor(v)))
+	end,
+})

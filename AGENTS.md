@@ -83,16 +83,70 @@ Primary data = the in-house book feed below.
   RESCAN re-reads the ladder instead of re-solving. Target =
   max(anchor, basis x (1 + minProfitMargin)). Prefs `resetStaleDays`
   (3) / `resetDefendPct` (0.02) edit in the panel footer.
-- **TSM-backend merge precedence** (per scope, inside `cmd_book`):
-  TSM-only fields (`hist`/`recent`/`rmkt`/`rhist`/`rsale`/`rsalep`)
-  always come from the feed; book-only fields (`mbx`/`n`)
-  always come from scans; shared fields (`mb`/`sup`/`p`/`mkt`/`vel`)
-  follow freshness — fresher **book** (`latest_t >= realmAge`) wins
-  them outright, fresher **feed** wins but book values still fill
-  gaps where the feed has nothing for that item. Scope `dataAge` =
-  `max(book t, realmAge)`. This is what the user meant by "backend =
-  source of truth when most current, active full scan = authority
-  when current."
+- **TSM-backend merge precedence** (per scope, inside `cmd_book`) —
+  **the feed is demoted to coverage-filler** (2026-12-09): a book
+  row is the market of record for every field it produces —
+  `mbx`/`mbx2`/`n`/`mb`/`sup`/`p`/`mkt`/`vel`/`hist`/`recent`/
+  `rsale`/`rsalep` all overlay the feed row unconditionally when
+  non-nil; the feed survives only on fields the book didn't produce
+  (`p10`/`p90` band) and whole rows for items the book never saw.
+  `veln` rides only with OUR measured vel. The old freshness war
+  (`latest_t >= realmAge`) let a stale feed overwrite live book
+  values — gone. Book rows also bound `p`/`mkt`/`recent` at 3× the
+  observed non-own wall via `_obs_wall` (`mbx2` preferred); `hist`
+  stays uncapped (high-series + low-wall is also the dump/reversion
+  shape reset signals need). History folds `mbx` (ex-own) — `mb`
+  wrote the player's own posts into the series as "the market"
+  (own-post poison). Scope `dataAge` = `max(book t, realmAge)`;
+  `for_release` no longer requires AppData — missing/settling feed
+  degrades to a book-only emit with a warning, it doesn't fail.
+- **ML pipeline (`brain/ml/`)**: `ml-train` (train.py), `ml-sweep`
+  (sweep.py), `proof.py` — dev-tree only, never on the watcher path
+  (`_run_ml_train` lazy-imports; a test asserts the watcher stays
+  stdlib). **Backends**: `--backend numpy` uses `ml/npnet.py`, the
+  owned trainer reproducing torch's math (U(±1/√fan_in) init, Adam
+  b1 .9/b2 .999, BCE-logits + sorted-pinball, masked MSE) — no torch
+  dependency; `torch` remains the reference backend. Model `fit()`
+  takes `hyper=` ({hidden, lr, epochs, batch, taus, drop, conformal})
+  — `hidden` may be a list for sweep depth-probing but the artifact
+  contract ships exactly two matrices (one hidden layer).
+  **Artifact carries its conformal params**: `weights.value.conformal
+  {rank,min,max,window}` — Predictor + backtest.evaluate honor them,
+  absent = the module constants. **Provenance** (`ml/provenance.py`):
+  every train stamps `art['provenance']` (code_rev+dirty, backend,
+  device, data window). **The artifact is named Gallywix** —
+  `export.CODENAME` rides `art['codename']`, `provenance.codename`,
+  and every ledger entry (pure metadata; watcher ignores unknown
+  fields). **Reports live in the Second Brain** —
+  `reports_dir()` = `D:\Second Brain\Projects\GoblinMind\ml\` when
+  the vault is mounted, else `brain/ml/`: report.md/proof.md/
+  sweep.md + `proofs/` snapshots (`<stem>-<trained_t>.md`) and the
+  append-only `ledger.jsonl`. The repo carries no report copies;
+  `package-release.py` sources the latest from the vault.
+  `train.run(..., record=False)` opts out (tests). Value fit data
+  ends ~25% before the timeline (calibration reserve + held-out
+  tail) — retrain decisions live on that boundary. Demand
+  elasticity: within-item first-diff estimate `e_raw` records the
+  raw slope (+0.235 on 12/10 data — composition confounding, not a
+  demand curve) clipped to `(-4,0]` → 0 = honestly flat curve.
+- **Second-market (neutral AH) side**: `GM.Venue` owns the goblin
+  market layer — `V.Cut` (5% faction / 15% goblin), `V.Best`
+  (venue verdict), `V.Spreads` (X-Scan mule routes), `V.Warn`
+  (armed-step house-mismatch), `sellRef` (achievable sell = model
+  capped at the non-own ask wall). **One pref owns the side**:
+  `V.Enabled()` = `Pref("neutralAH") ~= false` (General tab
+  toggle) — off means `GM.XEntry` returns nil (tooltip line,
+  MarketUI sibling chips die at the source), `V.Spreads` returns
+  {}, `V.Best` never verdicts the sibling. **Access gate**:
+  `V.Access()` = `"self"|"mail"|nil` — the goblin houses need
+  40+ or physical presence; below that a registered 40+ alt
+  (`db.chars[ck].lvl`, stamped by `Budgets.StampChar`) opens the
+  "mail" path: the alt works the neutral leg — routes keep only
+  sell-at-neutral dirs (remote buys can't be driven from this
+  seat), postage (30c/stack-slot) comes off the route total, and
+  the plan's post legs become `mail` steps to the alt + a
+  terminal note. `V.Spreads`' cache key folds enabled+access so a
+  pref flip or level-up can't serve stale routes.
 - **MapWise world-map overlays**: draw on `WorldMapFrame:GetCanvas()` in a host frame, but do NOT use a fixed `canvas+N` or a named layer — MapWise re-levels its terrain AND reveal siblings dynamically (past ~510). Chase the **topmost canvas child** (excluding our own host) every refresh; chasing `ForeverAtlasTerrainLayer`+1 lost the race to a re-leveled sibling — the "icons show on unexplored parchment, vanish on explored zones" inverse bug.
 - **Forever navigation model** (`G.NavTo`/`NavDrawMarker`): `C_Navigation` only *projects* the one super-tracked target — it renders nothing. The world marker is our own UIParent frame anchored to `C_Navigation.GetFrame():GetCenter()` per tick (the MapWise ring trick). `GetTargetState()==0` is Forever's quirk ("Invalid even with a live projected target") — gate on `HasValidScreenPosition`+`GetCenter`, not the state. `GetUserWaypoint().position` is a **plain {x,y} table** here (not a GetXY vector — `NavWaypoint` handles both). `showInGameNavigation` cvar is absent (GetCVar→nil, don't error-handle it). **A `Line` endpoint may not anchor to the protected nav frame** (`SetEndPoint: Not allowed to depend on Frame`) — `SetPoint` to it is fine; absolute UIParent coords are the workaround for lines. OnUpdate draw code must be pcall'd — a throwing ticker is an error storm (`navErr`/`routeErr` print once per distinct error, clear on success).
 - **Panel header collisions**: `ColPanel`/`Panel` put a `count`
@@ -198,9 +252,13 @@ Primary data = the in-house book feed below.
     fallback keeps direct callers working. Converted: tasks,
     bank, gbank, mail, vendor, crafting, auctions, destroy.
     **After any UI-string pass run `python
-    scripts\extract-lkeys.py`** — labels reaching `LT`/`L()`
-    with no literal `L("x")` site warn "unregistered L key"
-    until the enUS table regenerates.
+    scripts\extract-lkeys.py`** — `L()` **self-registers**
+    first-sight keys (identity mapping into the locale table,
+    deduped into `ctx._autoL`) so the lookup can never warn twice.
+    `/goblin lkeys` dumps the session's auto-registered keys (merge
+    into enUS.lua); `/goblin lstrict` re-enables warnings for dev.
+    Literal sites still matter — they keep keys translatable and
+    extractor-visible.
   - **`GM.Model`** (Model.lua): the view layer's data front door.
     `Item/Price/ItemName/Gold/Posted/Receivable/Mine/Bids/
     Wealth/WealthHist/Chars/CharKey/Accounts/TxFor` delegate to

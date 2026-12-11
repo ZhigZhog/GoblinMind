@@ -459,11 +459,18 @@ local function P_XMarket(t, id)
 	local x = GM.XEntry and GM.XEntry(id, CtxKey(id))
 	local v = x and (x.mkt or x.p or x.mb)
 	if not v then return end
-	t:AddTextLine("Neutral market", GM.CC("textDim") .. MoneyFmt(v)
+	local e = GM.ItemEntry and GM.ItemEntry(id, CtxKey(id))
+	local suspect = GM.Venue and GM.Venue.SuspectSell
+		and GM.Venue.SuspectSell(id, v, e and (e.mkt or e.p))
+	t:AddTextLine(((GM.XHouse and GM.XHouse() or "neutral") == "neutral"
+			and "Neutral" or "Faction") .. " market",
+		GM.CC("textDim") .. MoneyFmt(v)
 		.. (x.vel and x.vel > 0
 			and (" · vel " .. (GM.VelRate and GM.VelRate(x.vel)
 				or x.vel) .. "/d")
-			or "") .. "|r")
+			or "")
+		.. (suspect and (GM.CC("warn") .. " · laundering?|r") or "")
+		.. "|r")
 end
 
 local function P_Reset(t, id)
@@ -728,8 +735,8 @@ local function BuildSections()
 					gloss = "Average over a longer stretch (up to 60 days on TSM data, 14 on your own scans).",
 					fn = P_Historical },
 				{ key = "xMarket", module = "AuctionDB", set = true, default = true,
-					label = "Neutral market",
-					gloss = "The goblin (neutral) auction house's own market price and sales rate. Shown dimmed — a second opinion, not the faction price.",
+					label = "Cross-market",
+					gloss = "The other auction house's own market price and sales rate — neutral at your faction AH, faction at a goblin house. Shown dimmed — a second opinion, not the local price.",
 					fn = P_XMarket },
 				{ key = "altMinBuyout", module = "AuctionDB", set = true, default = false, hidden = true, fn = function() end },
 				{ key = "altMarketValueRecent", module = "AuctionDB", set = true, default = false, hidden = true, fn = function() end },
@@ -1396,3 +1403,36 @@ elseif GameTooltip then
 		end
 	end)
 end
+
+-- ============ options ============
+GM.Options.Register("general", {
+	label = "Show beside tooltip", kind = "bool", col = 2, order = 2,
+	-- the stored flag is INVERTED (embeddedTooltip=true embeds
+	-- into the native tip); the checkbox reads as "side panel"
+	get = function()
+		return not (GM.Model.Pref("tooltip") or {}).embeddedTooltip
+	end,
+	set = function(v) TT.SetOption("embeddedTooltip", nil, not v) end,
+})
+GM.Options.Register("general", {
+	label = "Show on modifier", kind = "cycle", col = 2, order = 3,
+	get = function()
+		return (GM.Model.Pref("tooltip") or {}).tooltipShowModifier
+			or "none"
+	end,
+	set = function(v)
+		TT.SetOption("tooltipShowModifier", nil, v)
+	end,
+	domain = { "none", "alt", "ctrl" },
+	display = { none = "always", alt = "hold Alt", ctrl = "hold Ctrl" },
+})
+GM.Options.Register("general", {
+	label = "Price format", kind = "cycle", col = 2, order = 4,
+	get = function()
+		return (GM.Model.Pref("tooltip") or {}).tooltipPriceFormat
+			or "text"
+	end,
+	set = function(v) TT.SetOption("tooltipPriceFormat", nil, v) end,
+	domain = { "text", "icon" },
+	display = { text = "text", icon = "coin icons" },
+})

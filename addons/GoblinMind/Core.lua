@@ -25,7 +25,9 @@ end
 GM.frame = CreateFrame("Frame")
 pcall(GM.frame.RegisterEvent, GM.frame, "ADDON_LOADED")
 pcall(GM.frame.RegisterEvent, GM.frame, "PLAYER_LOGIN")
-GM.frame:SetScript("OnEvent", function(_, event, arg1)
+pcall(GM.frame.RegisterEvent, GM.frame, "ADDON_ACTION_FORBIDDEN")
+pcall(GM.frame.RegisterEvent, GM.frame, "ADDON_ACTION_BLOCKED")
+GM.frame:SetScript("OnEvent", function(_, event, arg1, arg2)
 	if event == "ADDON_LOADED" and arg1 == addonName then
 		GoblinMindSettings = GoblinMindSettings or {}
 		ApplyDefaults(GoblinMindSettings, DEFAULTS)
@@ -56,6 +58,12 @@ GM.frame:SetScript("OnEvent", function(_, event, arg1)
 		-- second shot after Prewarm once the client is fully up
 		if GM.FixupFonts then GM.Time.After(1, GM.FixupFonts) end
 		GM.Print("loaded — /goblin for the plan window")
+	elseif event == "ADDON_ACTION_FORBIDDEN"
+		or event == "ADDON_ACTION_BLOCKED" then
+		-- the generic toast hides which addon erred and what it
+		-- tried — the event args name both (addon, protected fn)
+		GM.Print(GM.CC("err") .. event .. ": " .. tostring(arg1)
+			.. " tried " .. tostring(arg2) .. "|r")
 	end
 end)
 
@@ -476,6 +484,20 @@ end)
 Cmd("status", function()
 	if GM.Mesh and GM.Mesh.Status then GM.Mesh.Status() end
 end)
+-- runtime-registered L keys: L() self-registers misses, so this
+-- dumps what extract-lkeys couldn't see — merge into enUS.lua
+Cmd("lkeys", function()
+	if not (GM.ui and GM.ui.AutoKeys) then return end
+	local keys = GM.ui:AutoKeys()
+	GM.Print(format("lkeys: %d auto-registered", #keys))
+	for _, k in ipairs(keys) do GM.Print("  " .. k) end
+end)
+Cmd("lstrict", function()
+	if not GM.ui then return end
+	GM.ui.strictL = not GM.ui.strictL
+	GM.Print("lstrict " .. (GM.ui.strictL and "on — new keys warn"
+		or "off — new keys register silently"))
+end)
 -- live mesh verification counters — reset opens a clean window so
 -- a two-install test reads only its own traffic
 Cmd("meshprobe", function(arg)
@@ -607,9 +629,7 @@ Cmd("fontcheck", function()
 			pair[1], tostring(ok), tostring(w)))
 	end
 end, true)
-local function ToggleShopping() GM.View.Toggle("market") end
-Cmd("shop", ToggleShopping, { prefix = true, help = "Open Shopping (listings and profitable crafts)" })
-Cmd("market", ToggleShopping, { prefix = true, help = "Legacy alias for /goblin shop" })
+Cmd("warehouse", function() GM.Banking.WarehousingScan() end, true)
 Cmd("warehouse", function() GM.Banking.WarehousingScan() end, true)
 Cmd("bankdebug", function()
 	GM.Banking.debug = not GM.Banking.debug
@@ -1318,8 +1338,21 @@ function GM.XFaction()
 	return "Neutral"
 end
 
+-- The OTHER market's scope — position-aware: the neutral scope
+-- normally, the FACTION scope while standing at a goblin house (the
+-- active scope IS -Neutral there — comparing the market to itself
+-- manufactured phantom verdicts/spreads until X.D caught it). nil
+-- when no sibling market exists — never the own scope.
 function GM.XScope()
-	return GM.ScopeFac(GM.XFaction())
+	local s = GM.ScopeFac(GM.MarketFaction() == "Neutral"
+		and GM.Faction() or "Neutral")
+	if s and s ~= GM.Scope() then return s end
+end
+
+-- The sibling venue's house name for labels — "neutral" normally,
+-- "faction" standing at a goblin house. One semantic, one accessor.
+function GM.XHouse()
+	return GM.MarketFaction() == "Neutral" and "faction" or "neutral"
 end
 
 -- Emitted items for an arbitrary scope. The active scope keeps the
@@ -1421,8 +1454,7 @@ local itemEntry = GM.BucketMemo(function(key)
 		local s = GM.db and GM.db.books and GM.db.books[scope]
 		local be = s and s.items
 			and (s.items[bkKey or itemID]
-				or s.items[tostring(bkKey or itemID)]
-				or (bk and s.items[bk]))
+				or s.items[tostring(bkKey or itemID)])
 		if be then
 			book = { mb = be.mb,
 				mbx = be.mbx == -1 and math.huge or be.mbx,
@@ -1499,8 +1531,12 @@ end
 -- Second-opinion read: the cross-faction (neutral) market's row for
 -- the same item. nil when no neutral scope exists in this emit —
 -- surfaces render "no neutral data", never an inherited faction
--- number.
+-- number. nil too when the neutral side is switched off — "no
+-- sibling read" IS the projection's truth then.
 GM.XEntry = function(itemID, keyOrBk)
+	if GM.Venue and GM.Venue.Enabled and not GM.Venue.Enabled() then
+		return nil
+	end
 	local sc = GM.XScope and GM.XScope()
 	return sc and GM.ItemEntryFor(sc, itemID, keyOrBk)
 end

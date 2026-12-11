@@ -964,6 +964,25 @@ def ledger_sells(bychar):
                        int(row.get('q') or 1), row.get('u'))
 
 
+def ledger_failures(bychar):
+    """Per-transaction UNSOLD truth — expire/cancel rows journaled by
+    the addon's mail scan and AuctionExpired/Removed notifications.
+    x.ask carries the asking price that failed (when the enum row was
+    still in the cache), so the dataset knows WHICH price didn't
+    clear, not just that a listing came back. Yields
+    (char_key, itemID, ts, qty, kind, ask)."""
+    for ck, char in bychar.items():
+        tx = (char or {}).get('transactions') or {}
+        for row in (tx.values() if isinstance(tx, dict) else tx):
+            if (isinstance(row, dict)
+                    and row.get('ty') in ('expire', 'cancel')
+                    and row.get('i')):
+                x = row.get('x') or {}
+                yield (ck, int(row['i']), int(row.get('t') or 0),
+                       int(row.get('q') or 1), row['ty'],
+                       x.get('ask') if isinstance(x, dict) else None)
+
+
 def canon_scopes(scopes):
     """{scope: canonical scope}. On Forever GetNormalizedRealmName can
     answer "", so GM.Scope() writes '-Alliance' while the realm's own
@@ -1352,6 +1371,19 @@ def _market_value(samples, now):
             hi = i
     mid = w[lo:hi] or w
     return int(sum(x * p for x, p in mid) / sum(x for x, _ in mid))
+
+
+def _obs_wall(e):
+    """The item row's observed non-own ask wall: mbx2 preferred (the
+    price behind a lone dump lot — one cheap bait re-anchors nothing),
+    mbx next, mb last. mbx=-1 means own-only asks — the player's own
+    price is no market read, so there is no bound."""
+    wall = e.get('mbx2')
+    if not isinstance(wall, (int, float)) or wall <= 0:
+        wall = e.get('mbx')
+    if not isinstance(wall, (int, float)) or wall <= 0:
+        wall = None if e.get('mbx') == -1 else e.get('mb')
+    return wall if isinstance(wall, (int, float)) and wall > 0 else None
 
 
 def _sv_root(path, root=None):
@@ -1887,27 +1919,82 @@ def _port_open(host, port, timeout=2):
         return False
 
 
+def _health_ok(host, port, timeout=4):
+    """A listener that accepts TCP but never answers HTTP is a zombie
+    (frozen console / dead stderr pipe) — the port alone says
+    nothing. Any response bytes mean a live HTTP service; we don't
+    care which one."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as s:
+            s.settimeout(timeout)
+            s.sendall(b'GET /v1/health HTTP/1.0\r\nHost: x\r\n\r\n')
+            return bool(s.recv(64))
+    except OSError:
+        return False
+
+
+def _kill_port_owner(port):
+    """Kill the PID owning :port's listener so a zombie releases the
+    bind. Windows-only — netstat -ano's last column is the PID."""
+    if os.name != 'nt':
+        return False
+    try:
+        out = subprocess.check_output(
+            ['netstat', '-ano'], text=True, timeout=15,
+            creationflags=subprocess.CREATE_NO_WINDOW)
+        killed = False
+        for ln in out.splitlines():
+            p = ln.split()
+            if (len(p) >= 5 and p[0] == 'TCP'
+                    and p[1].endswith(':%d' % port)
+                    and p[3] == 'LISTENING'):
+                subprocess.check_call(
+                    ['taskkill', '/F', '/PID', p[4]],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=subprocess.CREATE_NO_WINDOW)
+                killed = True
+        return killed
+    except Exception as e:
+        LOG.warning('zombie listener kill on :%d failed: %s', port, e)
+        return False
+
+
 def _maybe_start_local_backend(cfg, err):
     """'Run goblin_brain.py once' is the whole manual story — so when
     the configured backend URL is loopback but refuses connections,
     and goblin_server.py sits beside this script, spawn it ourselves.
     Never fires for remote URLs (that host is someone else's machine)
     and gives up for the rest of the run if a spawned server doesn't
-    open the port (e.g. the port is squatted by something else)."""
-    reason = getattr(err, 'reason', err)
-    if not isinstance(reason, ConnectionRefusedError):
-        return
+    answer (e.g. the port is squatted by something else). A listener
+    that accepts but never responds is a zombie — killed first so
+    the respawn can bind."""
     if _BE_SPAWN['gave_up'] or time.time() - _BE_SPAWN['at'] < 120:
         return
+    reason = getattr(err, 'reason', err)
+    refused = isinstance(reason, ConnectionRefusedError)
     parts = urllib.parse.urlparse(cfg.get('url') or '')
     host = parts.hostname or ''
     if host not in ('127.0.0.1', 'localhost', '::1'):
+        return
+    port = parts.port or 8765
+    zombie = (not refused and _port_open(host, port)
+              and not _health_ok(host, port))
+    if not (refused or zombie):
         return
     d = os.path.dirname(os.path.abspath(__file__))
     srv = os.path.join(d, 'goblin_server.py')
     if not os.path.exists(srv):
         return
     _BE_SPAWN['at'] = time.time()
+    if zombie:
+        LOG.warning('backend %s listens but never answers — zombie, '
+                    'killing the listener before respawn',
+                    cfg.get('url'))
+        if not _kill_port_owner(port):
+            _BE_SPAWN['gave_up'] = True
+            return
+        time.sleep(1)
     port = parts.port or 8765
     LOG.info('backend %s is loopback but refused — auto-starting '
              'local goblin_server on :%d', cfg.get('url'), port)
@@ -1937,11 +2024,11 @@ def _maybe_start_local_backend(cfg, err):
         _BE_SPAWN['gave_up'] = True
         return
     time.sleep(2)
-    if _port_open(host, port):
+    if _health_ok(host, port):
         LOG.info('local backend is up on :%d', port)
     else:
-        LOG.warning('local backend spawn did not open :%d — not '
-                    'retrying this run', port)
+        LOG.warning('local backend spawn did not answer on :%d — '
+                    'not retrying this run', port)
         _BE_SPAWN['gave_up'] = True
 
 
@@ -2993,7 +3080,18 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 # idempotent — a re-run on the same flush must not
                 # double-count the snapshot
                 if not any(r and r[0] == snap_t for r in rec):
-                    rec.append([snap_t, e.get('mb'), e.get('sup'),
+                    # the price series is mbx — the cheapest ask
+                    # EXCLUDING the player's own. mb is own-inclusive,
+                    # so the player's posts write their asking price
+                    # into history as "the market" and _market_value
+                    # learns it back (60 posts at ~1g taught
+                    # "squid = 1g" while real asks sat at 11s).
+                    # mbx=-1 = own-only wall: no non-own read exists,
+                    # so the price stays nil rather than record own
+                    _pr = e.get('mbx')
+                    if not isinstance(_pr, (int, float)) or _pr <= 0:
+                        _pr = None if _pr == -1 else e.get('mb')
+                    rec.append([snap_t, _pr, e.get('sup'),
                                 e.get('n')])
     if not for_release:
         tier_book_hist(hist, int(now))
@@ -3016,6 +3114,22 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             v = vel.setdefault(s, {})
             v[iid] = v.get(iid, 0) + qty
 
+    # failed listings per scope — expired/cancelled quantities over the
+    # same window. The addon's planner already divides suggestions by
+    # fails-since-last-sale; expn gives the emit + datasets the raw
+    # measure (x.ask = the price that didn't clear, in the txn stream)
+    fails = {}
+    for ck, iid, t, qty, _kind, _ask in ledger_failures(ledger_bychar):
+        if now - t >= VEL_DAYS * 86400:
+            continue
+        crealm = ck.rsplit('-', 1)[-1] if '-' in ck else ''
+        targets = [s for s in books_by_scope
+                   if _norm(s.rsplit('-', 1)[0])
+                   == _norm(crealm)] or list(books_by_scope)
+        for s in targets:
+            f = fails.setdefault(s, {})
+            f[iid] = f.get(iid, 0) + qty
+
     # clobber guard: a parse that found no books means the SV was
     # read mid-write, the addon migrated formats, or the player just
     # hasn't scanned yet — refuse to overwrite a populated DB
@@ -3037,19 +3151,29 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     tsm_realm_age = tsm_region_age = 0
     if os.path.basename(sv_arg).lower() != 'goblinmind.lua' \
             and os.path.exists(sv_arg):
+        # feed is a coverage-filler, not a source of record — a torn
+        # or settling AppData degrades to a book-only emit rather
+        # than failing the release
+        settled = True
         if for_release:
             before = os.stat(sv_arg)
-            if time.time() - before.st_mtime < APPDATA_SETTLE_SECONDS:
-                raise ValueError(f'AppData.lua is still settling; retry after '
-                                 f'{APPDATA_SETTLE_SECONDS} seconds: {sv_arg}')
-        tsm_by_scope, _, tsm_realm_age, tsm_region_age = \
-            tsm_items(read_chunks(sv_arg), realm)
-        if for_release:
-            after = os.stat(sv_arg)
-            if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
-                raise ValueError(f'AppData.lua changed during the book emit; retry: {sv_arg}')
+            settled = (time.time() - before.st_mtime
+                       >= APPDATA_SETTLE_SECONDS)
+            if not settled:
+                LOG.warning('AppData.lua still settling — '
+                            'book-only emit: %s', sv_arg)
+        if settled:
+            tsm_by_scope, _, tsm_realm_age, tsm_region_age = \
+                tsm_items(read_chunks(sv_arg), realm)
+            if for_release:
+                after = os.stat(sv_arg)
+                if (before.st_mtime_ns, before.st_size) != (
+                        after.st_mtime_ns, after.st_size):
+                    LOG.warning('AppData.lua changed during the emit '
+                                '— dropping feed rows: %s', sv_arg)
+                    tsm_by_scope = {}
     if for_release and not any(tsm_by_scope.values()):
-        raise ValueError(f'no auction items in {sv_arg}')
+        LOG.warning('no auction items in %s — book-only emit', sv_arg)
 
     # TSM scope names differ from the addon's GM.Scope() names —
     # TSM normalizes realms its own way ('Normal-Alliance' vs
@@ -3106,10 +3230,26 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 [(t, pr) for t, pr in samples
                  if now - t <= 3 * 86400], now)
             hist_p = _median([pr for _, pr in samples if pr])
+            # bound the emitted model by the observed non-own wall —
+            # a poisoned or stale window can't advertise past ~3x the
+            # cheapest live ask. Same ±3x trim factor _market_value
+            # applies inside the series.
+            wall = _obs_wall(e)
+            # hist stays uncapped on purpose: "the series ran high
+            # while the wall sits low" is ALSO the dump/reversion
+            # shape the reset signal exists to catch — capping the
+            # anchor would erase its reversion target. The two
+            # shapes are indistinguishable in the data; the fix for
+            # the poisoned case is the mbx fold above, not a cap.
+            if wall:
+                _cap = wall * 3
+                if p: p = min(p, _cap)
+                if recent: recent = min(recent, _cap)
             ds = dstats.get(iid) or {}
             items[iid] = {
                 'mb': e.get('mb'),
                 'mbx': None if e.get('mbx') == -1 else e.get('mbx'),
+                'mbx2': None if e.get('mbx2') == -1 else e.get('mbx2'),
                 'sup': e.get('sup'),
                 'n': e.get('n'),
                 'p': p, 'mkt': p,
@@ -3121,6 +3261,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 # market-wide delta velocity wins; personal ledger
                 # rate remains when the delta engine has no window yet
                 'vel': ds.get('vel') or vel.get(scope, {}).get(iid),
+                'expn': fails.get(scope, {}).get(iid),
             }
         # merge over the TSM backend for this scope: TSM-only fields
         # (hist/recent/region stats/reset) always come from TSM; the
@@ -3132,7 +3273,6 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         tsm_scope_items = tsm_main if same_faction else {}
         if tsm_scope_items:
             tsm_consumed.add(realm)
-        book_fresh = latest_t >= tsm_realm_age or not tsm_scope_items
         tsm_asof = max(tsm_realm_age, tsm_region_age)
         model_scope = hist_scope[scope]
         model_history = hist.get(model_scope, {})
@@ -3158,39 +3298,31 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         for iid, e in items.items():
             prior = tsm_scope_items.get(iid) or {}
             m = dict(prior)
-            # cross-source sanity: our weighted mean diverging >25x
-            # from TSM's own marketValue/historical is a data bug
-            # (poisoned sample, stale emit), never a real market —
-            # keep TSM's number for the price fields
-            p_sane = True
+            # feed demoted to coverage-filler: a book row is the market
+            # of record for every field it produces — the old freshness
+            # war let a stale feed overwrite live book values wholesale
+            # (and re-inflate past the wall cap). Fields the book can't
+            # make (the p10/p90 band) ride through from prior.
+            # anchor survives for accepts_interval's prior-divergence
+            # check on the value-model prediction
             anchor = m.get('mkt') or m.get('hist')
-            if e.get('p') and anchor and (
-                    e['p'] > anchor * 25 or e['p'] < anchor / 25):
-                p_sane = False
-            for k in ('mbx', 'n'):
+            for k in ('mbx', 'mbx2', 'n', 'mb', 'sup', 'p', 'mkt', 'vel',
+                      'hist', 'recent', 'rsale', 'rsalep'):
                 if e.get(k) is not None:
                     m[k] = e[k]
-            # our self-computed fields (hist/recent/rsale/rsalep)
-            # follow the same freshness rule as the shared fields —
-            # fresher book wins outright, fresher feed keeps its own.
-            # veln is handled separately below: it must only ride when
-            # OUR vel won — TSM's regionSoldPerDay wearing our event
-            # count reads as measured, not inherited
-            own = ('hist', 'recent', 'rsale', 'rsalep')
-            feed_vel = m.get('vel')
-            if book_fresh:
-                for k in ('mb', 'sup', 'p', 'mkt', 'vel') + own:
-                    if e.get(k) is not None and (
-                            k not in ('p', 'mkt') or p_sane):
-                        m[k] = e[k]
-            else:
-                # backend newer — book listing fields still fill gaps
-                # where the feed has nothing for this item
-                for k in ('mb', 'sup', 'p', 'mkt', 'vel') + own:
-                    if m.get(k) is None and e.get(k) is not None:
-                        m[k] = e[k]
+            # the merged row rides under the same observed-wall bound —
+            # a feed-persisted p/mkt re-inflating past a live book wall
+            # is the same manufactured price the book-side cap exists
+            # for. The wall reads the RAW book row — the emitted dict
+            # drops mbx2, and the second rung is the preferred bound
+            wall = _obs_wall(latest.get(iid) or e)
+            if wall:
+                _cap = wall * 3
+                for k in ('p', 'mkt', 'recent'):
+                    if m.get(k):
+                        m[k] = min(m[k], _cap)
             if (calibration is not None
-                    and (book_fresh or not any(
+                    and (e.get('p') is not None or not any(
                         prior.get(k) is not None for k in ('p', 'mkt')))):
                 # A TSM snapshot observed after this book cannot be its prior.
                 row = value_model.feature_row(
@@ -3201,20 +3333,10 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 q = predictor.infer(model_scope, row, calibration)
                 if value_model.accepts_interval(q, anchor):
                     m.update(q)
-            # vel divergence bound: TSM's regionSoldPerDay is a REGION
-            # figure — it can sit orders of magnitude from a realm-
-            # measured delta vel (ammo showed 22M/day feed vs ~30k/day
-            # measured). Same >25x cross-source rule as p/mkt: a gap
-            # that large means the feed number isn't about this
-            # market — our measured vel wins and veln pairs with it.
-            vel_diverged = False
-            if (m.get('vel') and e.get('vel') and e['vel'] > 0 and
-                    (m['vel'] > e['vel'] * 25 or
-                     m['vel'] < e['vel'] / 25)):
-                m['vel'] = e['vel']
-                vel_diverged = True
-            our_vel_won = e.get('vel') is not None and (
-                book_fresh or vel_diverged or feed_vel is None)
+            # veln rides only where OUR measured vel won — TSM's
+            # regionSoldPerDay wearing our event count reads as
+            # measured, not inherited
+            our_vel_won = e.get('vel') is not None
             if our_vel_won and e.get('veln') is not None:
                 m['veln'] = e['veln']
             else:
@@ -4849,14 +4971,31 @@ def _run_ml_train(argv):
         sys.exit(f'ml-train requires {exc.name}; install it in the training environment')
 
 
+def _run_ml_sweep(argv):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        from ml import sweep
+    except ImportError as e:
+        sys.exit('ml-sweep needs the brain/ml/ package and numpy '
+                 '(dev tree only): %s' % e)
+    try:
+        sweep.main(argv)
+    except ModuleNotFoundError as exc:
+        if exc.name not in ('numpy', 'torch'):
+            raise
+        sys.exit(f'ml-sweep requires {exc.name}; install it in the training environment')
+
+
 def main():
     argv = sys.argv[1:]
     if not argv:
         argv = _bare_watch_args()
     if argv[0] == 'ml-train':
         return _run_ml_train(argv[1:])
+    if argv[0] == 'ml-sweep':
+        return _run_ml_sweep(argv[1:])
     ap = argparse.ArgumentParser(
-        epilog='Additional command: ml-train (see ml-train --help).')
+        epilog='Additional commands: ml-train, ml-sweep (see --help).')
     ap.add_argument('cmd', choices=sorted(COMMANDS))
     ap.add_argument('appdata', nargs='?',
                     help='feed name from feeds.json, an AppData.lua '

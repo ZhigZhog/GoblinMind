@@ -20,6 +20,7 @@ GM.Venue = {}
 local V = GM.Venue
 local floor = math.floor
 local format = string.format
+local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 
 -- THE names for the AH take — mirror-state rule: one semantic, one
 -- accessor. NEUTRAL_CUT is classic's goblin 15% — VERIFY on Forever:
@@ -36,20 +37,68 @@ function V.Cut(house)
 	return house == "neutral" and V.NEUTRAL_CUT or V.FACTION_CUT
 end
 
+-- THE neutral-side switch: one pref owns the whole goblin market.
+-- Every second-market surface — tooltip line, market sibling reads,
+-- the chart's faint series, X-Scan, verdicts, mule routes — gates
+-- on this accessor, never on the pref directly.
+function V.Enabled()
+	return not (GM.Model and GM.Model.Pref
+		and GM.Model.Pref("neutralAH") == false)
+end
+
+-- Reaching the goblin houses means surviving contested ~40
+-- territory — below that a toon can't make the trip and the only
+-- neutral leg left is mail to an alt who CAN stand there.
+-- Access answers "how does a neutral leg get executed from this
+-- seat": "self" = go yourself (level, or already standing there —
+-- presence trumps the gate, it governs REACHING not being),
+-- "mail" = the alt works the neutral leg, nil = no path.
+local SELF_LEVEL = 40
+function V.Access()
+	if (GM.MarketFaction and GM.MarketFaction() == "Neutral")
+		or (UnitLevel and UnitLevel("player") or 0) >= SELF_LEVEL then
+		return "self"
+	end
+	for ck, ch in pairs(GM.Model and GM.Model.Chars
+			and GM.Model.Chars() or {}) do
+		if type(ch) == "table" and (ch.lvl or 0) >= SELF_LEVEL
+			and not (GM.IsSelfCharKey and GM.IsSelfCharKey(ck)) then
+			return "mail", ch.n or ck
+		end
+	end
+	return nil
+end
+
+-- classic postage prices per attachment slot, and a full stack
+-- rides one slot — the mule cost is 30c per stack mailed, never
+-- per unit
+local MAIL_SLOT_COPPER = 30
+local function MailCost(itemID, qty)
+	local stack = select(8, GetInfo(itemID)) or 20
+	return MAIL_SLOT_COPPER * math.ceil(qty / math.max(stack, 1))
+end
+
 local function confident(e)
 	return (e and e.veln or 0) >= MIN_VEL_EVENTS
 end
 
--- The OTHER house relative to where you'd post: normally the neutral
--- scope, but standing at a goblin house the active scope IS -Neutral —
--- the sibling then is the faction house. XScope alone self-compares
--- neutral-vs-neutral there, and the cut delta alone manufactures a
--- phantom 10% verdict.
-local function otherScope()
-	local xscope = GM.XScope and GM.XScope()
-	if xscope and xscope ~= GM.Scope() then return xscope end
-	return GM.ScopeFac and GM.ScopeFac(GM.Faction())
+-- the ACHIEVABLE sell unit: model price capped by the observed ask
+-- wall — posting above the cheapest non-own lot moves nothing, so a
+-- stale/thin-scope model price (neutral p can sit 20x over the real
+-- market) can't inflate a verdict or a route's advertised sell.
+-- mbx (cheapest excluding ours) is the wall — own posts never bound
+-- us; its math.huge sentinel falls through to the model read.
+local function sellRef(e)
+	if not e then return nil end
+	local p = e.p or e.mkt
+	local wall = (e.mbx and e.mbx < math.huge) and e.mbx or e.mb
+	if p and wall then return math.min(p, wall) end
+	return p or wall
 end
+
+-- the OTHER market relative to position is GM.XScope() — position-
+-- aware since the goblin-house self-comparison fix: standing at a
+-- neutral house the sibling is the faction scope
 
 -- expected proceeds for qty units at a house: price × (1 − cut) −
 -- deposit. The deposit figure is house-blind here — the client's
@@ -71,7 +120,7 @@ end
 function V.Best(itemID, qty)
 	qty = (qty and qty > 0) and qty or 1
 	local own = GM.ItemEntry and GM.ItemEntry(itemID)
-	local fp = own and (own.p or own.mkt or own.mb)
+	local fp = own and sellRef(own)
 	if not fp then return nil end
 	-- position-aware: standing at a goblin house, "your market" IS
 	-- neutral — own side takes its cut, the sibling is the faction
@@ -81,17 +130,41 @@ function V.Best(itemID, qty)
 	local xHouse = atN and "faction" or "neutral"
 	local dep = GM.AH.DepositCost and GM.AH.DepositCost(itemID, qty) or 0
 	local ownNet = netProceeds(fp, V.Cut(ownHouse), qty, dep)
-	local xscope = otherScope()
+	local xscope = GM.XScope()
 	local x = xscope and GM.ItemEntryFor
 		and GM.ItemEntryFor(xscope, itemID)
-	local xp = x and (x.p or x.mkt or x.mb)
-	if not xp then
+	local xpRaw = x and (x.p or x.mkt or x.mb)
+	local xp = x and sellRef(x)
+	-- the neutral side can be switched off whole, or unreachable:
+	-- no route under 40 unless an alt can mail. A disabled side
+	-- hides the read entirely (hasX false); an unreachable real
+	-- read stays advisory (hasX true) with the reason named.
+	local access, mailTo = V.Access()
+	local xBlocked = xHouse == "neutral" and not V.Enabled()
+	if not xp or xBlocked then
 		return { house = ownHouse, net = ownNet, vel = own.vel or 0,
 			conf = confident(own) and "high" or "low", hasX = false,
-			why = format("no %s market data", xHouse) }
+			why = xBlocked and "neutral AH off in settings"
+				or format("no %s market data", xHouse) }
 	end
+	if xHouse == "neutral" and not access then
+		return { house = ownHouse, net = ownNet, vel = own.vel or 0,
+			conf = confident(own) and "high" or "low", hasX = true,
+			why = format("level %d or a %d+ alt to reach %s",
+				SELF_LEVEL, SELF_LEVEL, xHouse) }
+	end
+	local mailLeg = xHouse == "neutral" and access == "mail"
 	local xNet = netProceeds(xp, V.Cut(xHouse), qty, dep)
+		- (mailLeg and MailCost(itemID, qty) or 0)
 	local ownRate, xRate = own.vel or 0, x.vel or 0
+	-- a sibling price that exists only to move gold can't host a
+	-- verdict — house stays home, the why names the suspicion
+	if V.SuspectSell(itemID, xpRaw, own.mkt or own.p) then
+		return { house = ownHouse, net = ownNet, vel = ownRate,
+			conf = "low", hasX = true, suspect = true,
+			why = format("%s price looks manufactured — laundering?",
+				xHouse) }
+	end
 	if not confident(x) then
 		-- a sibling read that can't carry a verdict is still worth
 		-- surfacing — as the advisory it is, not as a destination
@@ -106,10 +179,12 @@ function V.Best(itemID, qty)
 	if xNet and ownNet and xNet > ownNet * (1 + DEADBAND) then
 		return { house = xHouse, net = xNet, vel = xRate,
 			conf = "high", hasX = true,
-			why = format("%s %+d%% net%s", xHouse,
+			mailTo = mailLeg and mailTo or nil,
+			why = format("%s %+d%% net%s%s", xHouse,
 				floor((xNet / ownNet - 1) * 100 + 0.5),
 				xRate < ownRate and " · slower"
-					or xRate > ownRate and " · faster" or "") }
+					or xRate > ownRate and " · faster" or "",
+				mailLeg and (" · mail to " .. (mailTo or "alt")) or "") }
 	end
 	return { house = ownHouse, net = ownNet, vel = ownRate,
 		conf = "high", hasX = true,
@@ -123,8 +198,67 @@ end
 local MIN_SPREAD = 0.10
 local MIN_TOT = 50000
 
--- The planner's venue warning — the armed-step gate. Returns warn
--- text when the open house is the WRONG venue for the armed step:
+-- Laundering detection: a "spread" whose sell side is >20× the
+-- buy-side market AND >50× vendor isn't demand — it's a gold
+-- transfer parked on a junk item (the classic cross-faction wash:
+-- list trash at 5g on Blackwater, the accomplice buys it). Bait is
+-- always vendor-floor stock — real goods hold value across houses,
+-- so the double-anchor check can't flag a legitimately dear item.
+local LAUNDER_MULT = 20
+local LAUNDER_VENDOR = 50
+
+-- Is this sell price manufactured? EVERY present anchor (buy-side
+-- market, vendor floor) must fail to clear its multiple. Crucially,
+-- an unresolved vendor is UNKNOWN, not absent — VendorSellPrice
+-- returns nil both for unvendable items and unloaded item info, and
+-- WoW evicts GetItemInfo under cache pressure. Convicting on the
+-- market anchor alone while vendor is merely unloaded is what
+-- flipped rows suspect↔listed every eviction cycle. So:
+--   vendor loaded & fails to clear   → may convict
+--   vendor known-absent (unvendable) → market alone may convict
+--   vendor unresolved                → defer to the memoized verdict
+-- Once judged on real anchors the verdict sticks — missing anchors
+-- can't reverse it, but fresh evidence always re-judges.
+local suspectMemo = {}
+local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
+-- Forever throws (not nils) on unresolvable item ids — an unguarded
+-- call inside the scan turns every bad id into a per-bucket error
+local function infoResolved(id)
+	if not GetInfo then return false end
+	local ok, r = pcall(GetInfo, id)
+	return ok and r ~= nil
+end
+function V.SuspectSell(itemID, sellPrice, anchorMkt)
+	if not (sellPrice and sellPrice > 0) then
+		return suspectMemo[itemID] or false
+	end
+	local resolved = infoResolved(itemID)
+	local vendor
+	if resolved and GM.VendorSellPrice then
+		local ok, v = pcall(GM.VendorSellPrice, itemID)
+		vendor = ok and v or nil
+	end
+	if vendor and vendor > 0
+		and sellPrice <= vendor * LAUNDER_VENDOR then
+		suspectMemo[itemID] = false
+		return false
+	end
+	if anchorMkt and anchorMkt > 0
+		and sellPrice <= anchorMkt * LAUNDER_MULT then
+		suspectMemo[itemID] = false
+		return false
+	end
+	if (vendor and vendor > 0)
+		or (resolved and anchorMkt and anchorMkt > 0) then
+		suspectMemo[itemID] = true
+		return true
+	end
+	return suspectMemo[itemID] or false
+end
+
+-- The planner's venue warning — the armed-step gate. Returns
+-- button text + hover detail when the open house is the WRONG
+-- venue for the armed step:
 --   post steps — the X.D verdict's house vs the open house
 --   buy steps  — the other market's ask is meaningfully cheaper
 -- Advisory by construction: a low-confidence verdict or missing
@@ -134,26 +268,55 @@ function V.Warn(step, key)
 	if not (step and GM.AH and GM.AH.open) then return nil end
 	local atNeutral = GM.MarketFaction() == "Neutral"
 	if step.kind == "post" and step.itemID then
-		local v = V.Best(step.itemID, step.qty)
-		if not (v and v.hasX and v.conf == "high") then return nil end
 		local open = atNeutral and "neutral" or "faction"
-		if v.house == open then return nil end
-		-- "neutral +26% net · slower" → "BLACKWATER +26% net · slower"
-		return format("%s %s",
-			v.house == "neutral" and "BLACKWATER" or "FACTION",
-			v.why and v.why:gsub("^%S+%s*", "") or "wins")
+		-- a tagged step (mule route or verdict) IS the intent — warn
+		-- even when the model would disagree; untagged steps fall
+		-- back to the confident verdict like before
+		local want = step.house
+		local v = V.Best(step.itemID, step.qty)
+		if not want and v and v.hasX and v.conf == "high" then
+			want = v.house
+		end
+		if not want or want == open then return nil end
+		-- an armed neutral intent the side can't honor gets its own
+		-- text — "travel" advice for a route that can't exist is worse
+		-- than no warning
+		if want == "neutral" then
+			if not V.Enabled() then
+				return "BLACKWATER OFF",
+					"neutral AH is off in settings"
+			end
+			if not V.Access() then
+				return "BLACKWATER UNREACHABLE",
+					format("needs level %d or a %d+ alt to reach",
+						SELF_LEVEL, SELF_LEVEL)
+			end
+		end
+		local name = want == "neutral" and "BLACKWATER" or "FACTION"
+		-- two returns: button label + hover detail. The exec button is
+		-- a fixed 190px — "FACTION +11% net · slower · CONFIRM" still
+		-- bled past both edges even shrunk to 9px, so the why (net %,
+		-- velocity, mail leg) lives on the tooltip instead
+		return "POST AT " .. name,
+			(v and v.house == want and v.why
+				and v.why:gsub("^%S+%s*", "")) or nil
 	end
 	if step.kind == "buy" and step.itemID then
+		-- house-tagged buys are the caller's hard block (ExecuteNext's
+		-- book binding) — this gate only compares the two markets'
+		-- asks for UNTAGGED buys; the whole advisory dies with the
+		-- neutral side
+		if step.house or not V.Enabled() then return nil end
 		local here = GM.ItemEntry
 			and GM.ItemEntry(step.itemID, key)
-		local other = otherScope()
+		local other = GM.XScope()
 		local there = other and GM.ItemEntryFor
 			and GM.ItemEntryFor(other, step.itemID, key)
 		local ha, ta = here and here.mb, there and there.mb
 		if ha and ta and ha > 0 and ta < ha * 0.95 then
-			return format("%s ASK −%d%%",
-				atNeutral and "FACTION" or "BLACKWATER",
-				floor((1 - ta / ha) * 100 + 0.5))
+			return "BUY AT " .. (atNeutral and "FACTION" or "BLACKWATER"),
+				format("asks −%d%% on the other market",
+					floor((1 - ta / ha) * 100 + 0.5))
 		end
 	end
 	return nil
@@ -173,57 +336,87 @@ end
 --   {id, dir, buy, sell, qty, gain, tot, pct, vel, conf}
 -- conf = "high" only when BOTH legs clear the veln floor.
 -- Read-only: surfaces flags, never plans.
-function V.Spreads()
-	local xscope = otherScope()
+local function scanSpreads()
+	-- the whole side can be off (toggle) or unreachable (under 40,
+	-- no registered 40+ alt) — either way no routes to show
+	if not V.Enabled() then return { {}, 0 } end
+	local access, mailTo = V.Access()
+	if not access then return { {}, 0 } end
+	local xscope = GM.XScope()
 	local t = GM.EmittedItems and GM.EmittedItems()
 	local xt = xscope and GM.EmittedItemsFor
 		and GM.EmittedItemsFor(xscope)
-	if not (t and xt) then return {} end
+	if not (t and xt) then return { {}, 0 } end
 	local gold = (GetMoney and GetMoney()) or 0
 	-- e is the own-market row, x the sibling — venue names/cuts bind
 	-- by position: at a goblin house own IS neutral
 	local atN = GM.MarketFaction() == "Neutral"
 	local ownL, xL = atN and "N" or "F", atN and "F" or "N"
-	local ownCut = V.Cut(atN and "neutral" or "faction")
-	local xCut = V.Cut(atN and "faction" or "neutral")
-	local out = {}
+	local ownH, xH = atN and "neutral" or "faction",
+		atN and "faction" or "neutral"
+	local ownCut = V.Cut(ownH)
+	local xCut = V.Cut(xH)
+	local out, nSuspect = {}, 0
 	for id, e in pairs(t) do
 		if type(id) == "number" and e then
 			local x = xt[id]
-			local fp = e.p or e.mkt
-			local xp = x and (x.p or x.mkt)
+			-- model row required to qualify (book-only items can't
+			-- price a route), then the achievable sell caps at the
+			-- observed ask wall
+			local fp = (e.p or e.mkt) and sellRef(e)
+			local xp = x and (x.p or x.mkt) and sellRef(x)
 			local oAsk, xAsk = e.mb, x and x.mb
 			if fp and xp then
-				-- each direction: gain = sellNet − buyAsk
+				-- each direction: gain = sellNet − buyAsk. Under mail
+				-- access the alt only works the NEUTRAL leg — a remote
+				-- buy can't be driven from this seat, so that
+				-- candidate dies before the max picks it
 				local oSell = fp * (1 - ownCut)
 				local xSell = xp * (1 - xCut)
-				local gO2X = oAsk and xSell - oAsk
-				local gX2O = xAsk and oSell - xAsk
-				local dir, buy, sell, gain, bSup, sVel
+				local gO2X = (ownH ~= "neutral" or access == "self")
+					and oAsk and xSell - oAsk or nil
+				local gX2O = (xH ~= "neutral" or access == "self")
+					and xAsk and oSell - xAsk or nil
+				local dir, buy, sell, gain, bSup, sVel, bMkt, bH, sH, pU
 				if gO2X and (not gX2O or gO2X >= gX2O) then
 					dir = "b" .. ownL .. ">s" .. xL
 					buy, sell, gain = oAsk, xSell, gO2X
-					bSup, sVel = e.sup, x.vel or 0
+					bSup, sVel, bMkt = e.sup, x.vel or 0, e.mkt or e.p
+					bH, sH, pU = ownH, xH, xp
 				elseif gX2O then
 					dir = "b" .. xL .. ">s" .. ownL
 					buy, sell, gain = xAsk, oSell, gX2O
-					bSup, sVel = x.sup, e.vel or 0
+					bSup, sVel, bMkt = x.sup, e.vel or 0, x.mkt or x.p
+					bH, sH, pU = xH, ownH, fp
 				end
 				if gain and buy and buy > 0
 					and gain / buy >= MIN_SPREAD then
-					local qty = math.min(floor(gold / buy),
-						math.max(floor(sVel), 1))
-					if bSup then qty = math.min(qty, bSup) end
-					local tot = gain * qty
-					if qty >= 1 and tot >= MIN_TOT then
-						out[#out + 1] = {
-							id = id, dir = dir, buy = buy, sell = sell,
-							qty = qty, gain = gain, tot = tot,
-							pct = gain / buy,
-							vel = math.min(e.vel or 0, x.vel or 0),
-							conf = (confident(e) and confident(x))
-								and "high" or "low",
-						}
+					-- a sell side that only exists to move gold isn't
+					-- a route — count it, don't list it
+					if V.SuspectSell(id, sell, bMkt) then
+						nSuspect = nSuspect + 1
+					else
+						local qty = math.min(floor(gold / buy),
+							math.max(floor(sVel), 1))
+						if bSup then qty = math.min(qty, bSup) end
+						-- postage is a fixed leg cost — it shrinks the
+						-- route total, never the per-unit margin
+						local tot = gain * qty
+							- (access == "mail" and MailCost(id, qty) or 0)
+						if qty >= 1 and tot >= MIN_TOT then
+							out[#out + 1] = {
+								id = id, dir = dir, buy = buy,
+								sell = sell, qty = qty, gain = gain,
+								tot = tot, pct = gain / buy,
+								buyHouse = bH, sellHouse = sH,
+								postUnit = pU,
+								mailTo = access == "mail"
+									and mailTo or nil,
+								vel = math.min(e.vel or 0, x.vel or 0),
+								conf = (confident(e) and confident(x))
+									and "high" or "low",
+							}
+						end
 					end
 				end
 			end
@@ -233,5 +426,29 @@ function V.Spreads()
 		if a.tot ~= b.tot then return a.tot > b.tot end
 		return a.pct > b.pct
 	end)
-	return out
+	return { out, nSuspect }
+end
+
+-- the whole emitted table + suspect checks are a real scan — don't
+-- re-pay it on a clock. The only inputs are the market pair, the
+-- player's gold (load size), and the emit payload itself (dataAge
+-- minute ticks on a fresh emit); recompute when the signature
+-- moves, serve the cached rows otherwise.
+local lastKey, lastRes
+function V.Spreads()
+	local scope = GM.Scope()
+	local xs = GM.XScope()
+	local gold = (GetMoney and GetMoney()) or 0
+	-- enabled/access ride the signature — a pref flip or a level-up
+	-- can't serve yesterday's routes
+	local key = format("%s|%s|%d|%d|%d|%s",
+		tostring(scope), tostring(xs), floor(gold / 10000),
+		floor((GM.DataAgeFor and GM.DataAgeFor(scope) or 0) / 60),
+		floor((xs and GM.DataAgeFor and GM.DataAgeFor(xs) or 0) / 60),
+		tostring(V.Enabled() and V.Access() or "off"))
+	if key ~= lastKey then
+		lastKey = key
+		lastRes = scanSpreads()
+	end
+	return lastRes[1], lastRes[2]
 end

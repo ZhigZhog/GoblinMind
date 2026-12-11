@@ -49,7 +49,7 @@ local cancelLedger = {} -- [key] = {count, cap, t}
 
 local function RefreshUIs()
 	GM.View.Refresh("planner")
-	GM.View.Refresh("market")
+	GM.View.Refresh("crafting")
 	if GM.MarketUI then GM.MarketUI.Refresh() end
 end
 
@@ -837,9 +837,33 @@ end
 function GM.AH.MergeOwnAsks(asks, key)
 	if not (key and key.itemID and GM.Inventory
 		and GM.Inventory.auctions) then return end
+	local suffix = key.itemSuffix or 0
+	-- house-scoped: the owned cache can still hold the OTHER market's
+	-- listings (enum only refreshed when its house was last open) —
+	-- merging those would plan a cancel+relist of auctions this book
+	-- doesn't contain. Untagged rows are unprovenanced — skip them
+	local openHouse = GM.AH.neutralHouse and "neutral" or "faction"
+	-- pre-pass: the owned enum knows our auctionIDs even when the
+	-- query never flagged them (search results on this client carry
+	-- no owner fields — own posts land as plain asks). Flag the ask
+	-- row own — just deduping the cache copy leaves it unflagged
+	-- and the solver plans a buy of our own listing
+	local ownSet, owned = {}, {}
+	for _, a in pairs(GM.Inventory.auctions) do
+		local k = a.itemKey
+		if a.house == openHouse and a.itemID == key.itemID and a.buyout
+			and (k and (k.itemSuffix or 0) or 0) == suffix then
+			owned[#owned + 1] = a
+			if a.aid then ownSet[a.aid] = true end
+			for _, aid in ipairs(a.keys or {}) do ownSet[aid] = true end
+		end
+	end
 	local have, priced, apiOwn = {}, {}, 0
 	for _, a in ipairs(asks) do
-		if a.id then have[a.id] = true end
+		if a.id then
+			if ownSet[a.id] then a.own = true end
+			have[a.id] = true
+		end
 		-- an API-flagged own row already occupies its price/qty
 		-- slot — the owned cache's matching lot must not duplicate
 		-- it. The old any-own early return skipped the REST of our
@@ -853,14 +877,10 @@ function GM.AH.MergeOwnAsks(asks, key)
 			end
 		end
 	end
-	local suffix = key.itemSuffix or 0
 	local cand, merged = 0, 0
-	for _, a in pairs(GM.Inventory.auctions) do
-		local k = a.itemKey
-		if a.itemID == key.itemID and a.buyout
-			and (k and (k.itemSuffix or 0) or 0) == suffix then
-			cand = cand + 1
-			if not (a.aid and have[a.aid])
+	for _, a in ipairs(owned) do
+		cand = cand + 1
+		if not (a.aid and have[a.aid])
 				and not priced[(a.qty or 1) .. ":" .. a.buyout] then
 				-- identical listings fold into one cache entry with n
 				-- count + a keys list — emit a row per lot so each
@@ -876,7 +896,6 @@ function GM.AH.MergeOwnAsks(asks, key)
 							and GM.OwnName()) or UnitName("player"),
 						link = a.itemLink })
 				end
-			end
 		end
 	end
 	return apiOwn, cand, merged
@@ -1477,6 +1496,42 @@ function GM.AH.FreshenBook(bookKey, asks)
 	end
 	GM.AH.book[bookKey] = e
 	return e
+end
+
+-- a landed buyout shrinks the stored row NOW — between our purchase
+-- and the next live scan, the book would keep advertising the lots
+-- we just took as live supply (ItemEntry/solver/X-Scan all read it).
+-- The cached ladder (GM.AH.asks) still holds the sibling lots, so
+-- dropping the bought qty off the front — buys take cheapest first —
+-- re-derives the row exactly. A stale ladder (scanItemID moved on)
+-- just sheds the supply counts.
+function GM.AH.BookBuyout(itemID, qty, key)
+	if not (itemID and qty and qty > 0 and GM.AH.book) then return end
+	local sameScan = GM.AH.scanItemID == itemID
+	-- variant rows live under their own bookKey — prefer the scan's
+	-- key (it's this item's ladder), else the plan's; a bare itemID
+	-- fallback would decrement the itemID-wide row a variant never
+	-- wrote
+	local bk = GM.AH.BookKey(itemID,
+		(sameScan and GM.AH.scanItemKey) or key)
+	local e = bk and GM.AH.book[bk]
+	if not e then return end
+	local asks = sameScan and GM.AH.asks
+	if asks then
+		local left, kept = qty, {}
+		for _, a in ipairs(asks) do
+			if left > 0 then left = left - (a.qty or 1)
+			else kept[#kept + 1] = a end
+		end
+		if kept[1] then
+			GM.AH.FreshenBook(bk, kept)
+		else
+			e.mb, e.mbx, e.mbx2, e.sup, e.n = nil, nil, nil, 0, 0
+		end
+	else
+		e.sup = math.max(0, (e.sup or 0) - qty)
+		e.n = math.max(0, (e.n or 0) - 1)
+	end
 end
 
 local collectGen = 0
@@ -2329,3 +2384,17 @@ GM.Cmd({ "autoscan", "autosc" }, function(arg)
 		GM.AH.AutoScanOn() and GM.CC("pos") .. "on" or GM.CC("textDim") .. "off",
 		"|r"))
 end, true)
+
+-- ============ options ============
+GM.Options.Register("general", {
+	label = "Data stale after (sec)", kind = "num", order = 4,
+	get = function() return GM.Model.Pref("dataMaxAge") or "" end,
+	set = function(v)
+		GM.Model.SetPref("dataMaxAge", max(60, floor(v)))
+	end,
+})
+GM.Options.Register("general", {
+	label = "Auto-scan while AH open", kind = "bool", order = 6,
+	get = function() return GM.AH.AutoScanOn() end,
+	set = function(v) GM.AH.SetAutoScan(v) end,
+})

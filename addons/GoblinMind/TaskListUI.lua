@@ -138,10 +138,12 @@ local function Tasks()
 			text = format("%d profitable recipe%s craftable", crafts,
 				crafts == 1 and "" or "s"),
 			key = "pos",
-			go = "SHOPPING",
+			go = "CRAFTS",
 			fn = function()
-				GM.View.Show("market")
-				GM.Shopping.SetMode("craft")
+				GM.View.Toggle("crafting")
+				if GM.CraftingUI and GM.CraftingUI.ProfitOnly then
+					GM.CraftingUI.ProfitOnly(true)
+				end
 			end,
 		}
 	end
@@ -254,3 +256,16 @@ if GM.OnItemInfoLoaded then
 		if TU.IsOpen() then TU.Refresh() end
 	end)
 end
+
+-- ============ options ============
+GM.Options.Register("general", {
+	label = "Task list window", kind = "bool", col = 2, order = 6,
+	get = function()
+		return GM.View.IsShown("tasks") and true or false
+	end,
+	set = function(v)
+		if v ~= (GM.View.IsShown("tasks") and true or false) then
+			GM.View.Toggle("tasks")
+		end
+	end,
+})

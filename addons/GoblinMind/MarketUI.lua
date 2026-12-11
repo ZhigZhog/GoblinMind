@@ -455,7 +455,9 @@ local function RefreshHeader(vm)
 	local x = vm.xentry
 	local xm = x and (x.mkt or x.mb)
 	if xm then
-		tinsert(chips, GM.CC("textDim") .. "neutral " .. GM.Money(xm)
+		tinsert(chips, GM.CC("textDim")
+			.. (GM.XHouse and GM.XHouse() or "neutral") .. " "
+			.. GM.Money(xm)
 			.. (x.vel and x.vel > 0
 				and " · " .. (GM.VelRate and GM.VelRate(x.vel)
 					or x.vel) .. "/d"
@@ -582,12 +584,12 @@ local NUM_FIELDS = {
 	{ "src", "Source", function(e) return e._src or "emit" end },
 	-- the second market's block — rows answer from the neutral entry
 	-- (vm.xentry), blank when that market has no read on the item
-	{ "xmb", "Neutral buyout", function(e, x)
+	{ "xmb", "Cross-market buyout", function(e, x)
 		return x and x.mb and GM.Money(x.mb) end },
-	{ "xvel", "Neutral sales", function(e, x)
+	{ "xvel", "Cross-market sales", function(e, x)
 		return x and x.vel and
 			(GM.VelRate and GM.VelRate(x.vel) or x.vel) .. "/d" end },
-	{ "xdiff", "Neutral vs mkt", function(e, x)
+	{ "xdiff", "Cross vs mkt", function(e, x)
 		local m = e and (e.p or e.mkt)
 		local xm = x and (x.p or x.mkt)
 		return m and xm and m > 0
@@ -664,6 +666,11 @@ local function RefreshIntel(vm)
 	if marks and not live then
 		tinsert(lines, GM.CC("textDim")
 			.. "book stale — marks may be outdated|r")
+	end
+	if vm.xSuspect then
+		tinsert(lines, GM.CC("warn")
+			.. (GM.XHouse and GM.XHouse() or "neutral")
+			.. " price looks manufactured — suspected laundering|r")
 	end
 	if live and marks and marks.bait then
 		tinsert(lines, GM.CC("err") .. "bait lot live — cheapest ask is a drag|r")
@@ -793,10 +800,17 @@ end
 -- fallback dot series, and mb bounds were dead code
 local function Data()
 	local id = M.itemID
+	local xentry = id and GM.XEntry and GM.XEntry(id)
+	local entry = id and (M.ctx and M.ctx.entry or GM.ItemEntry(id))
 	return {
-		entry = id and (M.ctx and M.ctx.entry
-			or GM.ItemEntry(id)),
-		xentry = id and GM.XEntry and GM.XEntry(id),
+		entry = entry,
+		xentry = xentry,
+		-- laundering flag: the sibling market's price vs THIS
+		-- market's truth — a manufactured sell price isn't data
+		xSuspect = xentry and id and GM.Venue and GM.Venue.SuspectSell
+			and GM.Venue.SuspectSell(id,
+				xentry.p or xentry.mkt or xentry.mb,
+				entry and (entry.mkt or entry.p)),
 		hist = id and GM.History and GM.History.Points(id, WEEK),
 		marks = id and GM.Intel and GM.Intel.Mark
 			and GM.Intel.Mark(M.ctx and M.ctx.bookKey or id),
@@ -1099,3 +1113,14 @@ if GM.OnItemInfoLoaded then
 		if mp and mp:IsShown() then MU.Refresh() end
 	end)
 end
+
+-- ============ options ============
+GM.Options.Register("general", {
+	label = "Market item autoscan", kind = "bool", order = 7,
+	get = function()
+		return GM.Model.Pref("mktAutoscan") and true or false
+	end,
+	set = function(v)
+		GM.Model.SetPref("mktAutoscan", v and true or nil)
+	end,
+})

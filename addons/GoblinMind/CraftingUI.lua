@@ -29,11 +29,11 @@ local PROF_ROWS, LIST_ROWS = 16, 21
 local QUEUE_DETAIL_ROWS = 9
 
 local EditBox = W.EditBox
-local SEARCH_HINT = "filter recipes…"
+local SEARCH_HINT = L("filter recipes…")
 
 local function RecipeQuery()
 	local text = ui.search:GetText() or ""
-	return text == L(SEARCH_HINT) and "" or text:lower()
+	return text == SEARCH_HINT and "" or text:lower()
 end
 
 local ItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
@@ -206,8 +206,10 @@ local function BuildUI()
 	end
 	local matsOnly = FilterToggle("CRAFTABLE ONLY", 104, "matsOnly",
 		ui.search, "canLearn")
-	local skillUp = FilterToggle("HAS SKILL UP", 96, "skillUp",
+	local profitOnly = FilterToggle("PROFITABLE", 84, "profitOnly",
 		matsOnly)
+	local skillUp = FilterToggle("HAS SKILL UP", 96, "skillUp",
+		profitOnly)
 	local canLearn = FilterToggle("CAN LEARN", 82, "canLearn",
 		skillUp, "matsOnly")
 	local blizz = Btn(f, "BLIZZARD UI", 84, 16)
@@ -226,10 +228,11 @@ local function BuildUI()
 	ui.clearFilters = clearFilters
 	clearFilters:SetPoint("LEFT", blizz, "RIGHT", 8, 0)
 	clearFilters:SetAction(function()
-		ui.matsOnly, ui.skillUp, ui.canLearn, ui.recOff = nil, nil, nil, 0
+		ui.matsOnly, ui.skillUp, ui.canLearn, ui.profitOnly,
+			ui.recOff = nil, nil, nil, nil, 0
 		ui.search:ClearFocus()
-		if ui.search:GetText() ~= L(SEARCH_HINT) then
-			ui.search:SetText(L(SEARCH_HINT)) -- OnTextChanged repaints
+		if ui.search:GetText() ~= SEARCH_HINT then
+			ui.search:SetText(SEARCH_HINT) -- OnTextChanged repaints
 			ui.search:SetTextColor(GM.RGB("textDim"))
 		else
 			CU.Refresh()
@@ -787,6 +790,7 @@ local function BuildUI()
 		root:Add(bar, { width = "fill", height = 18 })
 		bar:Add(u:Adopt(ui.search), { width = 150, height = 18 })
 		bar:Add(u:Adopt(matsOnly), { width = 104, height = 16 })
+		bar:Add(u:Adopt(profitOnly), { width = 84, height = 16 })
 		bar:Add(u:Adopt(skillUp), { width = 96, height = 16 })
 		bar:Add(u:Adopt(canLearn), { width = 82, height = 16 })
 		bar:Add(u:Adopt(blizz), { width = 84, height = 16 })
@@ -953,6 +957,12 @@ local function RecipeRows(recipes)
 			and not (GM.Model.Pref("hideUnlearned") and row.unlearned)
 			and (not ui.matsOnly
 				or (not row.unlearned and (row.craftable or 0) > 0))
+			-- the SHOPPING · CRAFT list's actionable definition:
+			-- positive effective profit AND mats on hand
+			and (not ui.profitOnly
+				or (not row.unlearned
+					and (row.effProfit or row.profit or 0) > 0
+					and (row.craftable or 0) > 0))
 			and (not ui.canLearn or row.unlearned)
 			and (not ui.skillUp or skillUp)
 			and (q == "" or (row.name or ""):lower():find(q, 1, true)) then
@@ -1074,7 +1084,8 @@ function CU.Refresh(vm)
 		b.text:SetTextColor(GM.RGB(ui[key] and "accent" or "textDim"))
 	end
 	ui.clearFilters:SetShown(not ui.foreign
-		and (ui.matsOnly or ui.skillUp or ui.canLearn or RecipeQuery() ~= ""))
+		and (ui.matsOnly or ui.skillUp or ui.canLearn or ui.profitOnly
+			or RecipeQuery() ~= ""))
 
 	-- professions + categories (scrolled)
 	local profs = vm.profs
@@ -1245,13 +1256,19 @@ function CU.Refresh(vm)
 				local extra = (row.craftableAll or 0) - (row.craftable or 0)
 				r.can:SetText("bags " .. (row.craftable or 0)
 					.. (extra > 0 and " +" .. extra or ""))
-				-- +N queues the suggested amount; ×N shows it's queued
+				-- +N queues the suggested amount; ×N shows it's queued.
+				-- a 0-suggest row (over-stocked vs sell-through, or
+				-- mats the purse can't cover) greys the button — the
+				-- click still queues 1 as an explicit override
 				if row.queued > 0 then
 					r.qbtn.text:SetText("×" .. row.queued)
 					r.qbtn.text:SetTextColor(GM.RGB("warn"))
-				else
-					r.qbtn.text:SetText("+" .. max(1, row.suggest or 1))
+				elseif (row.suggest or 0) > 0 then
+					r.qbtn.text:SetText("+" .. row.suggest)
 					r.qbtn.text:SetTextColor(GM.RGB("accent"))
+				else
+					r.qbtn.text:SetText("—")
+					r.qbtn.text:SetTextColor(GM.RGB("textDim"))
 				end
 				local id2, sug = row.recipeID, row.suggest
 				r.qbtn:SetAction(function()
@@ -1889,6 +1906,16 @@ function CU.Show()
 	CU.Refresh()
 end
 
+-- open-with-filter entry point: the task list's "profitable recipes"
+-- card lands here — the SHOPPING window's flat profit list lives on
+-- as this filter, not its own window
+function CU.ProfitOnly(on)
+	BuildUI()
+	ui.profitOnly = on and true or nil
+	ui.recOff = 0
+	CU.Refresh()
+end
+
 function CU.Hide()
 	if ui and ui.frame then ui.frame:Hide() end
 end
@@ -1907,3 +1934,14 @@ GM.View.Register("crafting", { class = "peer",
 	Data = Data,
 	Refresh = CU.Refresh,
 	IsShown = function() return ui and ui.frame and ui.frame:IsShown() end })
+
+-- ============ options ============
+GM.Options.Register("general", {
+	label = "Hide unlearned recipes", kind = "bool", order = 8,
+	get = function()
+		return GM.Model.Pref("hideUnlearned") and true or false
+	end,
+	set = function(v)
+		GM.Model.SetPref("hideUnlearned", v and true or nil)
+	end,
+})

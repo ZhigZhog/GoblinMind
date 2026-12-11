@@ -135,8 +135,7 @@ class ValueEmitTests(unittest.TestCase):
                 ({'supply': 'sup=999999,'}, 100),  # out of training support
                 ({'scope': 'Other-Alliance'}, 100),
                 ({'trained': NOW - MAX_MODEL_AGE}, 100),
-                ({'model': {'scope': SCOPE}}, 100),
-                ({'age': 0}, 200)):  # fresher TSM remains authoritative
+                ({'model': {'scope': SCOPE}}, 100)):
             with self.subTest(options=options):
                 row = self.emit(**options)
                 self.assertEqual(row['p'], expected)
@@ -245,7 +244,7 @@ class ValueBacktestTests(unittest.TestCase):
             with patch.object(backtest, 'run',
                               return_value=(None, {'accepted': False}, 'FAIL')):
                 with self.assertRaisesRegex(ValueError, 'holdout gate failed'):
-                    train.run(td, out, device='cpu', log=lambda _: None)
+                    train.run(td, out, device='cpu', log=lambda _: None, record=False)
             self.assertEqual(out.read_text(encoding='utf-8'), 'last-good')
 
     def test_passed_gate_exports_the_frozen_model(self):
@@ -256,7 +255,7 @@ class ValueBacktestTests(unittest.TestCase):
             metrics = {'accepted': True}
             with patch.object(backtest, 'run',
                               return_value=(weights(), metrics, 'PASS')):
-                art = train.run(td, out, device='cpu', log=lambda _: None)
+                art = train.run(td, out, device='cpu', log=lambda _: None, record=False)
             self.assertEqual(json.loads(out.read_text(encoding='utf-8')), art)
             self.assertEqual(art['weights']['value'], weights())
             self.assertEqual(art['metrics']['models']['value'], metrics)

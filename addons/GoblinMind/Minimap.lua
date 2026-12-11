@@ -82,3 +82,13 @@ function GM.MinimapInit()
 	b:SetShown(not GM.Model.Pref("minimapHide"))
 	Place()
 end
+
+-- ============ options ============
+GM.Options.Register("general", {
+	label = "Minimap button", kind = "bool", col = 2, order = 1,
+	get = function() return not GM.Model.Pref("minimapHide") end,
+	set = function(v)
+		GM.Model.SetPref("minimapHide", not v)
+		if GM.minimapBtn then GM.minimapBtn:SetShown(v) end
+	end,
+})
