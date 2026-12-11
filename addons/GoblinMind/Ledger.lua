@@ -82,6 +82,46 @@ function GM.Ledger.Init()
 	c.transactions = c.transactions or {}
 	CompactLoot(c.transactions)
 	c.gold = c.gold or {}
+	-- one-time heal: pre-confirm-read flushes let a transient
+	-- GetMoney value journal as a giant src="money" delta, then the
+	-- next event's (real − bogus) landed as its near-exact counter-
+	-- leg. The pair nets ~zero in the replay, so dropping both is
+	-- safe — real opposite-signed flows differ in magnitude, gap,
+	-- or fail the plausibility floor.
+	if not c._healedTransient then
+		c._healedTransient = true
+		local g, drops, bal = c.gold, {}, 0
+		for i = 1, #g do
+			local e = g[i]
+			if e.src == "money" and not drops[i] then
+				local ad = math.abs(e.d or 0)
+				for j = i + 1, math.min(i + 12, #g) do
+					local f = g[j]
+					if (f.t or 0) - (e.t or 0) > 3600 then break end
+					-- residual = the real drift between the two
+					-- reads (the actual purchase), small vs the spike
+					if f.src == "money" and not drops[j]
+						and math.abs((f.d or 0) + (e.d or 0))
+							<= math.max(5e6, ad * 0.02)
+						and ad > math.max(1e9, bal * 4) then
+						drops[i], drops[j] = true, true
+						break
+					end
+				end
+			end
+			bal = bal + ((e.je and e.je.cash) or 0)
+		end
+		if next(drops) then
+			local out, n = {}, 0
+			for i = 1, #g do
+				if drops[i] then n = n + 1
+				else out[#out + 1] = g[i] end
+			end
+			c.gold = out
+			if GM.Print then GM.Print(
+				("healed %d transient gold entries"):format(n)) end
+		end
+	end
 	-- mailSeen: fingerprints of auction-mail rows already ledgered —
 	-- the invoice scan is the authoritative record for offline
 	-- resolutions, and the set keeps re-scans idempotent
