@@ -1273,6 +1273,77 @@ function GM.EmittedItems()
 	return (r and r.items) or db.items
 end
 
+-- "<realm>-<fac>" scope key for an arbitrary faction on this realm —
+-- the same realm resolution as GM.Scope with the faction substituted.
+function GM.ScopeFor(fac)
+	local realm = (GetNormalizedRealmName and GetNormalizedRealmName())
+		or ""
+	if realm == "" then
+		realm = GM.RealmName():gsub("%s", "")
+	end
+	if realm == "" then realm = "Realm" end
+	return realm .. "-" .. fac
+end
+
+-- Canonical emitted/SV scope key for a faction on this realm: the
+-- named spelling when it exists in the emit or stored books, else any
+-- same-faction key on a matching-or-anonymous realm half ("-Neutral",
+-- "Realm-Neutral" orphans from dark-API windows). nil = this faction
+-- has no market data at all — callers must not fall back to faction.
+function GM.ScopeFac(fac)
+	local want = GM.ScopeFor(fac)
+	local db = GoblinMindDB
+	if db and db.realms and db.realms[want] then return want end
+	if GM.db and GM.db.books and GM.db.books[want] then return want end
+	local realm = (want:match("^(.-)%-") or ""):gsub("%s", ""):lower()
+	local function scan(tbl)
+		if not tbl then return nil end
+		for sc in pairs(tbl) do
+			local r, f = sc:match("^(.-)%-([A-Za-z]+)$")
+			if f == fac then
+				local rl = r:gsub("%s", ""):lower()
+				if rl == realm or rl == "" or rl == "realm" then
+					return sc
+				end
+			end
+		end
+	end
+	return scan(db and db.realms) or scan(GM.db and GM.db.books)
+end
+
+-- The second-opinion market. Neutral is the only venue both factions
+-- can post to; the opposite faction's scope stays read-only intel.
+function GM.XFaction()
+	return "Neutral"
+end
+
+function GM.XScope()
+	return GM.ScopeFac(GM.XFaction())
+end
+
+-- Emitted items for an arbitrary scope. The active scope keeps the
+-- flat-`items` fallback; a foreign scope gets NO fallback — db.items
+-- is the primary scope's mirror and silently serving it as "neutral"
+-- data is the exact conflation this layer exists to prevent.
+function GM.EmittedItemsFor(scope)
+	local db = GoblinMindDB
+	if not db or not scope then return nil end
+	if scope == GM.Scope() then return GM.EmittedItems() end
+	local r = db.realms and db.realms[scope]
+	return r and r.items
+end
+
+-- dataAge clock for an arbitrary scope (the emit's `dataAge` is
+-- per-realm entry); nil when that scope isn't in the emit
+function GM.DataAgeFor(scope)
+	local db = GoblinMindDB
+	if not db or not scope then return nil end
+	if scope == GM.Scope() then return GM.DataAge() end
+	local r = db.realms and db.realms[scope]
+	local t = r and r.dataAge
+	if t then return time() - t end
+end
+
 -- Universal source pipeline: the emitted row is the base, but
 -- OBSERVATION fields (mb/mbx/sup/n — things the AH reported, not
 -- model outputs) get overlaid from fresher local sources: the live
@@ -1312,28 +1383,63 @@ end
 -- memoized like the inventory maps. Book/mesh freshness tolerance
 -- is a quarter second; entries are read-only by contract.
 local itemEntry = GM.BucketMemo(function(key)
-	-- key = "<itemID>|<bookKey>" — the bookKey is itemID for base
-	-- items, "v<id>:<sfx>:<lvl>" for variants. Model fields come
+	-- key = "<scope>|<itemID>|<bookKey>" — the bookKey is itemID for
+	-- base items, "v<id>:<sfx>:<lvl>" for variants. Model fields come
 	-- from the base item's emitted row (a suffix doesn't change the
 	-- fundamental market) with any emitted variant row on top; the
 	-- observation overlay reads the VARIANT book row so a variant's
-	-- mb/mbx never conflates into the base item's
-	local itemID, bk = strsplit("|", key)
+	-- mb/mbx never conflates into the base item's. The scope selects
+	-- WHICH market: the active scope reads the live book + loose mesh
+	-- beacons; a foreign scope reads its stored book + strictly-tagged
+	-- beacons, and gets the `_xscope` provenance tag.
+	local scope, itemID, bk = strsplit("|", key, 3)
 	itemID = tonumber(itemID)
-	if not itemID then return nil end
+	if not itemID or not scope or scope == "" then return nil end
 	bk = bk ~= "" and bk or nil
+	-- strsplit hands bookKey back as a string but book rows are keyed
+	-- by BookKey's return — a NUMBER for base items. Normalize or the
+	-- overlay misses every numeric-keyed row (latent pre-X.A bug: the
+	-- old key shape had the same string-vs-number miss).
+	local bkNum = bk and tonumber(bk) or nil
+	local bkKey = bkNum or bk
 	local db = GoblinMindDB
 	if not db then return nil end
-	local t = GM.EmittedItems()
+	local active = scope == GM.Scope()
+	local t = GM.EmittedItemsFor(scope)
 	local e = t and t[itemID]
 	local ev = bk and t and t[bk]
-	local book = GM.AH and GM.AH.book and GM.AH.book[bk or itemID]
-	local bookLive = book and GM.AH.BookLive and GM.AH.BookLive()
+	local book, bookT
+	if active then
+		book = GM.AH and GM.AH.book
+			and (GM.AH.book[bkKey or itemID]
+				or (bk and GM.AH.book[bk]))
+		bookT = GM.AH.bookT
+	else
+		-- foreign scope: the STORED book, decoded like RestoreBook —
+		-- string keys tolerate the SV round-trip, mbx -1 is +inf
+		local s = GM.db and GM.db.books and GM.db.books[scope]
+		local be = s and s.items
+			and (s.items[bkKey or itemID]
+				or s.items[tostring(bkKey or itemID)]
+				or (bk and s.items[bk]))
+		if be then
+			book = { mb = be.mb,
+				mbx = be.mbx == -1 and math.huge or be.mbx,
+				sup = be.sup, n = be.n }
+		end
+		bookT = s and s.t
+	end
+	local bookLive = book and (
+		(active and GM.AH.BookLive and GM.AH.BookLive())
+		or (not active and GM.BookLiveFor and GM.BookLiveFor(scope)))
 	local useBook = book and (bookLive or (not e and not ev))
 	local variantObserved = bk and bk:sub(1, 1) == "v"
 		and (useBook or (ev and (ev.mb or ev.mbx or ev.sup or ev.n)))
+	-- beacons: untagged rows are legacy own-scope traffic — a foreign
+	-- scope only accepts beacons explicitly tagged to it
 	local beacon = not variantObserved
-		and GM.Mesh and GM.Mesh.LatestMB and GM.Mesh.LatestMB(itemID)
+		and GM.Mesh and GM.Mesh.LatestMBFor
+		and GM.Mesh.LatestMBFor(scope, itemID, not active)
 	if not e and not ev and not book and not beacon then return nil end
 	local out = {}
 	if e then for k, v in pairs(e) do out[k] = v end end
@@ -1344,7 +1450,7 @@ local itemEntry = GM.BucketMemo(function(key)
 	if useBook then
 		out.mb, out.mbx, out.sup, out.n =
 			book.mb, book.mbx, book.sup, book.n
-		out._src, out._srcT = "book", GM.AH.bookT
+		out._src, out._srcT = "book", bookT
 	end
 	-- Mesh beacons describe the base item only. Without an explicit
 	-- variant observation, a newer beacon supplies mb, mbx and supply.
@@ -1354,12 +1460,11 @@ local itemEntry = GM.BucketMemo(function(key)
 		if beacon.sup and beacon.sup > 0 then out.sup = beacon.sup end
 		out._src, out._srcT = "mesh", beacon.t
 	end
+	if not active then out._xscope = scope end
 	return out
 end)
--- the public signature gains an optional itemKey — callers holding
--- a suffixed link/owned row pass its key so variant market data
--- resolves instead of the base item's
-GM.ItemEntry = function(itemID, keyOrBk)
+
+local function itemEntryKey(itemID, keyOrBk)
 	-- keyOrBk: an itemKey table, a variant "v…" bookKey string, a
 	-- numeric bookKey (base items — ctx.bookKey arrives this way),
 	-- or nil. Numbers pass through as-is; tables go through BookKey.
@@ -1370,7 +1475,33 @@ GM.ItemEntry = function(itemID, keyOrBk)
 		bk = GM.AH and GM.AH.BookKey
 			and GM.AH.BookKey(itemID, keyOrBk) or itemID
 	end
-	return itemEntry(tostring(itemID) .. "|" .. tostring(bk))
+	return tostring(itemID) .. "|" .. tostring(bk)
+end
+
+-- the public signature gains an optional itemKey — callers holding
+-- a suffixed link/owned row pass its key so variant market data
+-- resolves instead of the base item's
+GM.ItemEntry = function(itemID, keyOrBk)
+	return itemEntry(GM.Scope() .. "|" .. itemEntryKey(itemID, keyOrBk))
+end
+
+-- The same pipeline re-rooted at an arbitrary scope — the emitted
+-- row comes from that scope's realm entry, the obs overlay from its
+-- STORED book, mesh only when beacons are tagged to it. nil scope
+-- or a scope absent from both emit and books returns nil — never a
+-- faction answer dressed as another market's.
+GM.ItemEntryFor = function(scope, itemID, keyOrBk)
+	if not scope or not itemID then return nil end
+	return itemEntry(scope .. "|" .. itemEntryKey(itemID, keyOrBk))
+end
+
+-- Second-opinion read: the cross-faction (neutral) market's row for
+-- the same item. nil when no neutral scope exists in this emit —
+-- surfaces render "no neutral data", never an inherited faction
+-- number.
+GM.XEntry = function(itemID, keyOrBk)
+	local sc = GM.XScope and GM.XScope()
+	return sc and GM.ItemEntryFor(sc, itemID, keyOrBk)
 end
 
 -- TSM fallback price (copper) — the shim's honest baseline before the model lands.

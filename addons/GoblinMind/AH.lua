@@ -1388,6 +1388,26 @@ function GM.AH.BookLive()
 	return GM.AH.BookAge() + 2 < (GM.DataAge() or math.huge)
 end
 
+-- Stored-book age for any scope: the active scope's answer is the
+-- live book's; other scopes read GM.db.books[scope].t — the snapshot
+-- RestoreBook would load if that house opened. math.huge when the
+-- scope has no stored book (a 0-age never wins a freshness race).
+function GM.AH.BookAgeFor(scope)
+	if not scope or scope == GM.Scope() then
+		return GM.AH.BookAge()
+	end
+	local s = GM.db and GM.db.books and GM.db.books[scope]
+	return (s and s.t or 0) > 0 and (time() - s.t) or math.huge
+end
+
+-- BookLive generalized per scope: that scope's stored snapshot vs
+-- THAT scope's emitted dataAge — never the active scope's clock.
+function GM.BookLiveFor(scope)
+	if not scope then return false end
+	return GM.AH.BookAgeFor(scope) + 2
+		< (GM.DataAgeFor(scope) or math.huge)
+end
+
 -- a full scan of either kind is in flight — used to disable the button
 function GM.AH.Busy()
 	-- an in-flight targeted search counts too: its job leaves queryQ

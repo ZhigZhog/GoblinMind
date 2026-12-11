@@ -411,17 +411,25 @@ end
 
 -- ============ receive path ============
 
--- newest staged mb beacon for itemID on our scope — the read side of
+-- newest staged mb beacon for itemID on a scope — the read side of
 -- the mesh for ItemEntry's observation overlay: a beacon fresher than
--- the local book AND the emit is the freshest min-buyout we know
-function M.LatestMB(itemID)
+-- the local book AND the emit is the freshest min-buyout we know.
+-- `strict` (foreign-scope reads) requires the beacon be tagged to the
+-- scope — untagged rows are legacy own-scope traffic.
+function M.LatestMBFor(scope, itemID, strict)
 	local st = GM.db and GM.db.mesh and GM.db.mesh.mb
-	if not st then return end
-	local scope = GM.Scope()
+	if not st or not scope then return end
 	for i = #st, 1, -1 do
 		local r = st[i]
-		if r.i == itemID and (not r.s or r.s == scope) then return r end
+		if r.i == itemID
+			and (r.s == scope or (not strict and not r.s)) then
+			return r
+		end
 	end
+end
+
+function M.LatestMB(itemID)
+	return M.LatestMBFor(GM.Scope(), itemID, false)
 end
 
 local me
