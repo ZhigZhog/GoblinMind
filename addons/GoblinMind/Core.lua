@@ -22,6 +22,7 @@ local function ApplyDefaults(dst, src)
 	end
 end
 
+local blockedSeen = {}
 GM.frame = CreateFrame("Frame")
 pcall(GM.frame.RegisterEvent, GM.frame, "ADDON_LOADED")
 pcall(GM.frame.RegisterEvent, GM.frame, "PLAYER_LOGIN")
@@ -61,9 +62,22 @@ GM.frame:SetScript("OnEvent", function(_, event, arg1, arg2)
 	elseif event == "ADDON_ACTION_FORBIDDEN"
 		or event == "ADDON_ACTION_BLOCKED" then
 		-- the generic toast hides which addon erred and what it
-		-- tried — the event args name both (addon, protected fn)
-		GM.Print(GM.CC("err") .. event .. ": " .. tostring(arg1)
-			.. " tried " .. tostring(arg2) .. "|r")
+		-- tried — the event args name both (addon, protected fn).
+		-- print-once per offender: a blocked coroutine pump can
+		-- fire every tick, and each print also eats a slot in the
+		-- bug-report log ring
+		local key = event .. "|" .. tostring(arg1)
+			.. "|" .. tostring(arg2)
+		local n = (blockedSeen[key] or 0) + 1
+		blockedSeen[key] = n
+		if n == 1 then
+			GM.Print(GM.CC("err") .. event .. ": " .. tostring(arg1)
+				.. " tried " .. tostring(arg2) .. "|r")
+		elseif n == 11 then
+			GM.Print(GM.CC("err") .. event .. ": " .. tostring(arg1)
+				.. " tried " .. tostring(arg2)
+				.. " — still firing, repeats suppressed|r")
+		end
 	end
 end)
 
