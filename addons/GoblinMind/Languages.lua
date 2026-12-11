@@ -304,6 +304,8 @@ end
 -- just looks funny. [link text] still translates: it's display.
 
 local strCache = {}   -- langId -> { input -> xformed } — repaints hit cache
+local strCacheN = {}  -- langId -> entry count
+local STRCACHE_MAX = 8000  -- dynamic text (gold, names) churns — bound it
 
 local function Xform(langId, input)
 	if type(input) ~= "string" or langId == "enUS"
@@ -330,8 +332,11 @@ local function Xform(langId, input)
 	-- lead byte of UTF-8 punctuation (·, –) on some runtimes
 	s = s:gsub("[A-Za-z]+", function(w) return PseudoWord(langId, w) end)
 	s = s:gsub("\1(%d+)\2", function(i) return stash[tonumber(i)] end)
-	if not sc then sc = {} strCache[langId] = sc end
+	if not sc then sc = {} strCache[langId] = sc strCacheN[langId] = 0 end
+	local n = strCacheN[langId]
+	if n >= STRCACHE_MAX then wipe(sc) n = 0 end
 	sc[input] = s
+	strCacheN[langId] = n + 1
 	return s
 end
 
