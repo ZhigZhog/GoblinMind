@@ -1,11 +1,10 @@
 local _, GM = ...
 local W = GM.Widgets
 
--- Groups window (/goblin groups). ITEMS page = group tree · members ·
--- searchable catalogue; OPS page = a per-type SUMMARY (which named op
--- applies, how many local overrides) that deep-links into the main
--- OPS tab — OpsUI is the one field editor now (the cascade helpers
--- live on GM.Groups: OpResolve/OpRawLocal/OpSetLocal/OpForPath).
+-- Groups window (/goblin groups): group tree · members · searchable
+-- catalogue. Ops editing lives in the dedicated OPS tab — the
+-- cascade helpers live on GM.Groups: OpResolve/OpRawLocal/
+-- OpSetLocal/OpForPath.
 
 GM.GroupsUI = {}
 local GU = GM.GroupsUI
@@ -25,9 +24,9 @@ local function Footer(msg, err) W.Footer(ui.footer, msg, err) end
 local FOOTER_DEFAULT = "drag items to assign · Enter saves · Esc discards"
 
 -- ============ window ============
--- TSM-parity groups page: ITEMS page = group tree · members ·
--- searchable catalogue (click assigns to the selected group, drop
--- items anywhere to add); OPS page = the typed operation editor.
+-- TSM-parity groups page: group tree · members · searchable
+-- catalogue (click assigns to the selected group, drop items
+-- anywhere to add).
 
 local WIN_W, WIN_H = 860, 640
 local TREE_ROWS, LIST_ROWS = 22, 20
@@ -90,8 +89,7 @@ end
 
 local function BuildUI()
 	if ui then return end
-	ui = { catOff = 0, memOff = 0, treeOff = 0, page = "items",
-		collapsed = {} }
+	ui = { catOff = 0, memOff = 0, treeOff = 0, collapsed = {} }
 	local f = GM.Widgets.Window({
 		name = "GoblinMindGroupsUI", title = "GROUPS",
 		w = WIN_W, h = WIN_H, x = -40, y = 20, level = 100,
@@ -100,25 +98,10 @@ local function BuildUI()
 	})
 	ui.frame = f
 
-	-- page segments: ITEMS | OPS
-	ui.pageSegs = {}
-	for i, p in ipairs({ { "ITEMS", "items" }, { "OPS", "ops" } }) do
-		local b = W.Button(f, { w = 50, h = 18,
-			font = GM.FONT_MED, size = 9, textColor = "textDim", fill = "contHigh" })
-		b:SetPoint("TOPRIGHT", -30 - (2 - i) * 54, -8)
-		b.text:SetWidth(130)
-		b.text:SetWordWrap(false)
-		b.text:SetText(p[1])
-		b.key = p[2]
-		b:SetAction(function() ui.page = p[2] GU.Refresh() end)
-		ui.pageSegs[i] = b
-	end
-
-	-- ============ ITEMS page ============
+	-- ============ surface ============
 	local items = CreateFrame("Frame", nil, f)
 	items:SetPoint("TOPLEFT", 10, -34)
 	items:SetPoint("BOTTOMRIGHT", -10, 30)
-	ui.pageItems = items
 
 	-- col A: group tree + management
 	local treeP = W.ColPanel(items, 0, 186, "GROUPS", 0, 0)
@@ -506,79 +489,19 @@ local function BuildUI()
 		"TSM-compatible format — paste straight into TSM",
 		"Base Group items export ungrouped" } end)
 
-	-- ============ OPS page ============
-	-- per-type summary + deep-link into the unified OpsUI editor —
-	-- no second field grid (the one editor lives in the OPS tab)
-	local ops = CreateFrame("Frame", nil, f)
-	ops:SetPoint("TOPLEFT", 10, -34)
-	ops:SetPoint("BOTTOMRIGHT", -10, 30)
-	ui.pageOps = ops
-	ui.opsHeader = GM.MakeFontString(ops, GM.FONT, 9, "secondary")
-	ui.opsHeader:SetPoint("TOPLEFT", 6, -6)
-	ui.opsHeader:SetWidth(700)
-	ui.opsHeader:SetWordWrap(false)
-
-	ui.opRows = {}
-	for i, opType in ipairs(GM.Groups.OP_TYPES) do
-		local row = W.Panel(ops, { fill = "contLowest" })
-		row:SetSize(560, 22)
-		row:SetPoint("TOPLEFT", 6, -30 - (i - 1) * 26)
-		row.opType = opType
-
-		row.lab = GM.MakeFontString(row, GM.FONT_BOLD, 10, "textDim")
-		row.lab:SetPoint("LEFT", 8, 0)
-		row.lab:SetWidth(96)
-		row.lab:SetJustifyH("LEFT")
-		row.lab:SetText(opType)
-
-		row.op = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.op:SetPoint("LEFT", 110, 0)
-		row.op:SetWidth(180)
-		row.op:SetJustifyH("LEFT")
-		row.op:SetWordWrap(false)
-
-		row.sub = GM.MakeFontString(row, GM.FONT, 9, "textDim")
-		row.sub:SetPoint("LEFT", 296, 0)
-		row.sub:SetWidth(190)
-		row.sub:SetJustifyH("LEFT")
-		row.sub:SetWordWrap(false)
-
-		row.edit = Btn(row, "EDIT", 44, 16)
-		row.edit:SetPoint("RIGHT", -6, 0)
-		row.edit:SetAction(function()
-			GM.OpsUI.OpenGroup(editPath(), opType)
-		end)
-		Tip(row.edit, function()
-			return { "Edit in the OPS tab",
-				"Named ops + " .. editPath() .. "'s local overrides" }
-		end)
-		ui.opRows[i] = row
-	end
-
 	ui.footer = GM.MakeFontString(f, GM.FONT, 9, "secondary")
 	ui.footer:SetPoint("BOTTOMLEFT", 10, 8)
 	ui.footer:SetText(FOOTER_DEFAULT)
 
 	-- ============ GoblinUI managed layout ============
-	-- the window was three hand-anchored layers: page segs TOPRIGHT,
-	-- the two page surfaces spanning -34..30, footer BOTTOMLEFT.
-	-- Same three layers in a column: segs right-packed in the header
-	-- row, page hosts as fill nodes (SetVisible collapses the hidden
-	-- page out of layout — no fill-split with its sibling), footer
-	-- pins the bottom edge. Pane innards keep their anchors.
+	-- items surface fills the column; footer pins the bottom edge.
+	-- Pane innards keep their anchors.
 	local u = GM.ui
 	if u then
 		local root = u:AttachRoot(f, { direction = "column", gap = 4,
 			pad = { top = 6, left = 10, right = 10, bottom = 8 } })
-		local head = u:Row(root, { gap = 4, justify = "end" })
-		root:Add(head, { width = "fill", height = 18 })
-		for _, b in ipairs(ui.pageSegs) do
-			head:Add(u:Adopt(b), { width = 50, height = 18 })
-		end
 		ui.itemsNode = u:Adopt(items)
 		root:Add(ui.itemsNode, { width = "fill", height = "fill" })
-		ui.opsNode = u:Adopt(ops)
-		root:Add(ui.opsNode, { width = "fill", height = "fill" })
 		root:Add(u:Adopt(ui.footer), { width = "fill", height = 12 })
 	end
 
@@ -587,7 +510,7 @@ local function BuildUI()
 	-- 7k rows on every resolve burst (the flicker/lag loop).
 	if GM.OnItemInfoLoaded then
 		GM.OnItemInfoLoaded(function()
-			if ui and ui.frame:IsShown() and ui.page == "items" then
+			if ui and ui.frame:IsShown() then
 				GU.RefreshMembers()
 				GU.RefreshCatalogue(true)
 			end
@@ -844,28 +767,6 @@ function GU.RefreshCatalogue(skipRebuild, vm)
 	end
 end
 
--- ============ refresh: ops ============
-
-local function RefreshOps()
-	local p = editPath()
-	ui.opsHeader:SetText("OPS — " .. p
-		.. "  ·  EDIT opens this group's overrides in the OPS tab")
-	for _, r in ipairs(ui.opRows) do
-		local t = r.opType
-		local own = GM.Groups.OpAssigned(p, t)
-		local name = GM.Groups.OpForPath(p, t)
-		local n = GM.Groups.OpLocalCount(p, t)
-		r.op:SetText(name or "—")
-		r.op:SetTextColor(GM.RGB(own and "accent" or "textDim"))
-		local sub = n > 0
-			and (n .. " local override" .. (n ~= 1 and "s" or "")) or "—"
-		if name and not own then
-			sub = sub .. " · op inherited"
-		end
-		r.sub:SetText(sub)
-	end
-end
-
 -- ============ refresh orchestrator ============
 
 -- view-model for the registry's Data() pass — the tree list, the
@@ -883,10 +784,8 @@ local function Data()
 		groups = TreeList(),
 		protOn = g and g.protected,
 	}
-	if ui.page == "items" then
-		vm.ids = MemberList()
-		vm.catList, vm.ungrouped = CatList()
-	end
+	vm.ids = MemberList()
+	vm.catList, vm.ungrouped = CatList()
 	return vm
 end
 
@@ -898,24 +797,10 @@ function GU.Refresh(vm)
 		ui.delBtn.text:SetText("DEL")
 	end
 	vm = vm or Data()
-	if ui.itemsNode then
-		ui.itemsNode:SetVisible(ui.page == "items")
-		ui.opsNode:SetVisible(ui.page == "ops")
-	else
-		ui.pageItems:SetShown(ui.page == "items")
-		ui.pageOps:SetShown(ui.page == "ops")
-	end
-	for _, b in ipairs(ui.pageSegs) do
-		b.text:SetTextColor(GM.RGB(b.key == ui.page and "accent" or "textDim"))
-		GM.Panel(b, b.key == ui.page and "contHighest" or "contHigh")
-	end
+	if ui.itemsNode then ui.itemsNode:SetVisible(true) end
 	GU.RefreshTree(vm)
-	if ui.page == "items" then
-		GU.RefreshMembers(vm)
-		GU.RefreshCatalogue(false, vm)
-	else
-		RefreshOps()
-	end
+	GU.RefreshMembers(vm)
+	GU.RefreshCatalogue(false, vm)
 	ui.footer:SetText(FOOTER_DEFAULT)
 end
 
