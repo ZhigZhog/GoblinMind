@@ -321,7 +321,8 @@ function A.PostScan(only)
 		local vUnit = GM.VendorSellPrice(it.id)
 		if vUnit then
 			local dep = GM.AH.DepositCost(it.id, qty) or 0
-			local net = math.floor(unit * 0.95) * qty - dep
+			local net = math.floor(unit * (1 - (GM.Venue and GM.Venue.Cut
+				and GM.Venue.Cut("faction") or 0.05))) * qty - dep
 			if net < vUnit * qty then
 				local left = qty
 				for _, st in ipairs(it.stacks) do
@@ -340,10 +341,16 @@ function A.PostScan(only)
 		local bidPct = tonumber(aOps.bidPercent) or 100
 		local bid = math.floor(unit * bidPct / 100)
 		local dur = tonumber(aOps.duration) or 2
+		-- X.D venue tag: a confident verdict rides the post steps —
+		-- Execute warns when the open house disagrees; advisory
+		-- verdicts stay untagged
+		local venue = GM.Venue and GM.Venue.Best(it.id, qty)
+		local house = venue and venue.conf == "high" and venue.house or nil
 		if isComm then
 			tinsert(steps, { kind = "post", itemID = it.id, item = ItemLink(it.id),
 				name = ShortName(it.id), qty = qty, unit = unit,
-				bid = bid, duration = dur, cheapest = cheapest })
+				bid = bid, duration = dur, cheapest = cheapest,
+				house = house })
 		else
 			local stackSize = tonumber(aOps.stackSize)
 			local left = qty
@@ -355,7 +362,7 @@ function A.PostScan(only)
 					tinsert(steps, { kind = "post", itemID = it.id,
 						item = ItemLink(it.id), name = ShortName(it.id),
 						qty = c, unit = unit, bid = bid, duration = dur,
-						cheapest = cheapest })
+						cheapest = cheapest, house = house })
 					n = n - c
 				end
 				left = left - math.min(st.count, left)

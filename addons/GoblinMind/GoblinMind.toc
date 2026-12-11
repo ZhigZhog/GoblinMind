@@ -23,6 +23,7 @@ Ledger.lua
 History.lua
 Groups.lua
 Pricing.lua
+Venue.lua
 Solver.lua
 Crafting.lua
 TradePlan.lua

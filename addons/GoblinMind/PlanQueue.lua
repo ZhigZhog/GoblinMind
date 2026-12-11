@@ -998,6 +998,15 @@ function PQ.Solve(asks, workID)
 		step.item = workLink
 		step.commodity = isCommodity
 	end
+	-- X.D venue tag: a confident verdict rides the post steps — the
+	-- Execute guard warns when the open house disagrees. Advisory
+	-- verdicts stay untagged (they can't carry a verdict)
+	local venue = GM.Venue and GM.Venue.Best(workID)
+	if venue and venue.conf == "high" then
+		for _, step in ipairs(plan.steps) do
+			if step.kind == "post" then step.house = venue.house end
+		end
+	end
 	-- goods owed to the bags ride the mailbox — insert a collect step
 	-- before the post leg whenever transit is expected (buys in this
 	-- plan OR the mirror already shows mail for the work item), so a
@@ -1776,6 +1785,22 @@ local function Data()
 	if vm.entry and vm.entry.vel then
 		tinsert(sub, "sales ~" .. (GM.VelRate(vm.entry.vel)
 			or "?") .. "/day")
+	end
+	-- X.D venue verdict — the second model's answer as a dimmed
+	-- sub-line, only when a neutral market read actually exists
+	local vqty = 0
+	if PQ.plan and not scanMode then
+		for _, s in ipairs(PQ.plan.steps) do
+			if s.kind == "post"
+				and (not s.itemID or s.itemID == dispID) then
+				vqty = vqty + (s.qty or 0)
+			end
+		end
+	end
+	vm.venue = dispID and GM.Venue
+		and GM.Venue.Best(dispID, vqty > 0 and vqty or 1)
+	if vm.venue and vm.venue.hasX then
+		tinsert(sub, GM.CC("textDim") .. "venue " .. vm.venue.why .. "|r")
 	end
 	if #vm.bookTxt > 0 then
 		tinsert(sub, strtrim(vm.bookTxt:gsub("· ", "", 1)))
