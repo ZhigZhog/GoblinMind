@@ -1919,27 +1919,82 @@ def _port_open(host, port, timeout=2):
         return False
 
 
+def _health_ok(host, port, timeout=4):
+    """A listener that accepts TCP but never answers HTTP is a zombie
+    (frozen console / dead stderr pipe) — the port alone says
+    nothing. Any response bytes mean a live HTTP service; we don't
+    care which one."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as s:
+            s.settimeout(timeout)
+            s.sendall(b'GET /v1/health HTTP/1.0\r\nHost: x\r\n\r\n')
+            return bool(s.recv(64))
+    except OSError:
+        return False
+
+
+def _kill_port_owner(port):
+    """Kill the PID owning :port's listener so a zombie releases the
+    bind. Windows-only — netstat -ano's last column is the PID."""
+    if os.name != 'nt':
+        return False
+    try:
+        out = subprocess.check_output(
+            ['netstat', '-ano'], text=True, timeout=15,
+            creationflags=subprocess.CREATE_NO_WINDOW)
+        killed = False
+        for ln in out.splitlines():
+            p = ln.split()
+            if (len(p) >= 5 and p[0] == 'TCP'
+                    and p[1].endswith(':%d' % port)
+                    and p[3] == 'LISTENING'):
+                subprocess.check_call(
+                    ['taskkill', '/F', '/PID', p[4]],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=subprocess.CREATE_NO_WINDOW)
+                killed = True
+        return killed
+    except Exception as e:
+        LOG.warning('zombie listener kill on :%d failed: %s', port, e)
+        return False
+
+
 def _maybe_start_local_backend(cfg, err):
     """'Run goblin_brain.py once' is the whole manual story — so when
     the configured backend URL is loopback but refuses connections,
     and goblin_server.py sits beside this script, spawn it ourselves.
     Never fires for remote URLs (that host is someone else's machine)
     and gives up for the rest of the run if a spawned server doesn't
-    open the port (e.g. the port is squatted by something else)."""
-    reason = getattr(err, 'reason', err)
-    if not isinstance(reason, ConnectionRefusedError):
-        return
+    answer (e.g. the port is squatted by something else). A listener
+    that accepts but never responds is a zombie — killed first so
+    the respawn can bind."""
     if _BE_SPAWN['gave_up'] or time.time() - _BE_SPAWN['at'] < 120:
         return
+    reason = getattr(err, 'reason', err)
+    refused = isinstance(reason, ConnectionRefusedError)
     parts = urllib.parse.urlparse(cfg.get('url') or '')
     host = parts.hostname or ''
     if host not in ('127.0.0.1', 'localhost', '::1'):
+        return
+    port = parts.port or 8765
+    zombie = (not refused and _port_open(host, port)
+              and not _health_ok(host, port))
+    if not (refused or zombie):
         return
     d = os.path.dirname(os.path.abspath(__file__))
     srv = os.path.join(d, 'goblin_server.py')
     if not os.path.exists(srv):
         return
     _BE_SPAWN['at'] = time.time()
+    if zombie:
+        LOG.warning('backend %s listens but never answers — zombie, '
+                    'killing the listener before respawn',
+                    cfg.get('url'))
+        if not _kill_port_owner(port):
+            _BE_SPAWN['gave_up'] = True
+            return
+        time.sleep(1)
     port = parts.port or 8765
     LOG.info('backend %s is loopback but refused — auto-starting '
              'local goblin_server on :%d', cfg.get('url'), port)
@@ -1969,11 +2024,11 @@ def _maybe_start_local_backend(cfg, err):
         _BE_SPAWN['gave_up'] = True
         return
     time.sleep(2)
-    if _port_open(host, port):
+    if _health_ok(host, port):
         LOG.info('local backend is up on :%d', port)
     else:
-        LOG.warning('local backend spawn did not open :%d — not '
-                    'retrying this run', port)
+        LOG.warning('local backend spawn did not answer on :%d — '
+                    'not retrying this run', port)
         _BE_SPAWN['gave_up'] = True
 
 
