@@ -24,13 +24,27 @@ def _init(fan_in, fan_out, rng):
 
 
 class Net:
-    def __init__(self, sizes, rng):
+    def __init__(self, sizes, rng, n_items=0, emb_dim=0):
+        # sizes[0] counts features + emb_dim when an embedding table
+        # rides the input: forward concatenates emb[item] onto x.
+        # Row 0 is the OOV vector — it stays zero so unseen items get
+        # exactly the feature-only forward.
+        self.nf = sizes[0] - emb_dim
+        self.emb = None
+        if n_items:
+            bound = 1.0 / np.sqrt(emb_dim)
+            self.emb = np.zeros((n_items, emb_dim))
+            self.emb[1:] = rng.uniform(-bound, bound,
+                                       (n_items - 1, emb_dim))
         self.layers = [_init(a, b, rng)
                        for a, b in zip(sizes, sizes[1:])]
-        self.params = [p for w, b in self.layers for p in (w, b)]
+        self.params = ([self.emb] if self.emb is not None else []) \
+            + [p for w, b in self.layers for p in (w, b)]
 
-    def forward(self, x):
-        acts, pre = [x], []
+    def forward(self, x, items=None):
+        a0 = np.concatenate((x, self.emb[items]), 1) \
+            if self.emb is not None else x
+        acts, pre = [a0], []
         for i, (w, b) in enumerate(self.layers):
             z = acts[-1] @ w.T + b
             pre.append(z)
@@ -38,20 +52,26 @@ class Net:
                         else z)
         return acts[-1], acts, pre
 
-    def backward(self, acts, pre, dout):
+    def backward(self, acts, pre, dout, items=None):
         """dout: grad w.r.t. outputs. Returns grads for params in
-        self.params order."""
+        self.params order — with an embedding, param 0 is the table
+        and its grad is a scatter-add of the input-grad's emb cols."""
+        off = 1 if self.emb is not None else 0
         grads = [None] * len(self.params)
         for i in reversed(range(len(self.layers))):
-            grads[2 * i] = dout.T @ acts[i]
-            grads[2 * i + 1] = dout.sum(0)
+            grads[off + 2 * i] = dout.T @ acts[i]
+            grads[off + 2 * i + 1] = dout.sum(0)
             if i:
                 dout = dout @ self.layers[i][0]
                 dout[pre[i - 1] <= 0] = 0.
+        if self.emb is not None:
+            g_emb = np.zeros_like(self.emb)
+            np.add.at(g_emb, items, (dout @ self.layers[0][0])[:, self.nf:])
+            grads[0] = g_emb
         return grads
 
 
-def _adam(net, x, loss_fn, epochs, batch, lr, rng):
+def _adam(net, x, loss_fn, epochs, batch, lr, rng, items=None):
     m = [np.zeros_like(p) for p in net.params]
     v = [np.zeros_like(p) for p in net.params]
     b1, b2, eps, t = 0.9, 0.999, 1e-8, 0
@@ -61,10 +81,12 @@ def _adam(net, x, loss_fn, epochs, batch, lr, rng):
         for idx in (perm[o:o + batch] for o in range(0, n, batch)):
             t += 1
             bc = np.sqrt(1 - b2 ** t) / (1 - b1 ** t)
-            out, acts, pre = net.forward(x[idx])
+            it = items[idx] if items is not None else None
+            out, acts, pre = net.forward(x[idx], it)
             _, dout = loss_fn(out, idx)
             for p, g, pm, pv in zip(net.params,
-                                    net.backward(acts, pre, dout), m, v):
+                                    net.backward(acts, pre, dout, it),
+                                    m, v):
                 pm *= b1
                 pm += (1 - b1) * g
                 pv *= b2
@@ -76,6 +98,15 @@ def _adam(net, x, loss_fn, epochs, batch, lr, rng):
 def fit(sizes, x, loss_fn, epochs=24, batch=1024, lr=0.002, seed=42):
     rng = np.random.default_rng(seed)
     return _adam(Net(sizes, rng), x, loss_fn, epochs, batch, lr, rng)
+
+
+def fit_emb(sizes, x, items, n_items, emb_dim, loss_fn, epochs=24,
+            batch=1024, lr=0.002, seed=42):
+    """fit() with a (n_items x emb_dim) lookup appended to each row —
+    items indexes it per row; row 0 is the frozen OOV vector."""
+    rng = np.random.default_rng(seed)
+    net = Net(sizes, rng, n_items=n_items, emb_dim=emb_dim)
+    return _adam(net, x, loss_fn, epochs, batch, lr, rng, items=items)
 
 
 def export_matrices(net):

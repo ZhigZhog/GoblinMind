@@ -200,13 +200,41 @@ class DemandModel:
         price_ok = ~np.isnan(Y[tr, pi])
         yp_np = np.nan_to_num(
             np.log1p(np.clip(Y[tr, pi], 0, None))).astype(np.float32)
+        emb_dim = int(h.get('emb_dim') or 0)
+        items = vocab = None
+        if emb_dim:
+            if keys is None:
+                raise ValueError('item embeddings need keys (base iid)')
+            if backend != 'numpy':
+                raise ValueError('item embeddings: numpy backend only')
+            # vocab = base iids with >= emb_min rows; rarer items map
+            # to row 0 (OOV) — a singleton-item embedding memorizes
+            # its own rows rather than learning a deviation.
+            u, c = np.unique(keys[:, 1], return_counts=True)
+            vocab = u[c >= int(h.get('emb_min') or 5)]
+            vmap = {int(v): i + 1 for i, v in enumerate(vocab)}
+            items = np.array([vmap.get(int(v), 0) for v in keys[:, 1]])
         if backend == 'numpy':
             from ml import npnet
-            net = npnet.fit([X.shape[1], h['hidden'], 2], x_np,
-                            npnet.demand_loss(yu_np, yp_np, price_ok),
-                            epochs=h['epochs'], batch=h['batch'],
-                            lr=h['lr'])
-            pred_u = net.forward(normed(X[hold]).astype(np.float32))[0][:, 0]
+            loss = npnet.demand_loss(yu_np, yp_np, price_ok)
+            seed = int(h.get('seed', 42))
+            if emb_dim:
+                net = npnet.fit_emb([X.shape[1] + emb_dim,
+                                     h['hidden'], 2], x_np, items[tr],
+                                    len(vocab) + 1, emb_dim, loss,
+                                    epochs=h['epochs'],
+                                    batch=h['batch'], lr=h['lr'],
+                                    seed=seed)
+                pred_u = net.forward(
+                    normed(X[hold]).astype(np.float32),
+                    items[hold])[0][:, 0]
+            else:
+                net = npnet.fit([X.shape[1], h['hidden'], 2], x_np,
+                                loss, epochs=h['epochs'],
+                                batch=h['batch'], lr=h['lr'],
+                                seed=seed)
+                pred_u = net.forward(
+                    normed(X[hold]).astype(np.float32))[0][:, 0]
             first, last = npnet.export_matrices(net)
         else:
             first, last, pred_u = self._fit_torch(
@@ -248,6 +276,10 @@ class DemandModel:
         # su7 is structurally NaN on a retained window's first days
         # (no 7d lookback exists yet) — score on the baseline's
         # support or a NaN pool silently refuses every fit
+        self._debug = {'hold': hold, 'pred_u': pred_u,
+                       'items': items, 'keys': keys,
+                       'net': net if backend == 'numpy' else None,
+                       'norm_fn': normed}
         su7 = X[hold, F.FEATURE_NAMES.index('sale_units_7d')]
         ok = np.isfinite(su7)
         if ok.sum() < 500:
@@ -275,7 +307,19 @@ class DemandModel:
                    'first': first, 'last': last, 'backend': backend,
                    'hyper': {k: h[k] for k in ('hidden', 'lr', 'epochs',
                                                'batch')}}
-        demand_model.Predictor(weights | {'scope': 'x'})
+        if emb_dim:
+            weights['emb_dim'] = emb_dim
+            weights['emb'] = {'vocab': [int(v) for v in vocab],
+                              'rows': net.emb.tolist()}
+            self.eval_metrics['emb_vocab'] = int(len(vocab))
+            # strict Predictor is the feature-only (model_v:4)
+            # contract — the widened input needs the v5 Predictor;
+            # smoke-check finiteness so a dead table can't export
+            flat = [v for row in weights['emb']['rows'] for v in row]
+            if not all(math.isfinite(v) for v in flat):
+                raise ValueError('non-finite embedding table')
+        else:
+            demand_model.Predictor(weights | {'scope': 'x'})
         return weights
 
     @staticmethod
