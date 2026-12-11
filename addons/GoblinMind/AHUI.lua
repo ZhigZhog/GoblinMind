@@ -118,13 +118,18 @@ local function Results()
 			-- itemKey pins the suffix variant — the shared resolver
 			-- gives "of the Bear" names where the bare id gives base
 			local ctx = GM.Ctx(id, nil, r.itemKey)
-			rows[#rows + 1] = {
-				id = id, key = r.itemKey, ctx = ctx,
-				name = ctx.name or ("item " .. id),
-				qty = r.totalQuantity or 1, unit = r.minPrice,
-				mkt = mkt,
-				low = mkt and r.minPrice and r.minPrice < mkt * 0.9 or nil,
-			}
+			-- punctuation-blind name filter — only armed when the
+			-- literal query found nothing and the driver resent on a
+			-- recall span (GM.AH.NameMatch is pass-through otherwise)
+			if GM.AH.NameMatch(ctx.name, st.match) then
+				rows[#rows + 1] = {
+					id = id, key = r.itemKey, ctx = ctx,
+					name = ctx.name or ("item " .. id),
+					qty = r.totalQuantity or 1, unit = r.minPrice,
+					mkt = mkt,
+					low = mkt and r.minPrice and r.minPrice < mkt * 0.9 or nil,
+				}
+			end
 		end
 	end
 	sort(rows, function(a, b)
