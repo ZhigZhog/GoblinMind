@@ -63,9 +63,7 @@ end
 -- pinned summary/buttons — rows fit the pane's live height and the
 -- pool grows to it in paint; ROWS is the pre-arrange fallback
 local function ListWant()
-	local h = ui.list:GetHeight() or 0
-	if h <= 0 then return ROWS end
-	return math.max(1, math.floor((h - 8) / 22))
+	return math.max(1, GM.Widgets.FitCount(ui.list, 0, 22, ROWS))
 end
 
 -- grouped label/value rows for the stats column. First element is the

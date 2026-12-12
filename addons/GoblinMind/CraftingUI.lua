@@ -243,7 +243,7 @@ local function BuildUI()
 	local profP = W.ColPanel(f, 10, PROF_W, "PROFESSIONS")
 	ui.profP = profP
 	ui.profRows = {}
-	for i = 1, PROF_ROWS do
+	function ui.MakeProfRow(i)
 		local r = ListRow(profP, PROF_W - 16)
 		r:SetPoint("TOPLEFT", 8, -24 - (i - 1) * (ROW_H + 2))
 		r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -252,6 +252,7 @@ local function BuildUI()
 		r:Hide()
 		ui.profRows[i] = r
 	end
+	for i = 1, PROF_ROWS do ui.MakeProfRow(i) end
 	profP:EnableMouseWheel(true)
 	profP:SetScript("OnMouseWheel", function(_, d)
 		ui.profOff = math.max(0, (ui.profOff or 0) - d * 4)
@@ -326,7 +327,7 @@ local function BuildUI()
 	fs:SetPoint("TOPRIGHT", -8, -22)
 	fs:SetText("Q")
 	ui.recRows = {}
-	for i = 1, LIST_ROWS do
+	function ui.MakeRecRow(i)
 		local r = W.RowButton(recP, { w = REC_W - 16, h = ROW_H, fill = "contLowest" })
 		r:SetPoint("TOPLEFT", 8, -40 - (i - 1) * (ROW_H + 2))
 		r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -400,11 +401,11 @@ local function BuildUI()
 	local recDn = Btn(recP, "▼", 22, 14)
 	recDn:SetPoint("TOPRIGHT", -100, -4)
 	recUp:SetAction(function()
-		ui.recOff = math.max(0, (ui.recOff or 0) - LIST_ROWS)
+		ui.recOff = math.max(0, (ui.recOff or 0) - (ui.recWant or LIST_ROWS))
 		CU.Refresh()
 	end)
 	recDn:SetAction(function()
-		ui.recOff = (ui.recOff or 0) + LIST_ROWS
+		ui.recOff = (ui.recOff or 0) + (ui.recWant or LIST_ROWS)
 		CU.Refresh()
 	end)
 	recP:EnableMouseWheel(true)
@@ -1090,11 +1091,15 @@ function CU.Refresh(vm)
 	-- professions + categories (scrolled)
 	local profs = vm.profs
 	ui.levels = vm.levels
+	-- the level-plan button strip reserves the pane bottom
+	local profWant = W.FitCount(ui.profP, 24, ROW_H + 2, PROF_ROWS, 52)
+	for i = #ui.profRows + 1, profWant do ui.MakeProfRow(i) end
 	ui.profOff = math.min(ui.profOff or 0,
-		math.max(0, #profs - PROF_ROWS))
-	W.ScrollText(ui.profP.count, ui.profOff, PROF_ROWS, #profs)
+		math.max(0, #profs - profWant))
+	W.ScrollText(ui.profP.count, ui.profOff, profWant, #profs)
 	for i, r in ipairs(ui.profRows) do
-		local p = profs[(ui.profOff or 0) + i]
+		local p = i <= profWant
+			and profs[(ui.profOff or 0) + i] or nil
 		if p and p.hdr then
 			r:Show()
 			r._gmBg:SetColorTexture(GM.RGB("contLowest"))
@@ -1142,9 +1147,12 @@ function CU.Refresh(vm)
 
 	-- recipes → collapsible item-type tree
 	local disp, nItems = vm.disp, vm.nItems
+	local recWant = W.FitCount(ui.recP, 40, ROW_H + 2, LIST_ROWS)
+	ui.recWant = recWant
+	for i = #ui.recRows + 1, recWant do ui.MakeRecRow(i) end
 	ui.recOff = math.min(ui.recOff or 0,
-		math.max(0, #disp - LIST_ROWS))
-	W.ScrollText(ui.recP.count, ui.recOff, LIST_ROWS, #disp)
+		math.max(0, #disp - recWant))
+	W.ScrollText(ui.recP.count, ui.recOff, recWant, #disp)
 	local noneCaptured = not ui.foreign and not vm.hasCaptured
 	if nItems == 0 then
 		ui.recEmpty:SetText(noneCaptured and L("No recipes captured")
@@ -1160,7 +1168,7 @@ function CU.Refresh(vm)
 		end
 	end
 	for i, r in ipairs(ui.recRows) do
-		local row = disp[ui.recOff + i]
+		local row = i <= recWant and disp[ui.recOff + i] or nil
 		if row and row.hdr then
 			-- group band: click collapses/expands the item-type group
 			r:Show()

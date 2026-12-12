@@ -506,7 +506,18 @@ check('no mob rows without target',
 print('== tooltip drop tables ==')
 # stub the widget (Widgets.lua isn't loaded in this harness) —
 # mirrors W.DropLines' shape: > marks the target, % per row
-lua.execute('''GM.Widgets = { DropLines = function(rows, opts)
+lua.execute('''GM.Widgets = {
+	-- W.FitCount/W.RowAt mirrors (real impls live in Widgets.lua)
+	FitCount = function(panel, top, rowH, fallback, bottom)
+		local h = panel and panel.GetHeight and panel:GetHeight() or 0
+		if h <= 0 then return fallback end
+		return math.max(0, math.floor((h - top - (bottom or 8)) / rowH))
+	end,
+	RowAt = function(pool, i, make)
+		local r = pool[i]
+		if not r then r = make(i); pool[i] = r end
+		return r
+	end, DropLines = function(rows, opts)
     local out = {}
     for _, r in ipairs(rows or {}) do
         out[#out + 1] = ((opts and opts.target
@@ -1437,6 +1448,17 @@ loaded_map, selected_map = lua.execute('''
     local function widget() return CreateFrame("Frame") end
     local window = widget()
     GM.Widgets = {
+	-- W.FitCount/W.RowAt mirrors (real impls live in Widgets.lua)
+	FitCount = function(panel, top, rowH, fallback, bottom)
+		local h = panel and panel.GetHeight and panel:GetHeight() or 0
+		if h <= 0 then return fallback end
+		return math.max(0, math.floor((h - top - (bottom or 8)) / rowH))
+	end,
+	RowAt = function(pool, i, make)
+		local r = pool[i]
+		if not r then r = make(i); pool[i] = r end
+		return r
+	end,
         BindCommit = function(edit, fn) edit:SetScript("OnEnterPressed", fn) end,
         Window = function() return window end,
         RowButton = function()

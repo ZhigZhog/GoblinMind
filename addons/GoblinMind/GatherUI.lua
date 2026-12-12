@@ -437,6 +437,8 @@ local function Refresh(lite, vm)
 		if i == exIdx then y = y + extra end
 		if topY + 20 > ui.scroll and topY < ui.scroll + viewH then
 			vi = vi + 1
+			-- a taller clip than the seed pool grows on demand
+			if vi > #ui.rowBtn and ui.MakeRow then ui.MakeRow(vi) end
 			local rb, fs, gpm =
 				ui.rowBtn[vi], ui.rowFs[vi], ui.gpmFs[vi]
 			if rb then
@@ -1086,7 +1088,7 @@ local function Toggle()
 		ui.clip:SetScript("OnMouseWheel", Wheel)
 
 		ui.rowFs, ui.gpmFs, ui.rowBtn = {}, {}, {}
-		for i = 1, ROWS do
+		local function MakeRow(i)
 			local rb = W.RowButton(ui.inner, { w = 560, h = 19,
 				clicks = { "LeftButtonUp", "RightButtonUp" } })
 			rb:SetPoint("TOPLEFT", 0, -(i - 1) * 20)
@@ -1198,6 +1200,8 @@ local function Toggle()
 			W.HoverTint(rb)
 			ui.rowFs[i], ui.gpmFs[i], ui.rowBtn[i] = fs, gpm, rb
 		end
+		for i = 1, ROWS do MakeRow(i) end
+		ui.MakeRow = MakeRow
 
 		-- expansion pool on the scroll child — same surface the
 		-- row buttons use, so its draw level can't lose. The clip

@@ -87,7 +87,7 @@ def run(label, runtime, ref):
     stub = source("brain/sim/wow_stub.lua", ref)
     modules = {
         name: source(f"addons/GoblinMind/{name}.lua", ref)
-        for name in ("Theme", "Core", "Ledger", "Budgets", "Audit", "Widgets")
+        for name in ("Theme", "Codec", "Core", "Ledger", "Budgets", "Audit", "Widgets")
     }
 
     def load(name):
@@ -105,7 +105,7 @@ def run(label, runtime, ref):
             date = os.date
             print = function() end
         """)
-        for name in ("Theme", "Core", "Ledger", "Budgets", "Audit"):
+        for name in ("Theme", "Codec", "Core", "Ledger", "Budgets", "Audit"):
             load(name)
         lua.execute('fire_event("ADDON_LOADED", "GoblinMind"); fire_event("PLAYER_LOGIN")')
 

@@ -1024,6 +1024,26 @@ end
 
 -- scroll range readout for pane headers — "1–14 of 47" or "" when the
 -- list fits. Anchor fs at the pane header's RIGHT edge.
+-- how many rowH-pitch rows fit below `top` inside `panel` right now;
+-- `bottom` reserves space under the list (footers, edit strips);
+-- `fallback` covers the first pass before layout assigns a height
+function W.FitCount(panel, top, rowH, fallback, bottom)
+	local h = (panel and panel.GetHeight and panel:GetHeight()) or 0
+	if type(h) ~= "number" or h <= 0 then return fallback end
+	return math.max(0, math.floor((h - top - (bottom or 8)) / rowH))
+end
+
+-- grow-on-demand row pool: paint sites iterate 1..want and pull rows
+-- through this, so a pane that grew since Build() gets extra rows
+function W.RowAt(pool, i, make)
+	local r = pool[i]
+	if not r then
+		r = make(i)
+		pool[i] = r
+	end
+	return r
+end
+
 function W.ScrollText(fs, off, visible, total)
 	if not fs then return end
 	off = off or 0

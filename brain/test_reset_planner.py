@@ -543,6 +543,17 @@ def run(label, runtime, ref):
     lua.execute(SCENARIO)
     lua.execute(PAYLOAD_SCENARIO)
     lua.execute("""GM.Widgets = {
+	-- W.FitCount/W.RowAt mirrors (real impls live in Widgets.lua)
+	FitCount = function(panel, top, rowH, fallback, bottom)
+		local h = panel and panel.GetHeight and panel:GetHeight() or 0
+		if h <= 0 then return fallback end
+		return math.max(0, math.floor((h - top - (bottom or 8)) / rowH))
+	end,
+	RowAt = function(pool, i, make)
+		local r = pool[i]
+		if not r then r = make(i); pool[i] = r end
+		return r
+	end,
         BindCommit = function(edit, fn) edit:SetScript("OnEnterPressed", fn) end,
         Btn = function(...) return RESET_TEST_BTN(...) end,
         Button = function(...) return RESET_TEST_BTN(...) end,

@@ -155,6 +155,7 @@ local function BuildUI()
 	-- pseudo-entry that swaps the fields pane to the per-group
 	-- override editor (the merged GROUPS-tab ops surface)
 	local opP = W.ColPanel(f, 156, 200, "OPERATIONS", -34)
+	if opP.SetClipsChildren then opP:SetClipsChildren(true) end
 	ui.opPanel = opP
 	ui.groupRow = ListRow(opP, 184, 104)
 	ui.groupRow:SetPoint("TOPLEFT", 8, -24)
@@ -165,12 +166,13 @@ local function BuildUI()
 		OU.Refresh()
 	end)
 	ui.opRows = {}
-	for i = 1, OP_ROWS - 1 do
+	function ui.MakeOpRow(i)
 		local r = ListRow(opP, 184, 104)
 		r:SetPoint("TOPLEFT", 8, -24 - i * (ROW_H + 2))
 		r:Hide()
 		ui.opRows[i] = r
 	end
+	for i = 1, OP_ROWS - 1 do ui.MakeOpRow(i) end
 
 	local newEb = W.Edit(opP, { w = 130, h = 20, mode = "mark",
 		raw = true, hint = NEWOP_LBL, focusPlaceholder = true, onEscape = OU.Refresh })
@@ -196,6 +198,7 @@ local function BuildUI()
 
 	-- right: fields for the selected op
 	local fldP = W.ColPanel(f, 362, WIN_W - 372, "FIELDS", -34)
+	if fldP.SetClipsChildren then fldP:SetClipsChildren(true) end
 	ui.fldPanel = fldP
 	ui.fldHeader = GM.MakeFontString(fldP, GM.FONT_BOLD, 10, "accent")
 	ui.fldHeader:SetPoint("TOPLEFT", 8, -20)
@@ -611,9 +614,12 @@ function OU.Refresh(vm)
 		ui.groupMode and "accent" or "textDim"))
 	-- selection repair happened in Data() — write the resolved name
 	ui.selName = vm.selName
+	-- ops share the pane with the "+ new op" strip — reserve it
+	local want = W.FitCount(ui.opPanel, 24, ROW_H + 2, OP_ROWS - 1, 32)
+	for i = #ui.opRows + 1, want do ui.MakeOpRow(i) end
 	local ops = vm.ops
 	for i, r in ipairs(ui.opRows) do
-		local o = ops[i]
+		local o = i <= want and ops[i] or nil
 		if o then
 			r:Show()
 			local sel = o.name == ui.selName and not ui.groupMode

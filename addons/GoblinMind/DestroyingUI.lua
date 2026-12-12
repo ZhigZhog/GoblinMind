@@ -73,8 +73,8 @@ local function Build()
 	ui.host = host
 
 	ui.rows = {}
-	for i = 1, VISIBLE do
-		local row = W.ColumnRow(host, {
+	function ui.MakeRow(i)
+		local row = W.ColumnRow(ui.host, {
 			h = ROW_H - 2, w = 588, icon = 18, nameW = 180,
 			cols = {
 				{ key = "qty", x = 208, w = 26 },
@@ -105,6 +105,7 @@ local function Build()
 		row.act = act
 		ui.rows[i] = row
 	end
+	for i = 1, VISIBLE do ui.MakeRow(i) end
 
 	ui.empty = GM.MakeFontString(host, GM.FONT, 10, "textDim")
 	ui.empty:SetPoint("CENTER")
@@ -167,12 +168,14 @@ function DU.Refresh(vm)
 		GM.Destroying.demo and GM.CC("warn") .. " · DEMO|r" or ""))
 	ui.empty:SetText("nothing worth destroying — threshold + market checked")
 	ui.empty:SetShown(#rows == 0)
-	local maxScroll = math.max(0, #rows - VISIBLE)
+	local want = W.FitCount(ui.host, 0, ROW_H, VISIBLE)
+	for i = #ui.rows + 1, want do ui.MakeRow(i) end
+	local maxScroll = math.max(0, #rows - want)
 	ui.scroll = math.min(ui.scroll or 0, maxScroll)
-	W.ScrollText(ui.count, ui.scroll, VISIBLE, #rows)
-	for i = 1, VISIBLE do
+	W.ScrollText(ui.count, ui.scroll, want, #rows)
+	for i = 1, #ui.rows do
 		local row = ui.rows[i]
-		local r = rows[i + ui.scroll]
+		local r = i <= want and rows[i + ui.scroll] or nil
 		if r then
 			row:Show()
 			row:SetItem(r.id)

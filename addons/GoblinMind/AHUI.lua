@@ -324,14 +324,9 @@ end
 
 -- how many rows fit a pane right now, counting down from its header
 -- strip; the fallback count covers the read before the first arrange
-local function PaneFit(panel, top, fallback)
-	local h = panel:GetHeight() or 0
-	if h <= 0 then return fallback end
-	return math.max(0, math.floor((h - top - 8) / ROW_H))
-end
-local function ShopWant() return PaneFit(ui.lp, 22, VISIBLE) end
-local function AskWant() return PaneFit(ui.rp, 34, ASK_VISIBLE) end
-local function BidWant() return PaneFit(ui.bp, 22, MINE_VISIBLE) end
+local function ShopWant() return W.FitCount(ui.lp, 22, ROW_H, VISIBLE) end
+local function AskWant() return W.FitCount(ui.rp, 34, ROW_H, ASK_VISIBLE) end
+local function BidWant() return W.FitCount(ui.bp, 22, ROW_H, MINE_VISIBLE) end
 
 -- ============ window ============
 

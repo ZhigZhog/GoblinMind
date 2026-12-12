@@ -90,11 +90,12 @@ local function MakeTable(parent, cols, onClick)
 	if body.SetClipsChildren then body:SetClipsChildren(true) end
 	body:EnableMouseWheel(true)
 	body:SetScript("OnMouseWheel", function(_, d)
+		local want = W.FitCount(body, 0, 23, ROWS)
 		t.off = math.max(0, math.min(
-			math.max(0, #t.list - ROWS), t.off - d * 2))
+			math.max(0, #t.list - want), t.off - d * 2))
 		t.paint()
 	end)
-	for i = 1, ROWS do
+	local function MakeRow(i)
 		local row = W.RowButton(body, { h = 22, highlight = true })
 		row:SetPoint("TOPLEFT", 0, -(i - 1) * 23)
 		row:SetPoint("TOPRIGHT", 0, -(i - 1) * 23)
@@ -137,10 +138,13 @@ local function MakeTable(parent, cols, onClick)
 		end)
 		t.rows[i] = row
 	end
+	for i = 1, ROWS do MakeRow(i) end
 	t.paint = function()
-		W.ScrollText(t.count, t.off, ROWS, #t.list)
+		local want = W.FitCount(body, 0, 23, ROWS)
+		for i = #t.rows + 1, want do MakeRow(i) end
+		W.ScrollText(t.count, t.off, want, #t.list)
 		for i, row in ipairs(t.rows) do
-			local e = t.list[i + t.off]
+			local e = i <= want and t.list[i + t.off] or nil
 			if e then
 				row:Show()
 				row.id = e.id
@@ -306,10 +310,12 @@ end
 function OV.RefreshLog(vm)
 	if not ui then return end
 	local list = (vm and vm.list) or DisplayList(ViewChar())
-	local maxOff = math.max(0, #list - ROWS)
+	local want = W.FitCount(ui.pageActivity, 22, 23, ROWS)
+	for i = #ui.logRows + 1, want do ui.MakeLogRow(i) end
+	local maxOff = math.max(0, #list - want)
 	if ui.scroll > maxOff then ui.scroll = maxOff end
 	for i, fs in ipairs(ui.logRows) do
-		local e = list[i + ui.scroll]
+		local e = i <= want and list[i + ui.scroll] or nil
 		if not e then
 			fs:SetText("")
 		elseif e.head then
@@ -1069,7 +1075,7 @@ local function Build()
 	end)
 	ui.pageActivity = actP
 	ui.logRows = {}
-	for i = 1, ROWS do
+	local function MakeLogRow(i)
 		local fs = GM.MakeFontString(actP, GM.FONT, 10, "text")
 		fs:SetPoint("TOPLEFT", 10, -22 - (i - 1) * 23)
 		fs:SetWidth(700)
@@ -1077,6 +1083,8 @@ local function Build()
 		fs:SetWordWrap(false)
 		ui.logRows[i] = fs
 	end
+	for i = 1, ROWS do MakeLogRow(i) end
+	ui.MakeLogRow = MakeLogRow
 
 	-- ---- page: inventory ----
 	local invP = W.TitledPanel(host, "INVENTORY — STOCK BY VALUE", 0, 0, 724, 516)

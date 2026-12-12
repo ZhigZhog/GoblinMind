@@ -140,8 +140,8 @@ local function Build()
 	ui.host = host
 
 	ui.rows = {}
-	for i = 1, VISIBLE do
-		local row = W.ColumnRow(host, {
+	function ui.MakeRow(i)
+		local row = W.ColumnRow(ui.host, {
 			h = ROW_H - 2, w = 728, icon = 18, nameW = 186,
 			cols = {
 				{ key = "qty", x = 220, w = 36 },
@@ -167,6 +167,7 @@ local function Build()
 		row.x = x
 		ui.rows[i] = row
 	end
+	for i = 1, VISIBLE do ui.MakeRow(i) end
 
 	ui.empty = GM.MakeFontString(host, GM.FONT, 10, "textDim")
 	ui.empty:SetPoint("CENTER")
@@ -258,9 +259,11 @@ function SU.Refresh()
 		or "open the auction house — sniper scans need the AH session")
 	ui.empty:SetShown(count == 0)
 
-	local maxScroll = math.max(0, count - VISIBLE)
+	local want = W.FitCount(ui.host, 0, ROW_H, VISIBLE)
+	for i = #ui.rows + 1, want do ui.MakeRow(i) end
+	local maxScroll = math.max(0, count - want)
 	ui.scroll = math.min(ui.scroll or 0, maxScroll)
-	W.ScrollText(ui.count, ui.scroll, VISIBLE, count)
+	W.ScrollText(ui.count, ui.scroll, want, count)
 
 	-- one bad hit must never kill the feed — paint each row in a
 	-- pcall (the same rule the hit eval uses: a field the client
@@ -354,8 +357,9 @@ function SU.Refresh()
 			end)
 	end
 
-	for i = 1, VISIBLE do
-		local row, group = ui.rows[i], groups[i + ui.scroll]
+	for i = 1, #ui.rows do
+		local row = ui.rows[i]
+		local group = i <= want and groups[i + ui.scroll] or nil
 		if group then
 			-- a row that throws hides itself — the feed survives
 			if pcall(PaintRow, row, group.hit, group.count, i) then

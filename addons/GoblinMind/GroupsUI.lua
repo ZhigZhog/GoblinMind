@@ -71,12 +71,13 @@ local function ListPanel(parent, x, w, title, onWheel)
 	p:EnableMouseWheel(true)
 	p:SetScript("OnMouseWheel", onWheel)
 	local rows = {}
-	for i = 1, LIST_ROWS do
+	local function MakeRow(i)
 		local row = ItemRow(p, w - 16)
 		row:SetPoint("TOPLEFT", 8, -24 - (i - 1) * 23)
 		rows[i] = row
 	end
-	return p, p.titleFs, rows
+	for i = 1, LIST_ROWS do MakeRow(i) end
+	return p, p.titleFs, rows, MakeRow
 end
 
 local RowName -- defined below with the name-cache helpers
@@ -113,7 +114,7 @@ local function BuildUI()
 		GU.RefreshTree()
 	end)
 	ui.treeRows = {}
-	for i = 1, TREE_ROWS do
+	local function MakeTreeRow(i)
 		local row = W.RowButton(treeP, { w = 172, h = 18, highlight = true })
 		row:SetPoint("TOPLEFT", 6, -22 - (i - 1) * 20)
 		row.gmTreeRow = true
@@ -179,6 +180,8 @@ local function BuildUI()
 		end)
 		ui.treeRows[i] = row
 	end
+	ui.MakeTreeRow = MakeTreeRow
+	for i = 1, TREE_ROWS do MakeTreeRow(i) end
 	ui.newBox = W.Edit(treeP, { w = 172, h = 20, mode = "mark",
 		raw = true, hint = NEWG_LBL, focusPlaceholder = true, onEscape = GU.Refresh })
 	ui.newBox:SetPoint("BOTTOMLEFT", 6, 52)
@@ -244,12 +247,13 @@ local function BuildUI()
 	ui.protBtn = protG
 
 	-- col B: members of selected group — also a drop target
-	local memP, memT, memRows = ListPanel(items, 194, 320, "ITEMS IN GROUP",
+	local memP, memT, memRows, memMake = ListPanel(items, 194, 320, "ITEMS IN GROUP",
 		function(_, d)
 			ui.memOff = math.max(0, ui.memOff - d * 2)
 			GU.RefreshMembers()
 		end)
 	ui.memPanel, ui.memTitle, ui.memRows = memP, memT, memRows
+	ui.memMake = memMake
 	memT:SetWidth(200) -- clip before it can reach the TOPRIGHT count
 	memT:SetWordWrap(false)
 	memP:SetScript("OnReceiveDrag", function()
@@ -265,12 +269,13 @@ local function BuildUI()
 	ui.memHint:SetText("drop items here · x removes")
 
 	-- col C: catalogue — search + click to assign
-	local catP, catT, catRows = ListPanel(items, 522, 320, "CATALOGUE",
+	local catP, catT, catRows, catMake = ListPanel(items, 522, 320, "CATALOGUE",
 		function(_, d)
 			ui.catOff = math.max(0, ui.catOff - d * 2)
 			GU.RefreshCatalogue(true)
 		end)
 	ui.catPanel, ui.catTitle, ui.catRows = catP, catT, catRows
+	ui.catMake = catMake
 	-- header row is a search row: the count owns TOPRIGHT and the
 	-- shown/ungrouped stats live on the bottom hint line — a title
 	-- string here collides with both
@@ -585,11 +590,14 @@ function GU.RefreshTree(vm)
 		ui.protBtn.text:SetTextColor(GM.RGB(on and "accent" or "textDim"))
 	end
 	local groups = (vm and vm.groups) or TreeList()
-	local maxOff = math.max(0, #groups - TREE_ROWS)
+	-- bottom strip (newBox + group buttons) reserves ~74px
+	local want = W.FitCount(ui.treePanel, 22, 20, TREE_ROWS, 74)
+	for i = #ui.treeRows + 1, want do ui.MakeTreeRow(i) end
+	local maxOff = math.max(0, #groups - want)
 	if ui.treeOff > maxOff then ui.treeOff = maxOff end
-	W.ScrollText(ui.treePanel.count, ui.treeOff, TREE_ROWS, #groups)
+	W.ScrollText(ui.treePanel.count, ui.treeOff, want, #groups)
 	for i, row in ipairs(ui.treeRows) do
-		local g = groups[i + ui.treeOff]
+		local g = i <= want and groups[i + ui.treeOff] or nil
 		if g then
 			row:Show()
 			row.path = g.path
@@ -652,11 +660,14 @@ end
 function GU.RefreshMembers(vm)
 	local ids = (vm and vm.ids) or MemberList()
 	ui.memTitle:SetText(format("ITEMS IN %s (%d)", editPath(), #ids))
-	local maxOff = math.max(0, #ids - LIST_ROWS)
+	-- bottom hint line reserves ~20px
+	local want = W.FitCount(ui.memPanel, 24, 23, LIST_ROWS, 20)
+	for i = #ui.memRows + 1, want do ui.memMake(i) end
+	local maxOff = math.max(0, #ids - want)
 	if ui.memOff > maxOff then ui.memOff = maxOff end
-	W.ScrollText(ui.memPanel.count, ui.memOff, LIST_ROWS, #ids)
+	W.ScrollText(ui.memPanel.count, ui.memOff, want, #ids)
 	for i, row in ipairs(ui.memRows) do
-		local id = ids[i + ui.memOff]
+		local id = i <= want and ids[i + ui.memOff] or nil
 		if id then
 			row:Show()
 			local ctx = GM.Ctx and GM.Ctx(id)
@@ -736,11 +747,13 @@ function GU.RefreshCatalogue(skipRebuild, vm)
 	end
 	ui.catHint:SetText(format("%d shown · %d ungrouped · click adds",
 		#list, ungrouped))
-	local maxOff = math.max(0, #list - LIST_ROWS)
+	local want = W.FitCount(ui.catPanel, 24, 23, LIST_ROWS, 20)
+	for i = #ui.catRows + 1, want do ui.catMake(i) end
+	local maxOff = math.max(0, #list - want)
 	if ui.catOff > maxOff then ui.catOff = maxOff end
-	W.ScrollText(ui.catPanel.count, ui.catOff, LIST_ROWS, #list)
+	W.ScrollText(ui.catPanel.count, ui.catOff, want, #list)
 	for i, row in ipairs(ui.catRows) do
-		local e = list[i + ui.catOff]
+		local e = i <= want and list[i + ui.catOff] or nil
 		if e then
 			row:Show()
 			local ent = GM.ItemEntry(e.id)

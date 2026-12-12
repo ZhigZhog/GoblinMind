@@ -88,8 +88,7 @@ end
 -- how many browse rows fit the pane right now (15px rows under a
 -- 40px header — the pool grows to this on demand in paint)
 local function BrowseWant()
-	return math.max(6, math.floor(
-		((ui.listP:GetHeight() or 368) - 44) / 15))
+	return math.max(6, GM.Widgets.FitCount(ui.listP, 36, 15, 21))
 end
 
 local function Build()
@@ -246,7 +245,7 @@ local function Build()
 	-- same element set (fold/icon/name/intent/status/claim for
 	-- headers+items; cbg/ctxt/cacc/cdeny/cforce/cmats for sub-rows)
 	ui.rows = {}
-	for i = 1, ROWS do
+	function ui.MakeRow(i)
 		local r = GM.Widgets.Row(list, { w = 684, h = 15 })
 		r.cbg = r:CreateTexture(nil, "BACKGROUND")
 		r.cbg:SetAllPoints()
@@ -295,12 +294,13 @@ local function Build()
 		r.cmats = MkBtn(r, "MATS", 40, 13)
 		ui.rows[i] = r
 	end
+	for i = 1, ROWS do ui.MakeRow(i) end
 
 	-- tall detail frames: term fields + action buttons. They sit in
 	-- the scroll flow under the expanded item (or as a section's
 	-- batch row), consuming 46px of flow height.
 	ui.det = {}
-	for i = 1, DET_MAX do
+	function ui.MakeDet(i)
 		local r = GM.Widgets.Row(list, { w = 684, h = DET_H })
 		r.bg = r:CreateTexture(nil, "BACKGROUND")
 		r.bg:SetAllPoints()
@@ -333,6 +333,7 @@ local function Build()
 		r.hint:SetJustifyH("LEFT")
 		ui.det[i] = r
 	end
+	for i = 1, DET_MAX do ui.MakeDet(i) end
 
 
 	-- WritsUI builds its two panes into the same content rect —
@@ -1325,16 +1326,16 @@ local function SpinePaint(vm)
 			or e.sec and SEC_H or ROW_H
 		if y + h > ui.scroll and y < ui.scroll + viewH then
 			if e.det or e.batch then
-				if di < DET_MAX then
-					di = di + 1
-					local r = ui.det[di]
-					r:ClearAllPoints()
-					r:SetPoint("TOPLEFT", 8, -28 - (y - ui.scroll))
-					if e.det then DetRow(r, e, vm)
-					else BatchRow(r, e, vm) end
-				end
-			elseif ri < ROWS then
+				di = di + 1
+				if di > #ui.det then ui.MakeDet(di) end
+				local r = ui.det[di]
+				r:ClearAllPoints()
+				r:SetPoint("TOPLEFT", 8, -28 - (y - ui.scroll))
+				if e.det then DetRow(r, e, vm)
+				else BatchRow(r, e, vm) end
+			else
 				ri = ri + 1
+				if ri > #ui.rows then ui.MakeRow(ri) end
 				local r = ui.rows[ri]
 				r:ClearAllPoints()
 				r:SetPoint("TOPLEFT", 8, -28 - (y - ui.scroll))
@@ -1344,8 +1345,8 @@ local function SpinePaint(vm)
 		y = y + h
 		if y - ui.scroll > viewH + 60 then break end
 	end
-	for i = ri + 1, ROWS do ui.rows[i]:Hide() end
-	for i = di + 1, DET_MAX do ui.det[i]:Hide() end
+	for i = ri + 1, #ui.rows do ui.rows[i]:Hide() end
+	for i = di + 1, #ui.det do ui.det[i]:Hide() end
 	local n = 0
 	for _, e in ipairs(disp) do
 		-- det entries carry item/svc for context but are not rows
@@ -1494,7 +1495,8 @@ local function SearchPaint()
 	ui.listP.title:SetText(("SEARCH — %s · %d listings · %ds")
 		:format(name, #rows, age or 0))
 	ui.listP.count:SetText("")
-	local visible = math.min(ROWS, BrowseWant())
+	local visible = BrowseWant()
+	for i = #ui.rows + 1, visible do ui.MakeRow(i) end
 	ui.browseScroll = math.min(ui.browseScroll, math.max(0, #rows - visible))
 	for i = 1, visible do
 		local r = ui.rows[i]
@@ -1686,12 +1688,12 @@ function OU.Refresh(vm)
 	ui.claimQty:SetShown(showOrders or ui.searchItem ~= nil)
 	ui.claimLbl:SetShown(showOrders or ui.searchItem ~= nil)
 	if ui.view == "find" then
-		for i = 1, ROWS do ui.rows[i]:Hide() end
-		for i = 1, DET_MAX do ui.det[i]:Hide() end
+		for i = 1, #ui.rows do ui.rows[i]:Hide() end
+		for i = 1, #ui.det do ui.det[i]:Hide() end
 		PickerPaint()
 	elseif ui.view == "search" then
-		for i = 1, ROWS do ui.rows[i]:Hide() end
-		for i = 1, DET_MAX do ui.det[i]:Hide() end
+		for i = 1, #ui.rows do ui.rows[i]:Hide() end
+		for i = 1, #ui.det do ui.det[i]:Hide() end
 		SearchPaint()
 	else
 		for i = 1, #ui.browseRows do ui.browseRows[i]:Hide() end
