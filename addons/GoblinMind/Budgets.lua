@@ -888,24 +888,35 @@ local function RepairWealthHist()
 		end
 	end
 	-- pass 2: receivable-run scrubs (deviation is upward-only — a real
-	-- receivable never spikes below its baseline)
+	-- receivable never spikes below its baseline). Baseline is the
+	-- low-water mark of the few same-char samples before the run —
+	-- the doubled-receivable phantom climbs in under-tol steps, so a
+	-- sharp single-step jump can't be the only way a run registers.
+	-- The run scans to its TRUE end: phantom runs hold for hours
+	-- (hundreds of samples) — a fixed entry/seconds cap truncates
+	-- mid-run and the snap-back never comes into view.
 	local i = 2
 	while i < #w do
 		local a = w[i - 1]
+		local base = a.r or 0
+		for k = i - 1, math.max(1, i - 6), -1 do
+			if (w[k].c or "") ~= (w[i].c or "") then break end
+			if (w[k].r or 0) < base then base = w[k].r or 0 end
+		end
 		if (w[i].c or "") == (a.c or "")
-			and (w[i].r or 0) - (a.r or 0) > tol(a.r, w[i].r) then
+			and (w[i].r or 0) - base > tol(base, w[i].r) then
 			local j = i + 1
-			while j <= #w and j - i < 24
+			while j <= #w
 				and (w[j].c or "") == (a.c or "")
-				and (w[j].r or 0) - (a.r or 0) > tol(a.r, w[j].r)
-				and w[j].t - a.t <= 7200 do j = j + 1 end
+				and (w[j].r or 0) - base > tol(base, w[j].r)
+				do j = j + 1 end
 			local b = j <= #w and w[j] or nil
 			local scrub = false
 			if b and (b.c or "") == (a.c or "") then
-				if near(b.r, a.r) then
+				if near(b.r, base) then
 					scrub = true -- receivable snapped back
 				else
-					local peak = a.r or 0
+					local peak = base
 					for k = i, j - 1 do
 						peak = math.max(peak, w[k].r or 0)
 					end
@@ -917,8 +928,8 @@ local function RepairWealthHist()
 			if scrub then
 				for k = i, j - 1 do
 					local fr = (w[k].t - a.t) / (b.t - a.t)
-					w[k].r = math.floor((a.r or 0)
-						+ ((b.r or 0) - (a.r or 0)) * fr + 0.5)
+					w[k].r = math.floor(base
+						+ ((b.r or 0) - base) * fr + 0.5)
 				end
 			end
 			i = j
