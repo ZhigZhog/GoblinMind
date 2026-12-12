@@ -1498,8 +1498,11 @@ function AU.Refresh(vm)
 				else
 					row.stat:SetText(GM.CC("pos") .. "lowest|r")
 				end
-				local tl = r.tLeft
-				row.time:SetText(tl and (tl >= 3600
+				-- a sold lot's expiry is moot — proceeds land by mail
+				-- ~1h after the mark; count that down instead
+				local soldT = type(r.sold) == "number" and r.sold or nil
+				local tl = soldT and (soldT + 3600 - time()) or r.tLeft
+				row.time:SetText(soldT and tl <= 0 and "due" or tl and (tl >= 3600
 					and format("%dh%02dm", floor(tl / 3600), floor(tl % 3600 / 60))
 					or tl >= 60 and format("%dm", floor(tl / 60))
 					or "<1m") or "—")
@@ -1538,12 +1541,16 @@ function AU.Refresh(vm)
 				row.our:SetText(r.ourBid and GM.Money(r.ourBid) or "—")
 				row.cur:SetText(r.curBid and GM.Money(r.curBid) or "—")
 				row.bo:SetText(r.buyout and GM.Money(r.buyout) or "—")
-				local tl = r.remain
-				row.time:SetText(tl and tl > 0 and (tl >= 3600
+				local st = r.status
+				-- a won lot lands by mail within ~1h — count the
+				-- delivery down instead of the moot auction expiry
+				local tl = (st == "won" and r.wonAt)
+					and (r.wonAt + 3600 - time()) or r.remain
+				row.time:SetText(st == "won" and r.wonAt and tl and tl <= 0
+					and "due" or tl and tl > 0 and (tl >= 3600
 					and format("%dh%02dm", floor(tl / 3600), floor(tl % 3600 / 60))
 					or tl >= 60 and format("%dm", floor(tl / 60))
 					or "<1m") or "—")
-				local st = r.status
 				row.stat:SetText(st == "outbid"
 					and (GM.CC("warn") .. "OUTBID|r")
 					or st == "won" and (GM.CC("pos") .. "won|r")
