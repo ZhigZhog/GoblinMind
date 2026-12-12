@@ -3,6 +3,12 @@ from bisect import bisect_left, bisect_right
 import math
 from statistics import median
 
+try:
+    from . import nn_predict
+except ImportError:
+    import nn_predict
+finite = nn_predict.finite
+
 DAY = 86400
 MAX_MODEL_AGE = 90 * DAY
 MAX_BOOK_AGE = DAY
@@ -18,11 +24,6 @@ FEATURES = ('log_mb', 'log_sup', 'vendor_inf', 'log_drop_sources', GAP_FEATURE) 
                   'mean_abs_return')
 ) + ('hist_ratio', 'rmkt_ratio')
 OPTIONAL = frozenset(('hist_ratio', 'rmkt_ratio'))
-
-
-def finite(v):
-    return ((type(v) is int and v.bit_length() <= 53)
-            or (type(v) is float and math.isfinite(v)))
 
 
 def observation(row):
@@ -116,20 +117,18 @@ class Predictor:
                 or not set(FEATURES).difference(OPTIONAL).issubset(self.names)):
             raise ValueError('invalid value model feature contract')
         self.indices = [FEATURES.index(f) for f in self.names]
-        self.stats = self._matrix(model['stats'], len(self.names), 4)
+        self.stats = nn_predict.matrix(model['stats'], len(self.names), 4,
+                                       'value')
         if any(scale <= 0 or lo > hi for _, scale, lo, hi in self.stats):
             raise ValueError('invalid normalization or support')
-        hidden = model['hidden']
-        if type(hidden) is not int or not 1 <= hidden <= 64:
-            raise ValueError('invalid value model hidden size')
         taus = model.get('taus')
         if (not isinstance(taus, list) or not 3 <= len(taus) <= 15
                 or not all(finite(t) and 0 < t < 1 for t in taus)
                 or list(taus) != sorted(taus)):
             raise ValueError('invalid value model quantile grid')
         self.taus = taus
-        self.first = self._matrix(model['first'], hidden, len(self.names) + 1)
-        self.last = self._matrix(model['last'], 1 + len(taus), hidden + 1)
+        self.net = nn_predict.Net(model, 'value', len(self.names),
+                                  1 + len(taus))
         # conformal params ride the artifact when tuned (ml-sweep);
         # absent = the documented constants
         conf = model.get('conformal') or {}
@@ -204,14 +203,6 @@ class Predictor:
                 scored.sort(key=lambda s: s[0])
                 return [r for _, r in scored[-self.max_scores:]]
 
-    @staticmethod
-    def _matrix(rows, height, width):
-        if (not isinstance(rows, list) or len(rows) != height
-                or any(not isinstance(row, list) or len(row) != width
-                       or any(not finite(v) for v in row) for row in rows)):
-            raise ValueError('invalid value model matrix')
-        return rows
-
     def inputs(self, row):
         x = []
         for i, (mean, scale, lo, hi) in zip(self.indices, self.stats):
@@ -256,12 +247,12 @@ class Predictor:
         x = self.inputs(features)
         if x is None:
             return None
-        h = [max(0., self._linear(layer, x)) for layer in self.first]
+        h = self.net.hidden(x)
         # head 0: move-logit → p_move; heads 1..n: move-conditional
         # quantile offsets over the tau grid (sorted for monotonicity)
-        logit = self._linear(self.last[0], h)
+        logit = self.net.head(h, 0)
         p_move = 1. / (1. + math.exp(-max(-30., min(30., logit))))
-        gs = sorted(self._linear(layer, h) for layer in self.last[1:])
+        gs = sorted(nn_predict.linear(layer, h) for layer in self.net.last[1:])
         if not all(finite(v) and abs(v) <= MAX_LOG_OFFSET for v in gs):
             return None
         # mixture CDF: mass (1-p_move) at the current ask plus the
@@ -301,7 +292,3 @@ class Predictor:
             return None
         prices = [max(1, round(v)) for v in prices]
         return dict(zip(('p10', 'p50', 'p90'), prices))
-
-    @staticmethod
-    def _linear(layer, inputs):
-        return sum(w * x for w, x in zip(layer[1:], inputs)) + layer[0]

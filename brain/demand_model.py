@@ -11,6 +11,12 @@ from bisect import bisect_left
 import math
 import time
 
+try:
+    from . import nn_predict
+except ImportError:
+    import nn_predict
+finite = nn_predict.finite
+
 DAY = 86400
 MAX_MODEL_AGE = 90 * DAY
 WINDOWS = (1, 3, 7)
@@ -28,11 +34,6 @@ FEATURES = tuple(
 EVENTS_IDX = FEATURES.index('sale_events_7d')
 UNITS_IDX = FEATURES.index('sale_units_7d')
 MB_IDX = FEATURES.index('mb_last')
-
-
-def finite(v):
-    return ((type(v) is int and v.bit_length() <= 53)
-            or (type(v) is float and math.isfinite(v)))
 
 
 def base_id(key):
@@ -150,28 +151,12 @@ class Predictor:
                     or s.get('transform') not in ('log1p', 'none')):
                 raise ValueError('invalid demand model normalization')
             self.stats.append((s['transform'], s['mean'], s['std']))
-        hidden = model['hidden']
-        if type(hidden) is not int or not 1 <= hidden <= 64:
-            raise ValueError('invalid demand model hidden size')
-        self.first = self._matrix(model['first'], hidden, len(FEATURES) + 1)
-        self.last = self._matrix(model['last'], 2, hidden + 1)
+        self.net = nn_predict.Net(model, 'demand', len(FEATURES), 2)
         self.elasticity = model.get('elasticity')
         self.shrink = model.get('shrink')
         if (not finite(self.elasticity) or not -5 <= self.elasticity <= 0
                 or not finite(self.shrink) or not 0 < self.shrink <= 100):
             raise ValueError('invalid demand model elasticity/shrink')
-
-    @staticmethod
-    def _matrix(rows, height, width):
-        if (not isinstance(rows, list) or len(rows) != height
-                or any(not isinstance(row, list) or len(row) != width
-                       or any(not finite(v) for v in row) for row in rows)):
-            raise ValueError('invalid demand model matrix')
-        return rows
-
-    @staticmethod
-    def _linear(layer, inputs):
-        return sum(w * x for w, x in zip(layer[1:], inputs)) + layer[0]
 
     def inputs(self, row):
         """Standardized features, NaN -> 0 (train-time mean)."""
@@ -190,9 +175,9 @@ class Predictor:
                 or len(row) != len(FEATURES):
             return None
         x = self.inputs(row)
-        h = [max(0., self._linear(layer, x)) for layer in self.first]
-        u_hat = self._linear(self.last[0], h)   # log1p units over k days
-        p_hat = self._linear(self.last[1], h)   # log1p realized price
+        h = self.net.hidden(x)
+        u_hat = self.net.head(h, 0)   # log1p units over k days
+        p_hat = self.net.head(h, 1)   # log1p realized price
         if not all(finite(v) for v in (u_hat, p_hat)):
             return None
         pool_daily = math.expm1(min(u_hat, 20.)) / self.k
