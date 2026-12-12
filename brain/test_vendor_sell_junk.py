@@ -1,8 +1,11 @@
 #!/usr/bin/env python
 """Exercise the vendor Scan to Plan action on Lua 5.1 and LuaJIT."""
 
+import sys
 import unittest
 from pathlib import Path
+
+sys.stdout.reconfigure(encoding='utf-8')
 
 from lupa import lua51, luajit21
 

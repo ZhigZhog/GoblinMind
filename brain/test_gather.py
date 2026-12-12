@@ -226,6 +226,13 @@ seg = core.split(
     1)[1]
 lua.execute(seg)
 
+# same trick for GM.Faction — Gather's ship-route gate calls it;
+# without the real fn PlayerFac falls back to "A" and the Horde
+# detour check can never fire
+fac_seg = ('function GM.Faction()' + core.split('function GM.Faction()',
+    1)[1].split('\nfunction GM.', 1)[0])
+lua.execute('GM.RealmName = function() return "" end\n' + fac_seg)
+
 # same trick for the scanline fill — GatherMap's zone blobs call
 # the real W.PolyFill (Widget table gets replaced later for
 # DropLines, so reattach PolyFill after that stub too)
@@ -509,7 +516,7 @@ print('== tooltip drop tables ==')
 lua.execute('''GM.Widgets = {
 	-- W.FitCount mirror (real impls live in Widgets.lua)
 	FitCount = function(panel, top, rowH, fallback, bottom)
-		local h = panel and panel.GetHeight and panel:GetHeight() or 0
+		local h = (type(panel) == 'table' and panel.GetHeight and panel:GetHeight()) or 0
 		if h <= 0 then return fallback end
 		return math.max(0, math.floor((h - top - (bottom or 8)) / rowH))
 	end,
@@ -1446,7 +1453,7 @@ loaded_map, selected_map = lua.execute('''
     GM.Widgets = {
 	-- W.FitCount mirror (real impls live in Widgets.lua)
 	FitCount = function(panel, top, rowH, fallback, bottom)
-		local h = panel and panel.GetHeight and panel:GetHeight() or 0
+		local h = (type(panel) == 'table' and panel.GetHeight and panel:GetHeight()) or 0
 		if h <= 0 then return fallback end
 		return math.max(0, math.floor((h - top - (bottom or 8)) / rowH))
 	end,

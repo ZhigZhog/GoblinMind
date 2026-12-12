@@ -1028,7 +1028,7 @@ end
 -- `bottom` reserves space under the list (footers, edit strips);
 -- `fallback` covers the first pass before layout assigns a height
 function W.FitCount(panel, top, rowH, fallback, bottom)
-	local h = (panel and panel.GetHeight and panel:GetHeight()) or 0
+	local h = (type(panel) == 'table' and panel.GetHeight and panel:GetHeight()) or 0
 	if type(h) ~= "number" or h <= 0 then return fallback end
 	return math.max(0, math.floor((h - top - (bottom or 8)) / rowH))
 end

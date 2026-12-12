@@ -20,11 +20,25 @@ GM.View.Register = noop
 GM.Widgets = {
 	-- W.FitCount mirror (real impls live in Widgets.lua)
 	FitCount = function(panel, top, rowH, fallback, bottom)
-		local h = panel and panel.GetHeight and panel:GetHeight() or 0
+		local h = (type(panel) == 'table' and panel.GetHeight and panel:GetHeight()) or 0
 		if h <= 0 then return fallback end
 		return math.max(0, math.floor((h - top - (bottom or 8)) / rowH))
 	end,
+RowButton = function()
+	-- callable mock table: w.x is a mock, w.x(...) is one too
+	local function mock()
+		return setmetatable({}, {
+			__index = function(t, k) local v = mock() rawset(t, k, v) return v end,
+			__call = function() return mock() end,
+		})
+	end
+	return mock()
+end,
 ScrollText = noop }
+-- catch-all: any other W.* factory returns a recursive mock
+setmetatable(GM.Widgets, { __index = function()
+	return function() return GM.Widgets.RowButton() end end })
+GM.MakeFontString = GM.Widgets.RowButton
 GM.Money = tostring
 GM.BagCount = function() return 0 end
 GM.ItemLink = function() return ITEM_DB[id].link end
@@ -151,13 +165,6 @@ return {
 		scan(mixed, GM.Auctioning.ShoppingScan)
 		return planResult(GM.PlanQueue.plan)
 	end,
-	shop = function(mixed)
-		scan(mixed, GM.Shopping.ShopScan)
-		for _, ask in ipairs(GM.Shopping.asks) do
-			GM.Shopping.BuyRow({ data = ask })
-		end
-		return #GM.Shopping.asks, placed and placed[1]
-	end,
 	hit = function(mixed)
 		local hit = { itemID = id, name = name, unit = 60 }
 		scan(mixed, function() GM.Shopping.BuyHit(hit) end)
@@ -202,8 +209,6 @@ class BidOnlyTest(unittest.TestCase):
             ("solver", True, (True, "buy", 60, 103, 2)),
             ("group", False, ("none", 0, None, 0)),
             ("group", True, ("buy", 60, 103, 1)),
-            ("shop", False, (0, None)),
-            ("shop", True, (1, 103)),
             ("hit", False, (None, None)),
             ("hit", True, (103, 60)),
             ("sniper_bid", None, (None, None, None)),

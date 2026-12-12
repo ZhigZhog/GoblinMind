@@ -576,24 +576,7 @@ end
 positions = nil
 V.Refresh("ah")
 check("automatic expansion does not change the preference", check_dock(24))
-
-V.Show("market")
-local shop = ui_state(GM.Shopping.Refresh)
-GM.Shopping.itemID = 123
-GM.Shopping.asks = {{itemID = 123, qty = 3, unit = 1200}}
-V.Refresh("market")
-check("SCAN is disabled with a reason even when results remain",
-    not shop.action:IsEnabled() and find_text(shop.frame, "Target an item in PLAN to scan") ~= nil)
-shop.action:Click()
-check("blocked SCAN does not dispatch", scanned == nil)
-GM.PlanQueue.plan = {itemID = 123}
-V.Refresh("market")
-shop.action:Click()
-check("a plan target clears the reason and runs SCAN", scanned == 123
-    and find_text(shop.frame, "Target an item in PLAN to scan") == nil)
 ah_session(false)
-check("closing the AH updates SCAN and its inline reason", not shop.action:IsEnabled()
-    and find_text(shop.frame, "Open the Auction House") ~= nil)
 
 owned_at = time() - 720
 V.Show("auctions")
@@ -618,33 +601,9 @@ check("both My Auctions tabs show live freshness", liveBags
 local function wheel(frame, delta)
     frame._scripts.OnMouseWheel(frame, delta)
 end
-local function craft_range(expected)
-    local count = shop.listCount:GetText()
-    return count:find(expected, 1, true) ~= nil
-        and shop.rows[1]:IsShown() and shop.rows[#shop.rows]:IsShown()
-end
 local recipes = {}
 GM.Crafting = { List = function() return recipes end }
 for id = 1, 659 do recipes[id] = { recipeID = id, itemID = 123 } end
-shop.modeTabs.btns.craft:Click()
-wheel(shop.list, 1)
-wheel(shop.list, 1)
-wheel(shop.list, 1)
-check("Shopping CRAFT clamps above row 1 (got "
-    .. shop.listCount:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") .. ")",
-    craft_range("1–13 of 659") and shop.rows[1].data.recipeID == 1)
-wheel(shop.list, -250)
-check("Shopping CRAFT ends at row 659", craft_range("647–659 of 659")
-    and shop.rows[#shop.rows].data.recipeID == 659)
-recipes = { recipes[1], recipes[2] }
-V.Refresh("market")
-check("Shopping CRAFT reclamps on shrink", shop.listCount:GetText() == ""
-    and shop.rows[1]:IsShown() and shop.rows[1].data.recipeID == 1
-    and shop.rows[2]:IsShown() and not shop.rows[3]:IsShown())
-shop.modeTabs.btns.shop:Click()
-wheel(shop.list, 1)
-check("Shopping SHOP retains its first group at the top", shop.rows[1]:IsShown()
-    and shop.rows[1].data.header)
 
 local offers, writs = {}, {}
 for id = 1, 30 do

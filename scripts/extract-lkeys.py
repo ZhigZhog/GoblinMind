@@ -108,13 +108,17 @@ CODE = re.compile(r'\.\.\s*\w|[\w]+\.[\w]+|_|%[a-zA-Z%]')
 CAMEL = re.compile(r'^[A-Za-z]*(?:[a-z][A-Z]|[A-Z][a-z]+[A-Z])\w*$')
 
 
-def plausible(s):
+def plausible(s, direct=False):
+    # direct = the literal is an actual L()/title= call arg, so %fmt
+    # tokens are real display templates — the lkeys gate requires
+    # them registered. Helper-arg/pair sweeps still drop them: a %
+    # string in a widget arg is format() boilerplate, not a label.
     return (
         len(s) > 1
         and re.search(r'[a-zA-Z]', s)
         and '|' not in s
         and '\\' not in s
-        and not CODE.search(s)
+        and (direct or not CODE.search(s))
         and s not in STYLE_WORDS
         and not s.startswith(")")  # concat fragment, not a label
         and not re.fullmatch(r'[\d.,:%/\-+ ]+', s)
@@ -124,10 +128,11 @@ def plausible(s):
 
 def collect():
     keys = set()
+    direct = set()
     for path in glob.glob(str(ADDON / "*.lua")):
         src = open(path, encoding="utf-8").read()
         for rx in (DIRECT_L, OR_LIT, KV_OPT):
-            keys.update(m.group(1) for m in rx.finditer(src))
+            direct.update(m.group(1) for m in rx.finditer(src))
         for m in PAIR.finditer(src):
             a, b = m.groups()
             if LOWKEY.match(a) and re.search(r'[A-Z]', b):
@@ -136,7 +141,8 @@ def collect():
                 keys.add(a)
         for args in helper_args(src):
             keys.update(x.group(1) for x in ANY_LIT.finditer(args))
-    return {k for k in keys if plausible(k)}
+    return ({k for k in keys if plausible(k)}
+            | {k for k in direct if plausible(k, direct=True)})
 
 
 def main():

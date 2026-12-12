@@ -96,6 +96,7 @@ function CreateFrame(kind, name, parent)
 	function f:Hide() end
 	function f:RegisterEvent(ev) self._events[ev] = true end
 	function f:UnregisterEvent(ev) self._events[ev] = nil end
+	function f:UnregisterAllEvents() wipe(self._events) end
 	function f:SetScript(k, fn) self._scripts[k] = fn end
 	function f:HookScript(k, fn) self._scripts[k] = fn end
 	_FRAMES[#_FRAMES + 1] = f
@@ -140,6 +141,10 @@ GM = {
 	ItemKey = function(id) return tonumber(id) or id end,
 	-- Options registry — model files call Register at file scope
 	Options = { Register = function() end },
+	-- Model pref/accessor surface — tests override per-suite
+	Model = { Pref = function(k) return GoblinMindSettings[k] end,
+		SetPref = function(k, v) GoblinMindSettings[k] = v end,
+		Receivable = function() return 0 end },
 	OrdersUI = { Refresh = function() end },
 	PlanQueue = { SetItem = function() end },
 	-- Writs.LiveEvent repaints the orders view on every 'V' hint

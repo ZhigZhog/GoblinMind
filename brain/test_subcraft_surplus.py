@@ -26,6 +26,9 @@ GM.Inventory = { Count = function(id)
 	return { bags = c.bags or 0, bank = c.bank or 0, allTotal = total }
 end }
 GM.PlanQueue = { SetScanPlan = function(p) plan = p end }
+GoblinMindSettings = GoblinMindSettings or {}
+GM.Model = { Pref = function(k) return GoblinMindSettings[k] end,
+	SetPref = function(k, v) GoblinMindSettings[k] = v end }
 '''
 FIXTURE = r'''
 local C = GM.Crafting
