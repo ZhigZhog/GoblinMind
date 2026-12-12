@@ -230,6 +230,12 @@ local NODE_MERGE_YD = 14    -- one record ≈ one spawn point: routes
                             -- physical node still folds approaches)
 local ZONE_MERGE_YD = 150   -- kills this close join one farm zone
 local FAMILY_MERGE_YD = 300 -- same creature family doubles the reach
+local MOB_MERGE_YD = 500    -- a shared MOB NAME outreaches family —
+                            -- "Magram Necromancer" in both camps is one
+                            -- spawn population split across records
+local SPAWN_TOUCH_YD = 400  -- pockets this close = the spawn fields
+                            -- touch (mediates shared-name folds past
+                            -- MOB_MERGE_YD)
 local CAMP_R_MAX = 500      -- a camp's claimed radius, hard bound —
                             -- r rides the merge gates below, so an
                             -- uncapped fold snowballs a continent-
@@ -909,7 +915,7 @@ end
 -- of splitting into two "camps" at an arbitrary centroid radius.
 -- Returns the qualifying distance so the caller feeds the
 -- NEAREST candidate, not the first in pair order.
-local function ZoneMergeDist(zn, p, fam, mobGrp)
+local function ZoneMergeDist(zn, p, fam, mobGrp, mob)
 	-- fixed reach only — gating on zn.r snowballs: every absorbed
 	-- kill extends r, which extends the next merge's reach, until
 	-- one "camp" swallows half the zone (the giant Witherbark disc)
@@ -924,6 +930,12 @@ local function ZoneMergeDist(zn, p, fam, mobGrp)
 		if fk and ((fam and fk[fam]) or (mobGrp and fk[mobGrp])) then
 			reach = FAMILY_MERGE_YD
 		end
+	end
+	-- the kill's own species already on record: a roaming farmer
+	-- outwalks the family reach mid-camp — a literal name match
+	-- keeps the split from ever minting
+	if mob and zn.mobs and zn.mobs[mob] then
+		reach = max(reach, MOB_MERGE_YD)
 	end
 	local bd
 	local d = DistYd(zn, p)
@@ -959,14 +971,37 @@ local function ZonesNear(a, b)
 		local hi = min(max(a.r or 0, b.r or 0), CAMP_R_MAX)
 		if d + lo <= hi then return true end
 	end
+	-- min pocket-to-pocket distance gathered in the same pass as the
+	-- immediate tiers — pockets are recorded kill-spots, so the
+	-- closest pair is the strongest same-cloud evidence there is
+	local pdMin
 	for _, pk in ipairs(a.pockets or {}) do
 		local pd = DistYd(pk, b)
 		if pd and pd <= ZONE_MERGE_YD then return true end
 		for _, qk in ipairs(b.pockets or {}) do
 			local dd = DistYd(pk, qk)
 			if dd and dd <= POCKET_YD * 1.5 then return true end
+			if dd and (not pdMin or dd < pdMin) then pdMin = dd end
 		end
 	end
+	-- pockets themselves interleave: a kill this close to a pocket
+	-- JOINS the camp at write time, so recorded pockets this close
+	-- are one kill-cloud minted under two names
+	if pdMin and pdMin <= ZONE_MERGE_YD then return true end
+	local shared
+	for m in pairs(a.mobs or {}) do
+		if (b.mobs or {})[m] then shared = true break end
+	end
+	-- literal shared mob name: "Groddoc Ape" credited by two camps
+	-- is the same spawn population — families span maps and reach
+	-- only 300yd, so wide spawn fields split into sibling records
+	-- without this tier
+	if shared and d and d <= MOB_MERGE_YD then return true end
+	-- same species past the name reach still folds when the
+	-- recorded kill-spots touch — a beach-wide Bloodsail field can
+	-- leave centroids 700yd apart on pockets 300yd apart
+	if shared and d and d <= CAMP_YD_MAX
+		and pdMin and pdMin <= SPAWN_TOUCH_YD then return true end
 	-- shared creature family widens the net: two Murkgill camps a
 	-- field apart are the same murloc village. FamKeys covers both
 	-- eras — fams on new records, species words from mob names on
@@ -1158,7 +1193,7 @@ local function MergeZone(p, kind, items, mob, mobMoney, fam)
 			-- c written from UnitPosition's instance id
 			GM.HealCont(zn)
 			if zn.kind == kind and zn.c == p.c then
-				local dm = ZoneMergeDist(zn, p, fam, mobGrp)
+				local dm = ZoneMergeDist(zn, p, fam, mobGrp, mob)
 				if dm and (not bestD or dm < bestD) then
 					bestZ, bestD = zn, dm
 				end
@@ -2352,10 +2387,12 @@ end
 -- its recorded drops by qty — "cloth camp" vs "meat camp" vs a
 -- generic hunt. The zone's record kind stays the merge key;
 -- this is presentational (row label, disc tint)
-function G.ZoneCat(zn)
-	if zn.kind == "skin" then return "skin" end
+-- the camp's dominant ItemCat family — "what this place yields".
+-- Kept separate from ZoneCat so filters can ask the produce
+-- question without the display kind answering it
+local function ZoneFam(zn)
 	local IC = GM.Gathering and GM.Gathering.ItemCat
-	if not IC then return zn.kind end
+	if not IC then return nil end
 	local tot
 	for id, q in pairs(zn.items or {}) do
 		local c = IC(id)
@@ -2364,18 +2401,27 @@ function G.ZoneCat(zn)
 			tot[c] = (tot[c] or 0) + (tonumber(q) or 0)
 		end
 	end
-	if not tot then return zn.kind end
+	if not tot then return nil end
 	local best, bq
 	for c, q in pairs(tot) do
 		if q > (bq or 0) then best, bq = c, q end
 	end
-	-- ItemCat families map onto the kind taxonomy — "ore" was the
-	-- hole: the row tag read raw "ore" and the MINE filter missed
+	return best
+end
+G.ZoneFam = ZoneFam
+
+function G.ZoneCat(zn)
+	if zn.kind == "skin" then return "skin" end
+	local best = ZoneFam(zn)
+	-- corpse families retag a camp — CLOTH/COOK/SKIN read "what it
+	-- yields". NODE families (ore/herb) can't: a camp is never a
+	-- mine or an herb patch, so an ore-dominated hunt keeps its
+	-- HUNT tag. The MINE filter still finds it through ZoneFam
 	return best == "flesh" and "cook"
 		or best == "leather" and "skin"
-		or best == "ore" and "mine"
+		or best == "cloth" and "cloth"
 		or best == "fish" and "fish"
-		or best or zn.kind
+		or zn.kind
 end
 
 -- zone-merge pass is O(camps²) — run it once per data version,

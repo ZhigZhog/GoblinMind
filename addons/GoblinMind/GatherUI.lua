@@ -270,7 +270,18 @@ local function RowKeep(r)
 		return false
 	end
 	if ui.kindFilter and RowKind(r) ~= ui.kindFilter then
-		return false
+		-- a camp still answers a kind filter by produce family —
+		-- MINE finds an ore-yielding HUNT camp even though its tag
+		-- can never wear a node kind (ZoneCat guards that)
+		local fam = r.zone and GM.Gather.ZoneFam
+			and GM.Gather.ZoneFam(r.zone)
+		local def = fam and GM.Gather.KindDefs
+			and GM.Gather.KindDefs[ui.kindFilter]
+		local ok
+		for _, c in ipairs(def and def.cats or {}) do
+			if c == fam then ok = true break end
+		end
+		if not ok then return false end
 	end
 	return true
 end
