@@ -280,6 +280,9 @@ local function Build()
 		-- section-header pieces
 		r.sec = GM.MakeFontString(r, GM.FONT_BOLD, 10, "secondary")
 		r.sec:SetPoint("LEFT", 20, 0)
+		r.sec:SetWidth(600)
+		r.sec:SetWordWrap(false)
+		r.sec:SetJustifyH("LEFT")
 		r.gact = MkBtn(r, "BATCH", 48, 13)
 		r.gact:SetPoint("RIGHT", -4, 0)
 		-- nested sub-row elements

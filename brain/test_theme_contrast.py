@@ -41,7 +41,11 @@ def check(runtime, ref):
         lua.execute(source(f"addons/GoblinMind/{name}.lua", ref), "GoblinMind", gm)
 
     ok = True
-    for role in ("secondary", "err"):
+    # every role that ever paints text. accentDark/onAccent are
+    # fill-and-pair (onAccent rides accent fills at 10.39:1);
+    # alliance/horde are chart-line data viz, not body text.
+    for role in ("text", "textDim", "primary", "secondary", "accent",
+                 "err", "pos", "warn"):
         ratios = {fill: contrast(gm.C[role], gm.C[fill]) for fill in FILLS}
         weakest = min(ratios, key=ratios.get)
         readable = ratios[weakest] >= 4.5

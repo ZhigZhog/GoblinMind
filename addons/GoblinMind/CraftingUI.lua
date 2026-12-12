@@ -249,6 +249,9 @@ local function BuildUI()
 		r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 		r.sub = GM.MakeFontString(r, GM.FONT_MED, 8, "textDim")
 		r.sub:SetPoint("RIGHT", -6, 0)
+		r.sub:SetWidth(120)
+		r.sub:SetJustifyH("RIGHT")
+		r.sub:SetWordWrap(false)
 		r:Hide()
 		ui.profRows[i] = r
 	end
