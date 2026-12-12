@@ -31,10 +31,13 @@ class PackageReleaseTests(unittest.TestCase):
         shutil.copyfile(PACKAGER, self.script)
         self.brain = self.root / "brain"
         self.brain.mkdir()
-        for name in runpy.run_path(str(PACKAGER))["BRAIN_FILES"]:
+        # _brain_src resolves the vault-mounted report paths the
+        # dev tree doesn't carry — same source list the packager uses
+        pkg = runpy.run_path(str(PACKAGER))
+        for name in pkg["BRAIN_FILES"]:
             dest = self.brain / name
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / "brain" / name, dest)
+            shutil.copyfile(pkg["_brain_src"](name), dest)
         self.data = self.root / "addons" / DATA
         self.data.parent.mkdir(parents=True)
         self.data.write_bytes(STALE)
@@ -138,6 +141,23 @@ class PackageReleaseTests(unittest.TestCase):
         self.assertEqual(dict(db.vendorInf.items()), dict.fromkeys(vendors, 1))
         print(f"{runtime}: ZIP contained fresh Data.lua (source={db.source}, "
               f"generated={db.generated}, vendorInf={len(vendors)} entries)")
+
+    def test_lean_zip_drops_the_training_harness(self):
+        started = int(time.time())
+        self.write_appdata(started - 60)
+        self.write_book(started)
+        result = self.package(str(self.appdata), "--lean")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with zipfile.ZipFile(self.archive) as archive:
+            names = archive.namelist()
+            self.assertNotIn("GoblinMind/brain/ml/train.py", names)
+            self.assertNotIn("GoblinMind/brain/ml/proof.py", names)
+            self.assertNotIn("GoblinMind/brain/ml/npnet.py", names)
+            # inference + the shipped artifact's provenance docs stay
+            self.assertIn("GoblinMind/brain/ml_models.json", names)
+            self.assertIn("GoblinMind/brain/value_model.py", names)
+            self.assertIn("GoblinMind/brain/demand_model.py", names)
+            self.assertIn("GoblinMind/brain/ml/proof.md", names)
 
     def test_missing_or_empty_appdata_does_not_ship_stale_data(self):
         self.write_book(int(time.time()))
