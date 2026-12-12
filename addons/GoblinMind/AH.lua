@@ -1061,6 +1061,32 @@ local SEARCH_SORTS = Enum and Enum.AuctionHouseSortOrder and {
 	{ sortOrder = Enum.AuctionHouseSortOrder.Name, reverseSort = false },
 } or nil
 
+-- punctuation-blind matching for typed searches. The server does raw
+-- substring matching, so a query can't forgive punctuation it didn't
+-- ask for ("craftsmans writ" ⊄ "Craftsman's Writ") — or punctuation it
+-- mis-typed ("craftman's" ⊄ "craftsman's"). A dead query resends on
+-- its shortest word span for recall (ShopDelivered) and rows re-filter
+-- here: normalized substring first, then a subsequence pass so a
+-- dropped letter can't sink a real hit either.
+local function NormText(s)
+	return (s:lower():gsub("[%p%s]+", ""))
+end
+local function Subseq(q, s)
+	local i = 1
+	for j = 1, #s do
+		if s:sub(j, j) == q:sub(i, i) then
+			i = i + 1
+			if i > #q then return true end
+		end
+	end
+end
+function GM.AH.NameMatch(name, qnorm)
+	if not qnorm then return true end
+	if not name then return true end -- unresolved — the recall span vouches
+	local n = NormText(name)
+	return n:find(qnorm, 1, true) ~= nil or Subseq(qnorm, n) or false
+end
+
 function GM.AH.ShopPump()
 	local p = GM.AH.shop.pending
 	if not p then return end
@@ -1122,7 +1148,17 @@ function GM.AH.ShopSearch(str, classFilters, label)
 	GM.AH.shop.searchedAt = time()
 	GM.AH.shop.label = label
 	GM.AH.shop.paging = nil
-	GM.AH.shop.pending = { str = str, classFilters = classFilters }
+	GM.AH.shop.match = nil
+	-- dead-query fallback: if the literal send finds nothing, resend on
+	-- the query's shortest word span (still a real substring of the
+	-- target when punctuation or a typo splits the full string) and
+	-- let NameMatch pick the hits out — see ShopDelivered
+	local span
+	for w in (str or ""):gmatch("[%w]+") do
+		if #w >= 3 and (not span or #w < #span) then span = w end
+	end
+	GM.AH.shop.pending = { str = str, classFilters = classFilters,
+		fallback = span and { span = span, match = NormText(str) } }
 	GM.AH.ShopPump()
 end
 
@@ -1140,7 +1176,19 @@ end
 -- ADDED pulls the next page like the native UI does — gated on
 -- !Busy so a book build's own pagination isn't double-driven
 function GM.AH.ShopDelivered()
-	if not GM.AH.shop.pending then return end
+	local p = GM.AH.shop.pending
+	if not p then return end
+	local n = C_AuctionHouse.GetBrowseResults
+		and #C_AuctionHouse.GetBrowseResults() or 0
+	if n == 0 and p.fallback then
+		-- literal substring found nothing — resend broad and let the
+		-- view's punctuation-blind match pick the real hits out
+		GM.AH.shop.match = p.fallback.match
+		GM.AH.shop.pending = { str = p.fallback.span,
+			classFilters = p.classFilters }
+		GM.AH.ShopPump()
+		return
+	end
 	GM.AH.shop.pending = nil
 	GM.AH.shop.paging = true
 	GM.AH.shop.status = nil
@@ -1194,7 +1242,8 @@ function GM.AH.ShopState()
 	local rs = C_AuctionHouse and C_AuctionHouse.GetBrowseResults
 		and C_AuctionHouse.GetBrowseResults() or {}
 	return { kind = "results", rows = rs, cap = RESULT_CAP,
-		truncated = #rs > RESULT_CAP, status = s.status }
+		truncated = #rs > RESULT_CAP, status = s.status,
+		match = s.match }
 end
 
 -- The aggregate book persists in SavedVariables across sessions so a
