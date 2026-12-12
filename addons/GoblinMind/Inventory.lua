@@ -394,9 +394,9 @@ function GM.Inventory.MarkSold(key)
 	for fp, e in pairs(auctionCache) do
 		if e.aid == key or NameMatches(e, key) then
 			soldMarks[fp] = t
-			e.sold = true
+			e.sold = t
 			if GM.Inventory.auctions[fp] then
-				GM.Inventory.auctions[fp].sold = true
+				GM.Inventory.auctions[fp].sold = t
 			end
 			marked = marked + 1
 		end
@@ -1381,7 +1381,13 @@ function GM.Inventory.BidRows()
 				aid = aid, id = b.itemID, key = b.itemKey,
 				link = b.itemLink, qty = b.qty or 1, ctx = ctx,
 				ourBid = b.ourBid, curBid = b.curBid or b.ourBid,
-				buyout = b.buyout, status = b.status or "winning",
+				-- bid-only lots come back with buyoutAmount mirroring
+				-- the bid (20s lot shows 20s as "buyout") — a buyout
+				-- equal to the standing bid is no buyout at all
+				buyout = (b.buyout and b.buyout > 0
+					and b.buyout ~= (b.curBid or b.ourBid)
+					and b.buyout ~= b.ourBid) and b.buyout or nil,
+				wonAt = b.wonAt, status = b.status or "winning",
 				remain = remain,
 				name = ctx.name or ("item " .. b.itemID),
 			}
@@ -1412,7 +1418,10 @@ local function OnNotification(msg, _, aid)
 		GM.Inventory.RefreshBids()
 	elseif msg == NOTIF.AuctionWon then
 		local b = bids[aid]
-		if b then b.status = "won" end
+		if b then
+			b.status = "won"
+			b.wonAt = b.wonAt or time()
+		end
 	elseif msg == NOTIF.AuctionSold then
 		-- the owned-side notifications carry the item name (or an aid
 		-- on some builds) — MarkSold accepts either
