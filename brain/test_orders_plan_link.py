@@ -114,8 +114,9 @@ def plan_buttons(runtime, claim_units="2", recipes=True, num_made=1):
     # the PLAN wiring is the real Orders.lua model; the rest of the
     # board model stays stubbed
     stub = env.GM.Orders
-    codec = (picker.ROOT / "addons/GoblinMind/Codec.lua").read_text(encoding="utf-8")
-    lua.execute(codec, "GoblinMind", env.GM, name="@Codec.lua")
+    for fn in ("Codec.lua", "EvSync.lua"):
+        src = (picker.ROOT / f"addons/GoblinMind/{fn}").read_text(encoding="utf-8")
+        lua.execute(src, "GoblinMind", env.GM, name=f"@{fn}")
     lua.execute((picker.ROOT / ORDERS).read_text(encoding="utf-8"),
                 "GoblinMind", env.GM)
     stub.FillRecipe, stub.PlanFill = env.GM.Orders.FillRecipe, env.GM.Orders.PlanFill

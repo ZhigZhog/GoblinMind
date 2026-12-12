@@ -73,8 +73,9 @@ def run(name, runtime, source):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute(STUB)
-    codec = (ROOT / "addons/GoblinMind/Codec.lua").read_text(encoding="utf-8")
-    lua.execute(codec, "GoblinMind", lua.globals().GM, name="@Codec.lua")
+    for fn in ("Codec.lua", "EvSync.lua"):
+        src = (ROOT / f"addons/GoblinMind/{fn}").read_text(encoding="utf-8")
+        lua.execute(src, "GoblinMind", lua.globals().GM, name=f"@{fn}")
     lua.execute(source, "GoblinMind", lua.globals().GM, name="@Writs.lua")
     actual = lua.globals().scenarios()
     expected = (413, 126, None, 413, None, None)

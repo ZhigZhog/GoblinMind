@@ -99,7 +99,7 @@ class Client:
         self.g = self.lua.globals()
         self.g._NAME = name
         self.g._NOW.t = int(time.time())
-        for fn in ('Codec.lua', 'Mesh.lua', 'Orders.lua', 'Writs.lua'):
+        for fn in ('Codec.lua', 'EvSync.lua', 'Mesh.lua', 'Orders.lua', 'Writs.lua'):
             self.load_addon(fn)
         for iid, nm in (items or {}).items():
             self.g.ITEM_DB[iid] = self.lua.table_from(

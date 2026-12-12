@@ -96,8 +96,9 @@ def run(runtime, source):
     lua.execute(STUB.read_text(encoding='utf-8'))
     lua.execute('_NAME = "Buyer"; SlashCmdList = {}; print = function() end')
     addon = lua.globals().GM
-    codec = ROOT / 'addons/GoblinMind/Codec.lua'
-    lua.execute(codec.read_text(encoding='utf-8'), 'GoblinMind', addon, name='@Codec.lua')
+    for fn in ('Codec.lua', 'EvSync.lua'):
+        src = ROOT / f'addons/GoblinMind/{fn}'
+        lua.execute(src.read_text(encoding='utf-8'), 'GoblinMind', addon, name=f'@{fn}')
     core = ROOT / 'addons/GoblinMind/Core.lua'
     lua.execute(core.read_text(encoding='utf-8'), 'GoblinMind', addon, name='@Core.lua')
     lua.execute(source, 'GoblinMind', addon, name='@Writs.lua')
