@@ -91,6 +91,8 @@ return function(scenario)
 			BookCheapest = function() end, IsCommodity = function() return true end,
 			DepositCost = function() return 0 end,
 		}
+		GM.Inventory = GM.Inventory or
+			{ PostedQty = function() return 0 end }
 		GM.Auctioning.PostScan({ [id] = true })
 		local step = PQ.plan and PQ.plan.steps[1]
 		assert(step and step.kind == "vendsell")

@@ -31,12 +31,23 @@ strfind = string.find
 strmatch = string.match
 strrep = string.rep
 strtrim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
-strsplit = function(delim, s)
-	local out = {}
-	for p in (s .. delim):gmatch("(.-)" .. delim) do
-		out[#out + 1] = p
+strsplit = function(delim, s, maxSplits)
+	-- literal delimiter, not a pattern — a magic char like '%' in the
+	-- delimiter must not rewrite the split; and the and/or expression
+	-- around unpack collapses to one value, so unpack in tail position
+	local out, at = {}, 1
+	if delim == "" then out[1] = s else
+	while true do
+		if maxSplits and #out == maxSplits - 1 then break end
+		local i, j = s:find(delim, at, true)
+		if not i then break end
+		out[#out + 1] = s:sub(at, i - 1)
+		at = j + 1
 	end
-	return table.unpack and table.unpack(out) or unpack(out)
+	out[#out + 1] = s:sub(at)
+	end
+	local u = table.unpack or unpack
+	return u(out)
 end
 strjoin = function(delim, ...) return table.concat({...}, delim) end
 tContains = function(t, v)

@@ -60,8 +60,12 @@ check("same name on a known different realm keeps both samples", history(),
 GM.db.wealthHist = nil
 sample("Main", "", 0, 500000)
 sample("Main", "Realm", 90, 500000)
-check("resolving the realm still deduplicates unchanged wealth", history(),
-    "Main:500000c@1700001000")
+-- realmCache recovers "OtherRealm" for the dark-window sample — a
+-- bare "Main" tag would misfile it once the realm resolves, and the
+-- later "Realm" read is a DIFFERENT char under the same name (kept
+-- separate by the same-name-different-realm rule above)
+check("same name across a realm change keeps both samples", history(),
+    "Main-OtherRealm:500000c@1700001000, Main-Realm:500000c@1700001090")
 
 GM.db.wealthHist = {{ t = 1700001000, g = 500000 }}
 sample("Main", "Realm", 30, 500001)
