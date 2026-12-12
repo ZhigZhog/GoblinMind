@@ -1033,17 +1033,6 @@ function W.FitCount(panel, top, rowH, fallback, bottom)
 	return math.max(0, math.floor((h - top - (bottom or 8)) / rowH))
 end
 
--- grow-on-demand row pool: paint sites iterate 1..want and pull rows
--- through this, so a pane that grew since Build() gets extra rows
-function W.RowAt(pool, i, make)
-	local r = pool[i]
-	if not r then
-		r = make(i)
-		pool[i] = r
-	end
-	return r
-end
-
 function W.ScrollText(fs, off, visible, total)
 	if not fs then return end
 	off = off or 0
@@ -1311,23 +1300,6 @@ function W.XferOpen(row, fromIdx)
 	pop:SetPoint("TOPRIGHT", row, "BOTTOMRIGHT", 0, -4)
 	pop:Show()
 	pop.catcher:Show()
-end
-
--- standard frame furniture: title + close X, shared offsets so every
--- window's chrome sits identically
-function W.Chrome(f, name, titleText)
-	local title = GM.MakeFontString(f, GM.FONT_BOLD, 13, "accent")
-	title:SetPoint("TOPLEFT", 12, -10)
-	title:SetText(LT(titleText))
-	local close = CreateFrame("Button", nil, f)
-	close:SetSize(16, 16)
-	close:SetPoint("TOPRIGHT", -6, -6)
-	close.text = GM.MakeFontString(close, GM.FONT_BOLD, 12, "textDim")
-	close.text:SetPoint("CENTER")
-	close.text:SetText("x")
-	close:SetScript("OnClick", function() f:Hide() end)
-	W.Tip(close, function() return { "Close", "ESC also closes" } end)
-	return title
 end
 
 -- ============ budget account controls (shared) ============

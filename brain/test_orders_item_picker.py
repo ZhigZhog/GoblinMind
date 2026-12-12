@@ -68,11 +68,6 @@ GM = {
             if h <= 0 then return fallback end
             return math.max(0, math.floor((h - top - (bottom or 8)) / rowH))
         end,
-        RowAt = function(pool, i, make)
-            local r = pool[i]
-            if not r then r = make(i); pool[i] = r end
-            return r
-        end,
         BindCommit = function(edit, fn) edit:SetScript("OnEnterPressed", fn) end,
         Row = function(parent) return CreateFrame("Frame", nil, parent) end,
         TextRow = function(parent, opts)
