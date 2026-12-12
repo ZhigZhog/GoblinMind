@@ -324,7 +324,13 @@ function A.PostScan(only)
 		if not unit then return nil, why or "?" end
 		local isComm = GM.AH.IsCommodity(it.id)
 		local cap = tonumber(aOps.postCap)
-		local qty = (cap and cap > 0) and math.min(it.qty, cap) or it.qty
+		-- postCap is a total-listed budget, not a per-scan batch —
+		-- subtract what's already up or a 60 cap posts 60 on top of
+		-- 40 live listings
+		local room = (cap and cap > 0)
+			and (cap - GM.Inventory.PostedQty(it.id)) or math.huge
+		if room <= 0 then return nil, "post cap" end
+		local qty = math.min(it.qty, room)
 		local vUnit = GM.VendorSellPrice(it.id)
 		if vUnit then
 			local dep = GM.AH.DepositCost(it.id, qty) or 0

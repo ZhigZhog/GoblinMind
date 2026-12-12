@@ -103,6 +103,8 @@ function GM.Groups.Init()
 	end
 	-- shipped protected groups — versioned seed, add-only
 	GM.Groups.SeedShipped()
+	GM.Groups.HealMembership()
+	GM.Groups.HealOps()
 end
 
 -- create every ancestor in "A/B/C", return the leaf path
@@ -112,17 +114,10 @@ function GM.Groups.Ensure(path)
 	for part in (path or ""):gmatch("[^/]+") do
 		seg = seg and seg .. "/" .. part or part
 		if not g[seg] then
+			-- no op pin: a new group inherits the ancestor cascade
+			-- (Base Group's ops) — stamping every leaf with explicit
+			-- assignments is what produced the "193 grps" noise
 			g[seg] = { items = {}, ops = {} }
-			-- new groups carry the Default ops explicitly — still fully
-			-- inheritable, but pinned to Default even if Base Group's
-			-- own assignment changes later
-			local store = GM.Groups.db.operations
-			for _, t in ipairs(GM.Groups.OP_TYPES) do
-				if store[t] and store[t].Default then
-					g[seg].opNames = g[seg].opNames or {}
-					g[seg].opNames[t] = "Default"
-				end
-			end
 		end
 		g[seg].items = g[seg].items or {}
 		g[seg].ops = g[seg].ops or {}
@@ -182,6 +177,73 @@ function GM.Groups.Unassign(itemID)
 		g.items[tostring(k)] = nil
 	end
 	bumpIdx()
+end
+
+-- heal multi-membership: Assign strips an id from every other
+-- group, but SVs written before the strip can carry one id under
+-- several groups — ItemIndex resolves those nondeterministically.
+-- First group wins in sorted-path order, Base Group always last
+-- (its slot is the least intentional); the rebuild also folds
+-- "123"/123 key dupes into the canonical numeric key.
+function GM.Groups.HealMembership()
+	local seen, paths = {}, {}
+	for p in pairs(GM.Groups.db.groups) do paths[#paths + 1] = p end
+	table.sort(paths, function(a, b)
+		if (a == "Base Group") ~= (b == "Base Group") then
+			return a ~= "Base Group"
+		end
+		return a < b
+	end)
+	for _, p in ipairs(paths) do
+		local items, keep = GM.Groups.db.groups[p].items or {}, {}
+		for id in pairs(items) do
+			local k = ItemKey(id)
+			if not (seen[k] or seen[tostring(k)]) then
+				keep[k] = true
+				seen[k], seen[tostring(k)] = true, true
+			end
+		end
+		GM.Groups.db.groups[p].items = keep
+	end
+	bumpIdx()
+end
+
+-- heal redundant op assignments: the old Ensure pin and TSM imports
+-- stamp every leaf's opNames identically, so an op shared by a whole
+-- subtree reads "193 grps" and every group's table duplicates its
+-- ancestors'. A group keeps only assignments that DIFFER from what
+-- the ancestor cascade resolves — drop `opNames[t]` when the nearest
+-- ancestor resolves the same name. Sorted order walks parents before
+-- children so ancestors are already healed when leaves check.
+function GM.Groups.HealOps()
+	local paths = {}
+	for p in pairs(GM.Groups.db.groups) do paths[#paths + 1] = p end
+	table.sort(paths)
+	for _, p in ipairs(paths) do
+		local g = GM.Groups.db.groups[p]
+		if g and g.opNames then
+			local inh = {}
+			local bg = p ~= "Base Group"
+				and GM.Groups.db.groups["Base Group"]
+			if bg and bg.opNames then
+				for t, n in pairs(bg.opNames) do inh[t] = n end
+			end
+			local seg
+			for part in p:gmatch("[^/]+") do
+				seg = seg and seg .. "/" .. part or part
+				if seg ~= p then
+					local a = GM.Groups.db.groups[seg]
+					if a and a.opNames then
+						for t, n in pairs(a.opNames) do inh[t] = n end
+					end
+				end
+			end
+			for t, n in pairs(g.opNames) do
+				if inh[t] == n then g.opNames[t] = nil end
+			end
+			if not next(g.opNames) then g.opNames = nil end
+		end
+	end
 end
 
 -- shipped protected groups: tools + vendor-bought supplies that should
