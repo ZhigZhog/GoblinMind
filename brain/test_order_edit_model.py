@@ -97,6 +97,8 @@ def load(runtime):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(SETUP)
     env = lua.globals()
+    codec = (picker.ROOT / "addons/GoblinMind/Codec.lua").read_text(encoding="utf-8")
+    lua.execute(codec, "GoblinMind", env.GM, name="@Codec.lua")
     src = (picker.ROOT / "addons/GoblinMind/Orders.lua").read_text(encoding="utf-8")
     lua.execute(src, "GoblinMind", env.GM)
     lua.execute(DRIVE)

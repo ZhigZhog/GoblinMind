@@ -18,59 +18,9 @@ local _, GM = ...
 GM.Writs = {}
 local W = GM.Writs
 
--- tiny flat-map JSON writer + hex staging — local copies per the
--- codebase convention (Settings.lua keeps its own HexEnc too)
-local function hexenc(s)
-	return (s:gsub(".", function(c)
-		return string.format("%02x", c:byte())
-	end))
-end
-local function unhex(h)
-	return (h:gsub("..", function(p)
-		return string.char(tonumber(p, 16))
-	end))
-end
-local function jesc(s)
-	return (tostring(s):gsub('[%z\1-\31\\"]', function(c)
-		return string.format("\\u%04x", c:byte())
-	end))
-end
--- recursive JSON writer — offers carry nested rows so the flat
--- OpJSON can't pack them; the server json.loads() this string field
-local function JEnc(v)
-	local t = type(v)
-	if t == "number" then return tostring(v) end
-	if t == "boolean" then return v and "true" or "false" end
-	if t == "string" then return '"' .. jesc(v) .. '"' end
-	if t ~= "table" then return "null" end
-	local n, isArr = 0, true
-	for k in pairs(v) do
-		n = n + 1
-		if type(k) ~= "number" then isArr = false end
-	end
-	local parts = {}
-	if isArr then
-		for _, x in ipairs(v) do parts[#parts + 1] = JEnc(x) end
-		return "[" .. table.concat(parts, ",") .. "]"
-	end
-	for k, x in pairs(v) do
-		parts[#parts + 1] = '"' .. jesc(k) .. '":' .. JEnc(x)
-	end
-	return "{" .. table.concat(parts, ",") .. "}"
-end
-local function OpJSON(f)
-	local parts = {}
-	for k, v in pairs(f) do
-		if type(v) == "number" then
-			parts[#parts + 1] = '"' .. k .. '":' .. tostring(v)
-		elseif type(v) == "boolean" then
-			parts[#parts + 1] = '"' .. k .. '":' .. (v and "true" or "false")
-		else
-			parts[#parts + 1] = '"' .. k .. '":"' .. jesc(v) .. '"'
-		end
-	end
-	return "{" .. table.concat(parts, ",") .. "}"
-end
+-- wire codec lives in Core (GM.Codec) — OpJSON/JEnc both delegate
+local function OpJSON(f) return GM.Codec.JEnc(f) end
+local function JEnc(v) return GM.Codec.JEnc(v) end
 
 local function CharName()
 	return (GM.OwnName and GM.OwnName())
@@ -359,7 +309,7 @@ function W.Stage(fields)
 		math.random(100, 999), opSeq)
 	GM.db.writQueue = GM.db.writQueue or {}
 	GM.db.writQueue[#GM.db.writQueue + 1] =
-		rid .. "|" .. hexenc(OpJSON(fields))
+		rid .. "|" .. GM.Codec.Hex(OpJSON(fields))
 	return rid
 end
 
@@ -1013,24 +963,6 @@ function W.Unstage(rid)
 	end
 end
 
--- inverse of OpJSON — flat {"k":scalar} only; jesc maps every
--- embedded quote/backslash to \uXXXX so bare " never appears
--- inside string values (the two-pass match below stays safe)
-local function unjson(s)
-	local out = {}
-	for k, v in s:gmatch('"([^"]-)":"(.-)"[,}]') do
-		out[k] = v:gsub("\\u(%x%x%x%x)", function(x)
-			return string.char(tonumber(x, 16) % 256)
-		end)
-	end
-	for k, v in s:gmatch('"([^"]-)":([^",}]+)') do
-		if v == "true" then out[k] = true
-		elseif v == "false" then out[k] = false
-		else out[k] = tonumber(v) end
-	end
-	return out
-end
-
 -- staged-but-unconsumed ops survive in the SV queue — replay them
 -- into the live overlay on first read, same contract as Orders:
 -- ClearAcked drops answered rids, so what's left is unconfirmed
@@ -1041,7 +973,7 @@ function W.ReplayPending()
 	local ctx = {}
 	for _, rec in ipairs(GM.db and GM.db.writQueue or {}) do
 		local rid, h = rec:match("^(wrt%-[^|]+)|(%x+)$")
-		local f = h and unjson(unhex(h)) or nil
+		local f = h and GM.Codec.JDec(GM.Codec.UnHex(h)) or nil
 		local b = f and f.b or nil
 		ctx.inst = (f and f.rly and GM.Orders
 			and GM.Orders.RelayCreds(b)

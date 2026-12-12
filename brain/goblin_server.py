@@ -70,7 +70,7 @@ MERGE_MAX_AGE = 7 * 86400  # uploads older than the stat window are
                            # current. Age it out of both merge and db.
 
 
-def _install_uuid(conn, install_id):
+def _echo_install_uuid(conn, install_id):
     """Echo helper for register responses — the install's stored
     uuid when the request didn't carry a new one."""
     row = conn.execute('SELECT uuid FROM installs WHERE id=?',
@@ -1061,7 +1061,7 @@ def h_register(conn, ctx):
             (tok, uid, secrets.token_urlsafe(16), row[0]))
         conn.commit()
         out = {'install_id': row[0],
-               'uuid': uid or _install_uuid(conn, row[0]),
+               'uuid': uid or _echo_install_uuid(conn, row[0]),
                'relay_token': _rtok_of(conn, row[0])}
         if not relay:
             out['token'] = tok

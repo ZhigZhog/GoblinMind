@@ -13,6 +13,7 @@ Libs\LibSerialize.lua
 Theme.lua
 GoblinUIHost.lua
 Time.lua
+Codec.lua
 Core.lua
 FramePark.lua
 Model.lua

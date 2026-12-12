@@ -1555,19 +1555,18 @@ local function Data()
 	-- order (any poster — claimable inline), mineByItem = my
 	-- claims as crafter, owe = outstanding units I owe
 	local wantsByItem, mineByItem, oweByItem = {}, {}, {}
-	local function ikey(id) return tonumber(id) or id end
 	for _, o in ipairs(orders) do
 		if o.itemID then
-			local w = wantsByItem[ikey(o.itemID)] or {}
+			local w = wantsByItem[GM.ItemKey(o.itemID)] or {}
 			w[#w + 1] = o
-			wantsByItem[ikey(o.itemID)] = w
+			wantsByItem[GM.ItemKey(o.itemID)] = w
 		end
 		for _, c in ipairs(o.commits or {}) do
 			if c.crafterUUID == me and c.state == "active" then
-				local m = mineByItem[ikey(o.itemID)] or {}
+				local m = mineByItem[GM.ItemKey(o.itemID)] or {}
 				m[#m + 1] = { order = o, commit = c }
-				mineByItem[ikey(o.itemID)] = m
-				oweByItem[ikey(o.itemID)] = (oweByItem[ikey(o.itemID)] or 0)
+				mineByItem[GM.ItemKey(o.itemID)] = m
+				oweByItem[GM.ItemKey(o.itemID)] = (oweByItem[GM.ItemKey(o.itemID)] or 0)
 					+ ((c.units or 0) - (c.unitsFilled or 0))
 			end
 		end
@@ -1587,9 +1586,9 @@ local function Data()
 	for _, hit in ipairs(cods) do
 		local id = hit.order and hit.order.itemID
 		if id then
-			local t = codByItem[ikey(id)] or {}
+			local t = codByItem[GM.ItemKey(id)] or {}
 			t[#t + 1] = hit
-			codByItem[ikey(id)] = t
+			codByItem[GM.ItemKey(id)] = t
 		else
 			ucods[#ucods + 1] = hit
 		end

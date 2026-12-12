@@ -135,6 +135,11 @@ GM = {
 			src = (src and src.short_src or "?") .. ":"
 				.. tostring(src and src.linedefined or "?") }
 	end,
+	-- shared key-normalizer (Core.lua's GM.ItemKey — sims load
+	-- models standalone so the real body isn't reachable)
+	ItemKey = function(id) return tonumber(id) or id end,
+	-- Options registry — model files call Register at file scope
+	Options = { Register = function() end },
 	OrdersUI = { Refresh = function() end },
 	PlanQueue = { SetItem = function() end },
 	-- Writs.LiveEvent repaints the orders view on every 'V' hint

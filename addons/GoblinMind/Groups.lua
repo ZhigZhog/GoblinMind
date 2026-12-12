@@ -127,7 +127,6 @@ end
 
 -- canonical member key: numeric ids — a string "3737" key is the
 -- same item for refs, order joins and GroupFor lookups
-local function ItemKey(id) return tonumber(id) or id end
 
 -- versioned item->path index: membership mutations bump gVer; the
 -- flat map rebuilds on the next read — bulk callers (catalogue,
@@ -140,7 +139,7 @@ function GM.Groups.ItemIndex()
 		idxT = {}
 		for path, g in pairs(GM.Groups.db.groups) do
 			for id in pairs(g.items) do
-				local k = ItemKey(id)
+				local k = GM.ItemKey(id)
 				idxT[k] = path
 				idxT[tostring(k)] = path
 			end
@@ -152,7 +151,7 @@ end
 local function bumpIdx() idxT = nil; gVer = gVer + 1 end
 
 local function GroupFor(itemID)
-	local k = ItemKey(itemID)
+	local k = GM.ItemKey(itemID)
 	local idx = GM.Groups.ItemIndex()
 	return idx[k] or idx[tostring(k)]
 end
@@ -161,7 +160,7 @@ GM.Groups.GroupForItem = GroupFor
 function GM.Groups.Assign(itemID, path)
 	local target = GM.Groups.Ensure(path)
 	if not target then return end
-	local k = ItemKey(itemID)
+	local k = GM.ItemKey(itemID)
 	for _, g in pairs(GM.Groups.db.groups) do
 		g.items[k] = nil
 		g.items[tostring(k)] = nil
@@ -171,7 +170,7 @@ function GM.Groups.Assign(itemID, path)
 end
 
 function GM.Groups.Unassign(itemID)
-	local k = ItemKey(itemID)
+	local k = GM.ItemKey(itemID)
 	for _, g in pairs(GM.Groups.db.groups) do
 		g.items[k] = nil
 		g.items[tostring(k)] = nil
@@ -197,7 +196,7 @@ function GM.Groups.HealMembership()
 	for _, p in ipairs(paths) do
 		local items, keep = GM.Groups.db.groups[p].items or {}, {}
 		for id in pairs(items) do
-			local k = ItemKey(id)
+			local k = GM.ItemKey(id)
 			if not (seen[k] or seen[tostring(k)]) then
 				keep[k] = true
 				seen[k], seen[tostring(k)] = true, true
@@ -597,7 +596,7 @@ function GM.Groups.UngroupedIds()
 	if not t then return out end
 	local idx = GM.Groups.ItemIndex()
 	for id in pairs(t) do
-		local k = tonumber(id) or id
+		local k = GM.ItemKey(id)
 		if not (idx[k] or idx[tostring(k)]) then out[#out + 1] = id end
 	end
 	return out
@@ -623,7 +622,7 @@ function GM.Groups.IterateItems(path)
 	local g = GM.Groups.db.groups[path]
 	local ids = {}
 	if g then for id in pairs(g.items) do
-		ids[#ids + 1] = tonumber(id) or id
+		ids[#ids + 1] = GM.ItemKey(id)
 	end end
 	local i = 0
 	return function() i = i + 1 return ids[i] end

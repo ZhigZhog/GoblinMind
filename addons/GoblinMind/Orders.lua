@@ -11,57 +11,9 @@ local _, GM = ...
 GM.Orders = {}
 local OR = GM.Orders
 
--- Settings.lua's HexEnc is a file-local; stage with our own copy —
--- the watcher only needs \x -> %02x to regex the payload back out
-local function hexenc(s)
-	return (s:gsub(".", function(c)
-		return string.format("%02x", c:byte())
-	end))
-end
-
--- tiny flat-map JSON writer — op bodies are one level of scalars
-local function jesc(s)
-	return (tostring(s):gsub('[%z\1-\31\\"]', function(c)
-		return string.format("\\u%04x", c:byte())
-	end))
-end
-local function OpJSON(f)
-	local parts = {}
-	for k, v in pairs(f) do
-		if type(v) == "number" then
-			parts[#parts + 1] = '"' .. k .. '":' .. tostring(v)
-		elseif type(v) == "boolean" then
-			parts[#parts + 1] = '"' .. k .. '":' .. (v and "true" or "false")
-		else
-			parts[#parts + 1] = '"' .. k .. '":"' .. jesc(v) .. '"'
-		end
-	end
-	return "{" .. table.concat(parts, ",") .. "}"
-end
-
-local function unhex(h)
-	return (h:gsub("..", function(p)
-		return string.char(tonumber(p, 16))
-	end))
-end
-
--- inverse of OpJSON — flat {"k":scalar} only; jesc maps every
--- embedded quote/backslash to \uXXXX so bare " never appears
--- inside string values (the two-pass match below stays safe)
-local function unjson(s)
-	local out = {}
-	for k, v in s:gmatch('"([^"]-)":"(.-)"[,}]') do
-		out[k] = v:gsub("\\u(%x%x%x%x)", function(x)
-			return string.char(tonumber(x, 16) % 256)
-		end)
-	end
-	for k, v in s:gmatch('"([^"]-)":([^",}]+)') do
-		if v == "true" then out[k] = true
-		elseif v == "false" then out[k] = false
-		else out[k] = tonumber(v) end
-	end
-	return out
-end
+-- wire codec lives in Core (GM.Codec): hex stage is "rid|Hex(body)",
+-- op bodies are JEnc'd scalar maps, results read back via JDec
+local function OpJSON(f) return GM.Codec.JEnc(f) end
 
 local function CharName()
 	return (GM.OwnName and GM.OwnName())
@@ -751,7 +703,7 @@ function OR.ReplayPending()
 	local ctx = { inst = OR.MyInstallID(), uuid = OR.MyUUID() }
 	for _, rec in ipairs((GM.db and GM.db.orderQueue) or {}) do
 		local rid, h = rec:match("^(ord%-[^|]+)|(%x+)$")
-		local f = h and unjson(unhex(h)) or nil
+		local f = h and GM.Codec.JDec(GM.Codec.UnHex(h)) or nil
 		local b = f and f.b or nil
 		-- remote ops confirm against the RELAY install's server ids
 		-- (<iid>:<rid>), not the local backend install's
@@ -869,7 +821,7 @@ function OR.Stage(fields)
 		math.random(100, 999), opSeq)
 	GM.db.orderQueue = GM.db.orderQueue or {}
 	GM.db.orderQueue[#GM.db.orderQueue + 1] =
-		rid .. "|" .. hexenc(OpJSON(fields))
+		rid .. "|" .. GM.Codec.Hex(OpJSON(fields))
 	return rid
 end
 
@@ -1134,7 +1086,7 @@ function OR.JoinBoard(name, on)
 	local id = string.format("bo-%d-%d", time(), math.random(100, 999))
 	GM.db.boardReqs = GM.db.boardReqs or {}
 	GM.db.boardReqs[#GM.db.boardReqs + 1] =
-		id .. "|" .. hexenc(name .. "\n" .. (on and "1" or "0"))
+		id .. "|" .. GM.Codec.Hex(name .. "\n" .. (on and "1" or "0"))
 	return id
 end
 
@@ -1535,7 +1487,7 @@ function OR.RelayStage(sender, f)
 	GM.db.relayOut = GM.db.relayOut or {}
 	local rid = ("rel-%d-%d"):format(time(), math.random(100, 999))
 	GM.db.relayOut[#GM.db.relayOut + 1] =
-		rid .. "|" .. hexenc(OpJSON(body))
+		rid .. "|" .. GM.Codec.Hex(OpJSON(body))
 end
 
 -- answer a whispered Q (legacy relay path): tag-check then stream.
@@ -2193,7 +2145,7 @@ function OR.RefreshLocal()
 	GM.db.boardReqs = GM.db.boardReqs or {}
 	local rid = ("br-%d-%d"):format(time(), math.random(999))
 	GM.db.boardReqs[#GM.db.boardReqs + 1] =
-		rid .. "|" .. hexenc("pull")
+		rid .. "|" .. GM.Codec.Hex("pull")
 	if #GM.db.boardReqs > 10 then
 		table.remove(GM.db.boardReqs, 1)
 	end

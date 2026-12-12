@@ -13,14 +13,8 @@ local format = string.format
 
 local AUDIT_CAP = 20
 
--- Settings.lua's HexEnc is a file-local; same copy convention as
--- Orders.lua — the watcher only needs \x -> %02x
-local function hexenc(s)
-	return (s:gsub(".", function(c)
-		return string.format("%02x", c:byte())
-	end))
-end
-
+-- staged logs are "id|hex" — the watcher regexes the payload back
+-- out; the shared codec lives in Core (GM.Codec)
 local checks = {}
 local function check(name, fn)
 	checks[#checks + 1] = { name = name, fn = fn }
@@ -305,7 +299,7 @@ local function Run()
 		GM.db.auditLog = GM.db.auditLog or {}
 		local id = format("aud-%d-%d", time(), math.random(100, 999))
 		GM.db.auditLog[#GM.db.auditLog + 1] =
-			id .. "|" .. hexenc(table.concat(lines, "\n"))
+			id .. "|" .. GM.Codec.Hex(table.concat(lines, "\n"))
 		while #GM.db.auditLog > AUDIT_CAP do
 			table.remove(GM.db.auditLog, 1)
 		end
