@@ -16,6 +16,8 @@ def run(runtime, source):
     print(lua.lua_implementation)
     lua.execute((ROOT / 'brain/sim/wow_stub.lua').read_text(encoding='utf-8'))
     lua.execute('_NAME = "Buyer"')
+    codec = (ROOT / 'addons/GoblinMind/Codec.lua').read_text(encoding='utf-8')
+    lua.execute(codec, 'GoblinMind', lua.globals().GM, name='@Codec.lua')
     lua.execute(source, 'GoblinMind', lua.globals().GM, name='@Orders.lua')
     status = lua.execute("""
         local OR, sent = GM.Orders, {}

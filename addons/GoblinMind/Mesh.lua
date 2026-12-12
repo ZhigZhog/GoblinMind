@@ -296,7 +296,7 @@ end
 -- fp = <key>:qty:unit[:tlb] — the key is a plain id or a variant
 -- "v<id>:<sfx>:<lvl>", so fields 2+ parse from the right side
 local TL_FP = "^(.-):(%d+):(%d+):?(%w*)$"
-local function Pref(fp)
+local function LotPrefix(fp)
 	local a, b, c, t
 	if fp:sub(1, 1) == "v" then
 		a, b, c, t = fp:match("^(v%d+:%-?%d+:%d+):(%d+):(%d+):(%w*)$")
@@ -328,15 +328,15 @@ function M.OnBook(book, lots, prevBook, prevLots, prevT, checkpoint, scanT, keys
 
 	-- sale events — replicate scans only (browse carries no lots)
 	if lots and prevLots then
-		local newPref, oldPref, oldLower = {}, {}, {}
+		local newPrefix, oldPrefix, oldLower = {}, {}, {}
 		for fp, n in pairs(lots) do
-			local p = Pref(fp)
-			newPref[p] = (newPref[p] or 0) + n
+			local p = LotPrefix(fp)
+			newPrefix[p] = (newPrefix[p] or 0) + n
 			if checkpoint then checkpoint() end
 		end
 		for fp, n in pairs(prevLots) do
-			local p, t = Pref(fp)
-			oldPref[p] = (oldPref[p] or 0) + n
+			local p, t = LotPrefix(fp)
+			oldPrefix[p] = (oldPrefix[p] or 0) + n
 			local b = tonumber(t)
 			local lower = b and TL_LOWER[b + 1]
 			if lower and (not oldLower[p] or lower < oldLower[p]) then
@@ -345,8 +345,8 @@ function M.OnBook(book, lots, prevBook, prevLots, prevT, checkpoint, scanT, keys
 			if checkpoint then checkpoint() end
 		end
 		local ev = {}
-		for p, on in pairs(oldPref) do
-			local gone = on - (newPref[p] or 0)
+		for p, on in pairs(oldPrefix) do
+			local gone = on - (newPrefix[p] or 0)
 			if gone > 0 then
 				local key, qty, unit = SaleFields(p)
 				-- the wire anchors %d+ — a variant key carries colons

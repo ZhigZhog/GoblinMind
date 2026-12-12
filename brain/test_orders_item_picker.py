@@ -117,6 +117,8 @@ GM = {
     ItemName = function(id) return names[id] end,
     ItemNameOr = function(id) return names[id] or "item " .. id end,
     MoneyShort = tostring,
+    ItemKey = function(id) return tonumber(id) or id end,
+    Options = { Register = noop },
     ItemEntry = function(id) if id == 7440 then return {mkt = 42} end end,
     PlanQueue = {SetItem = function(id) plannerID = id end},
     Ops = {Click = function(id) opsID = id end},

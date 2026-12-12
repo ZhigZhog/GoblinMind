@@ -113,14 +113,9 @@ local function Ser(v, buf)
 	end
 end
 
--- hex encode — foolproof, survives any editbox/chat
-local function HexEnc(s)
-	return (s:gsub(".", function(c) return format("%02x", c:byte()) end))
-end
-local function HexDec(h)
-	if not h or h:find("[^0-9a-fA-F]") or #h % 2 ~= 0 then return nil end
-	return (h:gsub("..", function(cc) return strchar(tonumber(cc, 16)) end))
-end
+-- hex encode — foolproof, survives any editbox/chat (shared codec)
+local function HexEnc(s) return GM.Codec.Hex(s) end
+local function HexDec(h) return GM.Codec.UnHex(h) end
 
 local PROFILE_KEYS = {
 	"riskBudget", "minProfitMargin", "maxDaysToClear", "dataMaxAge",

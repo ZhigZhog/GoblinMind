@@ -1840,10 +1840,9 @@ end
 --                         subscribers when the data lands
 GM.names = {}
 GM.icons = {}
-local function ikey(id) return tonumber(id) or id end
 
 local function cachedName(id)
-	local k = ikey(id)
+	local k = GM.ItemKey(id)
 	local n = GM.names[k]
 	if n == nil or n == false then
 		-- unresolvable ids can THROW on Forever, not just return nil;
@@ -1860,7 +1859,7 @@ end
 GM.NameCached = cachedName
 
 local function cachedIcon(id)
-	local k = ikey(id)
+	local k = GM.ItemKey(id)
 	local v = GM.icons[k]
 	if v == nil or v == false then
 		local ok, ic = pcall(function()

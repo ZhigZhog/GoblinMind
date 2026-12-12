@@ -92,7 +92,7 @@ def run(label, runtime, ref):
     lua = runtime()
     lua.execute(source("brain/sim/wow_stub.lua", ref))
     lua.execute("SlashCmdList = {}; date = os.date; function GetRealmName() return 'Realm' end")
-    for module in ("Theme.lua", "Core.lua", "Ledger.lua", "Budgets.lua", "Audit.lua"):
+    for module in ("Theme.lua", "Codec.lua", "Core.lua", "Ledger.lua", "Budgets.lua", "Audit.lua"):
         lua.execute(source(f"addons/GoblinMind/{module}", ref),
                     "GoblinMind", lua.globals().GM, name=f"@{module}")
     lua.globals().check = check

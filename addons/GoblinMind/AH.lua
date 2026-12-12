@@ -1301,7 +1301,7 @@ function GM.AH.RestoreBook()
 	end
 	local book = {}
 	for id, e in pairs(s.items) do
-		book[tonumber(id) or id] = { mb = e.mb,
+		book[GM.ItemKey(id)] = { mb = e.mb,
 			mbx = e.mbx == -1 and math.huge or e.mbx,
 			mbx2 = e.mbx2 == -1 and math.huge or e.mbx2,
 			sup = e.sup, n = e.n }
