@@ -103,6 +103,7 @@ function GM.Groups.Init()
 	end
 	-- shipped protected groups — versioned seed, add-only
 	GM.Groups.SeedShipped()
+	GM.Groups.HealMembership()
 end
 
 -- create every ancestor in "A/B/C", return the leaf path
@@ -180,6 +181,35 @@ function GM.Groups.Unassign(itemID)
 	for _, g in pairs(GM.Groups.db.groups) do
 		g.items[k] = nil
 		g.items[tostring(k)] = nil
+	end
+	bumpIdx()
+end
+
+-- heal multi-membership: Assign strips an id from every other
+-- group, but SVs written before the strip can carry one id under
+-- several groups — ItemIndex resolves those nondeterministically.
+-- First group wins in sorted-path order, Base Group always last
+-- (its slot is the least intentional); the rebuild also folds
+-- "123"/123 key dupes into the canonical numeric key.
+function GM.Groups.HealMembership()
+	local seen, paths = {}, {}
+	for p in pairs(GM.Groups.db.groups) do paths[#paths + 1] = p end
+	table.sort(paths, function(a, b)
+		if (a == "Base Group") ~= (b == "Base Group") then
+			return a ~= "Base Group"
+		end
+		return a < b
+	end)
+	for _, p in ipairs(paths) do
+		local items, keep = GM.Groups.db.groups[p].items or {}, {}
+		for id in pairs(items) do
+			local k = ItemKey(id)
+			if not (seen[k] or seen[tostring(k)]) then
+				keep[k] = true
+				seen[k], seen[tostring(k)] = true, true
+			end
+		end
+		GM.Groups.db.groups[p].items = keep
 	end
 	bumpIdx()
 end
