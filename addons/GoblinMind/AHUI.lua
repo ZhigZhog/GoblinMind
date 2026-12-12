@@ -300,13 +300,25 @@ local function MakeBidRow(i)
 	row.name:SetJustifyH("LEFT")
 	row.our = GM.MakeFontString(row, GM.FONT, 10, "text")
 	row.our:SetPoint("LEFT", 218, 0)
+	row.our:SetWidth(78)
+	row.our:SetJustifyH("LEFT")
+	row.our:SetWordWrap(false)
 	row.cur = GM.MakeFontString(row, GM.FONT, 10, "text")
 	row.cur:SetPoint("LEFT", 300, 0)
+	row.cur:SetWidth(86)
+	row.cur:SetJustifyH("LEFT")
+	row.cur:SetWordWrap(false)
 	row.bo = GM.MakeFontString(row, GM.FONT, 9, "textDim")
 	row.bo:SetPoint("LEFT", 390, 0)
+	row.bo:SetWidth(86)
+	row.bo:SetJustifyH("LEFT")
+	row.bo:SetWordWrap(false)
 	row.name:SetWordWrap(false)
 	row.time = GM.MakeFontString(row, GM.FONT, 9, "textDim")
 	row.time:SetPoint("LEFT", 480, 0)
+	row.time:SetWidth(76)
+	row.time:SetJustifyH("LEFT")
+	row.time:SetWordWrap(false)
 	row.stat = GM.MakeFontString(row, GM.FONT_BOLD, 9, "textDim")
 	row.stat:SetPoint("LEFT", 560, 0)
 	row.stat:SetWidth(130)
@@ -324,14 +336,9 @@ end
 
 -- how many rows fit a pane right now, counting down from its header
 -- strip; the fallback count covers the read before the first arrange
-local function PaneFit(panel, top, fallback)
-	local h = panel:GetHeight() or 0
-	if h <= 0 then return fallback end
-	return math.max(0, math.floor((h - top - 8) / ROW_H))
-end
-local function ShopWant() return PaneFit(ui.lp, 22, VISIBLE) end
-local function AskWant() return PaneFit(ui.rp, 34, ASK_VISIBLE) end
-local function BidWant() return PaneFit(ui.bp, 22, MINE_VISIBLE) end
+local function ShopWant() return W.FitCount(ui.lp, 22, ROW_H, VISIBLE) end
+local function AskWant() return W.FitCount(ui.rp, 34, ROW_H, ASK_VISIBLE) end
+local function BidWant() return W.FitCount(ui.bp, 22, ROW_H, MINE_VISIBLE) end
 
 -- ============ window ============
 
@@ -604,6 +611,9 @@ local function Build()
 		row.unit:SetWordWrap(false)
 		row.lot = GM.MakeFontString(row, GM.FONT, 10, "text")
 		row.lot:SetPoint("LEFT", 330, 0)
+		row.lot:SetWidth(86)
+		row.lot:SetJustifyH("LEFT")
+		row.lot:SetWordWrap(false)
 		row.name:SetWordWrap(false)
 		row.mkt = GM.MakeFontString(row, GM.FONT, 9, "textDim")
 		row.mkt:SetPoint("LEFT", 420, 0)
@@ -619,6 +629,9 @@ local function Build()
 		row.stat:SetWordWrap(false)
 		row.time = GM.MakeFontString(row, GM.FONT, 9, "textDim")
 		row.time:SetPoint("LEFT", 640, 0)
+		row.time:SetWidth(64)
+		row.time:SetJustifyH("LEFT")
+		row.time:SetWordWrap(false)
 		local act = W.Button(row, { w = 56, h = 16,
 			size = 8, textColor = "warn", fill = "contHigh" })
 		act:SetPoint("RIGHT", -4, 0)

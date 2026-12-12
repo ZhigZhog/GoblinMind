@@ -57,6 +57,12 @@ end
 
 GM.MakeFontString = function() return CreateFrame("FontString") end
 GM.Widgets = {
+	-- W.FitCount mirror (real impls live in Widgets.lua)
+	FitCount = function(panel, top, rowH, fallback, bottom)
+		local h = (type(panel) == 'table' and panel.GetHeight and panel:GetHeight()) or 0
+		if h <= 0 then return fallback end
+		return math.max(0, math.floor((h - top - (bottom or 8)) / rowH))
+	end,
     BindCommit = function(edit, fn) edit:SetScript("OnEnterPressed", fn) end,
     Row = function(parent) return CreateFrame("Frame", nil, parent) end,
     TextRow = function(parent, opts)

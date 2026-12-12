@@ -74,8 +74,11 @@ def emit_release_data(source, destination):
         if source == "forever" and feed is None:
             sys.exit('Data.lua generation needs a "forever" feed in brain/feeds.json '
                      'or an explicit AppData.lua path.')
+        # a missing feed file degrades to book-only inside cmd_book —
+        # same contract as a settling or itemless AppData
         if not os.path.isfile(appdata):
-            sys.exit(f"Could not generate Data.lua: AppData.lua not found: {appdata}")
+            goblin_brain.LOG.warning(
+                "AppData.lua not found — book-only emit: %s", appdata)
         goblin_brain.cmd_book(appdata, [destination], root, feed, realm,
                               for_release=True)
         if not os.path.isfile(destination):

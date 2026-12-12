@@ -323,8 +323,8 @@ local function Build()
 	ui.host = host
 
 	ui.rows = {}
-	for i = 1, VISIBLE do
-		local row = W.RowButton(host, { w = 528, h = ROW_H - 2, stripe = i, highlight = true })
+	function ui.MakeRow(i)
+		local row = W.RowButton(ui.host, { w = 528, h = ROW_H - 2, stripe = i, highlight = true })
 		row:RegisterForClicks("AnyUp")
 		row:SetPoint("TOPLEFT", 0, -((i - 1) * ROW_H))
 		row.icon = row:CreateTexture(nil, "ARTWORK")
@@ -341,6 +341,9 @@ local function Build()
 		row.c1:SetWordWrap(false)
 		row.c2 = GM.MakeFontString(row, GM.FONT, 10, "text")
 		row.c2:SetPoint("LEFT", 300, 0)
+		row.c2:SetWidth(76)
+		row.c2:SetJustifyH("LEFT")
+		row.c2:SetWordWrap(false)
 		row.c3 = GM.MakeFontString(row, GM.FONT, 10, "textDim")
 		row.c3:SetPoint("LEFT", 380, 0)
 		row.name:SetWordWrap(false)
@@ -403,6 +406,7 @@ local function Build()
 		})
 		ui.rows[i] = row
 	end
+	for i = 1, VISIBLE do ui.MakeRow(i) end
 
 	ui.empty = GM.MakeFontString(host, GM.FONT, 10, "textDim")
 	ui.empty:SetPoint("CENTER")
@@ -490,12 +494,14 @@ function VU.Refresh(vm)
 		or ui.page == "sell" and "one stack per SELL click · right-click row = blacklist"
 		or "sold items can be bought back until you log out")
 
-	local maxScroll = math.max(0, #disp - VISIBLE)
+	local want = W.FitCount(ui.host, 0, ROW_H, VISIBLE)
+	for i = #ui.rows + 1, want do ui.MakeRow(i) end
+	local maxScroll = math.max(0, #disp - want)
 	ui.scroll = math.min(ui.scroll or 0, maxScroll)
 	ui.count:SetText(format("%d items · %d types", nItems, nGroups))
-	for i = 1, VISIBLE do
+	for i = 1, #ui.rows do
 		local row = ui.rows[i]
-		local r = disp[i + ui.scroll]
+		local r = i <= want and disp[i + ui.scroll] or nil
 		if r and r.hdr then
 			-- class group header — click collapses/expands its items
 			row:Show()

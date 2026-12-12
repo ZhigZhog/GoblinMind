@@ -8,6 +8,9 @@ under Lua 5.1 and LuaJIT 2.1. Pass --ref <git-ref> to run against another commit
 import argparse
 import subprocess
 import sys
+
+sys.stdout.reconfigure(encoding='utf-8')
+sys.stderr.reconfigure(encoding='utf-8')
 from pathlib import Path
 
 from lupa import lua51, luajit21

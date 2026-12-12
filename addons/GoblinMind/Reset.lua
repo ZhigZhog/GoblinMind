@@ -170,6 +170,16 @@ function R.CheckPayload()
 	end
 end
 
+-- a reset buys the whole ladder into one position — the group's
+-- postCap is a total-listed budget, so a sweep larger than the cap
+-- can never list what it bought; don't suggest it
+local function FitsPostCap(id, qty)
+	local ops = GM.Groups and GM.Groups.GetOps
+		and GM.Groups.GetOps(id, "auctioning")
+	local cap = ops and tonumber(ops.postCap)
+	return not (cap and cap > 0 and qty > cap)
+end
+
 local function Qualify(id, l, sig, ctx)
 	local anchor = sig and type(sig.a) == "number" and sig.a
 	if not anchor then return nil, "no anchor" end
@@ -194,6 +204,7 @@ local function Qualify(id, l, sig, ctx)
 	local gold = ctx.gold or GetMoney()
 	local headroom = R.Headroom(gold)
 	if cost > headroom then return nil, "over exposure headroom" end
+	if not FitsPostCap(id, qty) then return nil, "sweep exceeds post cap" end
 	local margin = Pref("minProfitMargin") or 0
 	local avg = cost / qty
 	local target = R.Target(anchor, avg, margin)
@@ -377,6 +388,7 @@ function R.Emit(id)
 	if not LadderFresh(opp) then return nil, "reset ladder expired — scan again" end
 	if R.Positions()[id] then return nil, "already tracking this reset" end
 	if opp.cost > R.Headroom() then return nil, "over exposure headroom" end
+	if not FitsPostCap(id, opp.qty) then return nil, "sweep exceeds post cap" end
 	if not MeetsMargin(opp) then return nil, "under margin floor" end
 	local free = R.FreeCarry()
 	if free == 0 then

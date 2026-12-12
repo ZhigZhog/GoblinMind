@@ -437,7 +437,7 @@ function WU.Build(f)
 	end
 
 	ui.sRows = {}
-	for i = 1, ROWS do
+	function ui.MakeSRow(i)
 		local r = GM.Widgets.RowButton(sp, { w = 684, h = 21 })
 		r:SetPoint("TOPLEFT", 8, -62 - (i - 1) * 21)
 		r.icon = r:CreateTexture(nil, "ARTWORK")
@@ -502,6 +502,7 @@ function WU.Build(f)
 		})
 		ui.sRows[i] = r
 	end
+	for i = 1, ROWS do ui.MakeSRow(i) end
 
 	-- REQUEST popover: qty + price (prefilled offer or W.Suggest) +
 	-- SEND. The offer's own mats term rides along — the listing is
@@ -567,7 +568,7 @@ function WU.Build(f)
 	end
 
 	ui.wRows = {}
-	for i = 1, ROWS do
+	function ui.MakeWRow(i)
 		local r = GM.Widgets.Row(wp, { w = 684, h = 21 })
 		r:SetPoint("TOPLEFT", 8, -44 - (i - 1) * 21)
 		r.dbg = r:CreateTexture(nil, "BACKGROUND")
@@ -619,6 +620,7 @@ function WU.Build(f)
 		r.cedit:SetPoint("LEFT", 550, -1)
 		ui.wRows[i] = r
 	end
+	for i = 1, ROWS do ui.MakeWRow(i) end
 
 	ui.shopsP:Hide()
 	ui.writsP:Hide()
@@ -817,10 +819,12 @@ local function ShopsPaint(vm)
 		for i = 1, #ui.sHeads do ui.sHeads[i]:Show() end
 	end
 
-	ui.scroll = math.min(ui.scroll, math.max(0, #rows - ROWS))
-	for i = 1, ROWS do
+	local want = GM.Widgets.FitCount(ui.shopsP, 62, 21, ROWS)
+	for i = #ui.sRows + 1, want do ui.MakeSRow(i) end
+	ui.scroll = math.min(ui.scroll, math.max(0, #rows - want))
+	for i = 1, #ui.sRows do
 		local r = ui.sRows[i]
-		local e = rows[i + ui.scroll]
+		local e = i <= want and rows[i + ui.scroll] or nil
 		r._ent = e
 		if not e then
 			r:Hide()
@@ -1041,7 +1045,7 @@ local function ShopsPaint(vm)
 	-- out, filtered, scrolled off) is what actually closes it
 	local pop, keep = ui.reqPop, nil
 	if pop:IsShown() and pop._reqKey then
-		for i = 1, ROWS do
+		for i = 1, #ui.sRows do
 			local r = ui.sRows[i]
 			if r:IsShown() and r._ent
 					and reqKey(r._ent) == pop._reqKey then
@@ -1345,10 +1349,12 @@ local function WritsPaint(vm)
 	ui.wMsg:SetText(ui.wMsg:GetText() ~= "" and ui.wMsg:GetText()
 		or "expand a writ for meet/quote/cod fields · mail channel "
 			.. "requests are local-only (·mail)")
-	ui.wscroll = math.min(ui.wscroll, math.max(0, #disp - ROWS))
-	for i = 1, ROWS do
+	local want = GM.Widgets.FitCount(ui.writsP, 44, 21, ROWS)
+	for i = #ui.wRows + 1, want do ui.MakeWRow(i) end
+	ui.wscroll = math.min(ui.wscroll, math.max(0, #disp - want))
+	for i = 1, #ui.wRows do
 		local r = ui.wRows[i]
-		local e = disp[i + ui.wscroll]
+		local e = i <= want and disp[i + ui.wscroll] or nil
 		if not e then
 			r:Hide()
 		elseif e._detail then

@@ -88,6 +88,9 @@ local function MakeRow(parent, i, arrow)
 	row.qty:SetWordWrap(false)
 	row.wh = GM.MakeFontString(row, GM.FONT, 9, "textDim")
 	row.wh:SetPoint("LEFT", 212, 0)
+	row.wh:SetWidth(48)
+	row.wh:SetJustifyH("LEFT")
+	row.wh:SetWordWrap(false)
 	row.name:SetWordWrap(false)
 	local act = W.Button(row, { w = 36, h = 16,
 		size = 10, textColor = "accent", fill = "contHigh" })
@@ -190,11 +193,17 @@ end
 -- ============ refresh ============
 
 local function Fill(rows, vis, scrollKey, toScope)
-	local maxScroll = math.max(0, #rows - VISIBLE)
+	local pane = vis[1]:GetParent()
+	local want = W.FitCount(pane, 22, ROW_H, VISIBLE)
+	for i = #vis + 1, want do
+		vis[i] = MakeRow(pane, i, toScope == "bank" and "→" or "←")
+	end
+	local maxScroll = math.max(0, #rows - want)
 	ui[scrollKey] = math.min(ui[scrollKey] or 0, maxScroll)
-	W.ScrollText(vis[1]:GetParent().count, ui[scrollKey], VISIBLE, #rows)
-	for i = 1, VISIBLE do
-		local row, r = vis[i], rows[i + ui[scrollKey]]
+	W.ScrollText(pane.count, ui[scrollKey], want, #rows)
+	for i = 1, #vis do
+		local row = vis[i]
+		local r = i <= want and rows[i + ui[scrollKey]] or nil
 		if r then
 			row:Show()
 			row.tipID = r.id

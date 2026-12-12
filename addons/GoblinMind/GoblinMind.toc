@@ -14,6 +14,7 @@ Theme.lua
 GoblinUIHost.lua
 Time.lua
 Codec.lua
+EvSync.lua
 Core.lua
 FramePark.lua
 Model.lua

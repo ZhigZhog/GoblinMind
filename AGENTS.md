@@ -488,6 +488,26 @@ Primary data = the in-house book feed below.
   rekey, read-side self-matching, never-resolve sessions.
   `lua.table_from` is SHALLOW — nested dicts stay Python and
   KeyError on Lua-side indexing; `lt()` in the file recurses.
+  **Sim-harness stub contract** (the #1 test-rot class, swept
+  2026-12-12): `brain/sim/wow_stub.lua` builds a stub `GM` that
+  must shadow every GM surface model files touch AT LOAD or in
+  the exercised path — `Options.Register`, `ItemKey`, `Model`
+  (Pref/SetPref/Receivable), `View.Refresh`, `PlanQueue.SetItem`,
+  frame methods (`UnregisterAllEvents`). When a model gains a new
+  `GM.X` dependency, add it to wow_stub AND to each test's own
+  inline `GM = {...}`/`GM.Widgets = {...}` STUB (each test keeps
+  its own — grep `GM.Widgets = {` / `GM = {` inside `test_*.py`;
+  ~10 files). Sim-only lifts: `Codec.lua`/`EvSync.lua` load via
+  `load_addon` like real files, never stub-copied (they'd drift).
+  UI files need the `W.FitCount`/`W.RowButton`/`MakeFontString`
+  mirror; use the recursive callable-mock table (index→mock,
+  call→mock) for pooled-row factories, a flat `__index→fn`
+  returns functions and dies on `row.icon:SetSize`. When a test's
+  assertions drift from deliberate behavior changes (feed
+  demotion, retired Shopping window), RE-BASELINE the test on the
+  new contract or cull the dead probe — never add code to satisfy
+  a stale expectation. Format-bearing `L("x %s")` keys DO register
+  — `extract-lkeys.py` keeps %fmt for direct `L(`/`title=` args.
 - **Forever quirk — `GetRealmName()` is intermittently empty**:
   not just early login; it can stay empty mid-session and through
   PLAYER_LOGOUT teardown (found 2026-11-21 — the user's own char

@@ -19,6 +19,7 @@ local prefs = { embeddedTooltip = true }
 local prices = { dbminbuyout = 11900, dbmarket = 12500 }
 GM = {
     db = {},
+    Options = { Register = function() end },
     Model = { Pref = function(key) if key == "tooltip" then return prefs end end },
     Groups = {},
     AH = {},

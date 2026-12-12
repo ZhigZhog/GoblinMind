@@ -1461,7 +1461,7 @@ local itemEntry = GM.BucketMemo(function(key)
 		book = GM.AH and GM.AH.book
 			and (GM.AH.book[bkKey or itemID]
 				or (bk and GM.AH.book[bk]))
-		bookT = GM.AH.bookT
+		bookT = GM.AH and GM.AH.bookT
 	else
 		-- foreign scope: the STORED book, decoded like RestoreBook —
 		-- string keys tolerate the SV round-trip, mbx -1 is +inf

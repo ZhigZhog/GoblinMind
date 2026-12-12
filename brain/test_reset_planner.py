@@ -37,6 +37,7 @@ GM.Ledger = { Stats = function() return { sellQ = SOLD } end }
 GM.Groups = { GetOps = function() return OPS end,
 	EvalOp = function(ops, f) return ops[f] end,
 	IsProtected = function() return false end }
+GM.CanonicalizeScopes = function() return false end
 GM.Inventory = { auctions = {}, ListedAt = function() return false end,
 	Count = function() return {} end, QueryOwned = noop }
 GM.BagCount = function() return 0 end
@@ -108,6 +109,17 @@ check("target floored at cost x (1+margin) still fails the floor after cut",
 	why(), "under margin floor")
 reset() ENTRY[id].reset.a = 400
 check("same ladder clears the floor at anchor 400", why(), "qualified")
+
+reset() OPS.postCap = 19
+check("sweep over the post cap rejects", why(), "sweep exceeds post cap")
+OPS.postCap = 20
+check("sweep at the post cap qualifies", why(), "qualified")
+OPS.postCap = 0
+check("postCap 0 means no cap", why(), "qualified")
+GM.Intel.AnalyzeItem(id, ladder(), _NOW.t)
+OPS.postCap = 19
+check("emit re-checks the cap on a stale opp", select(2, R.Emit(id)),
+	"sweep exceeds post cap")
 
 reset()
 ENTRY[456] = { reset = { a = 1000 }, veln = 14 } VEL[456] = 20
@@ -543,6 +555,12 @@ def run(label, runtime, ref):
     lua.execute(SCENARIO)
     lua.execute(PAYLOAD_SCENARIO)
     lua.execute("""GM.Widgets = {
+	-- W.FitCount mirror (real impls live in Widgets.lua)
+	FitCount = function(panel, top, rowH, fallback, bottom)
+		local h = (type(panel) == 'table' and panel.GetHeight and panel:GetHeight()) or 0
+		if h <= 0 then return fallback end
+		return math.max(0, math.floor((h - top - (bottom or 8)) / rowH))
+	end,
         BindCommit = function(edit, fn) edit:SetScript("OnEnterPressed", fn) end,
         Btn = function(...) return RESET_TEST_BTN(...) end,
         Button = function(...) return RESET_TEST_BTN(...) end,

@@ -1024,6 +1024,15 @@ end
 
 -- scroll range readout for pane headers — "1–14 of 47" or "" when the
 -- list fits. Anchor fs at the pane header's RIGHT edge.
+-- how many rowH-pitch rows fit below `top` inside `panel` right now;
+-- `bottom` reserves space under the list (footers, edit strips);
+-- `fallback` covers the first pass before layout assigns a height
+function W.FitCount(panel, top, rowH, fallback, bottom)
+	local h = (type(panel) == 'table' and panel.GetHeight and panel:GetHeight()) or 0
+	if type(h) ~= "number" or h <= 0 then return fallback end
+	return math.max(0, math.floor((h - top - (bottom or 8)) / rowH))
+end
+
 function W.ScrollText(fs, off, visible, total)
 	if not fs then return end
 	off = off or 0
@@ -1291,23 +1300,6 @@ function W.XferOpen(row, fromIdx)
 	pop:SetPoint("TOPRIGHT", row, "BOTTOMRIGHT", 0, -4)
 	pop:Show()
 	pop.catcher:Show()
-end
-
--- standard frame furniture: title + close X, shared offsets so every
--- window's chrome sits identically
-function W.Chrome(f, name, titleText)
-	local title = GM.MakeFontString(f, GM.FONT_BOLD, 13, "accent")
-	title:SetPoint("TOPLEFT", 12, -10)
-	title:SetText(LT(titleText))
-	local close = CreateFrame("Button", nil, f)
-	close:SetSize(16, 16)
-	close:SetPoint("TOPRIGHT", -6, -6)
-	close.text = GM.MakeFontString(close, GM.FONT_BOLD, 12, "textDim")
-	close.text:SetPoint("CENTER")
-	close.text:SetText("x")
-	close:SetScript("OnClick", function() f:Hide() end)
-	W.Tip(close, function() return { "Close", "ESC also closes" } end)
-	return title
 end
 
 -- ============ budget account controls (shared) ============

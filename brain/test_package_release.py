@@ -129,8 +129,10 @@ class PackageReleaseTests(unittest.TestCase):
         self.assertEqual(db.realmAge, started - 60)
         self.assertIsNone(db.realms["Unrelated-Horde"])
         items = db.realms[BOOK_SCOPE]["items"]
+        # the mbx fold records the ex-own ask into history — p resolves
+        # to mbx (360), not mb (350): own posts can't poison the model
         self.assertEqual((items[2008].mbx, items[2008].p, items[2008].reset["a"]),
-                         (360, 350, 350))
+                         (360, 360, 360))
         self.assertEqual(items[2009].p, 400)
         self.assertEqual(items[2010].p, 500)
         self.assertEqual(db["items"][2010].p, 500)
@@ -159,18 +161,28 @@ class PackageReleaseTests(unittest.TestCase):
             self.assertIn("GoblinMind/brain/demand_model.py", names)
             self.assertIn("GoblinMind/brain/ml/proof.md", names)
 
-    def test_missing_or_empty_appdata_does_not_ship_stale_data(self):
+    def test_missing_or_empty_appdata_emits_book_only(self):
+        # feed demoted to coverage-filler (2026-12-09): a missing or
+        # itemless AppData warns and ships a book-only emit — it must
+        # not fail the package nor ship the stale data payload
         self.write_book(int(time.time()))
-        for exists, error in ((False, "AppData.lua"), (True, "no auction items")):
+        for exists, warning in ((False, "book-only emit"),
+                                (True, "book-only emit")):
             with self.subTest(exists=exists):
                 if exists:
                     self.appdata.touch()
                     self.settle_appdata()
                 result = self.package(str(self.appdata))
-                self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn(error, result.stderr)
-                self.assertFalse(self.archive.exists())
+                self.assertEqual(result.returncode, 0,
+                                 result.stdout + result.stderr)
+                self.assertIn(warning, result.stdout + result.stderr)
+                with zipfile.ZipFile(self.archive) as archive:
+                    self.assertIsNone(archive.testzip())
+                    payload = archive.read(DATA)
+                self.assertNotEqual(payload, STALE)
+                self.assertIn(BOOK_SCOPE.encode(), payload)
                 self.assertEqual(self.data.read_bytes(), STALE)
+                self.archive.unlink()
 
     def test_missing_or_empty_savedvariables_does_not_ship_stale_data(self):
         self.write_appdata(int(time.time()))
@@ -185,7 +197,10 @@ class PackageReleaseTests(unittest.TestCase):
                 self.assertFalse(self.archive.exists())
                 self.assertEqual(self.data.read_bytes(), STALE)
 
-    def test_recent_appdata_with_unfinished_chunk_is_rejected(self):
+    def test_recent_appdata_with_unfinished_chunk_degrades_to_book_only(self):
+        # a still-settling feed is rejected as INPUT — its rows never
+        # merge — but the release itself ships book-only rather than
+        # failing (feed demoted to coverage-filler, 2026-12-09)
         started = int(time.time())
         self.write_book(started)
         self.write_appdata(started - 60)
@@ -193,9 +208,15 @@ class PackageReleaseTests(unittest.TestCase):
             appdata.write('select(2, ...).LoadData("AUCTIONDB_COMMODITY",')
 
         result = self.package(str(self.appdata))
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("AppData.lua is still settling", result.stderr)
-        self.assertFalse(self.archive.exists())
+        self.assertEqual(result.returncode, 0,
+                         result.stdout + result.stderr)
+        out = result.stdout + result.stderr
+        self.assertIn("book-only emit", out)
+        with zipfile.ZipFile(self.archive) as archive:
+            self.assertIsNone(archive.testzip())
+            payload = archive.read(DATA)
+        self.assertNotEqual(payload, STALE)
+        self.assertIn(BOOK_SCOPE.encode(), payload)
 
 
 if __name__ == "__main__":

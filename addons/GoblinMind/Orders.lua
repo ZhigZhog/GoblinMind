@@ -128,7 +128,6 @@ local PEER_CAP = 64     -- senders remembered per board
 local OFFER_WIN = 4     -- asker's offer-collection window, sec
 local SNAP_WAIT = 30    -- meshprobe: picked stream gives up as lost
                         -- (must exceed jitter 0-2s + pace gap)
-local LIVE_TTL = 600
 
 -- seq breaks same-timestamp ties; sender t (wire records) keeps
 -- cross-client events ordered even when packets arrive scrambled
@@ -631,42 +630,15 @@ for name, def in pairs(VERBS) do
 	if def.letter then LETTER[def.letter] = def end
 end
 
-local function evConfirmed(ev, byId, liveIds)
-	local def = VERBS[ev.v]
-	return (def and def.confirm)
-		and (def.confirm(ev, byId, liveIds) and true or false)
-		or false
-end
-
 local function evDrop(ev, byId, res, pullT, liveIds)
-	if ev.rid then
-		local r = res[ev.rid]
-		if r and not r.ok then return true end  -- my op failed outright
-		-- acked ok + a pull NEWER than the ack missing the effect =
-		-- the server already moved past it (cancelled post, expired
-		-- commit) — no reason to phantom it until TTL
-		if r and r.ok and (pullT or 0) > (r.t or 0)
-				and not evConfirmed(ev, byId, liveIds) then
-			return true
-		end
-	end
-	if evConfirmed(ev, byId, liveIds) then return true end
-	return (ev.t or 0) < time() - LIVE_TTL
+	return GM.EvSync.Drop(VERBS, ev, byId, res, pullT, liveIds)
 end
 
 -- relayed op left the overlay — close its meshprobe round trip:
 -- confirmed by a pull = ok, server error = fail, TTL = lost. X
 -- replies close failures first; a second close is a no-op
 function OR.TripDrop(ev, res, byId, liveIds)
-	if not (ev.rid and GM.Mesh and GM.Mesh.TripClose) then return end
-	local r = res and res[ev.rid]
-	local out
-	if r and not r.ok then out = "fail"
-	elseif not evConfirmed(ev, byId, liveIds)
-		and (ev.t or 0) < time() - LIVE_TTL then
-		out = "lost"
-	end
-	GM.Mesh.TripClose("op", ev.rid, out)
+	GM.EvSync.TripDrop("op", VERBS, ev, byId, res, liveIds, "lost")
 end
 
 local function shallow(o)

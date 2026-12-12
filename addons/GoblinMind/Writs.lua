@@ -506,7 +506,6 @@ end
 -- 10-min orphan TTL drops it.
 
 W.live = {}            -- [board] = {ev, ...}, session-only
-local LIVE_TTL = 600
 local _evSeq = 0
 
 -- writs I'm a party to — learned at wpost record (to==me → inb,
@@ -904,44 +903,19 @@ function W.MeshEvent(rec)
 	end
 end
 
-local function evConfirmed(ev, byId, liveIds)
-	local def = WVERBS[ev.v]
-	return (def and def.confirm)
-		and (def.confirm(ev, byId, liveIds) and true or false)
-		or false
-end
-
 local function evDrop(ev, byId, res, pullT, liveIds)
-	if ev.rid then
-		local r = res[ev.rid]
-		if r and not r.ok then
-			-- a rejected request means the order itself was bogus —
-			-- don't let its shadow resurrect it
-			if ev.v == "wpost" then shadowDB()[ev.wid] = nil end
-			return true
-		end
-		if r and r.ok and (pullT or 0) >= (r.t or 0)
-				and not evConfirmed(ev, byId, liveIds) then
-			return true
-		end
-	end
-	if evConfirmed(ev, byId, liveIds) then return true end
-	return (ev.t or 0) < time() - LIVE_TTL
+	return GM.EvSync.Drop(WVERBS, ev, byId, res, pullT, liveIds, function(e)
+		-- a rejected request means the order itself was bogus —
+		-- don't let its shadow resurrect it
+		if e.v == "wpost" then shadowDB()[e.wid] = nil end
+	end)
 end
 
 -- relayed writ op left the overlay — close its meshprobe round
 -- trip. The host whispers only failures (X) back and the tunneled
 -- inbox never pulls our writ, so TTL with no X = "quiet"
 local function tripDrop(ev, byId, res)
-	if not (ev.rid and GM.Mesh and GM.Mesh.TripClose) then return end
-	local r = res and res[ev.rid]
-	local out
-	if r and not r.ok then out = "fail"
-	elseif not evConfirmed(ev, byId)
-		and (ev.t or 0) < time() - LIVE_TTL then
-		out = "quiet"
-	end
-	GM.Mesh.TripClose("wop", ev.rid, out)
+	GM.EvSync.TripDrop("wop", WVERBS, ev, byId, res, nil, "quiet")
 end
 
 local function shallow(o)

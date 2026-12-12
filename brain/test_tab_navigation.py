@@ -20,7 +20,7 @@ def run(runtime, modules, setup, scenario):
 
 
 class TabNavigationTest(unittest.TestCase):
-    def test_shopping_labels_and_legacy_alias(self):
+    def test_tab_labels_and_switching(self):
         setup = r"""
         local create = CreateFrame
         function CreateFrame(...)
@@ -41,21 +41,16 @@ class TabNavigationTest(unittest.TestCase):
         host.GetWidth = function() return width end
         title:SetText("GOBLINMIND")
         GM.Dashboard.AddTabs(host, title, "dash")
-        local shopping = host._gmTabs[3]
-        assert(shopping.text:GetText() == "SHOPPING")
-        shopping._scripts.OnClick()
-        assert(selected == "market")
+        local groups = host._gmTabs[3]
+        assert(groups.text:GetText() == "GROUPS")
+        groups._scripts.OnClick()
+        assert(selected == "groups")
 
         width = 620
         GM.Dashboard.AddTabs(host, title, "plan")
-        shopping = host._gmTabs[3]
-        assert(shopping.text:GetText() == "SHOP")
-        assert(shopping.tip[1] == "SHOPPING")
-        for _, cmd in ipairs({ "shop", "market" }) do
-            selected = nil
-            GM.CmdRun(cmd)
-            assert(selected == "market")
-        end
+        groups = host._gmTabs[3]
+        assert(groups.text:GetText() == "GRPS")
+        assert(groups.tip[1] == "GROUPS")
         """
         for runtime in (lua51, luajit21):
             with self.subTest(runtime=runtime.__name__):

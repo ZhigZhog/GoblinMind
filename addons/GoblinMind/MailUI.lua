@@ -395,8 +395,8 @@ local function Build()
 	ui.host = host
 
 	ui.rows = {}
-	for i = 1, VISIBLE do
-		local row = W.RowButton(host, { w = 528, h = ROW_H - 2, stripe = i, highlight = true })
+	function ui.MakeRow(i)
+		local row = W.RowButton(ui.host, { w = 528, h = ROW_H - 2, stripe = i, highlight = true })
 		row:SetPoint("TOPLEFT", 0, -((i - 1) * ROW_H))
 		row.c1 = GM.MakeFontString(row, GM.FONT, 10, "text")
 		row.c1:SetPoint("LEFT", 8, 0)
@@ -429,6 +429,7 @@ local function Build()
 		W.ModifiedClick(row, function() return row.tipID end)
 		ui.rows[i] = row
 	end
+	for i = 1, VISIBLE do ui.MakeRow(i) end
 
 	ui.empty = GM.MakeFontString(host, GM.FONT, 10, "textDim")
 	ui.empty:SetPoint("CENTER")
@@ -876,8 +877,10 @@ function MU.Refresh(vm)
 		end
 		ui.host:SetHeight(vis * ROW_H + 4)
 	else
-		vis = ui.page == "send" and VISIBLE_SEND or VISIBLE
+		vis = W.FitCount(ui.host, 0, ROW_H,
+			ui.page == "send" and VISIBLE_SEND or VISIBLE)
 	end
+	for i = #ui.rows + 1, vis do ui.MakeRow(i) end
 
 	if ui.page == "inbox" then
 		for i, t in ipairs({ "SENDER", "SUBJECT", "ITEMS", "GOLD", "DAYS" }) do
@@ -892,7 +895,7 @@ function MU.Refresh(vm)
 		local maxScroll = math.max(0, #rows - vis)
 		ui.scroll = math.min(ui.scroll or 0, maxScroll)
 		W.ScrollText(ui.count, ui.scroll, vis, #rows)
-		for i = 1, VISIBLE do
+		for i = 1, #ui.rows do
 			local row = ui.rows[i]
 			local r = i <= vis and rows[i + ui.scroll] or nil
 			if r then
@@ -993,7 +996,7 @@ function MU.Refresh(vm)
 		local maxScroll = math.max(0, #rows - vis)
 		ui.scroll = math.min(ui.scroll or 0, maxScroll)
 		W.ScrollText(ui.count, ui.scroll, vis, #rows)
-		for i = 1, VISIBLE do
+		for i = 1, #ui.rows do
 			local row = ui.rows[i]
 			local r = i <= vis and rows[i + ui.scroll] or nil
 			if r then
@@ -1053,7 +1056,7 @@ function MU.Refresh(vm)
 		local maxScroll = math.max(0, #rows - vis)
 		ui.scroll = math.min(ui.scroll or 0, maxScroll)
 		W.ScrollText(ui.count, ui.scroll, vis, #rows)
-		for i = 1, VISIBLE do
+		for i = 1, #ui.rows do
 			local row = ui.rows[i]
 			local r = i <= vis and rows[i + ui.scroll] or nil
 			if r then
