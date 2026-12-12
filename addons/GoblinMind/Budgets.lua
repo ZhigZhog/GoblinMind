@@ -768,7 +768,12 @@ function B.Sample()
 	-- as a wealth dip sized to its fee
 	local acct = GM.Ledger and GM.Ledger.Accounts
 		and GM.Ledger.Accounts() or {}
-	local rcbl, dep = acct.rcbl or 0, acct.dep or 0
+	local dep = acct.dep or 0
+	-- unverified SV receivable claims don't get sampled — a stale
+	-- claim writes phantom spikes into the series until the AH enum
+	-- re-derives truth (RcblLive withholds it till then)
+	local rcbl = GM.Ledger and GM.Ledger.RcblLive
+		and GM.Ledger.RcblLive() or 0
 	-- an all-zero sample is never information — it's a penniless alt
 	-- writing into the shared SV or an init race where money and
 	-- inventory haven't populated yet, and either way it draws as a

@@ -64,9 +64,8 @@ function M.Posted()
 end
 
 function M.Receivable()
-	local b = GM.Ledger and GM.Ledger.Accounts
-		and GM.Ledger.Accounts() or nil
-	return b and b.rcbl or 0
+	return GM.Ledger and GM.Ledger.RcblLive
+		and GM.Ledger.RcblLive() or 0
 end
 
 function M.Wealth()

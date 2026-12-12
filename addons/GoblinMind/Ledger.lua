@@ -133,6 +133,11 @@ function GM.Ledger.Init()
 		gold = c.gold,
 		mailSeen = c.mailSeen,
 	}
+	-- the replayed rcbl at bind is the session's unverified claim —
+	-- withhold it from presentation until the AH enum verifies
+	-- (RcblLive). Re-snapshotted in MigrateCharKeys once the real
+	-- bucket resolves.
+	GM.Ledger._rcblClaim = GM.Ledger.Accounts().rcbl or 0
 	-- PLAYER_MONEY is the money feed: delta = GetMoney change. The
 	-- CHAT_MSG_MONEY parser it replaces never matched Blizzard's
 	-- "2 Gold, 95 Silver" phrasing (it wanted 2g95s) so the gold
@@ -674,6 +679,29 @@ function GM.Ledger.Accounts(charKey)
 	return bal
 end
 
+-- The replayed journal rcbl is a CLAIM, not a fact — a receivable
+-- whose settle never journaled (collected off-feed, or a snap written
+-- without invoice evidence) sits in the SV indefinitely and draws as
+-- phantom "incoming" + wealth spikes until the AH enum snaps truth.
+-- Only this session's evidence shows: the owned-auction reconcile
+-- flips _rcblTrusted, and rcbl credited by live verdicts lands on top
+-- of the withheld claim. Journal-internal math (Gold settle, Audit)
+-- keeps reading the raw balance.
+function GM.Ledger.RcblLive(charKey)
+	local bal = (GM.Ledger.Accounts(charKey).rcbl or 0)
+	if charKey and charKey ~= GM.Ledger._ck then
+		return bal  -- alts have no verify path on this seat
+	end
+	if GM.Ledger._rcblTrusted then return bal end
+	local claim = GM.Ledger._rcblClaim
+	if claim == nil then
+		claim = bal  -- snapshot on first read: any rcbl credited
+		-- before this without an enum is itself unverified
+		GM.Ledger._rcblClaim = claim
+	end
+	return math.max(0, bal - claim)
+end
+
 -- ============ expectation register ============
 -- The item-movement twin of pendingBuy's cash pairing. Every Ops
 -- verb registers the SECOND half of its transaction here before the
@@ -868,6 +896,12 @@ function GM.Ledger.MigrateKeys()
 		MergeHist(b, a)
 		return b
 	end)
+	-- the claim lives in whichever bucket owned the pre-session
+	-- balance — re-snapshot once the real char key wins, or a
+	-- qualified-key claim would leak through a bare-key bind
+	if not GM.Ledger._rcblTrusted then
+		GM.Ledger._rcblClaim = GM.Ledger.Accounts().rcbl or 0
+	end
 end
 
 function GM.Ledger.Recent(n)

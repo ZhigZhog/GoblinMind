@@ -918,6 +918,10 @@ function GM.Inventory.RefreshOwned()
 			rcblArmed, rcblCand = nil
 		end
 		GM.Ledger.Adjust("rcbl", pending, "reconcile")
+		-- the enum is rcbl's verifier — the replayed claim is now
+		-- confirmed truth (or just got snapped to it), so presentation
+		-- can show the full balance again
+		GM.Ledger._rcblTrusted, GM.Ledger._rcblClaim = true, nil
 		local depLive = 0
 		for _, e in pairs(now) do
 			depLive = depLive + (e.dep or 0) * (e.n or 1)
