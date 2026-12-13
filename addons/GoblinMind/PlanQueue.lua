@@ -2276,6 +2276,7 @@ function PQ.Refresh(vm)
 				shownUnit = pc.quote / (step.qty or 1)
 			end
 			row.price:SetText(step.desc or step.text
+				or (step.kind == "cancel" and GM.L("listed") .. " " .. GM.Money(shownUnit))
 				or (GM.Money(shownUnit) .. (step.kind == "post" and "" or " /ea")))
 		else
 			row:Hide()

@@ -65,6 +65,9 @@ def run(runtime, label, ref):
           f"{queue.stepIndex}/8, spend={plan.spend}, deposit={plan.deposit}, "
           f"net={plan.ev}, rows marked skipped={skipped} "
           f"(expected deposit={deposit}, net={net}, skipped=True)")
+    price = ui.rows[6].price.GetText(ui.rows[6].price)
+    listing = price.startswith("listed ") and "/ea" not in price
+    print(f"{'PASS' if listing else 'FAIL'} {label}: cancel listing price {price!r}")
     pretty = lua.eval(r'''function(ui)
         local range = ui.stepRange
         if not range then return "missing", "missing" end
@@ -75,7 +78,7 @@ def run(runtime, label, ref):
     first, last = pretty(ui)
     ranged = (first, last) == ("1–6 of 8", "3–8 of 8")
     print(f"{'PASS' if ranged else 'FAIL'} {label}: step range {first!r} → {last!r}")
-    return passed and ranged
+    return passed and ranged and listing
 
 
 if __name__ == "__main__":
