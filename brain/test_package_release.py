@@ -15,6 +15,7 @@ import zipfile
 from pathlib import Path
 
 from demand_model import FEATURES as DEMAND_FEATURES
+from value_model import DAY, FEATURES as VALUE_FEATURES, calibration_time
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGER = ROOT / "scripts" / "package-release.py"
@@ -412,6 +413,50 @@ class PackageReleaseTests(unittest.TestCase):
             self.assertEqual(db.realms[scope]["dataAge"], realm["dataAge"])
         print(f"{runtime}: full --models ZIP CRC, training harness, scoped market "
               "snapshot and selected-model inference verified")
+
+    def test_market_snapshot_anchors_value_features_to_history(self):
+        market = self.market_fixture()
+        alliance = market["realms"][BOOK_SCOPE]
+        at = alliance["dataAge"] - 7200
+        alliance["items"] = {i: {"mb": 100, "p": 100, "sup": 4}
+                             for i in (2008, 2009, 2010)}
+        history = self.root / "history-input.json"
+        recent = [at, 100, 4, 1]
+        boundary = [at - DAY + 1, 100, 4, 1]
+        history.write_text(json.dumps({BOOK_SCOPE: {
+            "2008": [boundary, recent],
+            "2009": [boundary, [at - DAY + 2, 100, 4, 1], recent],
+            "2010": [recent],
+        }}), encoding="utf-8")
+
+        features = VALUE_FEATURES[:-2]
+        stats = [[0, 1, -20, 20] for _ in features]
+        stats[features.index("snapshots_1d")][2:] = [math.log1p(2)] * 2
+        model = self.root / "selected.json"
+        now = market["generated"]
+        model.write_text(json.dumps({
+            "model_v": 4, "trained_t": now, "metrics": {},
+            "weights": {"value": {
+                "scope": BOOK_SCOPE, "features": list(features), "hidden": 1,
+                "stats": stats, "taus": [0.1, 0.5, 0.9],
+                "first": [[0] * (len(features) + 1)],
+                "last": [[0, 0]] * 4,
+                "calibration": {"start": now - 2 * DAY,
+                                "as_of": calibration_time(now),
+                                "offsets": [0, 0]},
+            }},
+        }), encoding="utf-8")
+        result = self.package("--market-snapshot", str(self.write_market(market)),
+                              "--models", str(model), "--book-history", str(history))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        runtime = os.environ.get("GOBLIN_SIM_LUA", "lua51")
+        lua = importlib.import_module(f"lupa.{runtime}").LuaRuntime()
+        with zipfile.ZipFile(self.archive) as archive:
+            lua.execute(archive.read(DATA))
+        rows = lua.globals().GoblinMindDB.realms[BOOK_SCOPE]["items"]
+        self.assertEqual(rows[2008].p50, 100)
+        self.assertIsNone(rows[2009].p50)
+        self.assertIsNone(rows[2010].p50)
 
     def test_market_snapshot_keeps_only_the_separate_public_rate(self):
         market = self.market_fixture()
