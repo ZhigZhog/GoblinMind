@@ -235,6 +235,7 @@ f:SetScript("OnEvent", function(_, event, ...)
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		GM.AH.open = false
 		GM.AH.neutralHouse = nil
+		GM.AH.browse = nil
 		-- the in-memory book was the house's — put the faction book
 		-- back so post-close reads stop quoting the neutral market
 		GM.AH.RestoreBook()
@@ -2109,7 +2110,7 @@ function GM.AH.OnBrowseResults()
 		local mySeen = b.seen
 		local reqMore
 		local function watch()
-			if GM.AH.browse ~= b or b.seen ~= mySeen then return end
+			if not GM.AH.open or GM.AH.browse ~= b or b.seen ~= mySeen then return end
 			b.tries = b.tries + 1
 			if b.tries <= 3 then
 				reqMore()
@@ -2123,7 +2124,7 @@ function GM.AH.OnBrowseResults()
 		end
 		reqMore = function()
 			GM.AH.Dispatch("browse", function()
-				if GM.AH.browse ~= b or b.seen ~= mySeen then return end
+				if not GM.AH.open or GM.AH.browse ~= b or b.seen ~= mySeen then return end
 				if C_AuctionHouse.HasFullBrowseResults
 					and C_AuctionHouse.HasFullBrowseResults() then
 					FinishBrowse(b)

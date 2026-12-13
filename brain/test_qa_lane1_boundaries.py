@@ -222,6 +222,7 @@ check("Queued search behind ShopMore also dispatches", followSearchRan, true)
 --    and the 4s watchdog must start at actual send, not enqueue
 ready = false
 moreCalls = 0
+GM.AH.open = true
 GM.AH.shop.paging = nil
 GM.AH.browse = { book = {}, rows = {}, seen = 0, tries = 0, t = now }
 GM.AH.OnBrowseResults()
@@ -233,7 +234,22 @@ advance(3.9)
 check("BrowseStep sends once and does not retry before 4s after actual send", moreCalls, 1)
 advance(0.5)
 check("BrowseStep retries after full 4s response window elapses", moreCalls, 2)
-GM.AH.browse = nil
+
+-- 2b. Closing neutral AH mid-browse cancels pending retries and does not publish
+local savedAfterClose = false
+local origSaveBook = GM.AH.SaveBook
+GM.AH.SaveBook = function(...)
+	savedAfterClose = true
+	if origSaveBook then return origSaveBook(...) end
+end
+GM.AH.neutralHouse = true
+fire_event("AUCTION_HOUSE_CLOSED")
+check("AUCTION_HOUSE_CLOSED clears in-flight browse state", GM.AH.browse, nil)
+local callsAtClose = moreCalls
+advance(20.0)
+check("Closed AH cancels pending browse retries", moreCalls, callsAtClose)
+check("Closed AH does not publish stalled browse book", savedAfterClose, false)
+GM.AH.SaveBook = origSaveBook
 
 -- 3. DumpRows ReplicateItems must wait on GM.AH.Dispatch readiness gate
 ready = false
