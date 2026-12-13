@@ -1165,7 +1165,7 @@ function PQ.Solve(asks, workID)
 			tinsert(kept, { kind = "mail", itemID = workID,
 				item = workLink, qty = mailed, to = mailAlt, postQty = postQty,
 				name = "mail to " .. mailAlt })
-			tinsert(kept, { kind = "note", itemID = workID,
+			tinsert(kept, { kind = "note", itemID = workID, mailAdvice = true,
 				name = mailAlt .. " posts at the "
 					.. (((mule and mule.house) or "neutral") == "neutral"
 						and "Blackwater" or "faction") .. " AH · "
@@ -1642,7 +1642,13 @@ function PQ.SkipStep()
 				trimmed = trimmed + removed
 				if s.kind == "mail" then
 					s.postQty = postQty - removed
-					if s.qty == 0 then table.remove(plan.steps, i) end
+					if s.qty == 0 then
+						local advice = plan.steps[i + 1]
+						if advice and advice.mailAdvice then
+							table.remove(plan.steps, i + 1)
+						end
+						table.remove(plan.steps, i)
+					end
 				end
 			end
 			if trim == 0 then break end
@@ -2397,7 +2403,8 @@ function PQ.Refresh(vm)
 		local pcMatch = pcPending and curStep
 			and not pcPending.marketAsk and curStep.itemID == pcPending.itemID
 		local pcReady = pcMatch and pcPending.quote and not pcPending.sent
-		local badPlan = Verdicted(PQ.plan) and not vm.lossConfirm
+		local hasStep = PQ.stepIndex <= #PQ.plan.steps
+		local badPlan = hasStep and Verdicted(PQ.plan) and not vm.lossConfirm
 			and vm.verdict == "bad"
 		if pcReady then
 			ui.exec.text:SetText("CONFIRM " .. GM.Money(pcPending.quote))
@@ -2427,7 +2434,7 @@ function PQ.Refresh(vm)
 					and curStep.recipeID ~= nil)
 			local openProf = opening and GM.Crafting.Prof
 				and GM.Crafting.Prof(curStep.recipeID)
-			local verb = PQ.stepIndex > #PQ.plan.steps and "PLAN DONE"
+			local verb = not hasStep and "PLAN DONE"
 				or opening and ("OPEN "
 					.. (openProf and openProf:upper() or "TRADESKILL"))
 				or kind == "cancel" and "CANCEL NEXT"
@@ -2473,8 +2480,8 @@ function PQ.Refresh(vm)
 			or curStep.kind == "mailcollect")
 		-- ExecuteNext handles the staged quote before any plan step.
 		local canExec = pcReady
-			or (not pcPending and (moveKind or (vendKind and merchantOpen)
-				or (PQ.stepIndex <= #PQ.plan.steps and vm.ahOpen)))
+			or (not pcPending and hasStep
+				and (moveKind or (vendKind and merchantOpen) or vm.ahOpen))
 		local vendorWaiting = CurrentVendorBuy() ~= nil
 		if vendorWaiting then canExec = false end
 		ui.exec:SetControlEnabled(canExec)
@@ -2487,7 +2494,7 @@ function PQ.Refresh(vm)
 			ui.summary:SetText(GM.CC("warn") .. "open the auction house to execute|r")
 		end
 		ui.skip:Show()
-		local canSkip = vm.pendingConfirm ~= nil or PQ.stepIndex <= #PQ.plan.steps
+		local canSkip = vm.pendingConfirm ~= nil or hasStep
 		ui.skip:SetControlEnabled(canSkip)
 		ui.clear:Show()
 	else
