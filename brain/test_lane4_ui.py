@@ -1,0 +1,72 @@
+"""Lane 4 regressions using the addon UI and real button handlers."""
+
+import argparse
+import re
+
+from lupa import lua51, luajit21
+
+from test_lkeys import MIND, SETUP, UI, read
+
+
+def make_runtime(runtime, ref):
+    lua = runtime.LuaRuntime(unpack_returned_tuples=True)
+    for name in ("wow_stub.lua", "ui_frames.lua"):
+        lua.execute(read(f"brain/sim/{name}"))
+    lua.globals().record_missing = lambda key: None
+    lua.execute(SETUP)
+    lua.execute("getmetatable(CreateFrame('Frame')).__index.SetTextHeight = function() end")
+    ui_files = re.findall(r'<Script file="([^"]+)"', read(UI + "embeds.xml", ref))
+    mind_files = [line for line in read(MIND + "GoblinMind.toc", ref).splitlines()
+                  if line.endswith(".lua")]
+    for root, files in ((UI, ui_files), (MIND, mind_files)):
+        for name in files:
+            path = root + name.replace("\\", "/")
+            args = ("GoblinMind", lua.globals().GM) if root == MIND else ()
+            lua.execute(read(path, ref), *args, name="@" + path)
+    lua.execute('fire_event("ADDON_LOADED", "GoblinMind")')
+    return lua
+
+
+EXECUTE_PLAN = r"""
+local PQ = GM.PlanQueue
+GM.AH.open = true
+GM.AH.DepositCost = function(_, qty) return math.floor(31672 * qty / 6) end
+local plan = { itemID = 123, qty = 5, spend = 140390, deposit = 31672,
+    ev = -14754, relisted = 1, daysToClear = 6, steps = {} }
+for i = 1, 5 do
+    local price = i == 5 and 29998 or 27598
+    plan.steps[i] = {kind = "buy", qty = 1, unit = price, total = price}
+end
+plan.steps[6] = {kind = "cancel", qty = 1, unit = 27598}
+plan.steps[7] = {kind = "mailcollect", qty = 1}
+plan.steps[8] = {kind = "post", qty = 6, unit = 27598}
+assert(PQ.Enqueue(plan))
+local _, refresh = debug.getupvalue(PQ.Refresh, 1)
+local ui = ui_state(refresh)
+ui.skip:Click()
+ui.skip:Click()
+return plan, PQ, ui
+"""
+
+
+def run(runtime, label, ref):
+    lua = make_runtime(runtime, ref)
+    plan, queue, ui = lua.execute(EXECUTE_PLAN)
+    deposit, net = 21114, -1436
+    skipped = all("SKIPPED" in ui.rows[i].act.GetText(ui.rows[i].act)
+                  for i in (1, 2))
+    passed = (queue.stepIndex, plan.spend, plan.deposit, plan.ev, skipped) == (
+        3, 85194, deposit, net, True)
+    print(f"{'PASS' if passed else 'FAIL'} {label}: two skips, step "
+          f"{queue.stepIndex}/8, spend={plan.spend}, deposit={plan.deposit}, "
+          f"net={plan.ev}, rows marked skipped={skipped} "
+          f"(expected deposit={deposit}, net={net}, skipped=True)")
+    return passed
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ref", help="load addon sources from this Git ref")
+    args = parser.parse_args()
+    results = [run(lua51, "Lua 5.1", args.ref), run(luajit21, "LuaJIT", args.ref)]
+    raise SystemExit(not all(results))

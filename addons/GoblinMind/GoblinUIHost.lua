@@ -553,6 +553,7 @@ lib:RegisterLocale("GoblinMind", "enUS", {
 	["Skinning"] = "Skinning",
 	["skinning"] = "skinning",
 	["SKIP"] = "SKIP",
+	["SKIPPED"] = "SKIPPED",
 	["Skip"] = "Skip",
 	["Skipped"] = "Skipped",
 	["Skipped — recipe not learned"] = "Skipped — recipe not learned",

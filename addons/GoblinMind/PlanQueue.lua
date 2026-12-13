@@ -1602,20 +1602,26 @@ function PQ.SkipStep()
 	PQ.venueBlock = nil
 	local plan = PQ.plan
 	local step = plan and plan.steps[PQ.stepIndex]
+	if step then step.skipped = true end
 	if step and step.kind == "buy" and not plan.mode then
-		-- declined to buy: the post leg shrinks by this lot, and
-		-- spend/EV/days-to-clear get re-derived so the summary stays honest
-		plan.qty = math.max(0, (plan.qty or 0) - step.qty)
-		plan.spend = math.max(0, (plan.spend or 0) - step.unit * step.qty)
+		local trim, trimmed = step.qty, 0
+		for i = #plan.steps, PQ.stepIndex + 1, -1 do
+			local s = plan.steps[i]
+			if s.kind == "post" and not s.skipped then
+				local removed = math.min(s.qty, trim)
+				s.qty, trim = s.qty - removed, trim - removed
+				trimmed = trimmed + removed
+			end
+			if trim == 0 then break end
+		end
 		local cheapest = PQ.scan and (PQ.scan.postRef or PQ.scan.cheapest)
-		local revenue = 0
+		local revenue, postQty = 0, 0
+		plan.qty, plan.spend = 0, 0
 		for _, s in ipairs(plan.steps) do
-			if s.kind == "post" then
-				local old = s.qty
-				s.qty = math.max(0, s.qty - step.qty)
-				if plan.daysToClear and old > 0 then
-					plan.daysToClear = plan.daysToClear * s.qty / old
-				end
+			if s.kind == "buy" and not s.skipped then
+				plan.qty = plan.qty + s.qty
+				plan.spend = plan.spend + (s.total or s.unit * s.qty)
+			elseif s.kind == "post" and not s.skipped then
 				-- reprice to the book, TSM-style: cheapest minus undercut.
 				-- A mule post is priced to the OTHER market — the local
 				-- book must not drag it back down
@@ -1624,9 +1630,15 @@ function PQ.SkipStep()
 					s.unit = math.max(1, cheapest - uc)
 				end
 				revenue = revenue + floor(s.unit * 0.95) * s.qty
+				postQty = postQty + s.qty
 			end
 		end
-		plan.ev = floor(revenue - plan.spend - (plan.deposit or 0))
+		if plan.daysToClear and trimmed > 0 then
+			plan.daysToClear = plan.daysToClear * postQty / (postQty + trimmed)
+		end
+		plan.deposit = postQty > 0 and GM.AH.DepositCost
+			and GM.AH.DepositCost(plan.itemID or step.itemID, postQty) or 0
+		plan.ev = floor(revenue - plan.spend - plan.deposit)
 	elseif step and step.kind == "buy" and step.ladder and GM.Ladder then
 		GM.Ladder.OnSkip(plan, PQ.stepIndex)
 	elseif step and step.kind == "buy" and step.reset then
@@ -2202,7 +2214,7 @@ function PQ.Refresh(vm)
 			local active = n == PQ.stepIndex
 			row.edge:SetShown(active)
 			row.num:SetText(GM.CC("textDim") .. n .. "|r")
-			local verb = step.verb
+			local verb = step.skipped and GM.L("SKIPPED") or step.verb
 				or (step.kind == "post" and "POST"
 				or step.kind == "cancel" and "CANCEL"
 				or step.kind == "skip" and "SKIP"
@@ -2223,7 +2235,8 @@ function PQ.Refresh(vm)
 			if active then
 				row.act:SetText(GM.CC("accent") .. verb .. " ▶|r" .. tag)
 			else
-				row.act:SetText(GM.CC(step.kind == "post" and "pos"
+				row.act:SetText(GM.CC(step.skipped and "textDim"
+					or step.kind == "post" and "pos"
 					or step.kind == "cancel" and "warn"
 					or step.kind == "vendbuy" and "accent"
 					or step.kind == "skip" and "textDim" or "text") .. verb .. "|r" .. tag)
