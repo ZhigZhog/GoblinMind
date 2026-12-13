@@ -239,6 +239,65 @@ class PackageReleaseTests(unittest.TestCase):
         self.assertNotEqual(payload, STALE)
         self.assertIn(BOOK_SCOPE.encode(), payload)
 
+    def test_large_book_loads_and_round_trips(self):
+        count = 17000
+        now = int(time.time())
+        rows = ",".join(
+            f'[{i + 20000}]={{mb={i + 40000},mbx={i + 60000},sup={i + 80000}}}'
+            for i in range(count)
+        )
+        self.sv.write_text(
+            f'GoblinMindSettings = {{books={{["{BOOK_SCOPE}"]='
+            f'{{t={now},items={{{rows}}}}}}}}}\n', encoding="utf-8",
+        )
+        result = self.package(str(self.appdata))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with zipfile.ZipFile(self.archive) as archive:
+            payload = archive.read(DATA)
+
+        runtime = os.environ.get("GOBLIN_SIM_LUA", "lua51")
+        lua = importlib.import_module(f"lupa.{runtime}").LuaRuntime()
+        lua.execute(payload)
+        db = lua.globals().GoblinMindDB
+        self.assertEqual(sum(1 for _ in db["items"]), count)
+        self.assertEqual(db.realms[BOOK_SCOPE]["items"][36999].mb, 56999)
+
+        brain = runpy.run_path(str(ROOT / "brain" / "goblin_brain.py"))
+        self.data.write_bytes(payload)
+        parsed = brain["load_sv_tables"](self.data, ["GoblinMindDB"])["GoblinMindDB"]
+        self.assertEqual(len(parsed["items"]), count)
+        self.assertEqual(parsed["items"], parsed["realms"][BOOK_SCOPE]["items"])
+        self.assertTrue(brain["_existing_db_has_items"](self.data))
+        print(f"{runtime}: release Data.lua loaded and parsed all {count} items")
+
+    def test_boards_splice_with_chunked_tables(self):
+        brain = runpy.run_path(str(ROOT / "brain" / "goblin_brain.py"))
+        boards = {"Test": {"orders": [
+            {"id": f"order-{i}", "cost": i, "name": "braces {} and \"quotes\""}
+            for i in range(1200)
+        ]}}
+        items = {i: {"mb": i, "sup": i + 1} for i in range(2000, 2800)}
+        runtime = os.environ.get("GOBLIN_SIM_LUA", "lua51")
+        for original_items in ({1: {"mb": 1}}, items):
+            with self.subTest(items=len(original_items)):
+                db = {"items": original_items, "boards": {}, "generated": 1}
+                payload = brain["_encode_db"](db).decode("utf-8")
+                patched = brain["_db_splice"](payload, {"boards": boards, "generated": 2})
+                self.assertIsNotNone(patched)
+                lua = importlib.import_module(f"lupa.{runtime}").LuaRuntime()
+                lua.execute(patched)
+                actual = lua.globals().GoblinMindDB
+                self.assertEqual(actual.generated, 2)
+                self.assertEqual(sum(1 for _ in actual["items"]), len(original_items))
+                orders = actual.boards.Test.orders
+                self.assertEqual(len(orders), 1200)
+                self.assertEqual(orders[1200].id, "order-1199")
+                self.data.write_text(patched, encoding="utf-8")
+                parsed = brain["load_sv_tables"](self.data, ["GoblinMindDB"])["GoblinMindDB"]
+                self.assertEqual(parsed["items"], original_items)
+                self.assertEqual(parsed["boards"]["Test"]["orders"][1200],
+                                 boards["Test"]["orders"][-1])
+
 
 if __name__ == "__main__":
     unittest.main()
