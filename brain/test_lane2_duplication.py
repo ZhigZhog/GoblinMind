@@ -216,6 +216,39 @@ class Lane2DuplicationTest(unittest.TestCase):
                 )
                 self.assertEqual(got, (9, 9, 2, 2, 0, 0, 8, 8))
 
+    def test_queue_missing_low_purse_does_not_loop_per_wave(self):
+        probe = r"""
+        local countCalls = 0
+        local origCount = GM.Inventory.Count
+        GM.Inventory.Count = function(id)
+            countCalls = countCalls + 1
+            return origCount(id)
+        end
+        purse = 1
+        stock = { [10] = { bags = 2 } }
+        GoblinMindCrafting = {
+            recipes = { [101] = { itemID = 99, mats = { { id = 10, qty = 2 } } } },
+            queue = { [101] = 60 },
+            queueOrder = { 101 },
+        }
+        local missing = GM.Crafting.QueueMissing()
+        local calls = countCalls
+        assert(GM.Crafting.QueueEmit())
+        local bought = 0
+        for _, s in ipairs(plan.steps) do
+            if s.itemID == 10 and (s.kind == "buy" or s.kind == "vendbuy") then
+                bought = bought + s.qty
+            end
+        end
+        return missing[10] or 0, bought, calls
+        """
+        for name, runtime in RUNTIMES:
+            with self.subTest(runtime=name):
+                miss, bought, calls = craft_runtime(runtime).execute(probe)
+                print(f"{name}: low_purse(missing={miss}, bought={bought}, inv_calls={calls})")
+                self.assertEqual((miss, bought), (118, 118))
+                self.assertLessEqual(calls, 5, "QueueMissing should stay O(entries), not O(waves)")
+
     def test_fitcount_all_13_mirrors_match_canonical_guards(self):
         bodies = []
         for path, expected_count in FITCOUNT_FILES:

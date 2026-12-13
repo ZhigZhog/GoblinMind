@@ -2210,12 +2210,16 @@ function C.QueueList()
 	return out
 end
 
--- side-effect-free wave projection shared by QueueMissing and QueueEmit:
+-- side-effect-free queue projection shared by QueueMissing and QueueEmit:
 -- sequenced queues keep level-plan order (with unlearned TRAIN notes) and
--- plain queues emit purse-bounded buy→craft→post waves over carried stock.
-local function BuildQueueSteps()
+-- plain queues run over carried stock. QueueEmit passes chunked=true to
+-- split each entry into purse-bounded buy→craft→post waves; QueueMissing
+-- passes chunked=false so repaints with a low purse stay O(entries) while
+-- summing the exact same total buy/vendbuy quantities.
+local function BuildQueueSteps(chunked)
 	local entries = C.QueueList()
 	if #entries == 0 then return nil, "queue is empty" end
+	local emitEntry = chunked and EmitChunked or EmitCraftSegment
 	-- sequenced queue (level plan): emit per-recipe SEGMENTS in plan
 	-- order — mats-then-craft per step — because later recipes
 	-- require the skill the earlier ones earn. One consolidated
@@ -2261,12 +2265,12 @@ local function BuildQueueSteps()
 				-- level-plan batches obey the same purse bound: a
 				-- ×60 seq batch is still one spend wave to a small
 				-- purse — split it the way the plain queue splits
-				EmitChunked(steps, stock, e, batch.qty)
+				emitEntry(steps, stock, e, batch.qty or e.qty)
 			end
 		end
 		for _, entry in ipairs(entries) do
 			if not emitted[entry.recipeID] then
-				EmitChunked(steps, stock, entry)
+				emitEntry(steps, stock, entry, entry.qty)
 			end
 		end
 	else
@@ -2275,7 +2279,7 @@ local function BuildQueueSteps()
 		-- gold between spends instead of assuming the proceeds
 		-- exist up front
 		for _, entry in ipairs(entries) do
-			EmitChunked(steps, stock, entry)
+			emitEntry(steps, stock, entry, entry.qty)
 		end
 	end
 	if #steps == 0 then return nil, "queue is empty" end
@@ -2283,12 +2287,12 @@ local function BuildQueueSteps()
 end
 
 -- aggregated missing mats across the whole queue: itemID → qty still
--- needed across the exact wave projection QueueEmit will emit (AH buys
+-- needed across the exact segment projection QueueEmit will emit (AH buys
 -- and vendor buys after bags, bank/alts, cheap sub-crafts, and unposted
--- carried output).
+-- carried output), without splitting into per-wave chunks on UI repaints.
 function C.QueueMissing()
 	local need = {}
-	local steps = BuildQueueSteps()
+	local steps = BuildQueueSteps(false)
 	if not steps then return need end
 	for _, s in ipairs(steps) do
 		if (s.kind == "buy" or s.kind == "vendbuy") and s.itemID and (s.qty or 0) > 0 then
@@ -2300,7 +2304,7 @@ end
 
 -- emit one plan for the whole queue from the shared wave projection.
 function C.QueueEmit()
-	local steps, err = BuildQueueSteps()
+	local steps, err = BuildQueueSteps(true)
 	if not steps then return nil, err end
 	GM.PlanQueue.SetScanPlan({ steps = steps, mode = "craft",
 		source = "craft:queue" })
