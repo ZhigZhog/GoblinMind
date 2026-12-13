@@ -212,10 +212,14 @@ def main(argv=None):
     try:
         results = run(a)
         body = report(results, a.out)
-        provenance.record({'t': int(time.time()), 'kind': 'sweep',
+        t = int(time.time())
+        # a.out is overwritten each run — the ledger points at an
+        # immutable copy so earlier entries keep their own cells
+        snap = provenance.snapshot(a.out, t)
+        provenance.record({'t': t, 'kind': 'sweep',
                            'codename': export.CODENAME,
                            'code_rev': provenance.code_rev()[0],
-                           'cells': len(results), 'out': a.out,
+                           'cells': len(results), 'out': snap or a.out,
                            'best': min(
                                (r for r in results
                                 if r.get('p50_mae')),

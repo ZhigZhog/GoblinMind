@@ -311,9 +311,28 @@ class TrainCliTests(unittest.TestCase):
                          {'demand': 'numpy', 'value': 'torch'})
         self.assertEqual(art['weights']['demand'], {'d': 1})
 
-    def test_sweep_record_path_has_the_codename(self):
-        from ml import sweep
-        self.assertEqual(sweep.export.CODENAME, export.CODENAME)
+    def test_sweep_ledger_points_at_an_archived_report(self):
+        from ml import provenance, sweep
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out, ledger = root / 'sweep.md', root / 'ledger.jsonl'
+            cells = [[{'label': 'first', 'p50_mae': 1.}],
+                     [{'label': 'second', 'p50_mae': 2.}]]
+            with patch.object(sweep, 'run', side_effect=cells),                     patch.object(provenance, 'proofs_dir',
+                                 return_value=str(root / 'proofs')),                     patch.object(provenance, 'ledger_path',
+                                 return_value=str(ledger)),                     patch('builtins.print'):
+                for t in (100, 200):
+                    with patch.object(sweep.time, 'time', return_value=t):
+                        sweep.main(['--data', td, '--out', str(out)])
+            entries = [json.loads(l) for l in
+                       ledger.read_text(encoding='utf-8').splitlines()]
+            self.assertEqual([e['codename'] for e in entries],
+                             [export.CODENAME] * 2)
+            first, second = (Path(e['out']) for e in entries)
+            self.assertNotEqual(first, second)
+            self.assertNotEqual(first, out)
+            self.assertIn('| first |', first.read_text(encoding='utf-8'))
+            self.assertIn('| second |', out.read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':
