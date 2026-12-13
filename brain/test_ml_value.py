@@ -196,6 +196,43 @@ class ValueEmitTests(unittest.TestCase):
                 self.assertEqual(row['p'], row['mkt'])
                 self.assertFalse({'p10', 'p50', 'p90'} & row.keys())
 
+    def test_snapshot_prior_is_dated_at_the_scope_clock(self):
+        scope = 'CAMWOWUS1Realm5PvE-Alliance'
+        model = weights()
+        model['scope'] = scope
+        model['features'].append('rmkt_ratio')
+        model['stats'].append([0, 1, -10, 10])
+        model['first'][0].append(0)
+        art = export.artifact({'value': model}, {}, trained_t=NOW - 100)
+        self.artifact.write_text(json.dumps(art), encoding='utf-8')
+        realms = {
+            f'CAMWOWUS1Realm5PvE-{f}': {
+                'dataAge': NOW - 10, 'generated': NOW - 5,
+                'items': {ITEM: {'mb': 100, 'sup': 4, 'p': 110, 'mkt': 110,
+                                 'hist': 105, 'rmkt': 120}}}
+            for f in ('Alliance', 'Horde', 'Neutral')}
+        snapshot = self.root / 'snapshot.lua'
+        snapshot.write_bytes(gb._encode_db({
+            'version': 3, 'source': 'bookfeed', 'generated': NOW - 5,
+            'dataAge': NOW - 10, 'realmAge': NOW - 3600,
+            'regionAge': NOW - 3600, 'realms': realms}))
+        history = self.root / 'history-input.json'
+
+        def emit(at):
+            history.write_text(json.dumps({scope: {str(ITEM): [[at, 100, 4, 1]]}}),
+                               encoding='utf-8')
+            gb.cmd_book(str(snapshot), [str(self.out)], str(self.root), for_release=True,
+                        market_snapshot=str(snapshot), models_path=str(self.artifact),
+                        book_history_path=str(history))
+            db = gb.load_sv_tables(self.out, ['GoblinMindDB'])['GoblinMindDB']
+            return db['realms'][scope]['items'][ITEM]
+
+        self.assertIn('p50', emit(NOW - 10))
+        # The merged hist/rmkt are newer than this sample; the build
+        # refuses rather than feed the model a future prior.
+        with self.assertRaisesRegex(ValueError, 'prediction'):
+            emit(NOW - 60)
+
     def test_missing_trained_prior_abstains(self):
         model = weights()
         model['features'].append('rmkt_ratio')
