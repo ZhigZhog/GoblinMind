@@ -207,7 +207,8 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 			else
 				uni[#uni + 1] = {
 					id = id, r = r, band = b,
-					req = max(b.req or 0, r.req or 0),
+					req = (T.ReqSkill and T.ReqSkill(id, r.req))
+						or max(b.req or 0, r.req or 0),
 				}
 			end
 		end

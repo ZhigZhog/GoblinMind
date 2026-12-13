@@ -112,6 +112,32 @@ function T.Bands(spellID)
 	return b and b[spellID]
 end
 
+-- authoritative learn skill requirement: emitted skillBands.req
+-- (trainer reqskillvalue / recipe item required_skill_rank / gossip
+-- condition / quest skill req) and recipeSources trainer req beat
+-- the scraped tooltip fallback, which on bandages/gadgets captures
+-- the item-use requirement ("Requires First Aid (200)" on Runecloth
+-- Bandage item vs learn requirement 260).
+function T.ReqSkill(spellID, fallback)
+	local b = T.Bands(spellID)
+	if b and b.req and (b.req > 1 or b.auto) then
+		return b.req
+	end
+	local srcs = GoblinMindDB and GoblinMindDB.recipeSources
+		and GoblinMindDB.recipeSources[spellID]
+	if srcs then
+		local best
+		for _, s in ipairs(srcs) do
+			if s.req and s.req > 0 and (not best or s.req < best) then
+				best = s.req
+			end
+		end
+		if best then return best end
+	end
+	if fallback and fallback > 0 then return fallback end
+	return b and b.req or nil
+end
+
 -- ======================== profession state =======================
 local function PackSlots(...)
 	return { n = select("#", ...), ... }

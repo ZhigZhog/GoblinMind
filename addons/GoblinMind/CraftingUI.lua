@@ -1528,10 +1528,12 @@ function CU.Refresh(vm)
 		ui.craft1:Hide()
 		ui.craftHint:SetText("")
 		local lv = ui.levels and dr.prof and ui.levels[dr.prof]
-		local reach = dr.req
-			and ((lv and lv.lvl >= dr.req and " — learnable now")
+		local req = (GM.Trade and GM.Trade.ReqSkill
+			and GM.Trade.ReqSkill(ui.sel, dr.req)) or dr.req
+		local reach = req
+			and ((lv and lv.lvl >= req and " — learnable now")
 				or (lv and " — above your skill") or "") or ""
-		-- emitted acquisition data (import_recipe_db → GoblinMindDB
+		-- emitted acquisition data (import_vmangos_db → GoblinMindDB
 		-- .recipeSources) beats the generic fallback — coverage is
 		-- partial by design, so the generic text stays for misses
 		local srcs = GoblinMindDB and GoblinMindDB.recipeSources
@@ -1573,8 +1575,8 @@ function CU.Refresh(vm)
 		end
 		ui.detSub:SetText(
 			GM.CC("warn") .. "UNLEARNED|r"
-			.. (dr.req and format(" — requires %s (%d)",
-				dr.prof or "profession", dr.req) or "")
+			.. (req and format(" — requires %s (%d)",
+				dr.prof or "profession", req) or "")
 			.. reach
 			.. (dr.reqTxt and "\n" .. dr.reqTxt or "") .. "\n"
 			.. (srcTxt
