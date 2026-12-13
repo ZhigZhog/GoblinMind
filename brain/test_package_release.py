@@ -12,6 +12,8 @@ import tempfile
 import time
 import unittest
 import zipfile
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 
 from demand_model import FEATURES as DEMAND_FEATURES
@@ -101,6 +103,30 @@ class PackageReleaseTests(unittest.TestCase):
             '[2008]={mb=350,mbx=360,sup=7,n=2},[2010]={mb=500}}}}}}\n',
             encoding="utf-8",
         )
+
+    def test_nightly_keeps_stub_for_an_incompatible_installed_model(self):
+        installed = self.root / "installed"
+        installed.mkdir()
+        model = installed / "ml_models.json"
+        target = self.brain / model.name
+        stub = target.read_bytes()
+        stage = runpy.run_path(str(ROOT / "scripts" / "nightly-release.py"))["stage_model"]
+        stage.__globals__["INSTALLED_BRAIN"] = str(installed)
+        model.write_text(json.dumps({
+            "model_v": ML_MODEL_V - 1, "weights": {}, "metrics": {},
+        }), encoding="utf-8")
+        warning = StringIO()
+        with redirect_stderr(warning):
+            stage(self.root)
+        self.assertEqual(target.read_bytes(), stub)
+        self.assertIn("keeping nightly model stub", warning.getvalue())
+        self.assertIn(f"is not {ML_MODEL_V}", warning.getvalue())
+
+        model.write_text(json.dumps({
+            "model_v": ML_MODEL_V, "weights": {}, "metrics": {},
+        }), encoding="utf-8")
+        stage(self.root)
+        self.assertEqual(target.read_bytes(), model.read_bytes())
 
     def test_zip_contains_fresh_schema_valid_data(self):
         started = int(time.time())

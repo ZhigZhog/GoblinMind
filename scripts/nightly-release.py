@@ -40,7 +40,7 @@ ASSET = "GoblinMind-nightly.zip"
 # installed watcher brain, which is the freshest canonical state
 RUNTIME_FILES = ("book_history.json", "book_daily.json",
                  "api_book.json", "api_state.json", "sale_events.json",
-                 "filed_bugs.json", "ml_models.json")
+                 "filed_bugs.json")
 INSTALLED_BRAIN = (r"E:\Battle.net\World of Warcraft\_forever_\Interface"
                    r"\AddOns\GoblinMind\brain")
 
@@ -53,6 +53,25 @@ def run(args):
 
 def out(args):
     return run(args).stdout.strip()
+
+
+def stage_model(worktree):
+    src = os.path.join(INSTALLED_BRAIN, "ml_models.json")
+    if not os.path.isfile(src):
+        return
+    brain = os.path.join(worktree, "brain")
+    with tempfile.TemporaryDirectory(dir=brain) as staging:
+        candidate = shutil.copy2(src, staging)
+        check = subprocess.run(
+            [sys.executable, "-c",
+             "import sys; from brain.goblin_brain import load_ml_models; "
+             "sys.exit(load_ml_models(sys.argv[1]) is None)", candidate],
+            cwd=worktree, capture_output=True, text=True)
+        if check.returncode:
+            print(f"Warning: keeping nightly model stub; {check.stderr.strip()}",
+                  file=sys.stderr)
+            return
+        os.replace(candidate, os.path.join(brain, "ml_models.json"))
 
 
 def main():
@@ -96,6 +115,7 @@ def main():
             src = os.path.join(INSTALLED_BRAIN, fn)
             if os.path.isfile(src):
                 shutil.copy2(src, wt_brain)
+        stage_model(wt)
 
         # 'nightly' as the version keeps one stable asset name —
         # --clobber then replaces it instead of accumulating dated zips
