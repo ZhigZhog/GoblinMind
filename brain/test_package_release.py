@@ -2,6 +2,7 @@
 """Release ZIP integration test: python -X utf8 brain/test_package_release.py."""
 import importlib
 import json
+import math
 import os
 import runpy
 import shutil
@@ -12,6 +13,8 @@ import time
 import unittest
 import zipfile
 from pathlib import Path
+
+from demand_model import FEATURES as DEMAND_FEATURES
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGER = ROOT / "scripts" / "package-release.py"
@@ -297,6 +300,108 @@ class PackageReleaseTests(unittest.TestCase):
                 self.assertEqual(parsed["items"], original_items)
                 self.assertEqual(parsed["boards"]["Test"]["orders"][1200],
                                  boards["Test"]["orders"][-1])
+
+    def market_fixture(self, **changes):
+        now = int(time.time()) - 10
+        scopes = [f"CAMWOWUS1Realm5PvE-{f}" for f in ("Alliance", "Horde", "Neutral")]
+        market = {
+            "version": 3, "source": "bookfeed", "feed": "self",
+            "generated": now, "dataAge": now, "realmAge": now,
+            "backend": {"invite": {"key": "synthetic-secret"}},
+            "writs": {"in": {"synthetic-private": 1}},
+            "realms": {
+                s: {"dataAge": now - i, "generated": now,
+                    "plan": {"b": 900, "p": []}, "drops": {"synthetic-private": 1},
+                    "items": {2008: {"mb": 100, "p": 110, "mkt": 110, "sup": 4,
+                                     "hist": 105, "rmkt": 115, "vel": 1,
+                                     "p10": 90, "p90": 130,
+                                     "demand": {"u": 99}, "secret": "synthetic-private"},
+                              2009: {"p": 220, "p10": 190, "p50": 220, "p90": 260}}}
+                for i, s in enumerate(scopes)
+            },
+            "items": {9999: {"p": 1}},
+        }
+        market.update(changes)
+        return market
+
+    def write_market(self, market):
+        brain = runpy.run_path(str(ROOT / "brain" / "goblin_brain.py"))
+        path = self.root / "snapshot.lua"
+        path.write_bytes(brain["_encode_db"](market))
+        return path
+
+    def test_market_snapshot_packages_only_public_rows_and_uses_selected_model(self):
+        market = self.market_fixture()
+        alliance = market["realms"][BOOK_SCOPE]
+        # Enough fields to force chunking in the snapshot itself.
+        alliance["items"].update({i: {"p": i} for i in range(10000, 11000)})
+        path = self.write_market(market)
+        self.assertIn(b"_gm_table({", path.read_bytes())
+        now = alliance["dataAge"]
+        t = str(2008)
+        (self.brain / "book_history.json").write_text(json.dumps({
+            BOOK_SCOPE: {t: [[now, 100, 4, 1]]},
+        }), encoding="utf-8")
+        (self.brain / "api_book.json").write_text(json.dumps({
+            "books": {"Unrelated-Horde": {"t": now, "items": {t: {"mb": 100}}}},
+        }), encoding="utf-8")
+        model = self.root / "selected.json"
+        model.write_text(json.dumps({
+            "model_v": 4, "trained_t": now, "metrics": {},
+            "weights": {"demand": {
+                "scope": BOOK_SCOPE, "k": 3, "hidden": 1,
+                "elasticity": -1.0, "shrink": 4.0,
+                "norm": {k: {"transform": "none", "mean": 0., "std": 1.}
+                         for k in DEMAND_FEATURES},
+                "first": [[0.] * (len(DEMAND_FEATURES) + 1)],
+                "last": [[math.log1p(30), 0], [math.log1p(150), 0]],
+            }},
+        }), encoding="utf-8")
+        inputs = {p: p.read_bytes() for p in self.brain.glob("*.json")}
+        result = self.package("--market-snapshot", str(path), "--models", str(model))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with zipfile.ZipFile(self.archive) as archive:
+            self.assertIsNone(archive.testzip())
+            payload = archive.read(DATA)
+            self.assertEqual(archive.read("GoblinMind/brain/ml_models.json"),
+                             model.read_bytes())
+        for forbidden in (b"synthetic-secret", b"synthetic-private", b"backend=",
+                          b"writs=", b"drops=", b"plan=", b"Unrelated-Horde"):
+            self.assertNotIn(forbidden, payload)
+        self.assertEqual({p: p.read_bytes() for p in self.brain.glob("*.json")}, inputs)
+        runtime = os.environ.get("GOBLIN_SIM_LUA", "lua51")
+        lua = importlib.import_module(f"lupa.{runtime}").LuaRuntime()
+        lua.execute(payload)
+        db = lua.globals().GoblinMindDB
+        self.assertEqual(sorted(db.realms.keys()), sorted(market["realms"]))
+        self.assertIsNone(db["items"][9999])
+        row = db.realms[BOOK_SCOPE]["items"][2008]
+        self.assertEqual((row.hist, row.rmkt, row.p10, row.p90), (105, 115, 90, 130))
+        self.assertAlmostEqual(row.demand.u, 10)
+        self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].p10)
+        self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].p50)
+        for scope, realm in market["realms"].items():
+            self.assertEqual(db.realms[scope]["dataAge"], realm["dataAge"])
+        print(f"{runtime}: scoped market snapshot and selected-model inference verified")
+
+    def test_market_snapshot_rejects_unapproved_scopes_timestamps_and_rows(self):
+        for invalid, message in (
+                ("scope", "approved Forever PvE"),
+                ("timestamp", "invalid market snapshot dataAge"),
+                ("row", "invalid market snapshot mb value")):
+            with self.subTest(invalid=invalid):
+                market = self.market_fixture()
+                realm = market["realms"][BOOK_SCOPE]
+                if invalid == "scope":
+                    market["realms"]["Unrelated-Horde"] = realm
+                elif invalid == "timestamp":
+                    realm["dataAge"] = market["generated"] + 1
+                else:
+                    realm["items"][2008]["mb"] = "not a number"
+                result = self.package("--market-snapshot", str(self.write_market(market)))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(self.archive.exists())
 
 
 if __name__ == "__main__":

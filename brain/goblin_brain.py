@@ -40,9 +40,9 @@ import uuid
 from collections import defaultdict, deque
 
 if __package__:
-    from .goblin_server import drop_ack, drop_rows
+    from .goblin_server import VARIANT_KEY_RE, drop_ack, drop_rows
 else:
-    from goblin_server import drop_ack, drop_rows
+    from goblin_server import VARIANT_KEY_RE, drop_ack, drop_rows
 
 LOG = logging.getLogger('goblin_brain')
 
@@ -362,21 +362,22 @@ def load_vendor_buy(path):
     return out
 
 
-def load_ml_models():
+def load_ml_models(path=None):
     """The trained-model artifact {model_v, trained_t, metrics, weights}
     or None. None — missing, unreadable, malformed or an unknown model_v
     — means every emit field keeps its heuristic value. Re-read only
     when the file changes; a refusal logs once per file version."""
+    path = os.path.abspath(path if path is not None else ML_MODELS_PATH)
     try:
-        st = os.stat(ML_MODELS_PATH)
+        st = os.stat(path)
     except OSError:
         return None
-    sig = (st.st_mtime_ns, st.st_size)
+    sig = (path, st.st_mtime_ns, st.st_size)
     if _ML_CACHE.get('sig') == sig:
         return _ML_CACHE['art']
     art = None
     try:
-        with open(ML_MODELS_PATH, encoding='utf-8') as fh:
+        with open(path, encoding='utf-8') as fh:
             raw = json.load(fh)
     except (OSError, ValueError) as e:
         LOG.warning('ml_models.json unreadable (%s) — heuristics only', e)
@@ -397,8 +398,8 @@ def load_ml_models():
     return art
 
 
-def _load_value_model(now):
-    art = load_ml_models()
+def _load_value_model(now, path=None):
+    art = load_ml_models(path)
     value = art and art['weights'].get('value')
     if value is None or not art:
         return None, None
@@ -419,8 +420,8 @@ def _load_value_model(now):
     return _ML_CACHE['predictor'], value_model
 
 
-def _load_demand_model(now):
-    art = load_ml_models()
+def _load_demand_model(now, path=None):
+    art = load_ml_models(path)
     demand = art and art['weights'].get('demand')
     if demand is None or not art:
         return None, None
@@ -2981,18 +2982,89 @@ def _merge_drop_stats(snapshot, gms):
                                  if isinstance(name, str) and name)
 
 
+_RELEASE_SCOPES = frozenset('CAMWOWUS1Realm5PvE-' + f
+                            for f in ('Alliance', 'Horde', 'Neutral'))
+_RELEASE_MARKET_FIELDS = (
+    'mb', 'mbx', 'mbx2', 'n', 'sup', 'p', 'mkt', 'hist', 'recent',
+    'rmkt', 'rhist', 'rsale', 'rsalep', 'vel', 'veln', 'p10', 'p90',
+)
+
+
+def _read_release_market(path, now):
+    """Read a live market snapshot as literals; never execute Lua."""
+    db = load_sv_tables(path, ['GoblinMindDB']).get('GoblinMindDB') or {}
+    if db.get('version') != 3 or db.get('source') != 'bookfeed':
+        raise ValueError('market snapshot must be a schema-3 bookfeed')
+
+    def timestamp(record, field, latest, *, optional=False):
+        value = record.get(field)
+        if value is None and optional:
+            return 0
+        if type(value) is not int or not 0 < value <= latest:
+            raise ValueError(f'invalid market snapshot {field} timestamp')
+        return value
+
+    generated = timestamp(db, 'generated', now)
+    timestamp(db, 'dataAge', generated)
+    realm_age = timestamp(db, 'realmAge', generated, optional=True)
+    region_age = timestamp(db, 'regionAge', generated, optional=True)
+    realms = db.get('realms')
+    if not isinstance(realms, dict) or realms.keys() != _RELEASE_SCOPES:
+        raise ValueError('market snapshot must contain exactly the approved '
+                         'Forever PvE Alliance, Horde and Neutral scopes')
+    books = {}
+    for scope, rd in realms.items():
+        if not isinstance(rd, dict) or not isinstance(rd.get('items'), dict) \
+                or not rd['items']:
+            raise ValueError('market snapshot scope has no item rows')
+        scope_generated = timestamp(rd, 'generated', generated, optional=True)
+        t = timestamp(rd, 'dataAge', scope_generated or generated)
+        items = {}
+        for iid, row in rd['items'].items():
+            if not ((type(iid) is int and 0 < iid < 2 ** 53)
+                    or (isinstance(iid, str) and VARIANT_KEY_RE.fullmatch(iid))):
+                raise ValueError('invalid market snapshot item ID')
+            if not isinstance(row, dict):
+                raise ValueError('invalid market snapshot item row')
+            clean = {}
+            for k in _RELEASE_MARKET_FIELDS:
+                v = row.get(k)
+                if v is None:
+                    continue
+                if type(v) not in (int, float) or not 0 <= v < 2 ** 53:
+                    raise ValueError(f'invalid market snapshot {k} value')
+                clean[k] = v
+            if not any(clean.get(k) for k in ('p', 'mb', 'mkt', 'hist')):
+                raise ValueError('market snapshot item has no usable price')
+            # The TSM band has no median. A median marks an old model
+            # interval, which must not masquerade as the packaged model.
+            if (row.get('p50') is not None or not ('p10' in clean and 'p90' in clean)
+                    or clean['p10'] > clean['p90']):
+                clean.pop('p10', None)
+                clean.pop('p90', None)
+            items[iid] = clean
+        books[scope] = {'t': t, 'items': items}
+    return books, realm_age, region_age
+
+
 def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
-             sources=None, for_release=False):
+             sources=None, for_release=False, market_snapshot=None,
+             models_path=None):
     """Emit GoblinMindDB from our own feeds. Merges every
     GoblinMind.lua on the account: newest book snapshot wins per
     item, all snapshots feed the history, ledger sells sum across
     characters, and drop counters sum across accounts per scope.
     Missing data stays nil — honest absence, never fabricated.
-    Release output requires both input feeds, keeps install state
-    private, and does not update caches or upload to the backend.
+    Release output keeps install state private and does not update
+    caches or upload to the backend. An explicit market snapshot
+    replaces the install's live inputs.
     Returns the emitted SV signature, or None when the clobber
     guard skips the emit."""
-    if sources is None:
+    if market_snapshot is not None and not for_release:
+        raise ValueError('market snapshot is release-only')
+    if market_snapshot is not None:
+        sources = ()
+    elif sources is None:
         sources = _sv_sources(_book_sv_paths(sv_arg, root))
     sv_sig = {}
     # scope = addon's "Realm-Faction" — books merge only within the
@@ -3053,6 +3125,10 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 (mesh_ev if key == 'ev' else mesh_mb).append(e)
                 if isinstance(e, dict):
                     mesh_seq = max(mesh_seq, e.get('q') or 0)
+    if market_snapshot is not None:
+        snapshot_books, tsm_realm_age, tsm_region_age = \
+            _read_release_market(market_snapshot, time.time())
+        books_by_scope = {s: [b] for s, b in snapshot_books.items()}
     if for_release and not books_by_scope:
         raise ValueError('no auction items in the GoblinMind SavedVariables book')
     # the API feed's stored snapshot rides in as another book per scope —
@@ -3115,7 +3191,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     # live book sits dark-API.
     _bcanon = canon_scopes(set(books_by_scope) | set(hist) | set(sales)
                          | set(drops_by_scope) | set(drop_acks_by_scope))
-    if any(k != v for k, v in _bcanon.items()):
+    if market_snapshot is None and any(k != v for k, v in _bcanon.items()):
         folded = {}
         for _s, _bs in books_by_scope.items():
             folded.setdefault(_bcanon[_s], []).extend(_bs)
@@ -3140,7 +3216,8 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                       for s, bs in books_by_scope.items()
                       if any(b.get('lots') for b in bs)})
     hist_scope = canon_scopes(set(hist) | set(books_by_scope))
-    for scope, books in books_by_scope.items():
+    history_books = books_by_scope.items() if market_snapshot is None else ()
+    for scope, books in history_books:
         sh = hist.setdefault(hist_scope[scope], {})
         for b in books:
             snap_t = int(b.get('t') or now)
@@ -3217,8 +3294,9 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     # Scope names match (both are "Realm-Faction"), so TSM items map
     # straight onto book scopes.
     tsm_by_scope = {}
-    tsm_realm_age = tsm_region_age = 0
-    if os.path.basename(sv_arg).lower() != 'goblinmind.lua' \
+    if market_snapshot is None:
+        tsm_realm_age = tsm_region_age = 0
+    if market_snapshot is None and os.path.basename(sv_arg).lower() != 'goblinmind.lua' \
             and os.path.exists(sv_arg):
         # feed is a coverage-filler, not a source of record — a torn
         # or settling AppData degrades to a book-only emit rather
@@ -3241,7 +3319,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                     LOG.warning('AppData.lua changed during the emit '
                                 '— dropping feed rows: %s', sv_arg)
                     tsm_by_scope = {}
-    if for_release and not any(tsm_by_scope.values()):
+    if for_release and market_snapshot is None and not any(tsm_by_scope.values()):
         LOG.warning('no auction items in %s — book-only emit', sv_arg)
 
     # TSM scope names differ from the addon's GM.Scope() names —
@@ -3259,8 +3337,10 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     tsm_faction = realm.rsplit('-', 1)[-1] if realm else None
     tsm_consumed = set()
 
-    predictor, value_model = _load_value_model(now)
-    dpredictor, demand_model = _load_demand_model(now)
+    if models_path is not None and load_ml_models(models_path) is None:
+        raise ValueError('could not load the selected ML artifact')
+    predictor, value_model = _load_value_model(now, models_path)
+    dpredictor, demand_model = _load_demand_model(now, models_path)
     if __package__:
         from . import solver
     else:
@@ -3285,8 +3365,11 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 latest[key] = e
                 observed_at[key] = latest_t
         items = {}
-        dstats = delta_stats(scope, sales, hist_scope)
+        dstats = delta_stats(scope, sales, hist_scope) if market_snapshot is None else {}
         for iid, e in latest.items():
+            if market_snapshot is not None:
+                items[iid] = e
+                continue
             samples = [(r[0], r[1])
                        for r in hist.get(hist_scope[scope], {}).get(str(iid), [])
                        if len(r) > 1 and r[0] and r[1]
@@ -3339,10 +3422,12 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         # vs one downloadTime)
         same_faction = tsm_faction and \
             scope.rsplit('-', 1)[-1] == tsm_faction
-        tsm_scope_items = tsm_main if same_faction else {}
-        if tsm_scope_items:
+        tsm_scope_items = (latest if market_snapshot is not None
+                           else tsm_main if same_faction else {})
+        if tsm_scope_items and market_snapshot is None:
             tsm_consumed.add(realm)
-        tsm_asof = max(tsm_realm_age, tsm_region_age)
+        tsm_asof = (latest_t if market_snapshot is not None
+                    else max(tsm_realm_age, tsm_region_age))
         model_scope = hist_scope[scope]
         model_history = hist.get(model_scope, {})
         scope_sales = (sales.get(model_scope) or {}
@@ -3385,7 +3470,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             # for. The wall reads the RAW book row — the emitted dict
             # drops mbx2, and the second rung is the preferred bound
             wall = _obs_wall(latest.get(iid) or e)
-            if wall:
+            if wall and market_snapshot is None:
                 _cap = wall * 3
                 for k in ('p', 'mkt', 'recent'):
                     if m.get(k):
@@ -3430,8 +3515,8 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             merged[iid] = m
         realms[scope] = {
             'items': merged,
-            'dataAge': max(latest_t,
-                           tsm_realm_age if tsm_scope_items else 0)
+            'dataAge': (latest_t if market_snapshot is not None else
+                        max(latest_t, tsm_realm_age if tsm_scope_items else 0))
             or None,
             'generated': int(now),
         }
@@ -3454,7 +3539,8 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     # (proposal §5). One polled realm → its own stats honestly stand
     # in for the region; nothing borrowed from TSM.
     region_items = {}
-    for scope, rd in realms.items():
+    region_realms = realms.values() if market_snapshot is None else ()
+    for rd in region_realms:
         for iid, it in rd['items'].items():
             r = region_items.setdefault(iid, {'w': 0, 'm': 0, 'h': []})
             w = it.get('sup') or 1
@@ -3463,7 +3549,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 r['w'] += w
             if it.get('hist'):
                 r['h'].append(it['hist'])
-    for scope, rd in realms.items():
+    for rd in region_realms:
         for iid, it in rd['items'].items():
             r = region_items.get(iid)
             if not r:
