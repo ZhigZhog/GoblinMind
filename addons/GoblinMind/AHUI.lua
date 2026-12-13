@@ -366,11 +366,17 @@ local function Build()
 	-- query state + events) — the pane repaints when the shop state
 	-- changes via shopSubs, same pattern as bookSubs
 	pcall(f.RegisterEvent, f, "BAG_UPDATE")
-	-- gold moves the reset section's exposure headroom
-	pcall(f.RegisterEvent, f, "PLAYER_MONEY")
 	f:SetScript("OnEvent", function(_, event)
 		if f:IsShown() then GM.View.Coalesced("ah", AU.Refresh) end
 	end)
+	-- gold moves the reset section's exposure headroom (routed via Ledger)
+	if GM.Ledger and GM.Ledger.OnMoney then
+		GM.Ledger.OnMoney(function()
+			if ui and ui.frame and ui.frame:IsShown() then
+				GM.View.Coalesced("ah", AU.Refresh)
+			end
+		end)
+	end
 	GM.AH.shopSubs[#GM.AH.shopSubs + 1] = function()
 		if ui and ui.frame and ui.frame:IsShown() then
 			-- new posted rows land the user at the top of the list

@@ -305,7 +305,7 @@ local function Run()
 		end
 	end
 	GM.Print(GM.CC("accent") .. "audit " .. LV[worst].t
-		.. "|r — staged for brain.log")
+		.. "|r — staged to SavedVariables")
 end
 
 GM.Cmd("audit", function() Run() end,

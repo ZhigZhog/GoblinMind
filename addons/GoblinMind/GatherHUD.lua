@@ -35,25 +35,28 @@ local ARRIVE_YD = 8       -- a HUD-tracked node within this releases
 local ROW_H, W_HUD = 22, 236
 
 -- ======================== settings ========================
--- rides GoblinMindGather.mm — the one persistence surface every
--- gather map layer (minimap toggles, overlay opacity/colors) uses
+-- delegated to GM.Gather's overlay preference store
 
-local function mm()
-	GoblinMindGather = GoblinMindGather or {}
-	GoblinMindGather.mm = GoblinMindGather.mm or {}
-	return GoblinMindGather.mm
+local function Pref(k)
+	local G = GM.Gather
+	return G and G.OverlayPref and G.OverlayPref(k)
 end
 
-function H.Enabled() return mm().hud == true end
-function H.SetEnabled(on) mm().hud = on and true or false end
-function H.Range() return tonumber(mm().hudRange) or DEF_RANGE end
+local function SetPref(k, v)
+	local G = GM.Gather
+	if G and G.SetOverlayPref then G.SetOverlayPref(k, v) end
+end
+
+function H.Enabled() return Pref("hud") == true end
+function H.SetEnabled(on) SetPref("hud", on and true or false) end
+function H.Range() return tonumber(Pref("hudRange")) or DEF_RANGE end
 function H.SetRange(v)
 	v = tonumber(v)
-	if v and v > 0 then mm().hudRange = floor(v) end
+	if v and v > 0 then SetPref("hudRange", floor(v)) end
 end
 -- opacity channel, same 0..1 domain as the overlay alpha* keys
-function H.Alpha() return tonumber(mm().alphaHud) or 1 end
-function H.SetAlpha(v) mm().alphaHud = tonumber(v) or 1 end
+function H.Alpha() return tonumber(Pref("alphaHud")) or 1 end
+function H.SetAlpha(v) SetPref("alphaHud", tonumber(v) or 1) end
 
 -- ======================== geometry ========================
 
@@ -68,47 +71,10 @@ end
 -- up-pointing arrow straight onto the node
 local function AbsAngle(dn, dw) return atan2(dw, dn) end
 
--- record world position, memoized onto the record like the radar's
--- proj (a flapping WorldPos must not flap the candidate set)
-local function RecNW(nd, map)
-	local n, w = nd.n, nd.w
-	if not (n and w) and nd.x and nd.y and (nd.map or map) then
-		n, w = GM.WorldPos(nd.map or map, nd.x, nd.y)
-		if n and w then nd.n, nd.w = n, w end
-	end
-	return n, w
-end
-
-local function Player()
-	local ok, n, w, _, c = pcall(UnitPosition, "player")
-	if not ok or type(n) ~= "number" or n == 0 then return nil end
-	local mapID
-	if C_Map and C_Map.GetBestMapForUnit then
-		local okM, m = pcall(C_Map.GetBestMapForUnit, "player")
-		if okM then mapID = m end
-	end
-	-- 4th return is the instance id on Forever — the map's
-	-- continent is what record c-gates compare against
-	c = (mapID and GM.MapCont and GM.MapCont(mapID)) or c
-	return n, w, c, mapID
-end
-
 -- ======================== candidate scan ========================
 
 local S = { cand = {}, scans = 0 }
 H._state = S
-
-local function LayerSig(set)
-	local G = GM.Gather
-	local sig = ""
-	for _, k in ipairs(G and G.KINDS or {}) do
-		local def = G.KindDefs[k]
-		if def and def.node and set[k] ~= false then
-			sig = sig .. k .. ","
-		end
-	end
-	return sig
-end
 
 local function NeedScan(n, w, c, range, sig, now)
 	if not S.at then return true end
@@ -120,33 +86,11 @@ local function NeedScan(n, w, c, range, sig, now)
 	return dn * dn + dw * dw >= (SLACK / 2) ^ 2
 end
 
--- full walk: every map's list (one place resolves to several
--- mapIDs on Forever — never key-read db.nodes[map]); continent
--- guard + range+slack cull keeps the set small
+-- candidate walk delegated to GM.Gather.NearbyNodes
 local function Scan(n, w, c, range, sig, now)
 	local G = GM.Gather
-	local set = mm()
-	local cand = {}
-	local lim2 = (range + SLACK) ^ 2
-	for map, list in pairs(GoblinMindGather.nodes or {}) do
-		for _, nd in ipairs(list) do
-			local k = nd.kind
-			local def = k and G.KindDefs[k]
-			if def and def.node and set[k] ~= false then
-				local nn, ww = RecNW(nd, map)
-				if nn and ww then
-					GM.HealCont(nd)
-					if (nd.c or c) == c then
-						local dn, dw = nn - n, ww - w
-						if dn * dn + dw * dw <= lim2 then
-							cand[#cand + 1] = { nd = nd, map = map,
-								n = nn, w = ww }
-						end
-					end
-				end
-			end
-		end
-	end
+	local cand = G.NearbyNodes
+		and G.NearbyNodes(n, w, c, range + SLACK) or {}
 	S.cand, S.n, S.w, S.c, S.range, S.sig, S.at =
 		cand, n, w, c, range, sig, now
 	S.v = G.DataV and G.DataV()
@@ -173,16 +117,15 @@ end
 -- Pure reads — paint consumes it, the harness inspects it
 function H.Rows()
 	local G = GM.Gather
-	if not G then return nil end
-	local n, w, c = Player()
+	if not (G and G.PlayerPose) then return nil end
+	local n, w, c, _, facing = G.PlayerPose()
 	if not n then return nil end
 	local range = H.Range()
-	local sig = LayerSig(mm())
+	local sig = G.NodeLayerSig and G.NodeLayerSig() or ""
 	local now = GM.Time.Now()
 	if NeedScan(n, w, c, range, sig, now) then
 		Scan(n, w, c, range, sig, now)
 	end
-	local facing = GetPlayerFacing and GetPlayerFacing()
 	local nav = G.NavTarget and G.NavTarget()
 	local rows = {}
 	local r2 = range * range
@@ -225,8 +168,10 @@ function H.CheckArrival()
 		tracked = nil
 		return
 	end
-	local n, w = Player()
-	local tn, tw = RecNW(tracked)
+	local n, w
+	if G.PlayerPose then n, w = G.PlayerPose() end
+	local tn, tw
+	if G.NodeWorldPos then tn, tw = G.NodeWorldPos(tracked) end
 	if not (n and tn and tw) then return end
 	local dn, dw = tn - n, tw - w
 	if dn * dn + dw * dw <= ARRIVE_YD * ARRIVE_YD and G.NavClear() then
@@ -353,10 +298,10 @@ local function Build()
 		local x, y = self:GetCenter()
 		local ux, uy = UIParent:GetCenter()
 		if x and ux then
-			mm().hudPos = { floor(x - ux), floor(y - uy) }
+			SetPref("hudPos", { floor(x - ux), floor(y - uy) })
 		end
 	end)
-	local pos = mm().hudPos
+	local pos = Pref("hudPos")
 	f:SetPoint("CENTER", UIParent, "CENTER",
 		pos and pos[1] or 0, pos and pos[2] or 180)
 	local bg = f:CreateTexture(nil, "BACKGROUND")
