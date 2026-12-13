@@ -869,10 +869,9 @@ def _hist_keep():
         pass
     return HIST_KEEP
 VEL_DAYS = 7             # ledger window for sales/day
-_LUA_NUMBER = re.compile(r'-?\d+\.?\d*([eE][+-]?\d+)?')
-_LUA_WORD = re.compile(r'[A-Za-z_]\w*')
-_LUA_FIELD = re.compile(r'[A-Za-z_]\w*\s*=')
-_LUA_LITERAL_FIELD = re.compile(_LUA_FIELD.pattern, re.ASCII)
+_LUA_NUMBER = re.compile(r'-?\d+\.?\d*([eE][+-]?\d+)?', re.ASCII)
+_LUA_WORD = re.compile(r'[A-Za-z_]\w*', re.ASCII)
+_LUA_FIELD = re.compile(r'[A-Za-z_]\w*\s*=', re.ASCII)
 _LUA_WHITESPACE = ' \t\n\r\f\v'
 
 
@@ -978,7 +977,7 @@ def _lua_table(s, i, *, strict=False, chunked=True):
             if strict:
                 raise ValueError('invalid bracketed table field')
             i = j
-        m = (_LUA_LITERAL_FIELD if strict else _LUA_FIELD).match(s, i)
+        m = _LUA_FIELD.match(s, i)
         if m:
             key = m.group(0)[:-1]
             key = key.strip(_LUA_WHITESPACE) if strict else key.strip()

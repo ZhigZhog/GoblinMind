@@ -40,12 +40,13 @@ ML_FILES = ("ml/__init__.py", "ml/backtest.py", "ml/dataset.py",
             "ml/npnet.py", "ml/proof.py", "ml/provenance.py",
             "ml/sweep.py", "ml/train.py")
 ML_DOCS = ("ml/proof.md", "ml/report.md")
+PRIVATE_SQLITE_NAMES = {"goblin_backend.db"}
 PRIVATE_INPUT_NAMES = {
     "feeds.json", "brain.log", "filed_bugs.json", "book_history.json",
     "book_daily.json", "sale_events.json", "api_state.json", "api_book.json",
-    "goblin_server.json", "goblin_server.log", "goblin_backend.db",
-    "goblin_backend.db-wal", "goblin_backend.db-shm",
-}
+    "goblin_server.json", "goblin_server.log",
+} | {db + suffix for db in PRIVATE_SQLITE_NAMES
+     for suffix in ("", "-journal", "-wal", "-shm")}
 PRIVATE_PATH_PARTS = {"savedvariables", "wtf"}
 
 BRAIN_FILES = ("goblin_brain.py", "vendor_buy.json",
