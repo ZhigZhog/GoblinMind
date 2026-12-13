@@ -58,6 +58,207 @@ def session(runtime, modules, setup=""):
 
 
 class LedgerReconcileTest(unittest.TestCase):
+    def test_wealth_waits_for_receivable_verification(self):
+        for label, runtime in RUNTIMES:
+            for claim in (50, 0):
+                with self.subTest(runtime=label, claim=claim):
+                    lua = session(runtime, ("Core", "Ledger", "Inventory", "Budgets"),
+                                  OWNED_SETUP)
+                    got = lua.execute("""
+                        local claim = ...
+                        GM.AH.open = false
+                        local start = time()
+                        GoblinMindSettings._money = 100
+                        GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                            gold = { { je = { cash = 100, rcbl = claim, ext = -100 - claim } } },
+                        } } }
+                        fire_event("ADDON_LOADED", "GoblinMind")
+                        GM.db.wealthHist = { { t = start - 120, g = 100, a = 0, h = 0,
+                            r = claim, d = 0, c = "Tester-Realm" } }
+                        fire_event("PLAYER_LOGIN")
+                        _NOW.t = start + 30
+                        run_due()
+                        assert(GM.Inventory.OwnedLoaded() and GM.Inventory.MailLoaded())
+                        GoblinMindSettings._money = 105
+                        GM.db.budgetFree = {}
+                        _NOW.t = start + 300
+                        run_due()
+                        local hist = GM.db.wealthHist
+                        local before, beforeRcbl = #hist, hist[#hist].r
+                        local budgetAt = GM.db.budgets[1].hist[1].t - start
+                        local freeAt = GM.db.budgetFree[1].t - start
+                        if claim > 0 then
+                            GM.AH.open = true
+                            ownedRows[1] = { auctionID = 101, itemID = 123, status = 1,
+                                buyoutAmount = claim, quantity = 1, timeLeftSeconds = 30 }
+                            fire_event("OWNED_AUCTIONS_UPDATED")
+                            assert(GM.Ledger._rcblTrusted)
+                        end
+                        _NOW.t = start + 600
+                        run_due()
+                        return before, beforeRcbl, budgetAt, freeAt, #hist,
+                            hist[#hist].g, hist[#hist].r
+                    """, claim)
+                    print(f"{label} wealth, startup claim={claim}: {got}", flush=True)
+                    self.assertEqual(got, (1 if claim else 2, claim, 300, 300, 2, 105, claim))
+
+    def test_cold_seller_take_with_delayed_inbox_headers(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Inventory"),
+                              OWNED_SETUP + HOOK_SETUP + """
+                    inboxMoney = 10
+                    function GetInboxNumItems() return 1 end
+                    function GetInboxInvoiceInfo() return "seller" end
+                    function GetInboxHeaderInfo() return nil, nil, nil, nil, inboxMoney end
+                    function TakeInboxMoney() end
+                """)
+                got = lua.execute("""
+                    GoblinMindSettings._money = 100
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { je = { cash = 100, rcbl = 50, ext = -150 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    TakeInboxMoney(1)
+                    GoblinMindSettings._money = 110
+                    fire_event("PLAYER_MONEY")
+                    for _ = 1, 6 do
+                        _NOW.t = _NOW.t + 0.5
+                        run_due()
+                    end
+                    local stale = GM.Ledger.Accounts().rcbl
+                    GoblinMindSettings._money = 107
+                    fire_event("PLAYER_MONEY")
+                    fire_event("MAIL_INBOX_UPDATE") -- still stale
+                    local spent = GM.Ledger.Accounts().rcbl
+                    inboxMoney = 0
+                    fire_event("MAIL_INBOX_UPDATE")
+                    local fresh = GM.Ledger.Accounts().rcbl
+                    fire_event("MAIL_INBOX_UPDATE")
+                    for _ = 1, 2 do
+                        _NOW.t = _NOW.t + 0.5
+                        run_due()
+                    end
+                    local acct = GM.Ledger.Accounts()
+                    return stale, spent, fresh, acct.rcbl, acct.cash
+                """)
+                print(f"{label} stale / spent / refreshed / repeated / cash: {got}", flush=True)
+                self.assertEqual(got, (50, 50, 40, 40, 107))
+
+    def test_cold_seller_open_all_continues_after_wallet_seed(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Inventory"),
+                              OWNED_SETUP + HOOK_SETUP + """
+                    inbox = { 10, 15 }
+                    function GetInboxNumItems() return #inbox end
+                    function GetInboxInvoiceInfo() return "seller" end
+                    function GetInboxHeaderInfo(i) return nil, nil, nil, nil, inbox[i] end
+                    function AutoLootMailItem() end
+                """)
+                got = lua.execute("""
+                    GoblinMindSettings._money = 100
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { je = { cash = 100, rcbl = 50, ext = -150 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    AutoLootMailItem(1)
+                    _NOW.t = _NOW.t + 0.4
+                    run_due() -- first nudge seeds before either payment
+                    table.remove(inbox, 1)
+                    fire_event("MAIL_INBOX_UPDATE")
+                    _NOW.t = _NOW.t + 0.05
+                    AutoLootMailItem(1) -- Open All's next lootable row
+                    GoblinMindSettings._money = 125
+                    fire_event("PLAYER_MONEY")
+                    table.remove(inbox, 1)
+                    fire_event("MAIL_INBOX_UPDATE")
+                    for _ = 1, 8 do
+                        _NOW.t = _NOW.t + 0.25
+                        run_due()
+                    end
+                    local acct = GM.Ledger.Accounts()
+                    return acct.cash, acct.rcbl
+                """)
+                print(f"{label} Open All cash / receivable: {got}", flush=True)
+                self.assertEqual(got, (125, 25))
+
+    def test_cold_seller_receipt_survives_mail_close(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Inventory"),
+                              OWNED_SETUP + HOOK_SETUP + """
+                    inboxMoney = 10
+                    function GetInboxNumItems() return inboxMoney > 0 and 1 or 0 end
+                    function GetInboxInvoiceInfo() return "seller" end
+                    function GetInboxHeaderInfo() return nil, nil, nil, nil, inboxMoney end
+                    function TakeInboxMoney() end
+                """)
+                got = lua.execute("""
+                    GoblinMindSettings._money = 100
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { je = { cash = 100, rcbl = 50, ext = -150 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    TakeInboxMoney(1)
+                    GoblinMindSettings._money = 110
+                    fire_event("PLAYER_MONEY")
+                    fire_event("MAIL_CLOSED")
+                    local closed = GM.Ledger.Accounts().rcbl
+                    inboxMoney = 0
+                    fire_event("MAIL_SHOW")
+                    fire_event("MAIL_INBOX_UPDATE")
+                    for _ = 1, 8 do
+                        _NOW.t = _NOW.t + 0.25
+                        run_due()
+                    end
+                    local acct = GM.Ledger.Accounts()
+                    return closed, acct.cash, acct.rcbl
+                """)
+                print(f"{label} closed receivable / cash / refreshed receivable: {got}", flush=True)
+                self.assertEqual(got, (50, 110, 40))
+
+    def test_cold_seller_receipt_is_not_repaid_after_owned_reconcile(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Inventory"),
+                              OWNED_SETUP + HOOK_SETUP + """
+                    inboxMoney = 10
+                    function GetInboxNumItems() return inboxMoney > 0 and 1 or 0 end
+                    function GetInboxInvoiceInfo() return "seller", nil, nil, inboxMoney end
+                    function GetInboxHeaderInfo() return nil, nil, nil, nil, inboxMoney end
+                    function TakeInboxMoney() end
+                """)
+                got = lua.execute("""
+                    GM.AH.open = false
+                    GoblinMindSettings._money = 100
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { je = { cash = 100, rcbl = 50, ext = -150 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    TakeInboxMoney(1)
+                    GoblinMindSettings._money = 110
+                    fire_event("PLAYER_MONEY")
+                    fire_event("MAIL_CLOSED")
+                    local closed = GM.Ledger.Accounts().rcbl
+                    inboxMoney = 0
+                    GM.AH.open = true
+                    ownedRows[1] = { auctionID = 102, itemID = 123, status = 1,
+                        buyoutAmount = 40, timeLeftSeconds = 60 }
+                    fire_event("OWNED_AUCTIONS_UPDATED")
+                    local candidate = GM.Ledger.Accounts().rcbl
+                    _NOW.t = _NOW.t + 16
+                    run_due()
+                    assert(GM.Ledger._rcblTrusted)
+                    local reconciled = GM.Ledger.Accounts().rcbl
+                    GM.AH.open = false
+                    fire_event("MAIL_SHOW")
+                    fire_event("MAIL_INBOX_UPDATE")
+                    return closed, candidate, reconciled, GM.Ledger.Accounts().rcbl
+                """)
+                print(f"{label} closed / candidate / reconciled / refreshed: {got}", flush=True)
+                self.assertEqual(got, (50, 50, 40, 40))
+
     def test_cold_cash_settles_only_confirmed_seller_mail(self):
         cases = {
             "vendor sale": (110, 50),

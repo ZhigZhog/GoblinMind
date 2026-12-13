@@ -184,27 +184,58 @@ function GM.Ledger.Init()
 		for i = 1, GM.MailCount() do total = total + SellerMailMoney(i) end
 		return total
 	end
-	local function RecordMoney(now)
+	local function SettleColdMail()
+		local receipt = coldMail
+		if not receipt then return end
+		-- The purse and the inbox can update in either order.
+		local collected = math.min(receipt.inbox - CollectibleProceeds(), receipt.credit)
+		local owe = GM.Ledger.Accounts().rcbl
+		local settled = math.min(collected - receipt.settled, owe)
+		if settled > 0 then
+			GM.Ledger.Adjust("rcbl", owe - settled, "mail")
+			receipt.settled = receipt.settled + settled
+		end
+		if owe <= settled or receipt.settled >= receipt.requested
+			or (receipt.frozen and receipt.settled >= receipt.credit) then
+			coldMail = nil
+		end
+	end
+	GM.Ledger.MailInboxUpdated = SettleColdMail
+
+	local function RecordMoney(now, closing)
 		if not confirmed then
 			SeedMoney(now)
 		else
 			local d = now - confirmed
 			confirmed = now
-			if d ~= 0 then GM.Ledger.Gold(d, "money", coldMail ~= nil) end
+			if d ~= 0 then
+				GM.Ledger.Gold(d, "money", coldMail and not coldMail.frozen)
+			end
 		end
-		if not coldMail then return end
-		-- A take request can fail. Both the collectible seller money
-		-- and the purse must move before settling the cold receipt.
-		local collected = math.min(coldMail.inbox - CollectibleProceeds(),
-			now - coldMail.cash)
-		local owe = GM.Ledger.Accounts().rcbl
-		local settled = math.min(collected - coldMail.settled, owe)
-		if settled > 0 then
-			GM.Ledger.Adjust("rcbl", owe - settled, "mail")
-			coldMail.settled = coldMail.settled + settled
+		if coldMail and not coldMail.frozen then
+			coldMail.credit = math.max(coldMail.credit,
+				math.min(coldMail.requested, now - coldMail.cash))
+			-- Stop assigning later wallet activity to the take, but keep
+			-- its observed credit until a fresh inbox can account for it.
+			coldMail.frozen = closing or coldMail.finished == true
+			if not closing then SettleColdMail() end
 		end
-		if coldMail.finished then coldMail = nil end
 	end
+
+	function GM.Ledger.MailClosed()
+		if not coldMail then return end
+		if not coldMail.frozen then
+			local now = GetMoney()
+			if now > (confirmed or coldMail.cash) then RecordMoney(now, true) end
+			coldMail.frozen = true
+		end
+		if coldMail.settled >= coldMail.credit then coldMail = nil end
+	end
+
+	function GM.Ledger.RcblReconciled()
+		if coldMail and coldMail.frozen then coldMail = nil end
+	end
+
 	local function FlushMoney(retries)
 		local now = GetMoney and GetMoney() or 0
 		-- A bid's money can move before its auction-specific acknowledgement.
@@ -240,6 +271,9 @@ function GM.Ledger.Init()
 			-- snap replayed cash to real gold once: every inflow
 			-- the pre-feed history missed lands on ext
 			SeedMoney(now)
+			if coldMail then
+				coldMail.credit = math.max(0, math.min(coldMail.requested, now - coldMail.cash))
+			end
 		end
 		NotifyMoney(now)
 		-- deltas flush on a short fuse: a buy's money event can beat
@@ -256,10 +290,19 @@ function GM.Ledger.Init()
 	-- hooks nudge the same flush, coalescing with any real event.
 	function GM.Ledger.MailTake(index)
 		local receipt
-		if not confirmed and not coldMail and index and GetInboxInvoiceInfo
-			and GetInboxHeaderInfo and SellerMailMoney(index) > 0 then
-			receipt = { inbox = CollectibleProceeds(), cash = GetMoney(), settled = 0 }
-			coldMail = receipt
+		if (not confirmed or (coldMail and not coldMail.frozen))
+			and index and GetInboxInvoiceInfo and GetInboxHeaderInfo then
+			local requested = SellerMailMoney(index)
+			if requested > 0 then
+				if coldMail then
+					coldMail.requested = math.min(coldMail.inbox, coldMail.requested + requested)
+					receipt = coldMail
+				else
+					receipt = { inbox = CollectibleProceeds(), cash = GetMoney(),
+						requested = requested, credit = 0, settled = 0 }
+					coldMail = receipt
+				end
+			end
 		end
 		local function NudgeMoney()
 			if not confirmed then
@@ -270,10 +313,12 @@ function GM.Ledger.Init()
 			end
 		end
 		GM.Time.After(0.35, NudgeMoney)
-		GM.Time.After(1.2, function()
-			if receipt then receipt.finished = true end
+		local function FinishTake()
+			if receipt and receipt.finished == FinishTake then receipt.finished = true end
 			NudgeMoney()
-		end)
+		end
+		if receipt then receipt.finished = FinishTake end
+		GM.Time.After(1.2, FinishTake)
 	end
 	for _, fn in ipairs({ "TakeInboxMoney", "AutoLootMailItem" }) do
 		if type(_G[fn]) == "function" and hooksecurefunc then
@@ -767,16 +812,16 @@ end
 function GM.Ledger.RcblLive(charKey)
 	local bal = (GM.Ledger.Accounts(charKey).rcbl or 0)
 	if charKey and charKey ~= GM.Ledger._ck then
-		return bal  -- alts have no verify path on this seat
+		return bal, false  -- alts have no verify path on this seat
 	end
-	if GM.Ledger._rcblTrusted then return bal end
+	if GM.Ledger._rcblTrusted then return bal, false end
 	local claim = GM.Ledger._rcblClaim
 	if claim == nil then
 		claim = bal  -- snapshot on first read: any rcbl credited
 		-- before this without an enum is itself unverified
 		GM.Ledger._rcblClaim = claim
 	end
-	return math.max(0, bal - claim)
+	return math.max(0, bal - claim), math.min(bal, claim) > 0
 end
 
 -- ============ expectation register ============
