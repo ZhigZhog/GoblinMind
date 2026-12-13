@@ -148,7 +148,13 @@ function GM.Ledger.Init()
 	local confirmed, flushing
 	local function SeedMoney(now)
 		confirmed = now
-		GM.Ledger.Adjust("cash", now, "reconcile")
+		-- snap via Gold, not Adjust: inflow the journal never saw —
+		-- an eventless proceeds take, off-feed collect — settles the
+		-- receivable first instead of landing wholesale on ext
+		local bal = GM.Ledger.Accounts
+			and (GM.Ledger.Accounts().cash or 0) or 0
+		local d = now - bal
+		if d ~= 0 then GM.Ledger.Gold(d, "reconcile") end
 	end
 	function GM.Ledger.SeedMoney()
 		if confirmed then return end
@@ -203,6 +209,31 @@ function GM.Ledger.Init()
 			GM.Time.After(0.25, function() FlushMoney(20) end)
 		end
 	end)
+	-- proceeds takes don't reliably fire PLAYER_MONEY on this
+	-- client — a collect can land with no money event at all, so the
+	-- inflow would only surface in the next cash snap, skipping the
+	-- Gold settle and leaving rcbl up until the enum's truth-snap.
+	-- Hooking the collect calls nudges the same flush the event
+	-- schedules; a real event in the same window just coalesces.
+	function GM.Ledger.MailTake()
+		for _, delay in ipairs({ 0.35, 1.2 }) do
+			GM.Time.After(delay, function()
+				if not confirmed then
+					SeedMoney(GetMoney and GetMoney() or 0)
+				elseif not flushing then
+					flushing = true
+					GM.Time.After(0.25, function()
+						FlushMoney(20)
+					end)
+				end
+			end)
+		end
+	end
+	for _, fn in ipairs({ "TakeInboxMoney", "AutoLootMailItem" }) do
+		if type(_G[fn]) == "function" and hooksecurefunc then
+			hooksecurefunc(fn, function() GM.Ledger.MailTake() end)
+		end
+	end
 end
 
 -- journal accounts — every transaction writes je = {acct → signed
