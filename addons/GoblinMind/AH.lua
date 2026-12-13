@@ -1202,7 +1202,10 @@ function GM.AH.ShopMore()
 		GM.AH.shop.paging = nil
 	else
 		GM.AH.Dispatch("browse", function()
-			if not GM.AH.shop.paging or GM.AH.Busy() then return end
+			if not GM.AH.shop.paging
+				or GM.AH.wantBook or GM.AH.collecting or GM.AH.browse then
+				return
+			end
 			if C_AuctionHouse.HasFullBrowseResults
 				and C_AuctionHouse.HasFullBrowseResults() then
 				GM.AH.shop.paging = nil

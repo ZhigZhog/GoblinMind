@@ -206,6 +206,18 @@ ready = true
 advance(2.0)
 check("ShopMore dispatches RequestMoreBrowseResults once ready", moreCalls, 1)
 
+-- 1b. Queuing a listing search behind ShopMore must not strand pagination
+ready = false
+moreCalls = 0
+local followSearchRan = false
+GM.AH.shop.paging = true
+GM.AH.ShopMore()
+GM.AH.Dispatch("search", function() followSearchRan = true end)
+ready = true
+advance(4.0)
+check("ShopMore still pages when a search is queued behind it", moreCalls, 1)
+check("Queued search behind ShopMore also dispatches", followSearchRan, true)
+
 -- 2. BrowseStep and its 4s retry must wait on GM.AH.Dispatch readiness gate
 ready = false
 moreCalls = 0
