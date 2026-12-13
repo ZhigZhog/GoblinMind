@@ -318,8 +318,7 @@ class PackageReleaseTests(unittest.TestCase):
                                      "veln": 99, "demand": {"u": 99},
                                      "secret": "synthetic-private"},
                               2009: {"p": 220, "p10": 190, "p50": 220, "p90": 260,
-                                     "vel": 17, "veln": 9, "demand": {"u": 17}},
-                              2010: {"p": 300, "hist": 290, "vel": 40, "rvel": 12, "veln": 7}}}
+                                     "vel": 17, "veln": 9, "demand": {"u": 17}}}}
                 for i, s in enumerate(scopes)
             },
             "items": {9999: {"p": 1}},
@@ -336,6 +335,9 @@ class PackageReleaseTests(unittest.TestCase):
     def test_market_snapshot_packages_only_public_rows_and_uses_selected_model(self):
         market = self.market_fixture()
         alliance = market["realms"][BOOK_SCOPE]
+        alliance["items"][2008]["tsmVel"] = 12
+        alliance["items"][2009]["velSource"] = "ledger"
+        alliance["items"][2010] = {**alliance["items"][2008], "tsmVel": 15}
         # Enough fields to force chunking in the snapshot itself.
         alliance["items"].update({i: {"p": i} for i in range(10000, 11000)})
         path = self.write_market(market)
@@ -345,6 +347,7 @@ class PackageReleaseTests(unittest.TestCase):
         history = self.root / "history-input.json"
         history.write_text(json.dumps({
             BOOK_SCOPE: {t: [[now - 60, 100, 4, 1]],
+                         "2010": [[now - 60, 100, 4, 1]],
                          "98989898": [[now - 60, 100, 4, 1]]},
         }), encoding="utf-8")
         sales = self.root / "sales-input.json"
@@ -394,20 +397,37 @@ class PackageReleaseTests(unittest.TestCase):
         self.assertAlmostEqual(row.demand.u, 8.2)
         self.assertAlmostEqual(row.vel, 8.2)
         self.assertEqual(row.veln, 5)
+        self.assertEqual(row.velSource, "demand")
         self.assertIsNone(row.reset.vel)
+        thin = db.realms[BOOK_SCOPE]["items"][2010]
+        self.assertEqual((thin.vel, thin.veln, thin.velSource), (15, None, "tsm"))
+        self.assertEqual(thin.demand.u, 10)
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].p10)
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].p50)
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].vel)
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].veln)
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].demand)
-        public = db.realms[BOOK_SCOPE]["items"][2010]
-        self.assertEqual((public.vel, public.rvel), (12, 12))
-        self.assertIsNone(public.veln)
-        self.assertIsNotNone(public.reset)
-        self.assertIsNone(db.realms["CAMWOWUS1Realm5PvE-Horde"]["items"][2008].vel)
         for scope, realm in market["realms"].items():
             self.assertEqual(db.realms[scope]["dataAge"], realm["dataAge"])
         print(f"{runtime}: scoped market snapshot and selected-model inference verified")
+
+    def test_market_snapshot_keeps_only_the_separate_public_rate(self):
+        market = self.market_fixture()
+        for realm in market["realms"].values():
+            realm["items"][2008].update(tsmVel=12, velSource="ledger")
+            realm["items"][2009]["velSource"] = "tsm"
+        result = self.package("--market-snapshot", str(self.write_market(market)))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        runtime = os.environ.get("GOBLIN_SIM_LUA", "lua51")
+        lua = importlib.import_module(f"lupa.{runtime}").LuaRuntime()
+        with zipfile.ZipFile(self.archive) as archive:
+            lua.execute(archive.read(DATA))
+        for _, realm in lua.globals().GoblinMindDB.realms.items():
+            public = realm["items"][2008]
+            self.assertEqual((public.vel, public.velSource), (12, "tsm"))
+            self.assertIsNone(public.veln)
+            self.assertIsNone(public.demand)
+            self.assertIsNone(realm["items"][2009].vel)
 
     def test_package_refuses_history_or_sales_in_addon_tree(self):
         path = self.write_market(self.market_fixture())

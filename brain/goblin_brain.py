@@ -540,9 +540,8 @@ def tsm_items(chunks, realm=None):
                     out[k] = v
             if vel:  # dbregionsalerate
                 out['vel'] = round(vel) if vel >= 10 else round(vel, 1)
-                # public copy: the merge may overwrite vel with ledger
-                # data, so releases can trust only this source tag
-                out['rvel'] = out['vel']
+                out['tsmVel'] = out['vel']
+                out['velSource'] = 'tsm'
             sig = reset_signal(out)
             if sig:
                 out['reset'] = sig
@@ -2996,7 +2995,7 @@ _RELEASE_SCOPES = frozenset('CAMWOWUS1Realm5PvE-' + f
                             for f in ('Alliance', 'Horde', 'Neutral'))
 _RELEASE_MARKET_FIELDS = (
     'mb', 'mbx', 'mbx2', 'n', 'sup', 'p', 'mkt', 'hist', 'recent',
-    'rmkt', 'rhist', 'rsale', 'rsalep', 'rvel', 'p10', 'p90',
+    'rmkt', 'rhist', 'rsale', 'rsalep', 'p10', 'p90', 'tsmVel',
 )
 
 
@@ -3044,12 +3043,11 @@ def _read_release_market(path, now):
                 if type(v) not in (int, float) or not 0 <= v < 2 ** 53:
                     raise ValueError(f'invalid market snapshot {k} value')
                 clean[k] = v
+            if 'tsmVel' in clean:
+                clean['vel'] = clean['tsmVel']
+                clean['velSource'] = 'tsm'
             if not any(clean.get(k) for k in ('p', 'mb', 'mkt', 'hist')):
                 raise ValueError('market snapshot item has no usable price')
-            # Snapshot vel may be personal ledger totals; only the
-            # feed's public regional rate can stand in for it.
-            if clean.get('rvel'):
-                clean['vel'] = clean['rvel']
             # The TSM band has no median. A median marks an old model
             # interval, which must not masquerade as the packaged model.
             if (row.get('p50') is not None or not ('p10' in clean and 'p90' in clean)
@@ -3426,6 +3424,8 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 if p: p = min(p, _cap)
                 if recent: recent = min(recent, _cap)
             ds = dstats.get(iid) or {}
+            market_vel = ds.get('vel')
+            ledger_vel = None if for_release else vel.get(scope, {}).get(iid)
             items[iid] = {
                 'mb': e.get('mb'),
                 'mbx': None if e.get('mbx') == -1 else e.get('mbx'),
@@ -3439,8 +3439,9 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 'rsalep': ds.get('rsalep'),
                 'veln': ds.get('veln'),
                 # market-wide delta velocity wins; personal ledger
-                # rate remains when the delta engine has no window yet
-                'vel': ds.get('vel') or vel.get(scope, {}).get(iid),
+                # rate remains on live emits when the delta engine has no window yet
+                'vel': market_vel or ledger_vel,
+                'velSource': 'market' if market_vel else 'ledger' if ledger_vel else None,
                 'expn': fails.get(scope, {}).get(iid),
             }
         # merge over the TSM backend for this scope: TSM-only fields
@@ -3454,8 +3455,6 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                            else tsm_main if same_faction else {})
         if tsm_scope_items and market_snapshot is None:
             tsm_consumed.add(realm)
-        # Snapshot hist/rmkt were merged from book history at the scope
-        # clock, so they cannot be a prior for an older history sample.
         tsm_asof = (latest_t if market_snapshot is not None
                     else max(tsm_realm_age, tsm_region_age))
         model_scope = hist_scope[scope]
@@ -3503,7 +3502,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             # anchor survives for accepts_interval's prior-divergence
             # check on the value-model prediction
             anchor = m.get('mkt') or m.get('hist')
-            for k in ('mbx', 'mbx2', 'n', 'mb', 'sup', 'p', 'mkt', 'vel',
+            for k in ('mbx', 'mbx2', 'n', 'mb', 'sup', 'p', 'mkt', 'vel', 'velSource',
                       'hist', 'recent', 'rsale', 'rsalep'):
                 if e.get(k) is not None:
                     m[k] = e[k]
@@ -3553,10 +3552,17 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 dem = drow and dpredictor.infer(model_scope, drow)
                 if dem:
                     m['demand'] = dem['demand']
-                    # the model's vel is OUR vel — it rides only where
-                    # our vel won the feed race above
-                    if our_vel_won or market_snapshot is not None:
+                    # TradePlan.lua PlanVelocity caps at veln / VEL_DAYS;
+                    # Reset.lua MIN_VEL_EVENTS and TradePlan's default are 5.
+                    tsm_vel = m.get('tsmVel')
+                    if (for_release and tsm_vel is not None
+                            and dem['veln'] < 5
+                            and dem['veln'] / VEL_DAYS < dem['vel']):
+                        m['vel'], m['velSource'] = tsm_vel, 'tsm'
+                        m.pop('veln', None)
+                    elif our_vel_won or for_release:
                         m['vel'], m['veln'] = dem['vel'], dem['veln']
+                        m['velSource'] = 'demand'
             merged[iid] = m
         realms[scope] = {
             'items': merged,
