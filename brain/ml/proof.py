@@ -76,10 +76,9 @@ def _infer_offsets(predictor, scope, rows):
     for price, features in rows:
         off = predictor.log_quantiles(scope, (price, features))
         x = predictor.inputs(features) if features is not None else None
-        h = ([max(0., predictor._linear(l, x)) for l in predictor.first]
-             if x is not None else None)
+        h = predictor.net.hidden(x) if x is not None else None
         if off is not None and h is not None:
-            logit = predictor._linear(predictor.last[0], h)
+            logit = predictor.net.head(h, 0)
             pm = 1. / (1. + math.exp(-max(-30., min(30., logit))))
         else:
             pm = None
@@ -165,14 +164,14 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
 
     # --- value model ------------------------------------------------
     v = Predictor(weights['value'])
-    stats = _layer_stats(v.first)
-    distinct = len({tuple(round(w, 9) for w in l) for l in v.first})
+    stats = _layer_stats(v.net.first)
+    distinct = len({tuple(round(w, 9) for w in l) for l in v.net.first})
 
     prows = [e.row for e in tail]
     targets = [e.target for e in tail]
     passes = _infer_offsets(v, scope, prows)
 
-    fired = [0] * len(v.first)
+    fired = [0] * len(v.net.first)
     used = 0
     p_moves, meds, p50s = [], [], []
     for (price, _), (off, h, pm) in zip(prows, passes):
@@ -251,14 +250,19 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
         d = demand_model.Predictor(
             dict(weights['demand'], scope=scope))
         pts = _demand_probe(d)
-        monotone = bool(pts) and all(
-            pts[i][1] <= pts[i + 1][1] + 1e-9
-            for i in range(len(pts) - 1))
+        # the contract is shrinkage toward the observed rate, not
+        # monotonicity — when the pooled prior sits above the observed
+        # rate, early evidence pulls vel DOWN before it climbs (the
+        # dense-feed regime's pool prior is high enough to cross)
+        converged = bool(pts) and (
+            abs(pts[-1][1] - pts[-1][3])
+            < abs(pts[0][1] - pts[-1][3])) \
+            and pts[-1][1] != pts[0][1]
         checks.append((
             'demand posterior responds to sale evidence',
-            'vel %.3f→%.3f over 0→32 events'
-            % (pts[0][1], pts[-1][1]) if pts else 'no probe',
-            bool(pts) and monotone and pts[-1][1] > pts[0][1]))
+            'vel %.3f→%.3f vs empirical %.3f over 0→32 events'
+            % (pts[0][1], pts[-1][1], pts[-1][3]) if pts else 'no probe',
+            converged))
         gate = dem_metrics.get('mae_log_units')
         base = dem_metrics.get('baseline_mae_log_units')
         if gate is not None and base:
