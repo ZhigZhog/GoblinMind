@@ -3572,12 +3572,13 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                     if m.get(k):
                         m[k] = min(m[k], _cap)
             if (calibration is not None
+                    and 0 <= now - observed < value_model.MAX_BOOK_AGE
                     and (e.get('p') is not None or not any(
                         prior.get(k) is not None for k in ('p', 'mkt')))):
                 # A TSM snapshot observed after this book cannot be its prior.
                 row = value_model.feature_row(
                     records,
-                    now, iid, vendor_inf or None, drop_sources or None,
+                    observed, iid, vendor_inf or None, drop_sources or None,
                     value_model.observed_prior(prior, tsm_asof, observed),
                     expected=expected)
                 q = predictor.infer(model_scope, row, calibration)

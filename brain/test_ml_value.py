@@ -8,10 +8,11 @@ import unittest
 from unittest.mock import patch
 
 import goblin_brain as gb
+import value_model
 from ml import backtest, export, train
 from value_model import (CALIBRATION_STEP, CALIBRATION_WINDOW, FEATURES,
-                         GAP_FEATURE, MAX_INTERVAL_SHRINK, MAX_MODEL_AGE,
-                         Predictor, calibration_time)
+                         GAP_FEATURE, MAX_BOOK_AGE, MAX_INTERVAL_SHRINK,
+                         MAX_MODEL_AGE, Predictor, calibration_time)
 
 SCOPE = 'Test-Alliance'
 NOW = 1796500000
@@ -56,10 +57,11 @@ class ValueEmitTests(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def emit(self, *, age=60, mb=100, supply='sup=4,', scope=SCOPE,
-             trained=NOW - 100, model=None, prior=200, mbx=None):
+             trained=NOW - 100, model=None, prior=200, mbx=None,
+             observed=NOW - 1, for_release=True):
         non_own = '' if mbx is None else f'mbx={mbx},'
         self.sv.write_text(
-            f'GoblinMindSettings = {{books={{["{scope}"]={{t={NOW - 1},'
+            f'GoblinMindSettings = {{books={{["{scope}"]={{t={observed},'
             f'items={{[{ITEM}]={{mb={mb},{non_own}{supply}n=1}}}}}}}}}}',
             encoding='utf-8')
         art = export.artifact({'value': weights() if model is None else model},
@@ -69,7 +71,8 @@ class ValueEmitTests(unittest.TestCase):
                NOW - age, NOW - age, 0)
         with patch.object(gb, 'tsm_items', return_value=tsm):
             gb.cmd_book(str(self.feed), [str(self.out)], realm=SCOPE,
-                        sources=gb._sv_sources([str(self.sv)]), for_release=True)
+                        sources=gb._sv_sources([str(self.sv)]),
+                        for_release=for_release)
         db = gb.load_sv_tables(self.out, ['GoblinMindDB'])['GoblinMindDB']
         return db['realms'][scope]['items'][ITEM]
 
@@ -93,6 +96,50 @@ class ValueEmitTests(unittest.TestCase):
         self.assertEqual(row['mb'], 100)
         self.assertEqual(row['p50'], 165)
         self.assertNotIn('p50', self.emit(mbx=-1))
+
+    def test_delayed_watcher_emit_matches_value_replay(self):
+        at = NOW - 120
+        history = [[at - days * MAX_BOOK_AGE + 1, price, supply, 1]
+                   for days, price, supply in ((7, 40, 1), (3, 60, 2), (1, 80, 3))]
+        inputs = {'hist': {SCOPE: {str(ITEM): history + [[at, 100, 4, 1],
+                                                       [at + 1, 110, 5, 1]]}},
+                  'vendor_inf': {1}, 'drops': {1: []}}
+        replay = next(e.row for e in backtest.examples(inputs, SCOPE) if e.at == at)
+        model = weights()
+        model['stats'][FEATURES.index(GAP_FEATURE)][3] = 20
+        snapshots = FEATURES.index('snapshots_1d')
+        model['stats'][snapshots][3] = math.log1p(2)
+        feature_row = value_model.feature_row
+        emitted = []
+
+        def capture(*args, **kwargs):
+            row = feature_row(*args, **kwargs)
+            if kwargs.get('expected') is not None:
+                emitted.append(row)
+            return row
+
+        with patch.multiple(
+                gb, load_book_hist=lambda _: {SCOPE: {str(ITEM): list(history)}},
+                api_books=dict, backend_upload_books=lambda *a, **kw: None,
+                delta_record=lambda _: None, tier_book_hist=lambda *_: None,
+                save_book_hist=lambda _: None, _backend_cfg=dict, _api_cfg=dict,
+                _load_api_state=lambda: {'install_uuid': 'test'}), \
+                patch.object(value_model, 'feature_row', side_effect=capture):
+            row = self.emit(observed=at, model=model, for_release=False)
+            self.assertEqual(row['p50'], 110)
+            self.assertEqual(len(emitted), 1)
+            self.assertEqual(emitted[0][1][:-2], replay[1][:-2])
+            self.assertEqual(emitted[0][1][snapshots], math.log1p(2))
+
+            model['stats'][snapshots][3] = math.log1p(1)
+            row = self.emit(observed=at, model=model, for_release=False)
+            self.assertNotIn('p50', row)
+
+    def test_value_observation_must_be_fresh_at_emit_time(self):
+        self.assertIn('p50', self.emit(observed=NOW - MAX_BOOK_AGE + 1))
+        for at in (NOW - MAX_BOOK_AGE, NOW + 1):
+            with self.subTest(at=at):
+                self.assertNotIn('p50', self.emit(observed=at))
 
     def test_persistence_is_on_interval_boundary_when_model_expects_a_drop(self):
         model = weights()
