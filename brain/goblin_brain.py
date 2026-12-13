@@ -880,26 +880,36 @@ def _lua_ws(s, i):
     return i
 
 
-def _lua_value(s, i):
+def _lua_value(s, i, *, strict=False, chunked=True):
     """Parse one Lua literal at i. Returns (value, next_i)."""
     i = _lua_ws(s, i)
     if i >= len(s):
+        if strict:
+            raise ValueError('expected a literal value')
         return None, i
     ch = s[i]
     if ch == '{':
-        return _lua_table(s, i + 1)
-    if s.startswith(_LUA_CHUNK_TABLE, i):
-        return _lua_chunk_table(s, i + len(_LUA_CHUNK_TABLE))
+        return _lua_table(s, i + 1, strict=strict, chunked=chunked)
+    if chunked and s.startswith(_LUA_CHUNK_TABLE, i):
+        return _lua_chunk_table(s, i + len(_LUA_CHUNK_TABLE), strict=strict)
     if ch in '"\'':
         j, out = i + 1, []
         while j < len(s) and s[j] != ch:
             if s[j] == '\\' and j + 1 < len(s):
+                if strict and s[j + 1] not in "\\\"'nr":
+                    raise ValueError('invalid string escape')
                 out.append(s[j + 1]); j += 2
             else:
+                if strict and s[j] in '\r\n':
+                    raise ValueError('unterminated quoted string')
                 out.append(s[j]); j += 1
+        if strict and j == len(s):
+            raise ValueError('unterminated quoted string')
         return ''.join(out), j + 1
     if s.startswith('[[', i):
         j = s.find(']]', i + 2)
+        if strict and j < 0:
+            raise ValueError('unterminated long string')
         return s[i + 2:j], j + 2
     m = _LUA_NUMBER.match(s, i)
     if m:
@@ -912,16 +922,20 @@ def _lua_value(s, i):
     m = _LUA_WORD.match(s, i)
     if m:
         w = m.group(0)
+        if strict and w not in ('true', 'false', 'nil'):
+            raise ValueError('expected a literal value')
         v = {'true': True, 'false': False, 'nil': None}.get(w, w)
         return v, m.end()
+    if strict:
+        raise ValueError('expected a literal value')
     return None, i + 1
 
 
-def _lua_chunk_table(s, i):
+def _lua_chunk_table(s, i, *, strict=False):
     """Read the emitted chunk constructors as literals, without running Lua."""
     table = {}
     while s.startswith(_LUA_CHUNK_FN, i):
-        chunk, i = _lua_table(s, i + len(_LUA_CHUNK_FN))
+        chunk, i = _lua_table(s, i + len(_LUA_CHUNK_FN), strict=strict)
         if s[i:i + 3] != 'end':
             break
         table.update(chunk)
@@ -934,34 +948,58 @@ def _lua_chunk_table(s, i):
     raise ValueError('invalid GoblinMindDB table chunks')
 
 
-def _lua_table(s, i):
+def _lua_table(s, i, *, strict=False, chunked=True):
     """Parse a Lua table ctor body (i is just past '{'). Keyed and
     positional entries both land in a dict."""
     t, pos = {}, 0
     while True:
         i = _lua_ws(s, i)
-        while i < len(s) and s[i] in ',;':
+        while not strict and i < len(s) and s[i] in ',;':
             i = _lua_ws(s, i + 1)
+        if strict and i >= len(s):
+            raise ValueError('unterminated table')
         if i >= len(s) or s[i] == '}':
             return t, i + 1
-        if s[i] == '[':
-            k, j = _lua_value(s, i + 1)
+        if s[i] == '[' and not (strict and s.startswith('[[', i)):
+            k, j = _lua_value(s, i + 1, strict=strict, chunked=chunked)
             j = _lua_ws(s, j)
             if j < len(s) and s[j] == ']':
                 j = _lua_ws(s, j + 1)
                 if j < len(s) and s[j] == '=':
-                    v, i = _lua_value(s, j + 1)
+                    v, i = _lua_value(s, j + 1, strict=strict, chunked=chunked)
+                    if strict and (k is None or isinstance(k, dict)):
+                        raise ValueError('invalid literal table key')
                     t[k] = v
+                    if strict:
+                        i = _lua_field_end(s, i)
                     continue
+            if strict:
+                raise ValueError('invalid bracketed table field')
             i = j
         m = _LUA_FIELD.match(s, i)
         if m:
-            v, i = _lua_value(s, m.end())
-            t[m.group(0)[:-1].strip()] = v
+            key = m.group(0)[:-1].strip()
+            if strict and (not _IDENT.fullmatch(key) or key in _LUA_KW):
+                raise ValueError('invalid named table field')
+            v, i = _lua_value(s, m.end(), strict=strict, chunked=chunked)
+            t[key] = v
         else:
-            v, i = _lua_value(s, i)
+            v, i = _lua_value(s, i, strict=strict, chunked=chunked)
             pos += 1
             t[pos] = v
+        if strict:
+            i = _lua_field_end(s, i)
+
+
+def _lua_field_end(s, i):
+    i = _lua_ws(s, i)
+    if i >= len(s):
+        raise ValueError('unterminated table')
+    if s[i] in ',;':
+        return i + 1
+    if s[i] == '}':
+        return i
+    raise ValueError('expected a table field separator')
 
 
 class _SVSource:
@@ -3001,7 +3039,21 @@ _RELEASE_MARKET_FIELDS = (
 
 def _read_release_market(path, now):
     """Read a live market snapshot as literals; never execute Lua."""
-    db = load_sv_tables(path, ['GoblinMindDB']).get('GoblinMindDB') or {}
+    with open(path, encoding='utf-8') as fh:
+        src = fh.read()
+    start = re.match(r'\s*(?:--(?!\[=*\[)[^\n]*\n\s*)*', src).end()
+    chunked = src.startswith(_LUA_CHUNK_HELPER, start)
+    if chunked:
+        start += len(_LUA_CHUNK_HELPER)
+    assignment = re.compile(r'\s*GoblinMindDB\s*=\s*\{').match(src, start)
+    try:
+        if not assignment:
+            raise ValueError('expected a GoblinMindDB table assignment')
+        db, end = _lua_table(src, assignment.end(), strict=True, chunked=chunked)
+        if src[end:].strip() not in ('', ';'):
+            raise ValueError('unexpected text after GoblinMindDB')
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(f'invalid market snapshot Lua: {exc}') from exc
     if db.get('version') != 3 or db.get('source') != 'bookfeed':
         raise ValueError('market snapshot must be a schema-3 bookfeed')
 
