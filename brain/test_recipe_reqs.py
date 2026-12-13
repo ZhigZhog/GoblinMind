@@ -128,7 +128,16 @@ def check_data_artifacts(ref):
         f"10619 Thorkaf Dragoneye location: {thorkaf}"
     )
 
-    # 6. Broad coverage across all professions
+    # 6. Multi-vendor recipes keep regional vendors (e.g. Nessa Shadowsong in Teldrassil for 7752)
+    nessa = next(
+        (r for r in sources.get("7752", []) if r.get("name") == "Nessa Shadowsong"),
+        None,
+    )
+    assert nessa and nessa.get("kind") == "vendor" and nessa.get("zone") == "Teldrassil", (
+        f"7752 missing Nessa Shadowsong (Teldrassil): {sources.get('7752')}"
+    )
+
+    # 7. Broad coverage across all professions
     real_reqs = sum(1 for v in bands.values() if isinstance(v, dict) and v.get("req", 0) > 1)
     assert real_reqs >= 1200, f"expected >=1200 bands with req>1, got {real_reqs}"
     return f"data ok ({len(sources)} sourced spells, {real_reqs} bands with req>1, 0 generic trainers)"

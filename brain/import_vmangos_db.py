@@ -46,6 +46,7 @@ SKILL_NAMES = {
 # reads the same as 3 in the pane; world drops come off hundreds of
 # loot templates, so per-spell totals also need a hard cap
 MAX_NAMED = 4
+MAX_VENDORS = 12
 MAX_DROPS = 6
 
 
@@ -393,7 +394,7 @@ def vendor_rows(c, names, taught, geo):
             vend_npcs.setdefault(vid, []).append(ent)
     for vid, item in c.execute(
             "select entry, item from npc_vendor_template"):
-        for ent in (vend_npcs.get(vid) or [])[:MAX_NAMED]:
+        for ent in (vend_npcs.get(vid) or [])[:MAX_VENDORS]:
             add(ent, item)
     for spell, recs in rows.items():
         seen, kept = set(), []
@@ -402,7 +403,7 @@ def vendor_rows(c, names, taught, geo):
                 continue
             seen.add(r["name"])
             kept.append(r)
-            if len(kept) >= MAX_NAMED:
+            if len(kept) >= MAX_VENDORS:
                 break
         rows[spell] = kept
     return rows
@@ -596,6 +597,18 @@ def main():
     geo = (spawns, poi_points(c, spawns), taxi_nodes(c), map_names(c))
     areas = area_names(c)
     out = {}
+    # Augment existing non-generic vendor/drop/quest rows for valid
+    # craft spells (drops stale generic "any <Prof> trainer" rows and
+    # unresolved learn-spell keys).
+    if OUT.exists():
+        for k, recs in json.loads(OUT.read_text(encoding="utf8")).items():
+            sid = int(k)
+            if sid not in craft_skills:
+                continue
+            kept = [r for r in recs
+                    if r.get("kind") in ("vendor", "drop", "quest")]
+            if kept:
+                out[sid] = kept
     tr_rows, tr_reqs = trainer_rows(c, names, trig, craft_skills, geo)
     go_rows, go_reqs = gossip_rows(c, names, trig, craft_skills, geo)
     q_rows, q_reqs = quest_rows(c, taught, trig, craft_skills, areas)
