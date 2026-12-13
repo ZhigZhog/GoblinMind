@@ -318,7 +318,8 @@ class PackageReleaseTests(unittest.TestCase):
                                      "veln": 99, "demand": {"u": 99},
                                      "secret": "synthetic-private"},
                               2009: {"p": 220, "p10": 190, "p50": 220, "p90": 260,
-                                     "vel": 17, "veln": 9, "demand": {"u": 17}}}}
+                                     "vel": 17, "veln": 9, "demand": {"u": 17}},
+                              2010: {"p": 300, "hist": 290, "vel": 40, "rvel": 12, "veln": 7}}}
                 for i, s in enumerate(scopes)
             },
             "items": {9999: {"p": 1}},
@@ -399,6 +400,11 @@ class PackageReleaseTests(unittest.TestCase):
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].vel)
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].veln)
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].demand)
+        public = db.realms[BOOK_SCOPE]["items"][2010]
+        self.assertEqual((public.vel, public.rvel), (12, 12))
+        self.assertIsNone(public.veln)
+        self.assertIsNotNone(public.reset)
+        self.assertIsNone(db.realms["CAMWOWUS1Realm5PvE-Horde"]["items"][2008].vel)
         for scope, realm in market["realms"].items():
             self.assertEqual(db.realms[scope]["dataAge"], realm["dataAge"])
         print(f"{runtime}: scoped market snapshot and selected-model inference verified")

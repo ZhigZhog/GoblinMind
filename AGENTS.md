@@ -574,6 +574,9 @@ Primary data = the in-house book feed below.
   vel=22M/day vs ~30k/day realm-measured. When both exist and
   diverge >25x either direction, the measured vel wins and
   `veln` pairs with it.
+  `rvel` is the feed's untouched `regionSoldPerDay` copy: the
+  merge may replace `vel` with ledger totals, so release
+  snapshots (`--market-snapshot`) restore `vel` only from `rvel`.
 - **Blizzard API realm resolution**: `api.realms[scope]=0` in
   feeds.json means "resolve lazily" against Blizzard's realm
   index — emulator realms aren't IN that index, so resolution

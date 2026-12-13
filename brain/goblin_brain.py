@@ -540,6 +540,9 @@ def tsm_items(chunks, realm=None):
                     out[k] = v
             if vel:  # dbregionsalerate
                 out['vel'] = round(vel) if vel >= 10 else round(vel, 1)
+                # public copy: the merge may overwrite vel with ledger
+                # data, so releases can trust only this source tag
+                out['rvel'] = out['vel']
             sig = reset_signal(out)
             if sig:
                 out['reset'] = sig
@@ -2993,7 +2996,7 @@ _RELEASE_SCOPES = frozenset('CAMWOWUS1Realm5PvE-' + f
                             for f in ('Alliance', 'Horde', 'Neutral'))
 _RELEASE_MARKET_FIELDS = (
     'mb', 'mbx', 'mbx2', 'n', 'sup', 'p', 'mkt', 'hist', 'recent',
-    'rmkt', 'rhist', 'rsale', 'rsalep', 'p10', 'p90',
+    'rmkt', 'rhist', 'rsale', 'rsalep', 'rvel', 'p10', 'p90',
 )
 
 
@@ -3043,6 +3046,10 @@ def _read_release_market(path, now):
                 clean[k] = v
             if not any(clean.get(k) for k in ('p', 'mb', 'mkt', 'hist')):
                 raise ValueError('market snapshot item has no usable price')
+            # Snapshot vel may be personal ledger totals; only the
+            # feed's public regional rate can stand in for it.
+            if clean.get('rvel'):
+                clean['vel'] = clean['rvel']
             # The TSM band has no median. A median marks an old model
             # interval, which must not masquerade as the packaged model.
             if (row.get('p50') is not None or not ('p10' in clean and 'p90' in clean)
@@ -3447,8 +3454,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                            else tsm_main if same_faction else {})
         if tsm_scope_items and market_snapshot is None:
             tsm_consumed.add(realm)
-        tsm_asof = (latest_t if market_snapshot is not None
-                    else max(tsm_realm_age, tsm_region_age))
+        tsm_asof = max(tsm_realm_age, tsm_region_age)
         model_scope = hist_scope[scope]
         model_history = hist.get(model_scope, {})
         scope_sales = sales.get(model_scope) if market_snapshot is not None else (
