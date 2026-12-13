@@ -34,7 +34,7 @@ BRAIN = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BRAIN not in sys.path:
     sys.path.insert(0, BRAIN)
 
-from ml import backtest, dataset, models, provenance  # noqa: E402
+from ml import backtest, dataset, export, models, provenance  # noqa: E402
 from value_model import FEATURES, GAP_FEATURE, Predictor  # noqa: E402
 
 TAU_SETS = {

@@ -266,14 +266,19 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
         d = demand_model.Predictor(
             dict(weights['demand'], scope=scope))
         pts = _demand_probe(d)
-        monotone = bool(pts) and all(
-            pts[i][1] <= pts[i + 1][1] + 1e-9
-            for i in range(len(pts) - 1))
+        # the contract is shrinkage toward the observed rate, not
+        # monotonicity — when the pooled prior sits above the observed
+        # rate, early evidence pulls vel DOWN before it climbs (the
+        # dense-feed regime's pool prior is high enough to cross)
+        converged = bool(pts) and (
+            abs(pts[-1][1] - pts[-1][3])
+            < abs(pts[0][1] - pts[-1][3])) \
+            and pts[-1][1] != pts[0][1]
         checks.append((
             'demand posterior responds to sale evidence',
-            'vel %.3f→%.3f over 0→32 events'
-            % (pts[0][1], pts[-1][1]) if pts else 'no probe',
-            bool(pts) and monotone and pts[-1][1] > pts[0][1]))
+            'vel %.3f→%.3f vs empirical %.3f over 0→32 events'
+            % (pts[0][1], pts[-1][1], pts[-1][3]) if pts else 'no probe',
+            converged))
         gate = dem_metrics.get('mae_log_units')
         base = dem_metrics.get('baseline_mae_log_units')
         if gate is not None and base:
