@@ -183,6 +183,41 @@ class LedgerReconcileTest(unittest.TestCase):
                 print(f"{label} Open All cash / receivable: {got}", flush=True)
                 self.assertEqual(got, (125, 25))
 
+    def test_cold_seller_receipt_survives_mail_close(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Inventory"),
+                              OWNED_SETUP + HOOK_SETUP + """
+                    inboxMoney = 10
+                    function GetInboxNumItems() return inboxMoney > 0 and 1 or 0 end
+                    function GetInboxInvoiceInfo() return "seller" end
+                    function GetInboxHeaderInfo() return nil, nil, nil, nil, inboxMoney end
+                    function TakeInboxMoney() end
+                """)
+                got = lua.execute("""
+                    GoblinMindSettings._money = 100
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { je = { cash = 100, rcbl = 50, ext = -150 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    TakeInboxMoney(1)
+                    GoblinMindSettings._money = 110
+                    fire_event("PLAYER_MONEY")
+                    fire_event("MAIL_CLOSED")
+                    local closed = GM.Ledger.Accounts().rcbl
+                    inboxMoney = 0
+                    fire_event("MAIL_SHOW")
+                    fire_event("MAIL_INBOX_UPDATE")
+                    for _ = 1, 8 do
+                        _NOW.t = _NOW.t + 0.25
+                        run_due()
+                    end
+                    local acct = GM.Ledger.Accounts()
+                    return closed, acct.cash, acct.rcbl
+                """)
+                print(f"{label} closed receivable / cash / refreshed receivable: {got}", flush=True)
+                self.assertEqual(got, (50, 110, 40))
+
     def test_cold_cash_settles_only_confirmed_seller_mail(self):
         cases = {
             "vendor sale": (110, 50),

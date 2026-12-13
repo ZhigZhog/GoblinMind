@@ -201,11 +201,8 @@ function GM.Ledger.Init()
 		end
 	end
 	GM.Ledger.MailInboxUpdated = SettleColdMail
-	function GM.Ledger.MailClosed()
-		coldMail = nil
-	end
 
-	local function RecordMoney(now)
+	local function RecordMoney(now, closing)
 		if not confirmed then
 			SeedMoney(now)
 		else
@@ -220,9 +217,19 @@ function GM.Ledger.Init()
 				math.min(coldMail.requested, now - coldMail.cash))
 			-- Stop assigning later wallet activity to the take, but keep
 			-- its observed credit until a fresh inbox can account for it.
-			coldMail.frozen = coldMail.finished == true
+			coldMail.frozen = closing or coldMail.finished == true
+			if not closing then SettleColdMail() end
 		end
-		SettleColdMail()
+	end
+
+	function GM.Ledger.MailClosed()
+		if not coldMail then return end
+		if not coldMail.frozen then
+			local now = GetMoney()
+			if now > (confirmed or coldMail.cash) then RecordMoney(now, true) end
+			coldMail.frozen = true
+		end
+		if coldMail.settled >= coldMail.credit then coldMail = nil end
 	end
 	local function FlushMoney(retries)
 		local now = GetMoney and GetMoney() or 0
