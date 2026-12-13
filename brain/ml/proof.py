@@ -33,7 +33,7 @@ import demand_model                               # noqa: E402
 from ml import dataset                            # noqa: E402
 from ml.backtest import (calibration_split, evaluate, examples,
                          split, tsm_snapshot)     # noqa: E402
-from value_model import Predictor                 # noqa: E402
+from value_model import FEATURES, OPTIONAL, Predictor  # noqa: E402
 
 SAMPLE_CAP = 30000       # held-out rows per metric — deterministic
                          # stride sampling keeps it representative
@@ -59,6 +59,14 @@ def _layer_stats(layers):
             'near_zero': sum(1 for w in ws if abs(w) < 1e-6) / len(ws)}
 
 
+def _gold(v):
+    return f'{v:,.0f}' if v is not None else 'n/a'
+
+
+def _beats(model, baseline):
+    return model is not None and baseline is not None and model < baseline
+
+
 def _utc(ts):
     return datetime.fromtimestamp(ts, timezone.utc).strftime(
         '%Y-%m-%d %H:%M UTC')
@@ -76,10 +84,9 @@ def _infer_offsets(predictor, scope, rows):
     for price, features in rows:
         off = predictor.log_quantiles(scope, (price, features))
         x = predictor.inputs(features) if features is not None else None
-        h = ([max(0., predictor._linear(l, x)) for l in predictor.first]
-             if x is not None else None)
+        h = predictor.net.hidden(x) if x is not None else None
         if off is not None and h is not None:
-            logit = predictor._linear(predictor.last[0], h)
+            logit = predictor.net.head(h, 0)
             pm = 1. / (1. + math.exp(-max(-30., min(30., logit))))
         else:
             pm = None
@@ -98,20 +105,25 @@ def _permutation(predictor, scope, rows, targets, seed):
         'cadence gap': [n for n in names if 'gap' in n],
         'statics': [n for n in names
                     if 'vendor' in n or 'drop' in n],
-        'priors': [n for n in names if 'tsm' in n or 'prior' in n],
+        'priors': [n for n in names if n in OPTIONAL],
     }
     rng = random.Random(seed)
+    # shuffle only among rows the net scores, so every family's MAE
+    # covers the same rows as the model's (a missing optional prior
+    # moved onto a scored row would drop it from the comparison)
+    scored = [j for j, row in enumerate(rows)
+              if predictor.log_quantiles(scope, row) is not None]
     out = {}
     for gname, cols in groups.items():
-        cols = [names.index(c) for c in cols if c in names]
-        if len(rows) < 2 or not cols:
+        cols = [FEATURES.index(c) for c in cols if c in names]
+        if len(scored) < 2 or not cols:
             continue
         feats = [list(f) for _, f in rows]
-        order = list(range(len(rows)))
         for c in cols:
+            order = list(scored)
             rng.shuffle(order)
             col = [feats[j][c] for j in order]
-            for j, v in enumerate(col):
+            for j, v in zip(scored, col):
                 feats[j][c] = v
         p50s = []
         for (price, _), features in zip(rows, feats):
@@ -146,7 +158,8 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
     artifact_path = artifact_path or os.path.join(bundle, 'ml_models.json')
     out_path = out_path or os.path.join(provenance.reports_dir(),
                                         'proof.md')
-    art = json.load(open(artifact_path, encoding='utf-8'))
+    with open(artifact_path, encoding='utf-8') as fh:
+        art = json.load(fh)
     weights, metrics = art['weights'], art.get('metrics', {})
 
     inputs = dataset.load_inputs(bundle)
@@ -165,14 +178,14 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
 
     # --- value model ------------------------------------------------
     v = Predictor(weights['value'])
-    stats = _layer_stats(v.first)
-    distinct = len({tuple(round(w, 9) for w in l) for l in v.first})
+    stats = _layer_stats(v.net.first)
+    distinct = len({tuple(round(w, 9) for w in l) for l in v.net.first})
 
     prows = [e.row for e in tail]
     targets = [e.target for e in tail]
     passes = _infer_offsets(v, scope, prows)
 
-    fired = [0] * len(v.first)
+    fired = [0] * len(v.net.first)
     used = 0
     p_moves, meds, p50s = [], [], []
     for (price, _), (off, h, pm) in zip(prows, passes):
@@ -216,7 +229,7 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
     perms = _permutation(v, scope, prows, targets, seed=7)
     perm_max = max(
         ((m - model_mae) / model_mae for m in perms.values() if m),
-        default=0)
+        default=0) if model_mae else 0
 
     checks += [
         ('hidden weights non-degenerate',
@@ -231,11 +244,13 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
          % (_std(p_moves), _std(meds)),
          _std(p_moves) > 0.001 and _std(meds) > 0.001),
         ('beats TSM heuristic (all rows)',
-         f'{model_mae:,.0f} vs {heur_mae:,.0f}', model_mae < heur_mae),
+         f'{_gold(model_mae)} vs {_gold(heur_mae)}',
+         _beats(model_mae, heur_mae)),
         ('beats TSM heuristic (changed labels)',
-         f'{m_chg:,.0f} vs {h_chg:,.0f} on {n_chg:,}', m_chg < h_chg),
+         f'{_gold(m_chg)} vs {_gold(h_chg)} on {n_chg:,}',
+         _beats(m_chg, h_chg)),
         ('beats persistence (changed labels)',
-         f'{m_chg:,.0f} vs {p_chg:,.0f}', m_chg < p_chg),
+         f'{_gold(m_chg)} vs {_gold(p_chg)}', _beats(m_chg, p_chg)),
         ('conformal coverage ≈ nominal (canonical replay)',
          f'80% band → {coverage:.1%} all, {chg_coverage:.1%} changed',
          0.70 <= chg_coverage <= 0.90),
@@ -293,9 +308,7 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
         'Persistence wins overall by construction — most labels are '
         'unchanged asks — so only the changed-label rows measure '
         'actual forecasting.'
-        % (f'{model_mae:,.0f}' if model_mae else 'n/a',
-           f'{heur_mae:,.0f}' if heur_mae else 'n/a',
-           f'{persist_mae:,.0f}' if persist_mae else 'n/a'),
+        % (_gold(model_mae), _gold(heur_mae), _gold(persist_mae)),
         '',
         'Permutation importance — net-median MAE when a feature '
         'family is shuffled across rows:',
@@ -305,11 +318,11 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
     ]
     for g, m in perms.items():
         lines.append('| %s | %s | %s |' % (
-            g, f'{m:,.0f}' if m else 'n/a',
+            g, _gold(m),
             f'{(m - model_mae) / model_mae:+.1%}'
             if m and model_mae else 'n/a'))
-    if perms and model_mae:
-        worst = max(perms.values())
+    worst = max((m for m in perms.values() if m), default=None)
+    if worst and model_mae and heur_mae:
         lines += [
             '',
             'Feature selection under noise — live data is dirty: scans '

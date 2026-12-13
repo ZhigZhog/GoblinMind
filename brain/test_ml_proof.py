@@ -1,0 +1,274 @@
+"""Proof battery (ml/proof.py) against the current Predictor API.
+
+    python brain/test_ml_proof.py -v
+
+The synthetic bundle + synthetic artifact always run. Set
+GOBLIN_ML_ARTIFACT to a trained ml_models.json to also smoke the
+battery against real weights (and GOBLIN_ML_DATA to a raw training
+bundle to replay the full proof on it); without them those checks skip.
+"""
+import json
+import math
+import os
+from pathlib import Path
+import random
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import demand_model                                # noqa: E402
+from ml import proof                               # noqa: E402
+from value_model import (FEATURES, OPTIONAL, Predictor,  # noqa: E402
+                         calibration_time)
+
+SCOPE = 'Test-Alliance'
+HOUR = 3600
+CADENCE = 4 * HOUR       # sparse enough for the Dec 8 artifact's support
+START = 1796000000
+ITEMS = 12
+SNAPSHOTS = 96
+ARTIFACT = os.environ.get('GOBLIN_ML_ARTIFACT')
+BUNDLE = os.environ.get('GOBLIN_ML_DATA')
+
+
+def value_weights(scope=SCOPE, hidden=4, features=FEATURES[:-2], seed=3):
+    rng = random.Random(seed)
+    n = len(features)
+    return {
+        'scope': scope, 'features': list(features), 'hidden': hidden,
+        'stats': [[0, 1, -50, 50] for _ in features],
+        'first': [[rng.uniform(-0.2, 0.2) for _ in range(n + 1)]
+                  for _ in range(hidden)],
+        'taus': [0.1, 0.5, 0.9],
+        'last': [[0.] + [rng.uniform(-0.2, 0.2) for _ in range(hidden)]]
+        + [[math.log(p)] + [rng.uniform(-0.01, 0.01) for _ in range(hidden)]
+           for p in (0.8, 1.0, 1.25)],
+    }
+
+
+def demand_weights(scope=SCOPE):
+    n = len(demand_model.FEATURES)
+    return {
+        'scope': scope, 'k': 3, 'hidden': 1, 'elasticity': -1.,
+        'shrink': 4.0,
+        'norm': {f: {'transform': 'none', 'mean': 0., 'std': 1.}
+                 for f in demand_model.FEATURES},
+        'first': [[0.] * (n + 1)],
+        'last': [[math.log1p(30.), 0.], [math.log1p(150.), 0.]],
+    }
+
+
+def write_bundle(root, scope=SCOPE):
+    """Hourly book snapshots with a moving ask, so the tail has changed
+    labels and the pre-tail has resolved residuals to calibrate on."""
+    rng = random.Random(11)
+    hist = {}
+    for k in range(ITEMS):
+        price, rows = 1000 * (k + 1), []
+        for i in range(SNAPSHOTS):
+            if rng.random() < 0.4:
+                price = max(1, round(price * rng.uniform(0.9, 1.1)))
+            rows.append([START + i * CADENCE, price, rng.randint(1, 40)])
+        hist[str(2000 + k)] = rows
+    (root / 'book_history.json').write_text(
+        json.dumps({scope: hist}), encoding='utf-8')
+    # an empty bundle Data.lua keeps load_inputs off the repo payload
+    (root / 'Data.lua').write_text('', encoding='utf-8')
+
+
+def artifact(value, demand=None):
+    weights = {'value': value}
+    if demand:
+        weights['demand'] = demand
+    return {'model_v': 4, 'trained_t': START + SNAPSHOTS * CADENCE,
+            'codename': 'gallywix',
+            'metrics': {'models': {'demand': {
+                'mae_log_units': 0.4, 'baseline_mae_log_units': 0.8,
+                'holdout': 10}}},
+            'weights': weights}
+
+
+def row_at_means(predictor):
+    """A feature row sitting on every column's training mean."""
+    features = [0.] * len(FEATURES)
+    for i, (mean, _, lo, hi) in zip(predictor.indices, predictor.stats):
+        features[i] = min(hi, max(lo, mean))
+    return math.exp(features[0]), features
+
+
+class InferOffsetsTests(unittest.TestCase):
+    def test_hidden_and_move_prob_come_from_the_net(self):
+        v = Predictor(value_weights())
+        row = (100, [0.1] * len(FEATURES))
+        [(off, h, pm)] = proof._infer_offsets(v, SCOPE, [row])
+        self.assertEqual(h, v.net.hidden(v.inputs(row[1])))
+        self.assertEqual(len(h), len(v.net.first))
+        logit = v.net.head(h, 0)
+        self.assertAlmostEqual(pm, 1. / (1. + math.exp(-logit)))
+        self.assertEqual(off, v.log_quantiles(SCOPE, row))
+
+    def test_out_of_support_row_has_no_pass(self):
+        v = Predictor(value_weights())
+        [res] = proof._infer_offsets(v, SCOPE,
+                                     [(100, [99.] * len(FEATURES))])
+        self.assertEqual(res, (None, None, None))
+
+    def test_layer_stats_read_the_hidden_matrix(self):
+        stats = proof._layer_stats(Predictor(value_weights()).net.first)
+        self.assertEqual(stats['rows'], 4)
+        self.assertGreater(stats['w_std'], 0)
+
+
+class PermutationTests(unittest.TestCase):
+    def rows(self, n=50):
+        rng = random.Random(5)
+        rows = [(100, [rng.uniform(-1, 1) for _ in FEATURES])
+                for _ in range(n)]
+        return rows, [100 * math.exp(rng.uniform(-.2, .2)) for _ in rows]
+
+    def test_every_value_feature_family_is_probed(self):
+        v = Predictor(value_weights(features=FEATURES))
+        perms = proof._permutation(v, SCOPE, *self.rows(), seed=7)
+        self.assertEqual(set(perms), {
+            'book stats 1d', 'book stats 3d', 'book stats 7d',
+            'cadence gap', 'statics', 'priors'})
+        self.assertTrue(all(m is not None for m in perms.values()))
+
+    def test_priors_family_is_the_optional_ratios(self):
+        self.assertEqual(OPTIONAL, {'hist_ratio', 'rmkt_ratio'})
+        v = Predictor(value_weights())        # no optional columns
+        perms = proof._permutation(v, SCOPE, *self.rows(), seed=7)
+        self.assertNotIn('priors', perms)
+
+
+    def test_missing_priors_stay_on_unscored_rows(self):
+        w = value_weights(features=FEATURES)
+        for layer in w['first']:            # the net ignores the priors
+            layer[-2:] = [0., 0.]
+        w['last'][0][0] = 5.               # moves, so p50 reads the net
+        v = Predictor(w)
+        rows, targets = self.rows()
+        for _, f in rows[::2]:
+            f[FEATURES.index('hist_ratio')] = None
+        p50s = []
+        for price, f in rows:
+            off = v.log_quantiles(SCOPE, (price, f))
+            p50s.append(price * math.exp(off[1]) if off else None)
+        perms = proof._permutation(v, SCOPE, rows, targets, seed=7)
+        self.assertAlmostEqual(perms['priors'], proof._mae(targets, p50s))
+
+    def test_columns_follow_the_feature_layout(self):
+        # rmkt_ratio without hist_ratio: its contract slot (20) differs
+        # from its FEATURES slot (21), which is what the rows carry
+        w = value_weights(features=[n for n in FEATURES
+                                    if n != 'hist_ratio'])
+        for layer in w['first']:
+            layer[-1] = 1.
+        w['last'][0][0] = 5.
+        v = Predictor(w)
+        rows, targets = self.rows()
+        p50s = [price * math.exp(v.log_quantiles(SCOPE, (price, f))[1])
+                for price, f in rows]
+        perms = proof._permutation(v, SCOPE, rows, targets, seed=7)
+        self.assertNotAlmostEqual(perms['priors'], proof._mae(targets, p50s))
+
+
+class DemandProbeTests(unittest.TestCase):
+    def test_posterior_moves_with_sale_evidence(self):
+        pts = proof._demand_probe(demand_model.Predictor(demand_weights()))
+        self.assertEqual([p[0] for p in pts], [0, 1, 2, 4, 8, 16, 32])
+        self.assertTrue(all(p[1] > 0 and p[2] >= 0 for p in pts))
+
+
+class RunTests(unittest.TestCase):
+    def run_proof(self, art, scope=SCOPE):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write_bundle(root, scope)
+            path = root / 'ml_models.json'
+            path.write_text(json.dumps(art), encoding='utf-8')
+            out = root / 'proof.md'
+            checks = proof.run(td, str(path), str(out),
+                               log=lambda _: None, record=False)
+            return checks, out.read_text(encoding='utf-8')
+
+    def test_synthetic_artifact_replays_end_to_end(self):
+        checks, body = self.run_proof(
+            artifact(value_weights(), demand_weights()))
+        verdicts = {name: ok for name, _, ok in checks}
+        self.assertTrue(verdicts['hidden weights non-degenerate'])
+        self.assertIn('demand posterior responds to sale evidence',
+                      verdicts)
+        self.assertTrue(verdicts['demand holdout beats pooled baseline'])
+        self.assertTrue(body.startswith('# Trained-model proof'))
+        self.assertEqual(body.count('| PASS |')
+                         + body.count('| **FAIL** |'), len(checks))
+
+    def test_value_only_artifact_skips_demand_checks(self):
+        checks, _ = self.run_proof(artifact(value_weights()))
+        names = [c[0] for c in checks]
+        self.assertIn('uses its inputs (permutation)', names)
+        self.assertNotIn('demand posterior responds to sale evidence',
+                         names)
+
+
+@unittest.skipUnless(ARTIFACT and os.path.isfile(ARTIFACT),
+                     'set GOBLIN_ML_ARTIFACT to a trained ml_models.json')
+class TrainedArtifactTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with open(ARTIFACT, encoding='utf-8') as fh:
+            cls.art = json.load(fh)
+        cls.v = Predictor(cls.art['weights']['value'])
+
+    def test_value_pass_on_training_means(self):
+        [(off, h, pm)] = proof._infer_offsets(
+            self.v, self.v.scope, [row_at_means(self.v)])
+        self.assertIsNotNone(off)
+        self.assertEqual(len(h), len(self.v.net.first))
+        self.assertTrue(0 <= pm <= 1)
+        self.assertGreater(proof._layer_stats(self.v.net.first)['w_std'],
+                           1e-3)
+
+    def test_permutation_runs_on_trained_contract(self):
+        rng = random.Random(9)
+        price, base = row_at_means(self.v)
+        rows = []
+        for _ in range(40):
+            f = list(base)
+            for i, (_, scale, lo, hi) in zip(self.v.indices, self.v.stats):
+                f[i] = min(hi, max(lo, f[i] + rng.uniform(-.3, .3) * scale))
+            rows.append((price, f))
+        perms = proof._permutation(self.v, self.v.scope, rows,
+                                   [price] * len(rows), seed=7)
+        self.assertIn('cadence gap', perms)
+
+    def test_demand_probe_on_trained_weights(self):
+        if not self.art['weights'].get('demand'):
+            self.skipTest('artifact has no demand model')
+        d = demand_model.Predictor(dict(self.art['weights']['demand'],
+                                        scope=self.v.scope))
+        self.assertEqual(len(proof._demand_probe(d)), 7)
+
+    def test_full_replay_on_synthetic_bundle(self):
+        with tempfile.TemporaryDirectory() as td:
+            write_bundle(Path(td), self.v.scope)
+            out = os.path.join(td, 'proof.md')
+            checks = proof.run(td, ARTIFACT, out, log=lambda _: None,
+                               record=False)
+            self.assertTrue(checks)
+            self.assertTrue(os.path.isfile(out))
+
+    @unittest.skipUnless(BUNDLE and os.path.isdir(BUNDLE),
+                         'set GOBLIN_ML_DATA to the raw training bundle')
+    def test_full_replay_on_real_bundle(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, 'proof.md')
+            checks = proof.run(BUNDLE, ARTIFACT, out, log=lambda _: None,
+                               record=False)
+            self.assertTrue(checks)
+
+
+if __name__ == '__main__':
+    unittest.main()
