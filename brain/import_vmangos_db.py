@@ -92,12 +92,14 @@ def poi_points(c, spawns):
 
 def taxi_nodes(c):
     """(map,x,y,town,zone) for each flight node — names like
-    'Sentinel Hill, Westfall' carry the zone after the comma. 105
-    nodes blanket the world, so the nearest one's zone part is a
-    solid zone assignment (wrong only near borders)."""
+    'Sentinel Hill, Westfall' carry the zone after the comma.
+    Filter to real flight-master nodes (mount_creature_id > 0) so
+    zeppelin/boat transport markers ('Generic, World target for
+    Zeppelin Paths', etc.) never steal nearby NPCs' locations."""
     out = []
     for m, x, y, name in c.execute(
-            "select map_id, x, y, name from taxi_nodes"):
+            "select map_id, x, y, name from taxi_nodes "
+            "where mount_creature_id1>0 or mount_creature_id2>0"):
         if not name:
             continue
         town, _, zone = name.partition(", ")

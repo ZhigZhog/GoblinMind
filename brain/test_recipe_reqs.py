@@ -110,7 +110,25 @@ def check_data_artifacts(ref):
     assert {"Nixx Sprocketspring", "Vazario Linkgrease"} <= tr_8895, f"8895 trainers: {tr_8895}"
     assert "World Engineering Trainer" not in tr_8895, f"unspawned debug trainer leaked: {tr_8895}"
 
-    # 5. Broad coverage across all professions
+    # 5. Zero transport/debug taxi-node locations (e.g. Thorkaf Dragoneye -> Kargath, Badlands)
+    bad_locs = [
+        (k, r)
+        for k, recs in sources.items()
+        for r in recs
+        if "Zeppelin" in r.get("zone", "")
+        or "World target" in r.get("zone", "")
+        or r.get("town") == "Generic"
+    ]
+    assert not bad_locs, f"found {len(bad_locs)} transport/debug locations, e.g. {bad_locs[:3]}"
+    thorkaf = next(
+        (r for r in sources.get("10619", []) if r.get("name") == "Thorkaf Dragoneye"),
+        None,
+    )
+    assert thorkaf and thorkaf.get("town") == "Kargath" and thorkaf.get("zone") == "Badlands", (
+        f"10619 Thorkaf Dragoneye location: {thorkaf}"
+    )
+
+    # 6. Broad coverage across all professions
     real_reqs = sum(1 for v in bands.values() if isinstance(v, dict) and v.get("req", 0) > 1)
     assert real_reqs >= 1200, f"expected >=1200 bands with req>1, got {real_reqs}"
     return f"data ok ({len(sources)} sourced spells, {real_reqs} bands with req>1, 0 generic trainers)"
