@@ -107,7 +107,7 @@ class ValueEmitTests(unittest.TestCase):
         replay = next(e.row for e in backtest.examples(inputs, SCOPE) if e.at == at)
         model = weights()
         model['stats'][FEATURES.index(GAP_FEATURE)][3] = 20
-        snapshots = FEATURES.index('snapshots_1d')
+        snapshots = FEATURES.index('snapshots_3d')
         model['stats'][snapshots][3] = math.log1p(2)
         feature_row = value_model.feature_row
         emitted = []
@@ -134,6 +134,20 @@ class ValueEmitTests(unittest.TestCase):
             model['stats'][snapshots][3] = math.log1p(1)
             row = self.emit(observed=at, model=model, for_release=False)
             self.assertNotIn('p50', row)
+
+    def test_snapshot_day_coverage_is_stable_across_intraday_polls(self):
+        day = value_model.DAY
+        midnight = 20000 * day
+        at = midnight + 600
+        sparse = [[at - i * day, 100, 4] for i in range(7)]
+        earlier_partial_day = [midnight - 6 * day - 1, 100, 4]
+        dense = sparse + [earlier_partial_day] + [[at - i, 100, 4]
+                                                 for i in range(1, 600)]
+        columns = [FEATURES.index(f'snapshots_{w}d') for w in value_model.WINDOWS]
+        for records in (sparse, dense):
+            _, row = value_model.feature_row(records, at, ITEM, set(), {}, {})
+            self.assertEqual([row[i] for i in columns],
+                             [math.log1p(n) for n in (1, 3, 7)])
 
     def test_value_observation_must_be_fresh_at_emit_time(self):
         self.assertIn('p50', self.emit(observed=NOW - MAX_BOOK_AGE + 1))
