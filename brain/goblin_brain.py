@@ -3454,7 +3454,10 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                            else tsm_main if same_faction else {})
         if tsm_scope_items and market_snapshot is None:
             tsm_consumed.add(realm)
-        tsm_asof = max(tsm_realm_age, tsm_region_age)
+        # Snapshot hist/rmkt were merged from book history at the scope
+        # clock, so they cannot be a prior for an older history sample.
+        tsm_asof = (latest_t if market_snapshot is not None
+                    else max(tsm_realm_age, tsm_region_age))
         model_scope = hist_scope[scope]
         model_history = hist.get(model_scope, {})
         scope_sales = sales.get(model_scope) if market_snapshot is not None else (
