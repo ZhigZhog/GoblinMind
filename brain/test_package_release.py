@@ -315,9 +315,10 @@ class PackageReleaseTests(unittest.TestCase):
                     "items": {2008: {"mb": 100, "p": 110, "mkt": 110, "sup": 4,
                                      "hist": 105, "rmkt": 115, "vel": 1,
                                      "p10": 90, "p90": 130,
-                                     "demand": {"u": 99}, "secret": "synthetic-private"},
+                                     "veln": 99, "demand": {"u": 99},
+                                     "secret": "synthetic-private"},
                               2009: {"p": 220, "p10": 190, "p50": 220, "p90": 260,
-                                     "vel": 17}}}
+                                     "vel": 17, "veln": 9, "demand": {"u": 17}}}}
                 for i, s in enumerate(scopes)
             },
             "items": {9999: {"p": 1}},
@@ -382,6 +383,8 @@ class PackageReleaseTests(unittest.TestCase):
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].p10)
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].p50)
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].vel)
+        self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].veln)
+        self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].demand)
         for scope, realm in market["realms"].items():
             self.assertEqual(db.realms[scope]["dataAge"], realm["dataAge"])
         print(f"{runtime}: scoped market snapshot and selected-model inference verified")
