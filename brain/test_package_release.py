@@ -470,6 +470,8 @@ class PackageReleaseTests(unittest.TestCase):
             "missing field separator": lambda valid: valid.replace(b",source=", b" source=", 1),
             "leading NBSP": lambda valid: b"\xc2\xa0" + valid,
             "trailing NBSP": lambda valid: valid + b"\xc2\xa0",
+            "Unicode schema digit": lambda valid: valid.replace(
+                b"version=3", b"version=\xd9\xa3", 1),
         }
         runtime = os.environ.get("GOBLIN_SIM_LUA", "lua51")
         lupa = importlib.import_module(f"lupa.{runtime}")
@@ -479,8 +481,10 @@ class PackageReleaseTests(unittest.TestCase):
                 valid = path.read_bytes()
                 invalid = corrupt(valid)
                 self.assertNotEqual(valid, invalid)
-                with self.assertRaises(lupa.LuaSyntaxError):
-                    lupa.LuaRuntime().execute(invalid)
+                syntax_runtime = (importlib.import_module("lupa.lua51")
+                                  if name == "Unicode schema digit" else lupa)
+                with self.assertRaises(syntax_runtime.LuaSyntaxError):
+                    syntax_runtime.LuaRuntime().execute(invalid)
                 path.write_bytes(invalid)
                 result = self.package("--market-snapshot", str(path))
                 self.addCleanup(self.archive.unlink, missing_ok=True)
