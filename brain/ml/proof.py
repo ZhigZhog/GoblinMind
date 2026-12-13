@@ -24,6 +24,7 @@ import random
 import statistics
 import sys
 import time
+from typing import NamedTuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))          # brain/ on path
@@ -37,6 +38,7 @@ from value_model import FEATURES, OPTIONAL, Predictor  # noqa: E402
 
 SAMPLE_CAP = 30000       # held-out rows per metric — deterministic
                          # stride sampling keeps it representative
+DEMAND_PROBE_EVENTS = (0, 1, 2, 4, 8, 16, 32)
 
 
 def _sample(rows, cap=SAMPLE_CAP):
@@ -60,7 +62,7 @@ def _layer_stats(layers):
 
 
 def _gold(v):
-    return f'{v:,.0f}' if v is not None else 'n/a'
+    return f'{v:,}' if v is not None else 'n/a'
 
 
 def _beats(model, baseline):
@@ -94,7 +96,18 @@ def _infer_offsets(predictor, scope, rows):
     return out
 
 
-def _permutation(predictor, scope, rows, targets, seed):
+class PermutationScore(NamedTuple):
+    before: float | None
+    after: float | None
+    matched: int
+
+    @property
+    def relative_change(self):
+        return ((self.after - self.before) / self.before
+                if self.after is not None and self.before else None)
+
+
+def _permutation(predictor, scope, rows, targets, seed, p50s=None):
     """p50-MAE increase when each feature family's columns are shuffled
     across rows — the net 'reads' a family iff permuting it hurts."""
     names = list(predictor.names)
@@ -108,11 +121,15 @@ def _permutation(predictor, scope, rows, targets, seed):
         'priors': [n for n in names if n in OPTIONAL],
     }
     rng = random.Random(seed)
-    # shuffle only among rows the net scores, so every family's MAE
-    # covers the same rows as the model's (a missing optional prior
-    # moved onto a scored row would drop it from the comparison)
-    scored = [j for j, row in enumerate(rows)
-              if predictor.log_quantiles(scope, row) is not None]
+    if p50s is None:
+        p50s = []
+        for price, features in rows:
+            off = predictor.log_quantiles(scope, (price, features))
+            p50s.append(price * math.exp(off[1]) if off is not None else None)
+    # Shuffle only original scored rows so missing optional priors
+    # stay unscored. The combined shuffled features can still cause
+    # abstentions, so recompute the original MAE on each intersection.
+    scored = [j for j, p50 in enumerate(p50s) if p50 is not None]
     out = {}
     for gname, cols in groups.items():
         cols = [FEATURES.index(c) for c in cols if c in names]
@@ -125,12 +142,17 @@ def _permutation(predictor, scope, rows, targets, seed):
             col = [feats[j][c] for j in order]
             for j, v in zip(scored, col):
                 feats[j][c] = v
-        p50s = []
-        for (price, _), features in zip(rows, feats):
-            off = predictor.log_quantiles(scope, (price, tuple(features)))
-            p50s.append(price * math.exp(off[1])
-                        if off is not None else None)
-        out[gname] = _mae(targets, p50s)
+        matched_targets, before, after = [], [], []
+        for j in scored:
+            price = rows[j][0]
+            off = predictor.log_quantiles(scope, (price, tuple(feats[j])))
+            if off is not None:
+                matched_targets.append(targets[j])
+                before.append(p50s[j])
+                after.append(price * math.exp(off[1]))
+        out[gname] = PermutationScore(_mae(matched_targets, before),
+                                      _mae(matched_targets, after),
+                                      len(matched_targets))
     return out
 
 
@@ -140,15 +162,16 @@ def _demand_probe(dpredictor):
     now = int(time.time())
     recs = [[now - 1800, 50000, 10, 4], [now - 3600, 50000, 10, 4]]
     pts = []
-    for events in (0, 1, 2, 4, 8, 16, 32):
+    for events in DEMAND_PROBE_EVENTS:
         ev = [(now - i * 3600 - 1, 1, 49000, True, 50000)
               for i in range(events)]
         row = demand_model.feature_row(recs, now, ev, [], {},
                                        (None, False, []))
-        dem = dpredictor.infer(dpredictor.scope, row) if row else None
+        dem = (dpredictor.infer(dpredictor.scope, row, include_pool=True)
+               if row else None)
         if dem:
             pts.append((events, dem['vel'], dem['veln'],
-                        events / 7.0))
+                        events / 7.0, dem['pool_daily']))
     return pts
 
 
@@ -205,17 +228,20 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
                                               # from conformal smearing
     dead = sum(1 for n in fired if n == 0)
 
-    model_mae = _mae(targets, p50s)
-    heur_mae = _mae(targets, [e.heuristic for e in tail])
-    persist_mae = _mae(targets, [p for p, _ in prows])
-    chg = [t != p for t, (p, _) in zip(targets, prows)]
-    m_chg = _mae([t for t, c in zip(targets, chg) if c],
-                 [p for p, c in zip(p50s, chg) if c])
-    h_chg = _mae([t for t, c in zip(targets, chg) if c],
-                 [e.heuristic for e, c in zip(tail, chg) if c])
-    p_chg = _mae([t for t, c in zip(targets, chg) if c],
-                 [p for (p, _), c in zip(prows, chg) if c])
-    n_chg = sum(chg)
+    scored = [(e.target, p50, e.heuristic, e.row[0])
+              for e, p50 in zip(tail, p50s) if p50 is not None]
+    changed = [r for r in scored if r[0] != r[3]]
+    n_changed = sum(e.target != e.row[0] for e in tail)
+
+    def maes(rows):
+        if not rows:
+            return None, None, None
+        actual, model, heuristic, persist = zip(*rows)
+        return (_mae(actual, model), _mae(actual, heuristic),
+                _mae(actual, persist))
+
+    model_mae, heur_mae, persist_mae = maes(scored)
+    m_chg, h_chg, p_chg = maes(changed)
 
     # coverage comes from the canonical replay itself — evaluate()
     # runs the same seed→hourly-refresh pipeline the emit does, on the
@@ -226,10 +252,10 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
     coverage = ev_metrics['coverage']
     chg_coverage = ev_metrics['changed_coverage']
 
-    perms = _permutation(v, scope, prows, targets, seed=7)
-    perm_max = max(
-        ((m - model_mae) / model_mae for m in perms.values() if m),
-        default=0) if model_mae else 0
+    perms = _permutation(v, scope, prows, targets, seed=7, p50s=p50s)
+    perm_deltas = {g: m.relative_change for g, m in perms.items()}
+    perm_max = max((d for d in perm_deltas.values() if d is not None),
+                   default=0)
 
     checks += [
         ('hidden weights non-degenerate',
@@ -243,11 +269,11 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
          'p_move std %.4f, median-offset std %.4f'
          % (_std(p_moves), _std(meds)),
          _std(p_moves) > 0.001 and _std(meds) > 0.001),
-        ('beats TSM heuristic (all rows)',
+        ('beats TSM heuristic (all matched rows)',
          f'{_gold(model_mae)} vs {_gold(heur_mae)}',
          _beats(model_mae, heur_mae)),
         ('beats TSM heuristic (changed labels)',
-         f'{_gold(m_chg)} vs {_gold(h_chg)} on {n_chg:,}',
+         f'{_gold(m_chg)} vs {_gold(h_chg)} on {len(changed):,}',
          _beats(m_chg, h_chg)),
         ('beats persistence (changed labels)',
          f'{_gold(m_chg)} vs {_gold(p_chg)}', _beats(m_chg, p_chg)),
@@ -266,18 +292,24 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
         d = demand_model.Predictor(
             dict(weights['demand'], scope=scope))
         pts = _demand_probe(d)
-        # the contract is shrinkage toward the observed rate, not
-        # monotonicity — when the pooled prior sits above the observed
-        # rate, early evidence pulls vel DOWN before it climbs (the
-        # dense-feed regime's pool prior is high enough to cross)
-        converged = bool(pts) and (
-            abs(pts[-1][1] - pts[-1][3])
-            < abs(pts[0][1] - pts[-1][3])) \
-            and pts[-1][1] != pts[0][1]
+        # Event features can change the prior itself; assess shrinkage
+        # within each row, allowing for vel rounded to four decimals.
+        gains = [abs(pool - empirical) - abs(vel - empirical)
+                 for events, vel, _, empirical, pool in pts if events]
+        scored_events = {p[0] for p in pts}
+        declined = [n for n in DEMAND_PROBE_EVENTS if n not in scored_events]
+        converged = (not declined and all(g >= -0.00005 for g in gains)
+                     and any(g > 0.00005 for g in gains))
+        if declined:
+            counts = ', '.join(map(str, declined))
+            detail = f'declined probes at {counts} events'
+        else:
+            events, vel, _, empirical, pool = pts[-1]
+            detail = ('pool %.3f → vel %.3f vs empirical %.3f at %d events'
+                      % (pool, vel, empirical, events))
         checks.append((
             'demand posterior responds to sale evidence',
-            'vel %.3f→%.3f vs empirical %.3f over 0→32 events'
-            % (pts[0][1], pts[-1][1], pts[-1][3]) if pts else 'no probe',
+            detail,
             converged))
         gate = dem_metrics.get('mae_log_units')
         base = dem_metrics.get('baseline_mae_log_units')
@@ -306,28 +338,31 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
                      % (name, ev, 'PASS' if ok else '**FAIL**'))
     lines += [
         '',
-        'Baselines, same held-out rows — MAE of the net\'s raw '
+        f'Raw value median scored {len(scored):,} sampled rows and '
+        f'declined {len(tail) - len(scored):,}; among changed labels, '
+        f'{len(changed):,} scored and {n_changed - len(changed):,} declined.',
+        '',
+        'Baselines, same matched held-out rows — MAE of the net\'s raw '
         'median (`mb·e^mid`, conformal stripped so learned skill '
         "isn't smeared by the band): model **%s**; TSM "
         'heuristic **%s**; persistence (predict no change) **%s**. '
-        'Persistence wins overall by construction — most labels are '
-        'unchanged asks — so only the changed-label rows measure '
-        'actual forecasting.'
+        'Most labels are unchanged asks, so the changed-label '
+        'comparison isolates forecasting when prices move.'
         % (_gold(model_mae), _gold(heur_mae), _gold(persist_mae)),
         '',
-        'Permutation importance — net-median MAE when a feature '
-        'family is shuffled across rows:',
+        'Permutation importance — net-median MAE on rows scored both '
+        'before and after shuffling each feature family:',
         '',
-        '| Feature family | MAE | Δ vs model |',
-        '| --- | ---: | ---: |',
+        '| Feature family | Matched rows | Before MAE | Shuffled MAE | Δ |',
+        '| --- | ---: | ---: | ---: | ---: |',
     ]
     for g, m in perms.items():
-        lines.append('| %s | %s | %s |' % (
-            g, _gold(m),
-            f'{(m - model_mae) / model_mae:+.1%}'
-            if m and model_mae else 'n/a'))
-    worst = max((m for m in perms.values() if m), default=None)
-    if worst and model_mae and heur_mae:
+        d = perm_deltas[g]
+        lines.append('| %s | %s | %s | %s | %s |' % (
+            g, f'{m.matched:,}', _gold(m.before), _gold(m.after),
+            f'{d:+.1%}' if d is not None else 'n/a'))
+    if any(d is not None for d in perm_deltas.values()):
+        gap_delta = perm_deltas.get('cadence gap')
         lines += [
             '',
             'Feature selection under noise — live data is dirty: scans '
@@ -336,19 +371,15 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
             'explicit staleness plumbing, and the table above is the '
             'receipt:',
             '',
-            '- **Trust is distributed.** Reliance is spread across '
-            'families — the worst permutation costs '
-            f'{(worst - model_mae) / model_mae:+.1%} MAE, degraded but '
-            f'still ~{heur_mae / worst:.1f}x better than the heuristic '
-            'baseline. No single corrupted window can redirect the '
-            "model's answer; it degrades accuracy, it doesn't steer.",
+            '- **Sensitivity to shuffling.** The largest change in '
+            f'MAE was {perm_max:+.1%}, measured on the matched rows '
+            'for that family.',
             '- **Staleness is an input, not a silent failure.** '
             '`log_previous_gap` (seconds since the item\'s previous '
             'valid snapshot) is a first-class feature — its learned '
             'weight scales with how broken the cadence is (permuting '
             'it costs ' +
-            (f'{(perms["cadence gap"] - model_mae) / model_mae:+.1%}'
-             if perms.get('cadence gap') else 'n/a') +
+            (f'{gap_delta:+.1%}' if gap_delta is not None else 'n/a') +
             ' on this dense tail; on the earlier sparse-cadence tail '
             'it was the second-most important family at +33.1%). The '
             'net reads *how stale* a row is instead of mistaking a '
@@ -378,9 +409,9 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
     if pts:
         lines += ['', 'Demand posterior probe — confident sale events '
                   'in the trailing 7d vs emitted `vel` (units/day):', '',
-                  '| events | vel | veln | empirical rate |',
-                  '| ---: | ---: | ---: | ---: |']
-        lines += ['| %d | %.3f | %.2f | %.3f |' % p for p in pts]
+                  '| events | vel | veln | empirical rate | pool prior |',
+                  '| ---: | ---: | ---: | ---: | ---: |']
+        lines += ['| %d | %.3f | %.2f | %.3f | %.3f |' % p for p in pts]
     body = '\n'.join(lines) + '\n'
     tmp = out_path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as fh:

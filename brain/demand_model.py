@@ -169,8 +169,8 @@ class Predictor:
             x.append((t - mean) / std if t == t else 0.)
         return x
 
-    def infer(self, scope, row):
-        """{'vel','veln','demand'} or None — None keeps heuristic vel."""
+    def infer(self, scope, row, *, include_pool=False):
+        """Posterior and demand curve, optionally with the pooled prior."""
         if scope != self.scope or row is None \
                 or len(row) != len(FEATURES):
             return None
@@ -201,6 +201,9 @@ class Predictor:
             math.expm1(min(p_hat, 30.)) if finite(p_hat) else None)
         if ref is None or not finite(ref) or ref <= 0:
             return None
-        return {'vel': round(vel, 4), 'veln': round(veln, 2),
-                'demand': {'u': round(vel, 4), 'e': self.elasticity,
-                           'p': max(1, round(ref))}}
+        result = {'vel': round(vel, 4), 'veln': round(veln, 2),
+                  'demand': {'u': round(vel, 4), 'e': self.elasticity,
+                             'p': max(1, round(ref))}}
+        if include_pool:
+            result['pool_daily'] = pool_daily
+        return result

@@ -172,8 +172,9 @@ def report(results, path):
             'yes' if r.get('contract', True) else 'NO',
             '%.0f' % r['p50_mae'] if r.get('p50_mae') else 'n/a',
             '%.0f' % r['heuristic_mae'] if r.get('heuristic_mae') else 'n/a',
-            '%.2f%%' % r['coverage'] if r.get('coverage') is not None else 'n/a',
-            ('%.2f%%' % r['changed_coverage']
+            (format(r['coverage'], '.2%')
+             if r.get('coverage') is not None else 'n/a'),
+            (format(r['changed_coverage'], '.2%')
              if r.get('changed_coverage') is not None else 'n/a'),
             ('PASS' if r['accepted'] else 'FAIL')
             if r.get('accepted') is not None else '—',

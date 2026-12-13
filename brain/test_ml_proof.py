@@ -20,6 +20,7 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import demand_model                                # noqa: E402
 from ml import proof                               # noqa: E402
+from ml.backtest import Example                    # noqa: E402
 from value_model import (FEATURES, OPTIONAL, Predictor,  # noqa: E402
                          calibration_time)
 
@@ -134,7 +135,7 @@ class PermutationTests(unittest.TestCase):
         self.assertEqual(set(perms), {
             'book stats 1d', 'book stats 3d', 'book stats 7d',
             'cadence gap', 'statics', 'priors'})
-        self.assertTrue(all(m is not None for m in perms.values()))
+        self.assertTrue(all(m.after is not None for m in perms.values()))
 
     def test_priors_family_is_the_optional_ratios(self):
         self.assertEqual(OPTIONAL, {'hist_ratio', 'rmkt_ratio'})
@@ -157,7 +158,8 @@ class PermutationTests(unittest.TestCase):
             off = v.log_quantiles(SCOPE, (price, f))
             p50s.append(price * math.exp(off[1]) if off else None)
         perms = proof._permutation(v, SCOPE, rows, targets, seed=7)
-        self.assertAlmostEqual(perms['priors'], proof._mae(targets, p50s))
+        self.assertAlmostEqual(perms['priors'].after,
+                               proof._mae(targets, p50s))
 
     def test_columns_follow_the_feature_layout(self):
         # rmkt_ratio without hist_ratio: its contract slot (20) differs
@@ -172,7 +174,28 @@ class PermutationTests(unittest.TestCase):
         p50s = [price * math.exp(v.log_quantiles(SCOPE, (price, f))[1])
                 for price, f in rows]
         perms = proof._permutation(v, SCOPE, rows, targets, seed=7)
-        self.assertNotAlmostEqual(perms['priors'], proof._mae(targets, p50s))
+        self.assertNotAlmostEqual(perms['priors'].after,
+                                  proof._mae(targets, p50s))
+
+    def test_permutation_compares_only_rows_scored_both_times(self):
+        gap = FEATURES.index('log_previous_gap')
+
+        class GapPredictor:
+            names = ('log_previous_gap',)
+
+            def log_quantiles(self, scope, row):
+                price, features = row
+                if price == 100 and features[gap] == 2:
+                    return None
+                return (0., 0., 0.)
+
+        first, second = [0.] * len(FEATURES), [0.] * len(FEATURES)
+        first[gap], second[gap] = 1, 2
+        perms = proof._permutation(
+            GapPredictor(), SCOPE, [(100, first), (200, second)],
+            [1000, 210], seed=1)
+        matched = perms['cadence gap']
+        self.assertEqual(matched, (10., 10., 1))
 
 
 class DemandProbeTests(unittest.TestCase):
@@ -180,6 +203,17 @@ class DemandProbeTests(unittest.TestCase):
         pts = proof._demand_probe(demand_model.Predictor(demand_weights()))
         self.assertEqual([p[0] for p in pts], [0, 1, 2, 4, 8, 16, 32])
         self.assertTrue(all(p[1] > 0 and p[2] >= 0 for p in pts))
+
+    def test_probe_reports_the_feature_dependent_pool(self):
+        weights = demand_weights()
+        weights['first'][0][1 + demand_model.EVENTS_IDX] = 0.1
+        weights['last'][0][1] = 0.1
+        pts = proof._demand_probe(demand_model.Predictor(weights))
+        self.assertGreater(pts[-1][4], pts[0][4])
+        for events, vel, _, empirical, pool in pts:
+            self.assertAlmostEqual(
+                vel, (events * empirical + 4 * pool) / (events + 4),
+                places=4)
 
 
 class RunTests(unittest.TestCase):
@@ -205,6 +239,25 @@ class RunTests(unittest.TestCase):
         self.assertEqual(body.count('| PASS |')
                          + body.count('| **FAIL** |'), len(checks))
 
+    def test_declined_row_cannot_turn_matched_heuristic_loss_into_win(self):
+        row = (100, [0.] * len(FEATURES))
+        replay = [
+            Example(0, 1, 100, 100, row),
+            Example(98, 99, 120, 120, row),
+            Example(99, 100, 1500, 100, row),
+        ]
+        median = math.log(1.1)
+        with (patch.object(proof, 'examples', return_value=replay),
+              patch.object(proof, '_infer_offsets', return_value=[
+                  ((median, median, median), [1.] * 4, 0.5),
+                  (None, None, None)]),
+              patch.object(proof, 'evaluate', return_value=(
+                  {'coverage': 0.8, 'changed_coverage': 0.8}, None))):
+            checks, _ = self.run_proof(artifact(value_weights()))
+        comparisons = [ok for name, _, ok in checks
+                       if name.startswith('beats TSM heuristic')]
+        self.assertEqual(comparisons, [False, False])
+
     def demand_verdict(self, pts):
         art = artifact(value_weights(), demand_weights())
         with patch.object(proof, '_demand_probe', return_value=pts):
@@ -212,20 +265,48 @@ class RunTests(unittest.TestCase):
         return {name: ok for name, _, ok in checks}[
             'demand posterior responds to sale evidence']
 
+    def complete_probes(self, *points):
+        overrides = {p[0]: p for p in points}
+        return [overrides.get(n, (n, n / 7., n + 4., n / 7., n / 7.))
+                for n in (0, 1, 2, 4, 8, 16, 32)]
+
     def test_demand_check_accepts_shrinkage_from_either_side(self):
         emp = 32 / 7.
-        rising = [(0, 0.2, 0., 0.), (32, 4.0, 1., emp)]
-        falling = [(0, 10., 0., 0.), (32, 5.17, 1., emp)]   # high pool prior
-        self.assertTrue(self.demand_verdict(rising))
-        self.assertTrue(self.demand_verdict(falling))
+        rising = [(0, 0.2, 0., 0., 0.2), (32, 4.0, 1., emp, 0.2)]
+        falling = [(0, 10., 0., 0., 10.), (32, 5.17, 1., emp, 10.)]
+        self.assertTrue(self.demand_verdict(self.complete_probes(*rising)))
+        self.assertTrue(self.demand_verdict(self.complete_probes(*falling)))
 
     def test_demand_check_rejects_flat_or_diverging_posteriors(self):
         emp = 32 / 7.
-        self.assertFalse(self.demand_verdict([(0, 3., 0., 0.),
-                                              (32, 3., 1., emp)]))
-        self.assertFalse(self.demand_verdict([(0, 5., 0., 0.),
-                                              (32, 8., 1., emp)]))
+        self.assertFalse(self.demand_verdict(self.complete_probes(
+            (0, 3., 0., 0., 3.), (32, 3., 1., emp, 3.))))
+        self.assertFalse(self.demand_verdict(self.complete_probes(
+            (0, 5., 0., 0., 5.), (32, 8., 1., emp, 5.))))
         self.assertFalse(self.demand_verdict([]))
+
+    def test_demand_compares_each_posterior_to_its_own_pool(self):
+        self.assertTrue(self.demand_verdict(self.complete_probes(
+            (0, 4.5, 4., 0., 4.5),
+            (8, 1.5, 12., 8 / 7., 2.2),
+            (32, 5., 36., 32 / 7., 9.),
+        )))
+        self.assertFalse(self.demand_verdict(self.complete_probes(
+            (0, 10., 4., 0., 10.),
+            (8, 2., 12., 8 / 7., 1.2),
+            (32, 5., 36., 32 / 7., 9.),
+        )))
+
+    def test_demand_check_rejects_and_names_declined_probes(self):
+        art = artifact(value_weights(), demand_weights())
+        with patch.object(proof, '_demand_probe',
+                          return_value=[(32, 5., 36., 32 / 7., 9.)]):
+            checks, _ = self.run_proof(art)
+        evidence, passed = {name: (evidence, ok)
+                            for name, evidence, ok in checks}[
+            'demand posterior responds to sale evidence']
+        self.assertFalse(passed)
+        self.assertIn('0, 1, 2, 4, 8, 16', evidence)
 
     def test_value_only_artifact_skips_demand_checks(self):
         checks, _ = self.run_proof(artifact(value_weights()))
