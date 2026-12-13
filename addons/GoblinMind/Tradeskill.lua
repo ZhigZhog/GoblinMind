@@ -135,7 +135,7 @@ function T.ReqSkill(spellID, fallback)
 		if best then return best end
 	end
 	if fallback and fallback > 0 then return fallback end
-	return b and b.req or nil
+	return nil
 end
 
 -- ======================== profession state =======================

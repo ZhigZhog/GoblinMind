@@ -262,6 +262,18 @@ def check_lua_runtime(runtime, ref):
     assert reqs[18630] == 290, f"C.List 18630 req: expected 290, got {reqs[18630]}"
     assert reqs[999001] == 225, f"C.List custom 999001 req: expected 225, got {reqs[999001]}"
 
+    # Placeholder skillBands.req=1 on a non-auto recipe with no source/tooltip
+    # req must return nil (unknown), NOT 1 (which would falsely pass Can Learn).
+    placeholder_req = lua.eval("""
+        (function()
+            GoblinMindDB.skillBands[999002] = { skill = 129, req = 1, min = 1, max = 50 }
+            return GM.Trade.ReqSkill(999002, nil)
+        end)()
+    """)
+    assert placeholder_req is None, (
+        f"non-auto placeholder req=1 should return nil, got {placeholder_req}"
+    )
+
     # 2. CraftingUI: at skill 250 with Unlearned filter on, Runecloth Bandage
     # (18629, req 260) is NOT falsely shown as learnable; with Unlearned (All)
     # or at skill 260, selecting 18629 renders req 260 + both Artisan First Aid
