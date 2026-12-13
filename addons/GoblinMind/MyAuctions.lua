@@ -146,6 +146,9 @@ local function Build()
 		row.unit:SetWordWrap(false)
 		row.lot = GM.MakeFontString(row, GM.FONT, 10, "text")
 		row.lot:SetPoint("LEFT", 330, 0)
+		row.lot:SetWidth(84)
+		row.lot:SetJustifyH("LEFT")
+		row.lot:SetWordWrap(false)
 		row.name:SetWordWrap(false)
 		row.mkt = GM.MakeFontString(row, GM.FONT, 9, "textDim")
 		row.mkt:SetPoint("LEFT", 420, 0)
@@ -161,6 +164,9 @@ local function Build()
 		row.stat:SetWordWrap(false)
 		row.time = GM.MakeFontString(row, GM.FONT, 9, "textDim")
 		row.time:SetPoint("LEFT", 640, 0)
+		row.time:SetWidth(112)
+		row.time:SetJustifyH("LEFT")
+		row.time:SetWordWrap(false)
 		ui.mRows[i] = row
 	end
 	ui.fEmpty = GM.MakeFontString(fp, GM.FONT, 10, "textDim")
@@ -207,6 +213,12 @@ local function Build()
 		row.name:SetWordWrap(false)
 		row.time = GM.MakeFontString(row, GM.FONT, 9, "textDim")
 		row.time:SetPoint("LEFT", 480, 0)
+		for _, col in ipairs({ { row.our, 76 }, { row.cur, 84 },
+			{ row.bo, 84 }, { row.time, 74 } }) do
+			col[1]:SetWidth(col[2])
+			col[1]:SetJustifyH("LEFT")
+			col[1]:SetWordWrap(false)
+		end
 		row.stat = GM.MakeFontString(row, GM.FONT_BOLD, 9, "textDim")
 		row.stat:SetPoint("LEFT", 560, 0)
 		row.stat:SetWidth(130)
@@ -488,11 +500,7 @@ function MA.RefreshPosted(vm)
 			row.our:SetText(r.ourBid and GM.Money(r.ourBid) or "—")
 			row.cur:SetText(r.curBid and GM.Money(r.curBid) or "—")
 			row.bo:SetText(r.buyout and GM.Money(r.buyout) or "—")
-			local tl = r.remain
-			row.time:SetText(tl and tl > 0 and (tl >= 3600
-				and format("%dh%02dm", floor(tl / 3600), floor(tl % 3600 / 60))
-				or tl >= 60 and format("%dm", floor(tl / 60))
-				or "<1m") or "—")
+			row.time:SetText(W.BidTimeText(r))
 			local st = r.status
 			row.stat:SetText(st == "outbid"
 				and (GM.CC("warn") .. "OUTBID|r")

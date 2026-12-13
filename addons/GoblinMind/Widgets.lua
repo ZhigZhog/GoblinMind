@@ -1033,6 +1033,20 @@ function W.FitCount(panel, top, rowH, fallback, bottom)
 	return math.max(0, math.floor((h - top - (bottom or 8)) / rowH))
 end
 
+function W.BidTimeText(row)
+	local wonAt = row.status == "won" and row.wonAt
+	-- Won lots land by mail within about an hour; expiry no longer applies.
+	local left = wonAt and (wonAt + 3600 - time()) or row.remain
+	if not left then return "—" end
+	if left <= 0 then return wonAt and "due" or "—" end
+	if left >= 3600 then
+		return string.format("%dh%02dm", math.floor(left / 3600),
+			math.floor(left % 3600 / 60))
+	end
+	if left >= 60 then return string.format("%dm", math.floor(left / 60)) end
+	return "<1m"
+end
+
 function W.ScrollText(fs, off, visible, total)
 	if not fs then return end
 	off = off or 0

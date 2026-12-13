@@ -53,6 +53,23 @@ return plan, PQ, ui
 """
 
 PANE_CHECKS = {
+    "my auctions cells and won-bid delivery time": r"""
+        GM.Inventory.BidRows = function()
+            return {{ id = 123, status = "won", name = "Copper Ore",
+                wonAt = time() - 1800, remain = 7200, ourBid = 100 }}
+        end
+        GM.MyAuctions.Show()
+        local ui = ui_state(GM.MyAuctions.Refresh)
+        local m, b = ui.mRows[1], ui.bRows[1]
+        local function bounded(fs, stop)
+            return fs:GetWidth() > 0 and fs.wrap == false
+                and fs.points[1].x + fs:GetWidth() <= stop
+        end
+        return b.time:GetText() == "30m"
+            and bounded(m.lot, 420) and bounded(m.time, 760)
+            and bounded(b.our, 300) and bounded(b.cur, 390)
+            and bounded(b.bo, 480) and bounded(b.time, 560)
+    """,
     "overview split ends before the range controls": r"""
         GM.Overview.Show()
         local ui = ui_state(GM.Overview.Refresh)
