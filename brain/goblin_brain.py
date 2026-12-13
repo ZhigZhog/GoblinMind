@@ -3552,9 +3552,9 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 dem = drow and dpredictor.infer(model_scope, drow)
                 if dem:
                     m['demand'] = dem['demand']
-                    # the model's vel is OUR vel — it rides only where
-                    # our vel won the feed race above
-                    if our_vel_won or market_snapshot is not None:
+                    # Live emits only replace a winning book rate.
+                    # Releases prefer the prediction over the fallback.
+                    if our_vel_won or for_release:
                         m['vel'], m['veln'] = dem['vel'], dem['veln']
                         m['velSource'] = 'demand'
             merged[iid] = m

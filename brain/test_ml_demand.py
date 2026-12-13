@@ -55,7 +55,8 @@ class DemandEmitTests(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def emit(self, *, model=None, sell=None, events=None, scope=SCOPE,
-             trained=NOW - 100, lots=None, budget=False, release=True, mbx=None):
+             trained=NOW - 100, lots=None, budget=False, release=True, mbx=None,
+             public_vel=None):
         ledger = ''
         if sell:
             t, q, u = sell
@@ -83,7 +84,10 @@ class DemandEmitTests(unittest.TestCase):
             {'demand': model if model is not None else weights()}, {},
             trained_t=trained)
         self.artifact.write_text(json.dumps(art), encoding='utf-8')
-        tsm = ({scope: {ITEM: {'p': 200, 'mkt': 200, 'hist': 190}}},
+        prior = {'p': 200, 'mkt': 200, 'hist': 190}
+        if public_vel is not None:
+            prior.update(vel=public_vel, tsmVel=public_vel, velSource='tsm')
+        tsm = ({scope: {ITEM: prior}},
                NOW - 60, NOW - 60, 0)
         with patch.object(gb, 'tsm_items', return_value=tsm):
             gb.cmd_book(str(self.feed), [str(self.out)], realm=scope,
@@ -93,13 +97,22 @@ class DemandEmitTests(unittest.TestCase):
         return db['realms'][scope]
 
     def test_demand_fields_emit_with_model(self):
-        row = self.emit()['items'][ITEM]
+        row = self.emit(release=False)['items'][ITEM]
         self.assertEqual(row['demand'],
                          {'u': 10.0, 'e': -1.0, 'p': 100})
         # no side produced a vel, so none is emitted — the model's
         # units/day only rides inside `demand` until our data wins
         self.assertNotIn('vel', row)
         self.assertNotIn('veln', row)
+
+    def test_local_release_demand_replaces_public_fallback_without_a_market_rate(self):
+        for fallback in (12, None):
+            with self.subTest(fallback=fallback):
+                row = self.emit(sell=(NOW - 10, 19, 100),
+                                public_vel=fallback)['items'][ITEM]
+                self.assertEqual(row['demand']['u'], 10)
+                self.assertEqual((row.get('vel'), row.get('veln'), row.get('velSource')),
+                                 (10, 4, 'demand'))
 
     def test_posterior_blends_sale_events(self):
         # confident delta-engine events make our vel win the feed
