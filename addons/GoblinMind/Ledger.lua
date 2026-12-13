@@ -231,6 +231,11 @@ function GM.Ledger.Init()
 		end
 		if coldMail.settled >= coldMail.credit then coldMail = nil end
 	end
+
+	function GM.Ledger.RcblReconciled()
+		if coldMail and coldMail.frozen then coldMail = nil end
+	end
+
 	local function FlushMoney(retries)
 		local now = GetMoney and GetMoney() or 0
 		-- A bid's money can move before its auction-specific acknowledgement.

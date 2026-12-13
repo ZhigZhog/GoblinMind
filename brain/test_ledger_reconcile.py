@@ -218,6 +218,47 @@ class LedgerReconcileTest(unittest.TestCase):
                 print(f"{label} closed receivable / cash / refreshed receivable: {got}", flush=True)
                 self.assertEqual(got, (50, 110, 40))
 
+    def test_cold_seller_receipt_is_not_repaid_after_owned_reconcile(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Inventory"),
+                              OWNED_SETUP + HOOK_SETUP + """
+                    inboxMoney = 10
+                    function GetInboxNumItems() return inboxMoney > 0 and 1 or 0 end
+                    function GetInboxInvoiceInfo() return "seller", nil, nil, inboxMoney end
+                    function GetInboxHeaderInfo() return nil, nil, nil, nil, inboxMoney end
+                    function TakeInboxMoney() end
+                """)
+                got = lua.execute("""
+                    GM.AH.open = false
+                    GoblinMindSettings._money = 100
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { je = { cash = 100, rcbl = 50, ext = -150 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    TakeInboxMoney(1)
+                    GoblinMindSettings._money = 110
+                    fire_event("PLAYER_MONEY")
+                    fire_event("MAIL_CLOSED")
+                    local closed = GM.Ledger.Accounts().rcbl
+                    inboxMoney = 0
+                    GM.AH.open = true
+                    ownedRows[1] = { auctionID = 102, itemID = 123, status = 1,
+                        buyoutAmount = 40, timeLeftSeconds = 60 }
+                    fire_event("OWNED_AUCTIONS_UPDATED")
+                    local candidate = GM.Ledger.Accounts().rcbl
+                    _NOW.t = _NOW.t + 16
+                    run_due()
+                    assert(GM.Ledger._rcblTrusted)
+                    local reconciled = GM.Ledger.Accounts().rcbl
+                    GM.AH.open = false
+                    fire_event("MAIL_SHOW")
+                    fire_event("MAIL_INBOX_UPDATE")
+                    return closed, candidate, reconciled, GM.Ledger.Accounts().rcbl
+                """)
+                print(f"{label} closed / candidate / reconciled / refreshed: {got}", flush=True)
+                self.assertEqual(got, (50, 50, 40, 40))
+
     def test_cold_cash_settles_only_confirmed_seller_mail(self):
         cases = {
             "vendor sale": (110, 50),

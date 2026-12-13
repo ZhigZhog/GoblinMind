@@ -901,6 +901,7 @@ function GM.Inventory.RefreshOwned()
 			and t - rcblArmed >= 15) then
 			rcblArmed, rcblCand = nil
 			GM.Ledger.Adjust("rcbl", pending, "reconcile")
+			if pending < cur and GM.Ledger.RcblReconciled then GM.Ledger.RcblReconciled() end
 			GM.Ledger._rcblTrusted, GM.Ledger._rcblClaim = true, nil
 		elseif rcblCand ~= pending then
 			rcblCand, rcblArmed = pending, t
