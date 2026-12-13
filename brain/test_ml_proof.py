@@ -142,6 +142,38 @@ class PermutationTests(unittest.TestCase):
         self.assertNotIn('priors', perms)
 
 
+    def test_missing_priors_stay_on_unscored_rows(self):
+        w = value_weights(features=FEATURES)
+        for layer in w['first']:            # the net ignores the priors
+            layer[-2:] = [0., 0.]
+        w['last'][0][0] = 5.               # moves, so p50 reads the net
+        v = Predictor(w)
+        rows, targets = self.rows()
+        for _, f in rows[::2]:
+            f[FEATURES.index('hist_ratio')] = None
+        p50s = []
+        for price, f in rows:
+            off = v.log_quantiles(SCOPE, (price, f))
+            p50s.append(price * math.exp(off[1]) if off else None)
+        perms = proof._permutation(v, SCOPE, rows, targets, seed=7)
+        self.assertAlmostEqual(perms['priors'], proof._mae(targets, p50s))
+
+    def test_columns_follow_the_feature_layout(self):
+        # rmkt_ratio without hist_ratio: its contract slot (20) differs
+        # from its FEATURES slot (21), which is what the rows carry
+        w = value_weights(features=[n for n in FEATURES
+                                    if n != 'hist_ratio'])
+        for layer in w['first']:
+            layer[-1] = 1.
+        w['last'][0][0] = 5.
+        v = Predictor(w)
+        rows, targets = self.rows()
+        p50s = [price * math.exp(v.log_quantiles(SCOPE, (price, f))[1])
+                for price, f in rows]
+        perms = proof._permutation(v, SCOPE, rows, targets, seed=7)
+        self.assertNotAlmostEqual(perms['priors'], proof._mae(targets, p50s))
+
+
 class DemandProbeTests(unittest.TestCase):
     def test_posterior_moves_with_sale_evidence(self):
         pts = proof._demand_probe(demand_model.Predictor(demand_weights()))

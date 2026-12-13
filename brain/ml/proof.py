@@ -33,7 +33,7 @@ import demand_model                               # noqa: E402
 from ml import dataset                            # noqa: E402
 from ml.backtest import (calibration_split, evaluate, examples,
                          split, tsm_snapshot)     # noqa: E402
-from value_model import OPTIONAL, Predictor       # noqa: E402
+from value_model import FEATURES, OPTIONAL, Predictor  # noqa: E402
 
 SAMPLE_CAP = 30000       # held-out rows per metric — deterministic
                          # stride sampling keeps it representative
@@ -108,17 +108,22 @@ def _permutation(predictor, scope, rows, targets, seed):
         'priors': [n for n in names if n in OPTIONAL],
     }
     rng = random.Random(seed)
+    # shuffle only among rows the net scores, so every family's MAE
+    # covers the same rows as the model's (a missing optional prior
+    # moved onto a scored row would drop it from the comparison)
+    scored = [j for j, row in enumerate(rows)
+              if predictor.log_quantiles(scope, row) is not None]
     out = {}
     for gname, cols in groups.items():
-        cols = [names.index(c) for c in cols if c in names]
-        if len(rows) < 2 or not cols:
+        cols = [FEATURES.index(c) for c in cols if c in names]
+        if len(scored) < 2 or not cols:
             continue
         feats = [list(f) for _, f in rows]
-        order = list(range(len(rows)))
         for c in cols:
+            order = list(scored)
             rng.shuffle(order)
             col = [feats[j][c] for j in order]
-            for j, v in enumerate(col):
+            for j, v in zip(scored, col):
                 feats[j][c] = v
         p50s = []
         for (price, _), features in zip(rows, feats):
