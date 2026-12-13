@@ -164,6 +164,37 @@ class LedgerReconcileTest(unittest.TestCase):
                     basis = 20000 if merchant_opened else 0
                     self.assertEqual(got, (basis, basis, 870000))
 
+    def test_cold_planned_vendor_buy_preserves_measured_cost(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Vendoring"), HOOK_SETUP + """
+                    SlashCmdList = {}
+                    _NAME = "Tester"
+                    function GetRealmName() return "Realm" end
+                    function GetMerchantItemLink() return "|Hitem:123|h[Test item]|h" end
+                    function GetMerchantItemInfo() return nil, nil, 20000, 1 end
+                    function GetMerchantItemMaxStack() return 1 end
+                    function BuyMerchantItem() GoblinMindSettings._money = 880000 end
+                """)
+                got = lua.execute("""
+                    GoblinMindSettings._money = 900000
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { je = { cash = 1000000, ext = -1000000 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    fire_event("MERCHANT_SHOW")
+                    GM.MerchantBuy(1, 1)
+                    assert(GM.Ledger.Pending().buys == 1)
+                    fire_event("PLAYER_MONEY")
+                    for _ = 1, 2 do
+                        _NOW.t = _NOW.t + 1
+                        run_due()
+                    end
+                    return GM.Ledger.Basis(123), GM.Ledger.Accounts().cash
+                """)
+                print(f"{label} planned cold vendor buy: {got}", flush=True)
+                self.assertEqual(got, (20000, 880000))
+
     def test_buyout_before_first_money_event(self):
         for label, runtime in RUNTIMES:
             with self.subTest(runtime=label):
