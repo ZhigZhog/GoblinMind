@@ -9,6 +9,46 @@ local _, GM = ...
 local W, LT = LibStub("GoblinUI-1.0"):NewWidgetBackend(GM)
 GM.Widgets = W
 
+function W.TextWidth(fs)
+	return (fs.GetUnboundedStringWidth or fs.GetStringWidth)(fs)
+end
+
+function W.FitText(fs, text, width)
+	width = width or fs:GetWidth()
+	fs:SetText(text)
+	if text == "" or W.TextWidth(fs) <= width then return end
+
+	local ends, colored, i = {}, false, 1
+	while i <= #text do
+		local token = text:sub(i, i + 1)
+		if token == "|c" and text:sub(i + 2, i + 9):match("^%x%x%x%x%x%x%x%x$") then
+			colored, i = true, i + 10
+		elseif token == "|r" then
+			colored, i = false, i + 2
+		else
+			local b = text:byte(i)
+			i = i + (token == "||" and 2
+				or b >= 240 and 4 or b >= 224 and 3 or b >= 192 and 2 or 1)
+			ends[#ends + 1] = { i - 1, colored }
+		end
+	end
+	local best, lo, hi = "…", 1, #ends
+	fs:SetText(best)
+	if W.TextWidth(fs) > width then fs:SetText("") return end
+	while lo <= hi do
+		local mid = math.floor((lo + hi) / 2)
+		local e = ends[mid]
+		local candidate = text:sub(1, e[1]) .. (e[2] and "|r" or "") .. "…"
+		fs:SetText(candidate)
+		if W.TextWidth(fs) <= width then
+			best, lo = candidate, mid + 1
+		else
+			hi = mid - 1
+		end
+	end
+	fs:SetText(best)
+end
+
 function W.FieldLabel(parent, text, x, y, width)
 	local fs = GM.MakeFontString(parent, GM.FONT, 10, "text")
 	fs:SetPoint("TOPLEFT", x or 12, -y)

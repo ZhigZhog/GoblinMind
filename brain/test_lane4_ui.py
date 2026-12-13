@@ -8,16 +8,19 @@ from lupa import lua51, luajit21
 from test_lkeys import MIND, SETUP, UI, read
 
 
-def make_runtime(runtime, ref):
+def make_runtime(runtime, ref, measure=None):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     for name in ("wow_stub.lua", "ui_frames.lua"):
         lua.execute(read(f"brain/sim/{name}"))
     lua.globals().record_missing = lambda key: None
+    lua.globals().measure_text = measure or (lambda fs:
+        len(plain(fs.GetText(fs))) * (fs.fontSize or 10) * 0.55)
     lua.execute(SETUP)
     lua.execute("""
         local methods = getmetatable(CreateFrame('Frame')).__index
         function methods:SetTextHeight(height) self.fontSize = height end
         function methods:SetWordWrap(wrap) self.wrap = wrap end
+        function methods:SetMaxLines(lines) self.maxLines = lines end
     """)
     ui_files = re.findall(r'<Script file="([^"]+)"', read(UI + "embeds.xml", ref))
     mind_files = [line for line in read(MIND + "GoblinMind.toc", ref).splitlines()
@@ -26,9 +29,21 @@ def make_runtime(runtime, ref):
         for name in files:
             path = root + name.replace("\\", "/")
             args = ("GoblinMind", lua.globals().GM) if root == MIND else ()
+            if name == "PlanQueue.lua":
+                lua.execute("""
+                    local L = GM.L
+                    GM.L = function(key)
+                        if key == "reset signal" then return "potential reset signal" end
+                        return L(key)
+                    end
+                """)
             lua.execute(read(path, ref), *args, name="@" + path)
     lua.execute('fire_event("ADDON_LOADED", "GoblinMind")')
     return lua
+
+
+def plain(text):
+    return re.sub(r"\|c[0-9a-fA-F]{8}|\|r", "", text)
 
 
 EXECUTE_PLAN = r"""
@@ -50,6 +65,51 @@ local ui = ui_state(refresh)
 ui.skip:Click()
 ui.skip:Click()
 return plan, PQ, ui
+"""
+
+PLAN_SIGNAL = r"""
+local PQ = GM.PlanQueue
+PQ.itemID = 123
+PQ.ctx = {entry = {reset = {below = 27598, gap = 389901129}}}
+PQ.Refresh()
+"""
+
+AUCTION_STRESS = r"""
+GM.Inventory.MineRows = function()
+    return {{ id = 123, name = "Copper Ore", unit = 93761929299, qty = 500 }}
+end
+GM.Inventory.BidRows = function()
+    return {{ id = 123, status = "won", name = "Copper Ore", wonAt = time() - 1800,
+        remain = 7200, ourBid = 15161561992999, curBid = 18161561988888, buyout = 21161561977777 },
+        { id = 123, name = "Copper Ore", ourBid = 100 }}
+end
+GM.MyAuctions.Show()
+local ui = ui_state(GM.MyAuctions.Refresh)
+return ui.mRows[1], ui.bRows[1], ui.bRows[2]
+"""
+
+WEALTH_STRESS = r"""
+GM.Overview.Show()
+local ui = ui_state(GM.Overview.Refresh)
+GetMoney = function() return 982474123498 end
+GM.Inventory.HeldValue = function() return 182340789900 end
+GM.Inventory.PostedValue = function() return 670803410999 end
+GM.Inventory.OwnedAt = function() return time() - 5600 end
+GM.Ledger.Accounts = function()
+    return { rcbl = 40880999999, dep = 12345235000, posted = 0, pnl = 0 }
+end
+GM.Overview.RefreshChart()
+return ui
+"""
+
+GROUPS_STRESS = r"""
+GM.GroupsUI.Show()
+local row = ui_state(GM.GroupsUI.Refresh).memRows[1]
+row.name:SetText("Copper Ore")
+row.sub:SetText("A very long subtitle marking the purpose of this group’s explicit member row\n|cffff5cceSECOND LINE — must not show|r")
+row.vel:SetText("999")
+row:Show()
+return row
 """
 
 PANE_CHECKS = {
@@ -173,7 +233,43 @@ def run(runtime, label, ref):
         ok = bool(lua.execute(scenario))
         print(f"{'PASS' if ok else 'FAIL'} {label}: {name}")
         pane_results.append(ok)
-    return passed and ranged and listing and bounded and all(pane_results)
+
+    lua.execute(PLAN_SIGNAL)
+    signal_label, signal = ui.statLabel["reset signal"], ui.statText["reset signal"]
+    signal_text = plain(signal.GetText(signal))
+    label_text = signal_label.GetText(signal_label)
+    label_fits = (label_text == "potential reset signal"
+                  and signal_label.GetStringWidth(signal_label) <= signal_label.GetWidth(signal_label))
+    signal_fits = fits_with_ellipsis(signal)
+    row = lua.execute(GROUPS_STRESS)
+    top, right = row.sub.points[1], row.sub.points[2]
+    groups_fit = (row.sub.maxLines == 1 and row.sub.wrap is False
+                  and top.point == "TOPLEFT"
+                  and right.point == "TOPRIGHT" and right.y == top.y + row.GetHeight(row) / 2
+                  and 0 < row.sub.GetHeight(row.sub) <= row.GetHeight(row) + top.y)
+    lot, bid, short = lua.execute(AUCTION_STRESS)
+    auction_values = (lot.unit, lot.lot, bid.our, bid.cur, bid.bo)
+    auctions_fit = all(map(fits_with_ellipsis, auction_values)) and plain(short.our.GetText(short.our)) == "1s 0c"
+    overview = lua.execute(WEALTH_STRESS)
+    cutoff = overview.chart.GetWidth(overview.chart) + overview.winSegs[1].points[1].x - overview.winSegs[1].GetWidth(overview.winSegs[1]) - 10
+    split_width = cutoff - (20 + overview.kpiTotal.GetStringWidth(overview.kpiTotal))
+    split_fit = fits_with_ellipsis(overview.kpiSplit, split_width)
+    extra = {
+        f"SIGNAL label {label_text!r}, full label fits={label_fits}; value {signal_text!r}": label_fits and signal_fits,
+        f"GROUPS subtitle within 22px row: max lines={row.sub.maxLines}, height={row.sub.GetHeight(row.sub)}": groups_fit,
+        f"MY AUCTIONS unit/lot/bids: {[plain(fs.GetText(fs)) for fs in auction_values]!r}": auctions_fit,
+        f"OVERVIEW wealth split: {plain(overview.kpiSplit.GetText(overview.kpiSplit))!r}": split_fit,
+    }
+    for name, ok in extra.items():
+        print(f"{'PASS' if ok else 'FAIL'} {label}: {name}")
+    return passed and ranged and listing and bounded and all(pane_results) and all(extra.values())
+
+
+def fits_with_ellipsis(fs, width=None):
+    text = fs.GetText(fs)
+    return (plain(text).endswith("…") and fs.GetStringWidth(fs) <=
+            (fs.GetWidth(fs) if width is None else width)
+            and text.count("|c") == text.count("|r"))
 
 
 if __name__ == "__main__":

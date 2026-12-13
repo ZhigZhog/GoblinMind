@@ -88,6 +88,17 @@ local PAD, GAP = 10, 8
 local WIN_W = 768
 local LEFT_W = 464
 local STATS_W = WIN_W - 2 * PAD - GAP - LEFT_W
+local STAT_ROW_W = STATS_W - 20 - GAP
+
+local function SetStatLabel(label, value, text)
+	local W = GM.Widgets
+	label:SetText(text)
+	local width = math.max(105, math.ceil(W.TextWidth(label)))
+	width = math.min(width, math.floor(STAT_ROW_W * 2 / 3))
+	label:SetWidth(width)
+	value:SetWidth(STAT_ROW_W - width)
+	W.FitText(label, text, width)
+end
 
 local function BuildStats(parent)
 	ui.statText = {}
@@ -99,7 +110,7 @@ local function BuildStats(parent)
 		h:SetWidth(STATS_W - 16)
 		h:SetJustifyH("LEFT")
 		h:SetWordWrap(false)
-		h:SetText(sec[1])
+		GM.Widgets.FitText(h, sec[1])
 		y = y - 15
 		for i, rowDef in ipairs(sec[2]) do
 			local key = rowDef[1]
@@ -112,17 +123,15 @@ local function BuildStats(parent)
 			end
 			local lab = GM.MakeFontString(parent, GM.FONT, 11, "textDim")
 			lab:SetPoint("TOPLEFT", 10, y - 4)
-			lab:SetWidth(105)
 			lab:SetJustifyH("LEFT")
 			lab:SetWordWrap(false)
-			lab:SetText(rowDef[2])
 			ui.statLabel[key] = lab
 			local val = GM.MakeFontString(parent, GM.FONT_MED, 11, "text")
 			val:SetPoint("TOPRIGHT", -10, y - 4)
-			val:SetWidth(STATS_W - 20 - 105 - GAP)
 			val:SetJustifyH("RIGHT")
 			val:SetWordWrap(false)
 			ui.statText[key] = val
+			SetStatLabel(lab, val, rowDef[2])
 			y = y - rowH
 		end
 		y = y - 9
@@ -132,7 +141,7 @@ local function BuildStats(parent)
 	hint:SetWidth(STATS_W - 20)
 	hint:SetJustifyH("LEFT")
 	hint:SetWordWrap(false)
-	hint:SetText(GM.L("drop · shift-click · /goblin [link]"))
+	GM.Widgets.FitText(hint, GM.L("drop · shift-click · /goblin [link]"))
 	ui.statHint = hint
 end
 
@@ -2167,7 +2176,7 @@ function PQ.Refresh(vm)
 	-- stats column
 	local market = vm.market
 	local p = (entry and entry.p) or market
-	local function set(k, v) ui.statText[k]:SetText(v or "") end
+	local function set(k, v) GM.Widgets.FitText(ui.statText[k], v or "") end
 	local function pct(a, b)
 		if not (a and b and b > 0) then return nil end
 		local d = (a - b) / b * 100
@@ -2191,7 +2200,8 @@ function PQ.Refresh(vm)
 	set("sells/day", entry and entry.vel and (entry.vel >= 1000
 		and format("%.0fk", entry.vel / 1000) or tostring(entry.vel)))
 	local obsSrc = entry and entry._src
-	ui.statLabel["listed"]:SetText(obsSrc == "book" and GM.L("listed · live")
+	SetStatLabel(ui.statLabel["listed"], ui.statText["listed"],
+		obsSrc == "book" and GM.L("listed · live")
 		or obsSrc == "mesh" and GM.L("listed · mesh") or GM.L("listed · saved"))
 	set("listed", entry and entry.sup and tostring(entry.sup))
 	local rs = entry and entry.reset
