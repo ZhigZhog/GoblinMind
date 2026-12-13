@@ -543,6 +543,9 @@ class PackageReleaseTests(unittest.TestCase):
     def test_package_refuses_backend_shm(self):
         self.assert_private_addon_file_refused("goblin_backend.db-shm")
 
+    def test_package_refuses_backend_journal(self):
+        self.assert_private_addon_file_refused("goblin_backend.db-journal")
+
 
 if __name__ == "__main__":
     unittest.main()
