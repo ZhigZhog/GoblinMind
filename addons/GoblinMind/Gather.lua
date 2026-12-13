@@ -348,6 +348,89 @@ local function PosNow()
 	return p
 end
 
+-- overlay/HUD settings live on db.mm (shared with minimap layer toggles)
+local function MM()
+	db.mm = db.mm or {}
+	return db.mm
+end
+
+function G.OverlayPref(k)
+	return MM()[k]
+end
+
+function G.SetOverlayPref(k, v)
+	MM()[k] = v
+end
+
+-- live player pose for views (HUD): world yards, map-derived continent,
+-- mapID, and facing angle in radians
+function G.PlayerPose()
+	local ok, n, w, _, c = pcall(UnitPosition, "player")
+	if not ok or type(n) ~= "number" or n == 0 then return nil end
+	local mapID
+	if C_Map and C_Map.GetBestMapForUnit then
+		local okM, m = pcall(C_Map.GetBestMapForUnit, "player")
+		if okM then mapID = m end
+	end
+	-- 4th return is the instance id on Forever — the map's
+	-- continent is what record c-gates compare against
+	c = (mapID and GM.MapCont and GM.MapCont(mapID)) or c
+	local facing = GetPlayerFacing and GetPlayerFacing() or nil
+	return n, w, c, mapID, facing
+end
+
+-- record world position, memoized onto the record inside the model
+function G.NodeWorldPos(nd, map)
+	if not nd then return nil end
+	local n, w = nd.n, nd.w
+	if not (n and w) and nd.x and nd.y and (nd.map or map) then
+		n, w = GM.WorldPos(nd.map or map, nd.x, nd.y)
+		if n and w then nd.n, nd.w = n, w end
+	end
+	return n, w
+end
+
+-- active node-layer signature for HUD rescan invalidation
+function G.NodeLayerSig()
+	local set = MM()
+	local sig = ""
+	for _, k in ipairs(G.KINDS or {}) do
+		local def = G.KindDefs[k]
+		if def and def.node and set[k] ~= false then
+			sig = sig .. k .. ","
+		end
+	end
+	return sig
+end
+
+-- full walk over db.nodes: continent-gated and radius-culled;
+-- heals continent and memoizes world coords inside the model
+function G.NearbyNodes(n, w, c, radius)
+	local set = MM()
+	local out = {}
+	local lim2 = radius * radius
+	for map, list in pairs(db.nodes or {}) do
+		for _, nd in ipairs(list) do
+			local k = nd.kind
+			local def = k and G.KindDefs[k]
+			if def and def.node and set[k] ~= false then
+				local nn, ww = G.NodeWorldPos(nd, map)
+				if nn and ww then
+					GM.HealCont(nd)
+					if (nd.c or c) == c then
+						local dn, dw = nn - n, ww - w
+						if dn * dn + dw * dw <= lim2 then
+							out[#out + 1] = { nd = nd, map = map,
+								n = nn, w = ww }
+						end
+					end
+				end
+			end
+		end
+	end
+	return out
+end
+
 -- yards between two recorded positions; world coords win, else map
 -- distance scaled by a zone-size fallback (honest approximation —
 -- terrain detours aren't modeled)
