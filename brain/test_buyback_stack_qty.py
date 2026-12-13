@@ -35,7 +35,7 @@ GM.Widgets = {
 	-- W.FitCount mirror (real impls live in Widgets.lua)
 	FitCount = function(panel, top, rowH, fallback, bottom)
 		local h = (type(panel) == 'table' and panel.GetHeight and panel:GetHeight()) or 0
-		if h <= 0 then return fallback end
+		if type(h) ~= "number" or h <= 0 then return fallback end
 		return math.max(0, math.floor((h - top - (bottom or 8)) / rowH))
 	end,
 	Tooltip = function() end,
