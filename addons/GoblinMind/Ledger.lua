@@ -305,6 +305,7 @@ function GM.Ledger.Init()
 			local requested = SellerMailMoney(index)
 			if requested > 0 then
 				if coldMail then
+					coldMail.cash = math.min(coldMail.cash, GetMoney() - coldMail.credit)
 					coldMail.requested = math.min(coldMail.inbox, coldMail.requested + requested)
 					receipt = coldMail
 				else

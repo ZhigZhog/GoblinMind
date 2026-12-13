@@ -271,6 +271,54 @@ class LedgerReconcileTest(unittest.TestCase):
                     print(f"{label} closed, {delay}s PLAYER_MONEY={money_event}: {got}", flush=True)
                     self.assertEqual(got, (50, 110, 40, "mail"))
 
+    def test_open_all_after_closed_partial_receipt_and_spend(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Inventory"),
+                              OWNED_SETUP + HOOK_SETUP + """
+                    inbox = { 10, 15 }
+                    function GetInboxNumItems() return #inbox end
+                    function GetInboxInvoiceInfo() return "seller" end
+                    function GetInboxHeaderInfo(i) return nil, nil, nil, nil, inbox[i] end
+                    function AutoLootMailItem() end
+                """)
+                got = lua.execute("""
+                    GoblinMindSettings._money = 100
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { je = { cash = 100, rcbl = 50, ext = -150 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    local function Tick(n)
+                        for _ = 1, n do
+                            _NOW.t = _NOW.t + 0.1
+                            run_due()
+                        end
+                    end
+                    AutoLootMailItem(1)
+                    AutoLootMailItem(2) -- second request does not pay yet
+                    fire_event("MAIL_CLOSED")
+                    Tick(5)
+                    GoblinMindSettings._money = 110
+                    Tick(14) -- nudge sees the eventless first payment
+                    table.remove(inbox, 1)
+                    fire_event("MAIL_SHOW")
+                    fire_event("MAIL_INBOX_UPDATE")
+                    local first = GM.Ledger.Accounts().rcbl
+                    GoblinMindSettings._money = 107
+                    fire_event("PLAYER_MONEY")
+                    Tick(5)
+                    AutoLootMailItem(1) -- retry the remaining seller message
+                    GoblinMindSettings._money = 122
+                    fire_event("PLAYER_MONEY")
+                    table.remove(inbox, 1)
+                    fire_event("MAIL_INBOX_UPDATE")
+                    Tick(20)
+                    local acct = GM.Ledger.Accounts()
+                    return first, acct.cash, acct.rcbl
+                """)
+                print(f"{label} closed partial / cash / remaining receivable: {got}", flush=True)
+                self.assertEqual(got, (40, 122, 25))
+
     def test_cold_seller_receipt_survives_mail_close(self):
         for label, runtime in RUNTIMES:
             with self.subTest(runtime=label):
