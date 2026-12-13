@@ -218,7 +218,8 @@ advance(4.0)
 check("ShopMore still pages when a search is queued behind it", moreCalls, 1)
 check("Queued search behind ShopMore also dispatches", followSearchRan, true)
 
--- 2. BrowseStep and its 4s retry must wait on GM.AH.Dispatch readiness gate
+-- 2. BrowseStep and its 4s retry must wait on GM.AH.Dispatch readiness gate,
+--    and the 4s watchdog must start at actual send, not enqueue
 ready = false
 moreCalls = 0
 GM.AH.shop.paging = nil
@@ -228,8 +229,10 @@ check("BrowseStep holds RequestMoreBrowseResults while throttled", moreCalls, 0)
 advance(4.1)
 check("BrowseStep 4s retry holds RequestMoreBrowseResults while throttled", moreCalls, 0)
 ready = true
-advance(4.0)
-check("BrowseStep dispatches RequestMoreBrowseResults once ready", moreCalls >= 1, true)
+advance(3.9)
+check("BrowseStep sends once and does not retry before 4s after actual send", moreCalls, 1)
+advance(0.5)
+check("BrowseStep retries after full 4s response window elapses", moreCalls, 2)
 GM.AH.browse = nil
 
 -- 3. DumpRows ReplicateItems must wait on GM.AH.Dispatch readiness gate

@@ -2104,10 +2104,24 @@ function GM.AH.OnBrowseResults()
 		FinishBrowse(b)
 	else
 		-- request the next page through the FIFO dispatcher so the
-		-- readiness check and 1.5s spacing apply; retry once after 4s
-		-- if the ADDED event never comes
+		-- readiness check and 1.5s spacing apply; arm the 4s retry
+		-- watchdog only once the request actually transmits
 		local mySeen = b.seen
-		local function reqMore()
+		local reqMore
+		local function watch()
+			if GM.AH.browse ~= b or b.seen ~= mySeen then return end
+			b.tries = b.tries + 1
+			if b.tries <= 3 then
+				reqMore()
+			else
+				-- keep the partial book — hundreds of priced items
+				-- beat throwing the whole build away
+				GM.PlanQueue.ScanStatus(GM.CC("warn") ..
+					format("scan stalled at %d items — keeping partial book|r", mySeen))
+				FinishBrowse(b)
+			end
+		end
+		reqMore = function()
 			GM.AH.Dispatch("browse", function()
 				if GM.AH.browse ~= b or b.seen ~= mySeen then return end
 				if C_AuctionHouse.HasFullBrowseResults
@@ -2116,23 +2130,10 @@ function GM.AH.OnBrowseResults()
 					return
 				end
 				pcall(C_AuctionHouse.RequestMoreBrowseResults)
+				GM.Time.After(4, watch)
 			end)
 		end
 		reqMore()
-		GM.Time.After(4, function()
-			if GM.AH.browse == b and b.seen == mySeen then
-				b.tries = b.tries + 1
-				if b.tries <= 3 then
-					reqMore()
-				else
-					-- keep the partial book — hundreds of priced items
-					-- beat throwing the whole build away
-					GM.PlanQueue.ScanStatus(GM.CC("warn") ..
-						format("scan stalled at %d items — keeping partial book|r", mySeen))
-					FinishBrowse(b)
-				end
-			end
-		end)
 	end
 end
 
