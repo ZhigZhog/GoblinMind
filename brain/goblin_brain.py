@@ -3425,7 +3425,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 if recent: recent = min(recent, _cap)
             ds = dstats.get(iid) or {}
             market_vel = ds.get('vel')
-            ledger_vel = vel.get(scope, {}).get(iid)
+            ledger_vel = None if for_release else vel.get(scope, {}).get(iid)
             items[iid] = {
                 'mb': e.get('mb'),
                 'mbx': None if e.get('mbx') == -1 else e.get('mbx'),
@@ -3439,7 +3439,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 'rsalep': ds.get('rsalep'),
                 'veln': ds.get('veln'),
                 # market-wide delta velocity wins; personal ledger
-                # rate remains when the delta engine has no window yet
+                # rate remains on live emits when the delta engine has no window yet
                 'vel': market_vel or ledger_vel,
                 'velSource': 'market' if market_vel else 'ledger' if ledger_vel else None,
                 'expn': fails.get(scope, {}).get(iid),
