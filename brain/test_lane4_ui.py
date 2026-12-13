@@ -53,6 +53,11 @@ return plan, PQ, ui
 """
 
 PANE_CHECKS = {
+    "groups member subtitle is one line": r"""
+        GM.GroupsUI.Show()
+        local row = ui_state(GM.GroupsUI.Refresh).memRows[1]
+        return row.sub.wrap == false
+    """,
     "writ price, crafter, status and age cells": r"""
         GM.WritsUI.Build(UIParent)
         local ui = ui_state(GM.WritsUI.Paint)

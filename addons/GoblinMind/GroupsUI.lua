@@ -50,6 +50,7 @@ local function ItemRow(parent, w)
 	row.sub:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -1)
 	row.sub:SetPoint("RIGHT", row.vel, "LEFT", -8, 0)
 	row.sub:SetJustifyH("LEFT")
+	row.sub:SetWordWrap(false)
 	-- right text lives in the vel slot — shift it clear of the x
 	row.vel:ClearAllPoints()
 	row.vel:SetPoint("RIGHT", -18, 0)
