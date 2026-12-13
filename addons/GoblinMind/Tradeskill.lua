@@ -138,6 +138,24 @@ function T.ReqSkill(spellID, fallback)
 	return nil
 end
 
+-- specialization gate for a recipe spell: returns (specID, specName, known)
+-- when emitted skillBands carries a specialization requirement (e.g. Goblin
+-- Engineer 20222 on Goblin Rocket Boots 8895), or nil when none. known is
+-- true/false when the client exposes IsSpellKnown/IsPlayerSpell, else nil.
+function T.SpecReq(spellID)
+	local b = T.Bands(spellID)
+	if not (b and b.spec) then return nil end
+	local fn = IsSpellKnown or IsPlayerSpell
+		or (C_Spell and C_Spell.IsSpellKnown)
+		or (C_SpellBook and C_SpellBook.IsSpellKnown)
+	local known
+	if fn then
+		local ok, v = pcall(fn, b.spec)
+		if ok then known = v and true or false end
+	end
+	return b.spec, b.specName or ("specialization " .. tostring(b.spec)), known
+end
+
 -- ======================== profession state =======================
 local function PackSlots(...)
 	return { n = select("#", ...), ... }
