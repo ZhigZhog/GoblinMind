@@ -216,38 +216,75 @@ class Lane2DuplicationTest(unittest.TestCase):
                 )
                 self.assertEqual(got, (9, 9, 2, 2, 0, 0, 8, 8))
 
-    def test_queue_missing_low_purse_does_not_loop_per_wave(self):
+    def test_queue_missing_low_purse_split_batch_parity_and_single_catalog_scan(self):
         probe = r"""
-        local countCalls = 0
-        local origCount = GM.Inventory.Count
-        GM.Inventory.Count = function(id)
-            countCalls = countCalls + 1
-            return origCount(id)
+        -- 1) Split-batch C.Economics parity:
+        -- Raw mat 10 costs 10c; subcraft 100 makes 1x item 11 from 12x item 10 (fullCost=120c > buyU=100c).
+        -- With 3x item 10 in bags, 1-craft wave has effCost = (12-3)*10 = 90c < 100c (subcrafts 11),
+        -- whereas a 4-craft consolidated batch has effCost = floor((48-3)*10/4) = 112c >= 100c (buys 11).
+        purse = 1
+        stock = { [10] = { bags = 3 } }
+        GoblinMindCrafting = {
+            recipes = {
+                [100] = { itemID = 11, numMade = 1, mats = { { id = 10, qty = 12 } } },
+                [101] = { itemID = 99, numMade = 1, mats = { { id = 11, qty = 1 } } },
+            },
+            queue = { [101] = 4 },
+            queueOrder = { 101 },
+        }
+        local mSplit = GM.Crafting.QueueMissing()
+        assert(GM.Crafting.QueueEmit())
+        local bSplit = {}
+        for _, s in ipairs(plan.steps) do
+            if (s.kind == "buy" or s.kind == "vendbuy") and s.itemID then
+                bSplit[s.itemID] = (bSplit[s.itemID] or 0) + s.qty
+            end
+        end
+
+        -- 2) Single catalog scan across 60 low-purse waves:
+        local dummyCount = 200
+        local recipes = { [101] = { itemID = 99, mats = { { id = 10, qty = 2 } } } }
+        for i = 1, dummyCount do
+            recipes[1000 + i] = { itemID = 5000 + i, mats = { { id = 10, qty = 1 } } }
+        end
+        local recipeScans = 0
+        local origNext = next
+        next = function(t, k)
+            if t == recipes then recipeScans = recipeScans + 1 end
+            return origNext(t, k)
         end
         purse = 1
         stock = { [10] = { bags = 2 } }
         GoblinMindCrafting = {
-            recipes = { [101] = { itemID = 99, mats = { { id = 10, qty = 2 } } } },
+            recipes = recipes,
             queue = { [101] = 60 },
             queueOrder = { 101 },
         }
-        local missing = GM.Crafting.QueueMissing()
-        local calls = countCalls
+        local mLow = GM.Crafting.QueueMissing()
+        next = origNext
         assert(GM.Crafting.QueueEmit())
-        local bought = 0
+        local bLow = 0
         for _, s in ipairs(plan.steps) do
             if s.itemID == 10 and (s.kind == "buy" or s.kind == "vendbuy") then
-                bought = bought + s.qty
+                bLow = bLow + s.qty
             end
         end
-        return missing[10] or 0, bought, calls
+        return mSplit[10] or 0, bSplit[10] or 0,
+               mSplit[11] or 0, bSplit[11] or 0,
+               mLow[10] or 0, bLow, recipeScans
         """
         for name, runtime in RUNTIMES:
             with self.subTest(runtime=name):
-                miss, bought, calls = craft_runtime(runtime).execute(probe)
-                print(f"{name}: low_purse(missing={miss}, bought={bought}, inv_calls={calls})")
-                self.assertEqual((miss, bought), (118, 118))
-                self.assertLessEqual(calls, 5, "QueueMissing should stay O(entries), not O(waves)")
+                ms10, bs10, ms11, bs11, mlow, blow, scans = craft_runtime(runtime).execute(probe)
+                print(
+                    f"{name}: split(raw={ms10}/{bs10}, interm={ms11}/{bs11}) "
+                    f"low_purse(missing={mlow}/{blow}, recipe_scans={scans})"
+                )
+                self.assertEqual((ms10, bs10, ms11, bs11), (45, 45, 0, 0))
+                self.assertEqual((mlow, blow), (118, 118))
+                self.assertLessEqual(
+                    scans, 205, "shared recipeIndex should scan catalog at most once across 60 waves"
+                )
 
     def test_fitcount_all_13_mirrors_match_canonical_guards(self):
         bodies = []

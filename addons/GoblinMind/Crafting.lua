@@ -1248,7 +1248,7 @@ end
 -- C.Economics' effCost, the single math path). Returns the aggregated
 -- coverage map, craft order (subs before dependents), sub-craft
 -- counts, and the queued-entry index.
-local function ResolveSources(entries, sharedStock)
+local function ResolveSources(entries, sharedStock, recipeIndex)
 	local agg = {}        -- itemID → {fetch,alt,buy} across everything
 	local craftOrder = {} -- recipeIDs, subs appended before dependents
 	local orderSet = {}
@@ -1298,7 +1298,9 @@ local function ResolveSources(entries, sharedStock)
 	end
 
 	local recipes = GoblinMindCrafting.recipes
-	local recipeByOutput, lastRecipeID, indexed = {}, nil, false
+	local recipeByOutput = recipeIndex and recipeIndex.byOutput or {}
+	local lastRecipeID = recipeIndex and recipeIndex.last or nil
+	local indexed = recipeIndex and recipeIndex.done or false
 	local function FindRecipe(itemID)
 		local cached = recipeByOutput[itemID]
 		if cached then return cached, recipes[cached] end
@@ -1310,11 +1312,13 @@ local function ResolveSources(entries, sharedStock)
 				recipeByOutput[output] = rid
 				if output == itemID then
 					lastRecipeID = rid
+					if recipeIndex then recipeIndex.last = lastRecipeID end
 					return rid, r
 				end
 			end
 		end
 		indexed = true
+		if recipeIndex then recipeIndex.done = true end
 	end
 
 	-- satisfy `need` units of itemID: craft when cheaper, else buy
@@ -1456,10 +1460,10 @@ local function RouteSteps(steps, projected)
 	return out
 end
 
-local function BuildPlanSteps(entries, sharedStock)
+local function BuildPlanSteps(entries, sharedStock, recipeIndex)
 	local steps = {}
 	local agg, craftOrder, subCrafts, queuedQty, bagged, bagBase =
-		ResolveSources(entries, sharedStock)
+		ResolveSources(entries, sharedStock, recipeIndex)
 	local function Baseline(id)
 		return bagBase and bagBase[id] or GM.BagCount(id)
 	end
@@ -1531,13 +1535,13 @@ end
 -- which is the "plan ate the bank" failure. The post unit is
 -- provisional: segments run hours apart, so the executor reprices at
 -- the click (`reprice`) through the post-scan decision.
-local function EmitCraftSegment(steps, stock, e, qty)
+local function EmitCraftSegment(steps, stock, e, qty, recipeIndex)
 	local r = GoblinMindCrafting.recipes[e.recipeID]
 	for _, st in ipairs(BuildPlanSteps({ {
 		recipeID = e.recipeID, qty = qty,
 		itemID = r and r.itemID,
 		name = r and r.name, prof = r and r.prof } },
-		stock)) do
+		stock, recipeIndex)) do
 		tinsert(steps, st)
 	end
 	if r and r.itemID then
@@ -1580,18 +1584,16 @@ end
 -- the next batch — sales between waves are what replenish the gold
 -- the next wave spends. The purse is cash + settled-sale mail on the
 -- way (both collectible inside the route).
-local function EmitChunked(steps, stock, e, qty)
+local function EmitChunked(steps, stock, e, qty, recipeIndex)
 	local purse = (GetMoney and GetMoney() or 0)
 		+ (GM.Model.Receivable and GM.Model.Receivable() or 0)
 	local left = qty or e.qty
+	local per = CostPerCraft(GoblinMindCrafting.recipes[e.recipeID])
+	local maxBatch = per > 0 and max(1, floor(purse / per)) or nil
+	recipeIndex = recipeIndex or { byOutput = {} }
 	while left > 0 do
-		local batch = left
-		local per = CostPerCraft(
-			GoblinMindCrafting.recipes[e.recipeID])
-		if per > 0 then
-			batch = min(left, max(1, floor(purse / per)))
-		end
-		EmitCraftSegment(steps, stock, e, batch)
+		local batch = maxBatch and min(left, maxBatch) or left
+		EmitCraftSegment(steps, stock, e, batch, recipeIndex)
 		left = left - batch
 	end
 end
@@ -2210,16 +2212,14 @@ function C.QueueList()
 	return out
 end
 
--- side-effect-free queue projection shared by QueueMissing and QueueEmit:
+-- side-effect-free wave projection shared by QueueMissing and QueueEmit:
 -- sequenced queues keep level-plan order (with unlearned TRAIN notes) and
--- plain queues run over carried stock. QueueEmit passes chunked=true to
--- split each entry into purse-bounded buy→craft→post waves; QueueMissing
--- passes chunked=false so repaints with a low purse stay O(entries) while
--- summing the exact same total buy/vendbuy quantities.
-local function BuildQueueSteps(chunked)
+-- plain queues emit purse-bounded buy→craft→post waves over carried stock.
+-- One recipeIndex is shared across all entries and waves so the recipe
+-- catalog is scanned at most once per call.
+local function BuildQueueSteps()
 	local entries = C.QueueList()
 	if #entries == 0 then return nil, "queue is empty" end
-	local emitEntry = chunked and EmitChunked or EmitCraftSegment
 	-- sequenced queue (level plan): emit per-recipe SEGMENTS in plan
 	-- order — mats-then-craft per step — because later recipes
 	-- require the skill the earlier ones earn. One consolidated
@@ -2241,6 +2241,7 @@ local function BuildQueueSteps(chunked)
 	end
 	local steps = {}
 	local stock = {}
+	local recipeIndex = { byOutput = {} }
 	if stamped then
 		local byId, emitted = {}, {}
 		for _, e in ipairs(entries) do byId[e.recipeID] = e end
@@ -2265,12 +2266,12 @@ local function BuildQueueSteps(chunked)
 				-- level-plan batches obey the same purse bound: a
 				-- ×60 seq batch is still one spend wave to a small
 				-- purse — split it the way the plain queue splits
-				emitEntry(steps, stock, e, batch.qty or e.qty)
+				EmitChunked(steps, stock, e, batch.qty, recipeIndex)
 			end
 		end
 		for _, entry in ipairs(entries) do
 			if not emitted[entry.recipeID] then
-				emitEntry(steps, stock, entry, entry.qty)
+				EmitChunked(steps, stock, entry, nil, recipeIndex)
 			end
 		end
 	else
@@ -2279,7 +2280,7 @@ local function BuildQueueSteps(chunked)
 		-- gold between spends instead of assuming the proceeds
 		-- exist up front
 		for _, entry in ipairs(entries) do
-			emitEntry(steps, stock, entry, entry.qty)
+			EmitChunked(steps, stock, entry, nil, recipeIndex)
 		end
 	end
 	if #steps == 0 then return nil, "queue is empty" end
@@ -2287,12 +2288,12 @@ local function BuildQueueSteps(chunked)
 end
 
 -- aggregated missing mats across the whole queue: itemID → qty still
--- needed across the exact segment projection QueueEmit will emit (AH buys
+-- needed across the exact wave projection QueueEmit will emit (AH buys
 -- and vendor buys after bags, bank/alts, cheap sub-crafts, and unposted
--- carried output), without splitting into per-wave chunks on UI repaints.
+-- carried output).
 function C.QueueMissing()
 	local need = {}
-	local steps = BuildQueueSteps(false)
+	local steps = BuildQueueSteps()
 	if not steps then return need end
 	for _, s in ipairs(steps) do
 		if (s.kind == "buy" or s.kind == "vendbuy") and s.itemID and (s.qty or 0) > 0 then
@@ -2304,7 +2305,7 @@ end
 
 -- emit one plan for the whole queue from the shared wave projection.
 function C.QueueEmit()
-	local steps, err = BuildQueueSteps(true)
+	local steps, err = BuildQueueSteps()
 	if not steps then return nil, err end
 	GM.PlanQueue.SetScanPlan({ steps = steps, mode = "craft",
 		source = "craft:queue" })
