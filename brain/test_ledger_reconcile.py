@@ -183,6 +183,50 @@ class LedgerReconcileTest(unittest.TestCase):
                 print(f"{label} Open All cash / receivable: {got}", flush=True)
                 self.assertEqual(got, (125, 25))
 
+    def test_seller_payment_arrives_after_mail_close(self):
+        for label, runtime in RUNTIMES:
+            for delay, money_event in ((0.5, True), (1.8, False)):
+                with self.subTest(runtime=label, delay=delay, money_event=money_event):
+                    lua = session(runtime, ("Core", "Ledger", "Inventory"),
+                                  OWNED_SETUP + HOOK_SETUP + """
+                        inboxMoney = 10
+                        function GetInboxNumItems() return inboxMoney > 0 and 1 or 0 end
+                        function GetInboxInvoiceInfo() return "seller" end
+                        function GetInboxHeaderInfo() return nil, nil, nil, nil, inboxMoney end
+                        function TakeInboxMoney() end
+                    """)
+                    got = lua.execute("""
+                        local delay, moneyEvent = ...
+                        local t = _NOW.t
+                        GoblinMindSettings._money = 100
+                        GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                            gold = { { je = { cash = 100, rcbl = 50, ext = -150 } } },
+                        } } }
+                        fire_event("ADDON_LOADED", "GoblinMind")
+                        TakeInboxMoney(1)
+                        fire_event("MAIL_CLOSED")
+                        inboxMoney = 0 -- no usable headers while closed
+                        for step = 1, math.ceil(delay * 10) do
+                            _NOW.t = t + step / 10
+                            run_due()
+                        end
+                        GoblinMindSettings._money = 110
+                        if moneyEvent then fire_event("PLAYER_MONEY") end
+                        for step = 1, 8 do
+                            _NOW.t = t + delay + step / 10
+                            run_due()
+                        end
+                        local closed = GM.Ledger.Accounts().rcbl
+                        fire_event("MAIL_SHOW")
+                        fire_event("MAIL_INBOX_UPDATE")
+                        fire_event("MAIL_INBOX_UPDATE")
+                        local acct = GM.Ledger.Accounts()
+                        local src = GM.Ledger.db.gold[#GM.Ledger.db.gold].src
+                        return closed, acct.cash, acct.rcbl, src or "none"
+                    """, delay, money_event)
+                    print(f"{label} closed, {delay}s PLAYER_MONEY={money_event}: {got}", flush=True)
+                    self.assertEqual(got, (50, 110, 40, "mail"))
+
     def test_cold_seller_receipt_survives_mail_close(self):
         for label, runtime in RUNTIMES:
             with self.subTest(runtime=label):
