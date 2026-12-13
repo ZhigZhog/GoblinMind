@@ -10,6 +10,7 @@ readers. All of it lives in the Second Brain
 (Projects/GoblinMind/ml/) when the vault is mounted —
 reports_dir() — so the scientific record isn't repo content.
 """
+from itertools import count
 import json
 import os
 import shutil
@@ -66,15 +67,23 @@ def collect(backend_by_model, data, device):
 
 
 def snapshot(src, tag, out_dir=None):
-    """proofs/<stem>-<tag>.md — an immutable copy of a run's output."""
+    """Archive a report without overwriting an earlier run of the same tag."""
     if not src or not os.path.isfile(src):
         return None
     out_dir = out_dir or proofs_dir()
     os.makedirs(out_dir, exist_ok=True)
-    dst = os.path.join(out_dir, '%s-%s.md' % (
+    stem = os.path.join(out_dir, '%s-%s' % (
         os.path.splitext(os.path.basename(src))[0], tag))
-    shutil.copyfile(src, dst)
-    return dst
+    with open(src, 'rb') as source:
+        for i in count():
+            dst = (stem if i == 0 else f'{stem}-{i}') + '.md'
+            try:
+                target = open(dst, 'xb')
+            except FileExistsError:
+                continue
+            with target:
+                shutil.copyfileobj(source, target)
+            return dst
 
 
 def record(entry, ledger=None):

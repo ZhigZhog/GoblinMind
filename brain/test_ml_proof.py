@@ -204,6 +204,17 @@ class DemandProbeTests(unittest.TestCase):
         self.assertEqual([p[0] for p in pts], [0, 1, 2, 4, 8, 16, 32])
         self.assertTrue(all(p[1] > 0 and p[2] >= 0 for p in pts))
 
+    def test_probe_reports_the_feature_dependent_pool(self):
+        weights = demand_weights()
+        weights['first'][0][1 + demand_model.EVENTS_IDX] = 0.1
+        weights['last'][0][1] = 0.1
+        pts = proof._demand_probe(demand_model.Predictor(weights))
+        self.assertGreater(pts[-1][4], pts[0][4])
+        for events, vel, _, empirical, pool in pts:
+            self.assertAlmostEqual(
+                vel, (events * empirical + 4 * pool) / (events + 4),
+                places=4)
+
 
 class RunTests(unittest.TestCase):
     def run_proof(self, art, scope=SCOPE):
@@ -256,18 +267,30 @@ class RunTests(unittest.TestCase):
 
     def test_demand_check_accepts_shrinkage_from_either_side(self):
         emp = 32 / 7.
-        rising = [(0, 0.2, 0., 0.), (32, 4.0, 1., emp)]
-        falling = [(0, 10., 0., 0.), (32, 5.17, 1., emp)]   # high pool prior
+        rising = [(0, 0.2, 0., 0., 0.2), (32, 4.0, 1., emp, 0.2)]
+        falling = [(0, 10., 0., 0., 10.), (32, 5.17, 1., emp, 10.)]
         self.assertTrue(self.demand_verdict(rising))
         self.assertTrue(self.demand_verdict(falling))
 
     def test_demand_check_rejects_flat_or_diverging_posteriors(self):
         emp = 32 / 7.
-        self.assertFalse(self.demand_verdict([(0, 3., 0., 0.),
-                                              (32, 3., 1., emp)]))
-        self.assertFalse(self.demand_verdict([(0, 5., 0., 0.),
-                                              (32, 8., 1., emp)]))
+        self.assertFalse(self.demand_verdict([(0, 3., 0., 0., 3.),
+                                              (32, 3., 1., emp, 3.)]))
+        self.assertFalse(self.demand_verdict([(0, 5., 0., 0., 5.),
+                                              (32, 8., 1., emp, 5.)]))
         self.assertFalse(self.demand_verdict([]))
+
+    def test_demand_compares_each_posterior_to_its_own_pool(self):
+        self.assertTrue(self.demand_verdict([
+            (0, 4.5, 4., 0., 4.5),
+            (8, 1.5, 12., 8 / 7., 2.2),
+            (32, 5., 36., 32 / 7., 9.),
+        ]))
+        self.assertFalse(self.demand_verdict([
+            (0, 10., 4., 0., 10.),
+            (8, 2., 12., 8 / 7., 1.2),
+            (32, 5., 36., 32 / 7., 9.),
+        ]))
 
     def test_value_only_artifact_skips_demand_checks(self):
         checks, _ = self.run_proof(artifact(value_weights()))

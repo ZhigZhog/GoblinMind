@@ -169,7 +169,7 @@ def _demand_probe(dpredictor):
         dem = dpredictor.infer(dpredictor.scope, row) if row else None
         if dem:
             pts.append((events, dem['vel'], dem['veln'],
-                        events / 7.0))
+                        events / 7.0, dem['pool_daily']))
     return pts
 
 
@@ -290,18 +290,18 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
         d = demand_model.Predictor(
             dict(weights['demand'], scope=scope))
         pts = _demand_probe(d)
-        # the contract is shrinkage toward the observed rate, not
-        # monotonicity — when the pooled prior sits above the observed
-        # rate, early evidence pulls vel DOWN before it climbs (the
-        # dense-feed regime's pool prior is high enough to cross)
-        converged = bool(pts) and (
-            abs(pts[-1][1] - pts[-1][3])
-            < abs(pts[0][1] - pts[-1][3])) \
-            and pts[-1][1] != pts[0][1]
+        # Event features can change the prior itself; assess shrinkage
+        # within each row, allowing for vel rounded to four decimals.
+        gains = [abs(pool - empirical) - abs(vel - empirical)
+                 for events, vel, _, empirical, pool in pts if events]
+        converged = (all(g >= -0.00005 for g in gains)
+                     and any(g > 0.00005 for g in gains))
+        evidence = next((p for p in reversed(pts) if p[0]), None)
         checks.append((
             'demand posterior responds to sale evidence',
-            'vel %.3f→%.3f vs empirical %.3f over 0→32 events'
-            % (pts[0][1], pts[-1][1], pts[-1][3]) if pts else 'no probe',
+            'pool %.3f → vel %.3f vs empirical %.3f at %d events'
+            % (evidence[4], evidence[1], evidence[3], evidence[0])
+            if evidence else 'no probe with sale evidence',
             converged))
         gate = dem_metrics.get('mae_log_units')
         base = dem_metrics.get('baseline_mae_log_units')
@@ -401,9 +401,9 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
     if pts:
         lines += ['', 'Demand posterior probe — confident sale events '
                   'in the trailing 7d vs emitted `vel` (units/day):', '',
-                  '| events | vel | veln | empirical rate |',
-                  '| ---: | ---: | ---: | ---: |']
-        lines += ['| %d | %.3f | %.2f | %.3f |' % p for p in pts]
+                  '| events | vel | veln | empirical rate | pool prior |',
+                  '| ---: | ---: | ---: | ---: | ---: |']
+        lines += ['| %d | %.3f | %.2f | %.3f | %.3f |' % p for p in pts]
     body = '\n'.join(lines) + '\n'
     tmp = out_path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as fh:

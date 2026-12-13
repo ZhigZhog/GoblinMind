@@ -170,7 +170,7 @@ class Predictor:
         return x
 
     def infer(self, scope, row):
-        """{'vel','veln','demand'} or None — None keeps heuristic vel."""
+        """Posterior, pooled prior rate and demand curve, or None."""
         if scope != self.scope or row is None \
                 or len(row) != len(FEATURES):
             return None
@@ -202,5 +202,6 @@ class Predictor:
         if ref is None or not finite(ref) or ref <= 0:
             return None
         return {'vel': round(vel, 4), 'veln': round(veln, 2),
+                'pool_daily': pool_daily,
                 'demand': {'u': round(vel, 4), 'e': self.elasticity,
                            'p': max(1, round(ref))}}
