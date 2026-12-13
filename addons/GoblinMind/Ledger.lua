@@ -8,6 +8,19 @@ local _, GM = ...
 
 GM.Ledger = {}
 
+-- single PLAYER_MONEY fan-out: Ledger owns the sole PLAYER_MONEY
+-- listener and notifies subscribers (Budgets snapshot, view repaints)
+local moneySubs = {}
+function GM.Ledger.OnMoney(fn)
+	if type(fn) ~= "function" then return end
+	moneySubs[#moneySubs + 1] = fn
+end
+local function NotifyMoney(now)
+	for i = 1, #moneySubs do
+		pcall(moneySubs[i], now)
+	end
+end
+
 local TX_CAP = 5000
 -- loot folding: a farming run is dozens of +1 events interleaved
 -- with whatever else dropped. Same-kind + same-item events inside
@@ -189,6 +202,7 @@ function GM.Ledger.Init()
 			-- the pre-feed history missed lands on ext
 			SeedMoney(now)
 		end
+		NotifyMoney(now)
 		-- deltas flush on a short fuse: a buy's money event can beat
 		-- its purchase-confirm journal, and only the journal knows
 		-- the spend was modeled. Coalescing the window lets

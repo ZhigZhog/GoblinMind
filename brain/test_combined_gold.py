@@ -106,7 +106,7 @@ def run(label, runtime, ref):
         lua = runtime()
         lua.execute(source("brain/sim/wow_stub.lua", ref))
         lua.execute("SlashCmdList = {}")
-        for module in ("Core.lua", "Budgets.lua"):
+        for module in ("Core.lua", "Ledger.lua", "Budgets.lua"):
             lua.execute(source(f"addons/GoblinMind/{module}", ref),
                         "GoblinMind", lua.globals().GM, name=f"@{module}")
         lua.globals().check = check

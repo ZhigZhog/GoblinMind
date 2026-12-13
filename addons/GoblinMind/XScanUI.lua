@@ -228,11 +228,18 @@ if GM.OnItemInfoLoaded then
 	end)
 end
 
+-- ×N sizes against player gold — repaint via Ledger's single money feed
+if GM.Ledger and GM.Ledger.OnMoney then
+	GM.Ledger.OnMoney(function()
+		if ui and ui.frame and ui.frame:IsShown() then
+			GM.View.Coalesced("xscan", XU.Refresh)
+		end
+	end)
+end
+
 GM.View.Register("xscan", { class = "peer",
 	Show = XU.Show, Hide = XU.Hide, Toggle = XU.Toggle,
 	Refresh = XU.Refresh,
-	-- ×N sizes against player gold — repaint when it moves
-	events = { "PLAYER_MONEY" },
 	IsShown = function() return ui and ui.frame:IsShown() end })
 
 -- ============ options ============

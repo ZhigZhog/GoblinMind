@@ -1001,11 +1001,11 @@ function B.Init()
 	end
 	B.ReconcileXfer()
 	B.Sample()
-	-- PLAYER_MONEY keeps the registry's gold cell live between
-	-- samples — the combined strip reads it every repaint
-	local mf = CreateFrame("Frame")
-	pcall(mf.RegisterEvent, mf, "PLAYER_MONEY")
-	mf:SetScript("OnEvent", function() StampChar() end)
+	-- Ledger's single PLAYER_MONEY listener keeps the registry's gold
+	-- cell live between samples — the combined strip reads it every repaint
+	if GM.Ledger and GM.Ledger.OnMoney then
+		GM.Ledger.OnMoney(StampChar)
+	end
 	-- background sampler keeps the trend lines honest while idle
 	local function tick()
 		B.Sample()
