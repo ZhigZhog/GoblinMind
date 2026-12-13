@@ -68,6 +68,15 @@ def run(runtime, label, ref):
     price = ui.rows[6].price.GetText(ui.rows[6].price)
     listing = price.startswith("listed ") and "/ea" not in price
     print(f"{'PASS' if listing else 'FAIL'} {label}: cancel listing price {price!r}")
+    stat_layout = lua.eval(r'''function(ui)
+        local label, value = ui.statLabel["listed"], ui.statText["listed"]
+        return label:GetWidth(), value:GetWidth(),
+            label.wrap == false and value.wrap == false and ui.statHint.wrap == false
+    end''')
+    left, right, single_line = stat_layout(ui)
+    bounded = min(left, right) > 0 and left + right <= 248 and single_line
+    print(f"{'PASS' if bounded else 'FAIL'} {label}: stat widths "
+          f"{left}+{right}, single-line={single_line}")
     pretty = lua.eval(r'''function(ui)
         local range = ui.stepRange
         if not range then return "missing", "missing" end
@@ -78,7 +87,7 @@ def run(runtime, label, ref):
     first, last = pretty(ui)
     ranged = (first, last) == ("1–6 of 8", "3–8 of 8")
     print(f"{'PASS' if ranged else 'FAIL'} {label}: step range {first!r} → {last!r}")
-    return passed and ranged and listing
+    return passed and ranged and listing and bounded
 
 
 if __name__ == "__main__":

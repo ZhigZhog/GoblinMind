@@ -84,6 +84,11 @@ local STAT_SECTIONS = {
 		{ "spend limit",  L("spend limit") },
 		{ "min profit",   L("min profit") } } },
 }
+local PAD, GAP = 10, 8
+local WIN_W = 768
+local LEFT_W = 464
+local STATS_W = WIN_W - 2 * PAD - GAP - LEFT_W
+
 local function BuildStats(parent)
 	ui.statText = {}
 	ui.statLabel = {}
@@ -91,6 +96,9 @@ local function BuildStats(parent)
 	for _, sec in ipairs(STAT_SECTIONS) do
 		local h = GM.MakeFontString(parent, GM.FONT_MED, 10, "primary")
 		h:SetPoint("TOPLEFT", 8, y)
+		h:SetWidth(STATS_W - 16)
+		h:SetJustifyH("LEFT")
+		h:SetWordWrap(false)
 		h:SetText(sec[1])
 		y = y - 15
 		for i, rowDef in ipairs(sec[2]) do
@@ -99,17 +107,21 @@ local function BuildStats(parent)
 				local bg = parent:CreateTexture(nil, "BACKGROUND")
 				bg:SetPoint("TOPLEFT", 4, y)
 				bg:SetPoint("TOPRIGHT", -4, y)
-				h:SetWordWrap(false)
 				bg:SetHeight(rowH)
 				bg:SetColorTexture(GM.RGB("contLowest"))
 			end
 			local lab = GM.MakeFontString(parent, GM.FONT, 11, "textDim")
 			lab:SetPoint("TOPLEFT", 10, y - 4)
+			lab:SetWidth(105)
+			lab:SetJustifyH("LEFT")
+			lab:SetWordWrap(false)
 			lab:SetText(rowDef[2])
 			ui.statLabel[key] = lab
 			local val = GM.MakeFontString(parent, GM.FONT_MED, 11, "text")
 			val:SetPoint("TOPRIGHT", -10, y - 4)
+			val:SetWidth(STATS_W - 20 - 105 - GAP)
 			val:SetJustifyH("RIGHT")
+			val:SetWordWrap(false)
 			ui.statText[key] = val
 			y = y - rowH
 		end
@@ -117,12 +129,12 @@ local function BuildStats(parent)
 	end
 	local hint = GM.MakeFontString(parent, GM.FONT, 10, "textDim")
 	hint:SetPoint("BOTTOMLEFT", 10, 8)
+	hint:SetWidth(STATS_W - 20)
+	hint:SetJustifyH("LEFT")
+	hint:SetWordWrap(false)
 	hint:SetText(GM.L("drop · shift-click · /goblin [link]"))
+	ui.statHint = hint
 end
-
-local PAD, GAP = 10, 8
-local WIN_W = 768
-local LEFT_W = 464
 
 -- step-table column labels per plan kind — mode'd plans put the item
 -- name in col 3 and step.desc/source detail in col 4, so the headers
@@ -425,8 +437,7 @@ local function Build()
 	end
 	BtmBtn(ui.clear, 64) BtmBtn(ui.skip, 80)
 	BtmBtn(ui.rescan, 104) BtmBtn(ui.exec, 190)
-	main:Add(u:Adopt(stats, {
-		width = WIN_W - 2 * PAD - GAP - LEFT_W }),
+	main:Add(u:Adopt(stats, { width = STATS_W }),
 		{ width = "fill", height = "fill" })
 	-- the managed subtree was created after the home overlay — it
 	-- wins sibling ordering unless the overlay's level climbs past it
