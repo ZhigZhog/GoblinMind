@@ -358,6 +358,8 @@ end
 -- Design: WoWVault/Proposals/ledger-accounts-proposal.md
 
 local WIN_SECS = { ["24H"] = 86400, ["7D"] = 604800 }
+local WIN_W, WIN_STEP, WIN_PAD = 34, 38, 10
+local SPLIT_GAP = 10
 
 function OV.RefreshChart()
 	if not ui then return end
@@ -443,7 +445,9 @@ function OV.RefreshChart()
 			split = split .. " · " .. GM.FmtAge(time() - at) .. " ago"
 		end
 	end
-	ui.kpiSplit:SetText(split)
+	local rangeLeft = chart:GetWidth() - WIN_PAD - (#ui.winSegs - 1) * WIN_STEP - WIN_W
+	local totalRight = 10 + W.TextWidth(ui.kpiTotal)
+	W.FitText(ui.kpiSplit, split, rangeLeft - totalRight - 2 * SPLIT_GAP)
 
 	-- window-filtered samples + stats pass (cutoff computed above)
 	local hist, tMin, tMax, vMin, vMax =
@@ -1149,7 +1153,8 @@ local function Build()
 	ui.kpiTotal:SetPoint("TOPLEFT", 10, -20)
 	ui.kpiTotal:SetWordWrap(false)
 	ui.kpiSplit = GM.MakeFontString(chart, GM.FONT, 9, "textDim")
-	ui.kpiSplit:SetPoint("LEFT", ui.kpiTotal, "RIGHT", 10, -3)
+	ui.kpiSplit:SetPoint("LEFT", ui.kpiTotal, "RIGHT", SPLIT_GAP, -3)
+	ui.kpiSplit:SetJustifyH("LEFT")
 	ui.kpiSplit:SetWordWrap(false)
 	ui.kpiDelta = GM.MakeFontString(chart, GM.FONT, 9, "textDim")
 	ui.kpiDelta:SetPoint("TOPLEFT", 10, -40)
@@ -1172,8 +1177,8 @@ local function Build()
 	-- is invisible to the locale extractor
 	local wins = { L("24H"), L("7D"), L("ALL") }
 	for i, lab in ipairs(wins) do
-		local seg = W.Segment(chart, lab, 34, 16)
-		seg:SetPoint("TOPRIGHT", -10 - (#wins - i) * 38, -20)
+		local seg = W.Segment(chart, lab, WIN_W, 16)
+		seg:SetPoint("TOPRIGHT", -WIN_PAD - (#wins - i) * WIN_STEP, -20)
 		seg:SetAction(function()
 			ui.chartWin = lab
 			for j, s in ipairs(ui.winSegs) do
@@ -1184,6 +1189,7 @@ local function Build()
 		ui.winSegs[i] = seg
 		W.PaintSeg(seg, lab == "ALL")
 	end
+	ui.kpiSplit:SetPoint("RIGHT", ui.winSegs[1], "LEFT", -SPLIT_GAP, 0)
 	local accts, acctT = W.TitledPanel(acctP, "ACCOUNTS · FUNCTION", 6, -240, 712, 270)
 	ui.acctTitle = acctT
 	-- view toggle: budget accounts vs the double-entry journal —

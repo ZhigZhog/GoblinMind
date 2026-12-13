@@ -151,7 +151,8 @@ function GM.Solver.Plan(asks, p50, p90, gold, vel, opts)
 		for _, s in ipairs(steps) do
 			if s.kind ~= "buy" then tinsert(keep, s) end
 		end
-		steps = { { kind = "buy", qty = qty, unit = ceil(spend / qty), commodity = true } }
+		steps = { { kind = "buy", qty = qty, unit = ceil(spend / qty),
+			total = spend, commodity = true } }
 		for _, s in ipairs(keep) do tinsert(steps, s) end
 	end
 

@@ -316,15 +316,15 @@ local function BuildUI()
 	-- column headers riding under the panel title — the tree's
 	-- group bands share these columns
 	local recHead = {}
-	for i, hx in ipairs({ 18, 190, 262, 310 }) do
+	for i, hx in ipairs({ 26, 198, 270, 332 }) do
 		local fs = GM.MakeFontString(recP, GM.FONT_BOLD, 9, "secondary")
 		fs:SetPoint("TOPLEFT", hx, -22)
 		recHead[i] = fs
 	end
 	recHead[1]:SetText("RECIPE")
 	recHead[2]:SetText("PROFIT")
-	recHead[3]:SetText("SALES/D")
-	recHead[4]:SetText("CAN")
+	recHead[3]:SetText("CAN")
+	recHead[4]:SetText("SALES/D")
 	ui.recHead = recHead
 	local fs = GM.MakeFontString(recP, GM.FONT_BOLD, 9, "secondary")
 	fs:SetPoint("TOPRIGHT", -8, -22)
@@ -335,8 +335,8 @@ local function BuildUI()
 		r:SetPoint("TOPLEFT", 8, -40 - (i - 1) * (ROW_H + 2))
 		r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 		r.skill = GM.MakeFontString(r, GM.FONT_BOLD, 9, "pos")
-		r.skill:SetPoint("LEFT", 6, 0)
-		r.skill:SetWidth(22)
+		r.skill:SetPoint("LEFT", 1, 0)
+		r.skill:SetWidth(16)
 		r.skill:SetJustifyH("LEFT")
 		r.skill:SetWordWrap(false)
 		r.skill:SetText("▲")
@@ -345,17 +345,19 @@ local function BuildUI()
 		r.name:SetPoint("LEFT", 18, 0)
 		r.name:SetWidth(168)
 		r.name:SetJustifyH("LEFT")
+		r.name:SetWordWrap(false)
 		r.profit = GM.MakeFontString(r, GM.FONT, 9, "textDim")
 		r.profit:SetPoint("LEFT", 190, 0)
 		r.profit:SetWidth(68)
 		r.profit:SetJustifyH("LEFT")
+		r.profit:SetWordWrap(false)
 		r.sale = GM.MakeFontString(r, GM.FONT, 9, "textDim")
-		r.sale:SetPoint("LEFT", 262, 0)
-		r.name:SetWordWrap(false)
-		r.sale:SetWidth(44) -- "999/d" fits; clips before `can`
+		r.sale:SetPoint("LEFT", 324, 0)
+		r.sale:SetWidth(52)
 		r.sale:SetJustifyH("LEFT")
+		r.sale:SetWordWrap(false)
 		r.can = GM.MakeFontString(r, GM.FONT_MED, 9, "textDim")
-		r.can:SetPoint("LEFT", 310, 0)
+		r.can:SetPoint("LEFT", 262, 0)
 		r.can:SetWidth(58) -- clipped so "bags 99 +99" can't reach qbtn
 		r.can:SetJustifyH("LEFT")
 		r.can:SetWordWrap(false)

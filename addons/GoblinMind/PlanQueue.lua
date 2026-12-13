@@ -84,6 +84,22 @@ local STAT_SECTIONS = {
 		{ "spend limit",  L("spend limit") },
 		{ "min profit",   L("min profit") } } },
 }
+local PAD, GAP = 10, 8
+local WIN_W = 768
+local LEFT_W = 464
+local STATS_W = WIN_W - 2 * PAD - GAP - LEFT_W
+local STAT_ROW_W = STATS_W - 20 - GAP
+
+local function SetStatLabel(label, value, text)
+	local W = GM.Widgets
+	label:SetText(text)
+	local width = math.max(105, math.ceil(W.TextWidth(label)))
+	width = math.min(width, math.floor(STAT_ROW_W * 2 / 3))
+	label:SetWidth(width)
+	value:SetWidth(STAT_ROW_W - width)
+	W.FitText(label, text, width)
+end
+
 local function BuildStats(parent)
 	ui.statText = {}
 	ui.statLabel = {}
@@ -91,7 +107,10 @@ local function BuildStats(parent)
 	for _, sec in ipairs(STAT_SECTIONS) do
 		local h = GM.MakeFontString(parent, GM.FONT_MED, 10, "primary")
 		h:SetPoint("TOPLEFT", 8, y)
-		h:SetText(sec[1])
+		h:SetWidth(STATS_W - 16)
+		h:SetJustifyH("LEFT")
+		h:SetWordWrap(false)
+		GM.Widgets.FitText(h, sec[1])
 		y = y - 15
 		for i, rowDef in ipairs(sec[2]) do
 			local key = rowDef[1]
@@ -99,30 +118,32 @@ local function BuildStats(parent)
 				local bg = parent:CreateTexture(nil, "BACKGROUND")
 				bg:SetPoint("TOPLEFT", 4, y)
 				bg:SetPoint("TOPRIGHT", -4, y)
-				h:SetWordWrap(false)
 				bg:SetHeight(rowH)
 				bg:SetColorTexture(GM.RGB("contLowest"))
 			end
 			local lab = GM.MakeFontString(parent, GM.FONT, 11, "textDim")
 			lab:SetPoint("TOPLEFT", 10, y - 4)
-			lab:SetText(rowDef[2])
+			lab:SetJustifyH("LEFT")
+			lab:SetWordWrap(false)
 			ui.statLabel[key] = lab
 			local val = GM.MakeFontString(parent, GM.FONT_MED, 11, "text")
 			val:SetPoint("TOPRIGHT", -10, y - 4)
 			val:SetJustifyH("RIGHT")
+			val:SetWordWrap(false)
 			ui.statText[key] = val
+			SetStatLabel(lab, val, rowDef[2])
 			y = y - rowH
 		end
 		y = y - 9
 	end
 	local hint = GM.MakeFontString(parent, GM.FONT, 10, "textDim")
 	hint:SetPoint("BOTTOMLEFT", 10, 8)
-	hint:SetText(GM.L("drop · shift-click · /goblin [link]"))
+	hint:SetWidth(STATS_W - 20)
+	hint:SetJustifyH("LEFT")
+	hint:SetWordWrap(false)
+	GM.Widgets.FitText(hint, GM.L("drop · shift-click · /goblin [link]"))
+	ui.statHint = hint
 end
-
-local PAD, GAP = 10, 8
-local WIN_W = 768
-local LEFT_W = 464
 
 -- step-table column labels per plan kind — mode'd plans put the item
 -- name in col 3 and step.desc/source detail in col 4, so the headers
@@ -272,6 +293,11 @@ local function Build()
 		fs:SetText(h[1])
 		ui.headerCols[h[1]] = fs
 	end
+	ui.stepRange = GM.MakeFontString(header, GM.FONT, 10, "textDim")
+	ui.stepRange:SetPoint("LEFT", 224, 0)
+	ui.stepRange:SetWidth(130)
+	ui.stepRange:SetJustifyH("CENTER")
+	ui.stepRange:SetWordWrap(false)
 
 	-- Step rows
 	ui.list = GM.Widgets.Panel(frame, { fill = "contLowest" })
@@ -322,7 +348,8 @@ local function Build()
 	-- buttons align under the left column (the plan table's edge)
 	ui.exec = GM.Widgets.Button(frame, {
 		w = 190, h = 30, size = 12, wrap = false, raw = true, label = "EXECUTE NEXT STEP",
-		fill = "accent", textColor = "contLowest", hoverFill = "contHighest",
+		fill = "accent", textColor = "contLowest",
+		hoverFill = "contHighest", hoverColor = "accent",
 		disabledFill = "contHigh", disabledColor = "textDim",
 		onClick = function() PQ.ExecuteNext() end,
 	})
@@ -419,8 +446,7 @@ local function Build()
 	end
 	BtmBtn(ui.clear, 64) BtmBtn(ui.skip, 80)
 	BtmBtn(ui.rescan, 104) BtmBtn(ui.exec, 190)
-	main:Add(u:Adopt(stats, {
-		width = WIN_W - 2 * PAD - GAP - LEFT_W }),
+	main:Add(u:Adopt(stats, { width = STATS_W }),
 		{ width = "fill", height = "fill" })
 	-- the managed subtree was created after the home overlay — it
 	-- wins sibling ordering unless the overlay's level climbs past it
@@ -1602,20 +1628,26 @@ function PQ.SkipStep()
 	PQ.venueBlock = nil
 	local plan = PQ.plan
 	local step = plan and plan.steps[PQ.stepIndex]
+	if step then step.skipped = true end
 	if step and step.kind == "buy" and not plan.mode then
-		-- declined to buy: the post leg shrinks by this lot, and
-		-- spend/EV/days-to-clear get re-derived so the summary stays honest
-		plan.qty = math.max(0, (plan.qty or 0) - step.qty)
-		plan.spend = math.max(0, (plan.spend or 0) - step.unit * step.qty)
+		local trim, trimmed = step.qty, 0
+		for i = #plan.steps, PQ.stepIndex + 1, -1 do
+			local s = plan.steps[i]
+			if s.kind == "post" and not s.skipped then
+				local removed = math.min(s.qty, trim)
+				s.qty, trim = s.qty - removed, trim - removed
+				trimmed = trimmed + removed
+			end
+			if trim == 0 then break end
+		end
 		local cheapest = PQ.scan and (PQ.scan.postRef or PQ.scan.cheapest)
-		local revenue = 0
+		local revenue, postQty = 0, 0
+		plan.qty, plan.spend = 0, 0
 		for _, s in ipairs(plan.steps) do
-			if s.kind == "post" then
-				local old = s.qty
-				s.qty = math.max(0, s.qty - step.qty)
-				if plan.daysToClear and old > 0 then
-					plan.daysToClear = plan.daysToClear * s.qty / old
-				end
+			if s.kind == "buy" and not s.skipped then
+				plan.qty = plan.qty + s.qty
+				plan.spend = plan.spend + (s.total or s.unit * s.qty)
+			elseif s.kind == "post" and not s.skipped then
 				-- reprice to the book, TSM-style: cheapest minus undercut.
 				-- A mule post is priced to the OTHER market — the local
 				-- book must not drag it back down
@@ -1624,9 +1656,15 @@ function PQ.SkipStep()
 					s.unit = math.max(1, cheapest - uc)
 				end
 				revenue = revenue + floor(s.unit * 0.95) * s.qty
+				postQty = postQty + s.qty
 			end
 		end
-		plan.ev = floor(revenue - plan.spend - (plan.deposit or 0))
+		if plan.daysToClear and trimmed > 0 then
+			plan.daysToClear = plan.daysToClear * postQty / (postQty + trimmed)
+		end
+		plan.deposit = postQty > 0 and GM.AH.DepositCost
+			and GM.AH.DepositCost(plan.itemID or step.itemID, postQty) or 0
+		plan.ev = floor(revenue - plan.spend - plan.deposit)
 	elseif step and step.kind == "buy" and step.ladder and GM.Ladder then
 		GM.Ladder.OnSkip(plan, PQ.stepIndex)
 	elseif step and step.kind == "buy" and step.reset then
@@ -1914,10 +1952,10 @@ end
 -- verdict. Step rows and the mode summary keep reading PQ.plan —
 -- that's the model's own structure, indexed lazily per row
 local function Data()
+	local sync, realm, region, scopeMissing
+	if GM.ScopeDataAges then sync, realm, region, scopeMissing = GM.ScopeDataAges() end
 	local vm = {
-		sync = GM.SyncAge and GM.SyncAge(),
-		realm = GM.RealmAge and GM.RealmAge(),
-		region = GM.RegionAge and GM.RegionAge(),
+		sync = sync, realm = realm, region = region, scopeMissing = scopeMissing,
 		maxAge = GM.Model.Pref("dataMaxAge"),
 		bookAge = GM.AH.BookAge and GM.AH.BookAge(),
 		ahBusy = GM.AH.Busy and GM.AH.Busy() and true or false,
@@ -2092,12 +2130,13 @@ function PQ.Refresh(vm)
 	local region = AgeTxt(vm.region)
 	local parts = {}
 	if not (sync or realm) then
-		tinsert(parts, GM.CC("warn") .. "no data file|r")
+		tinsert(parts, GM.CC("warn")
+			.. (vm.scopeMissing and GM.L("no data for this realm") or "no data file") .. "|r")
 	else
 		if realm then tinsert(parts, "DB " .. realm) end
 		if sync then tinsert(parts, "sync " .. sync) end
-		if region then tinsert(parts, "rgn " .. region) end
 	end
+	if region then tinsert(parts, "rgn " .. region) end
 	local dbTxt = table.concat(parts, " ")
 	local bAge = vm.bookAge
 	local bookTxt = ""
@@ -2137,7 +2176,7 @@ function PQ.Refresh(vm)
 	-- stats column
 	local market = vm.market
 	local p = (entry and entry.p) or market
-	local function set(k, v) ui.statText[k]:SetText(v or "") end
+	local function set(k, v) GM.Widgets.FitText(ui.statText[k], v or "") end
 	local function pct(a, b)
 		if not (a and b and b > 0) then return nil end
 		local d = (a - b) / b * 100
@@ -2161,7 +2200,8 @@ function PQ.Refresh(vm)
 	set("sells/day", entry and entry.vel and (entry.vel >= 1000
 		and format("%.0fk", entry.vel / 1000) or tostring(entry.vel)))
 	local obsSrc = entry and entry._src
-	ui.statLabel["listed"]:SetText(obsSrc == "book" and GM.L("listed · live")
+	SetStatLabel(ui.statLabel["listed"], ui.statText["listed"],
+		obsSrc == "book" and GM.L("listed · live")
 		or obsSrc == "mesh" and GM.L("listed · mesh") or GM.L("listed · saved"))
 	set("listed", entry and entry.sup and tostring(entry.sup))
 	local rs = entry and entry.reset
@@ -2193,6 +2233,7 @@ function PQ.Refresh(vm)
 	end
 	local off = math.min(ui.manualOff or ui.stepOff or 0, maxOff)
 	ui.stepOff = off
+	GM.Widgets.ScrollText(ui.stepRange, off, want, nSteps)
 	for i = 1, #ui.rows do
 		local row = ui.rows[i]
 		local n = i + off
@@ -2202,7 +2243,7 @@ function PQ.Refresh(vm)
 			local active = n == PQ.stepIndex
 			row.edge:SetShown(active)
 			row.num:SetText(GM.CC("textDim") .. n .. "|r")
-			local verb = step.verb
+			local verb = step.skipped and GM.L("SKIPPED") or step.verb
 				or (step.kind == "post" and "POST"
 				or step.kind == "cancel" and "CANCEL"
 				or step.kind == "skip" and "SKIP"
@@ -2223,7 +2264,8 @@ function PQ.Refresh(vm)
 			if active then
 				row.act:SetText(GM.CC("accent") .. verb .. " ▶|r" .. tag)
 			else
-				row.act:SetText(GM.CC(step.kind == "post" and "pos"
+				row.act:SetText(GM.CC(step.skipped and "textDim"
+					or step.kind == "post" and "pos"
 					or step.kind == "cancel" and "warn"
 					or step.kind == "vendbuy" and "accent"
 					or step.kind == "skip" and "textDim" or "text") .. verb .. "|r" .. tag)
@@ -2256,6 +2298,7 @@ function PQ.Refresh(vm)
 				shownUnit = pc.quote / (step.qty or 1)
 			end
 			row.price:SetText(step.desc or step.text
+				or (step.kind == "cancel" and GM.L("listed") .. " " .. GM.Money(shownUnit))
 				or (GM.Money(shownUnit) .. (step.kind == "post" and "" or " /ea")))
 		else
 			row:Hide()
