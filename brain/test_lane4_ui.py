@@ -52,6 +52,20 @@ ui.skip:Click()
 return plan, PQ, ui
 """
 
+PANE_CHECKS = {
+    "crafting recipe columns": r"""
+        GM.CraftingUI.Show()
+        local ui = ui_state(GM.CraftingUI.Refresh)
+        local r = ui.recRows[1]
+        local function left(fs) return fs.points[1].x end
+        return left(r.skill) + r.skill:GetWidth() <= left(r.name)
+            and left(r.can) == 262 and r.can:GetWidth() == 58
+            and left(r.sale) > left(r.can) + r.can:GetWidth()
+            and left(r.sale) + r.sale:GetWidth() < r:GetWidth() - 42
+            and r.profit.wrap == false and r.sale.wrap == false
+    """,
+}
+
 
 def run(runtime, label, ref):
     lua = make_runtime(runtime, ref)
@@ -87,7 +101,12 @@ def run(runtime, label, ref):
     first, last = pretty(ui)
     ranged = (first, last) == ("1–6 of 8", "3–8 of 8")
     print(f"{'PASS' if ranged else 'FAIL'} {label}: step range {first!r} → {last!r}")
-    return passed and ranged and listing and bounded
+    pane_results = []
+    for name, scenario in PANE_CHECKS.items():
+        ok = bool(lua.execute(scenario))
+        print(f"{'PASS' if ok else 'FAIL'} {label}: {name}")
+        pane_results.append(ok)
+    return passed and ranged and listing and bounded and all(pane_results)
 
 
 if __name__ == "__main__":
