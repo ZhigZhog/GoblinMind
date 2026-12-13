@@ -1535,32 +1535,52 @@ end
 -- which is the "plan ate the bank" failure. The post unit is
 -- provisional: segments run hours apart, so the executor reprices at
 -- the click (`reprice`) through the post-scan decision.
-local function EmitCraftSegment(steps, stock, e, qty, recipeIndex)
+local function SegmentPostUnit(itemID, recipeIndex)
+	local cache = recipeIndex and recipeIndex.postUnits
+	if cache then
+		local hit = cache[itemID]
+		if hit ~= nil then return hit or nil end
+	end
+	local A = GM.Auctioning
+	local unit = A and A.PostUnit
+		and A.PostUnit(itemID, A.MarketCheapest(itemID))
+		or GM.Price and GM.Price("dbmarket", itemID)
+	if cache then cache[itemID] = unit or false end
+	return unit
+end
+
+local function EmitCraftSegment(steps, stock, e, qty, recipeIndex, need)
 	local r = GoblinMindCrafting.recipes[e.recipeID]
-	for _, st in ipairs(BuildPlanSteps({ {
+	local entry = { {
 		recipeID = e.recipeID, qty = qty,
 		itemID = r and r.itemID,
-		name = r and r.name, prof = r and r.prof } },
-		stock, recipeIndex)) do
-		tinsert(steps, st)
+		name = r and r.name, prof = r and r.prof } }
+	if need then
+		local agg = ResolveSources(entry, stock, recipeIndex)
+		for id, s in pairs(agg) do
+			if s.buy > 0 then need[id] = (need[id] or 0) + s.buy end
+		end
+	else
+		for _, st in ipairs(BuildPlanSteps(entry, stock, recipeIndex)) do
+			tinsert(steps, st)
+		end
 	end
 	if r and r.itemID then
-		local A = GM.Auctioning
-		local unit = A and A.PostUnit
-			and A.PostUnit(r.itemID, A.MarketCheapest(r.itemID))
-			or GM.Price and GM.Price("dbmarket", r.itemID)
+		local unit = SegmentPostUnit(r.itemID, recipeIndex)
 		if unit and unit > 0 then
-			tinsert(steps, { kind = "post",
-				itemID = r.itemID,
-				batchPost = true,
-				reprice = true,
-				item = GM.ItemLink and GM.ItemLink(r.itemID) or nil,
-				name = (GM.ItemName and GM.ItemName(r.itemID))
-					or r.name or "item",
-				qty = (r.numMade or 1) * qty,
-				unit = unit,
-				desc = "sell the craft — proceeds fund"
-					.. " the next segment" })
+			if steps then
+				tinsert(steps, { kind = "post",
+					itemID = r.itemID,
+					batchPost = true,
+					reprice = true,
+					item = GM.ItemLink and GM.ItemLink(r.itemID) or nil,
+					name = (GM.ItemName and GM.ItemName(r.itemID))
+						or r.name or "item",
+					qty = (r.numMade or 1) * qty,
+					unit = unit,
+					desc = "sell the craft — proceeds fund"
+						.. " the next segment" })
+			end
 		else
 			local p = MaterialStock(stock, r.itemID)
 			p.made = p.made + (r.numMade or 1) * qty
@@ -1584,16 +1604,16 @@ end
 -- the next batch — sales between waves are what replenish the gold
 -- the next wave spends. The purse is cash + settled-sale mail on the
 -- way (both collectible inside the route).
-local function EmitChunked(steps, stock, e, qty, recipeIndex)
+local function EmitChunked(steps, stock, e, qty, recipeIndex, need)
 	local purse = (GetMoney and GetMoney() or 0)
 		+ (GM.Model.Receivable and GM.Model.Receivable() or 0)
 	local left = qty or e.qty
 	local per = CostPerCraft(GoblinMindCrafting.recipes[e.recipeID])
 	local maxBatch = per > 0 and max(1, floor(purse / per)) or nil
-	recipeIndex = recipeIndex or { byOutput = {} }
+	recipeIndex = recipeIndex or { byOutput = {}, postUnits = {} }
 	while left > 0 do
 		local batch = maxBatch and min(left, maxBatch) or left
-		EmitCraftSegment(steps, stock, e, batch, recipeIndex)
+		EmitCraftSegment(steps, stock, e, batch, recipeIndex, need)
 		left = left - batch
 	end
 end
@@ -2215,9 +2235,11 @@ end
 -- side-effect-free wave projection shared by QueueMissing and QueueEmit:
 -- sequenced queues keep level-plan order (with unlearned TRAIN notes) and
 -- plain queues emit purse-bounded buy→craft→post waves over carried stock.
--- One recipeIndex is shared across all entries and waves so the recipe
--- catalog is scanned at most once per call.
-local function BuildQueueSteps()
+-- One recipeIndex (byOutput + postUnits) is shared across all entries and
+-- waves so neither the recipe catalog nor MarketCheapest is rescanned per
+-- wave. When `need` is passed, only buy shortfalls are accumulated (skipping
+-- step construction and route sorting for UI repaints).
+local function BuildQueueSteps(need)
 	local entries = C.QueueList()
 	if #entries == 0 then return nil, "queue is empty" end
 	-- sequenced queue (level plan): emit per-recipe SEGMENTS in plan
@@ -2239,9 +2261,9 @@ local function BuildQueueSteps()
 			end
 		end
 	end
-	local steps = {}
+	local steps = not need and {} or nil
 	local stock = {}
-	local recipeIndex = { byOutput = {} }
+	local recipeIndex = { byOutput = {}, postUnits = {} }
 	if stamped then
 		local byId, emitted = {}, {}
 		for _, e in ipairs(entries) do byId[e.recipeID] = e end
@@ -2249,7 +2271,7 @@ local function BuildQueueSteps()
 			local rid = batch.recipeID
 			local e = byId[rid]
 			local r = GoblinMindCrafting.recipes[rid]
-			if not e and r and r.unlearned then
+			if steps and not e and r and r.unlearned then
 				-- train leg: the plan's sequence passes through a
 				-- recipe the user hasn't learned — position the
 				-- errand honestly in the flow. Its mats/crafts
@@ -2266,12 +2288,12 @@ local function BuildQueueSteps()
 				-- level-plan batches obey the same purse bound: a
 				-- ×60 seq batch is still one spend wave to a small
 				-- purse — split it the way the plain queue splits
-				EmitChunked(steps, stock, e, batch.qty, recipeIndex)
+				EmitChunked(steps, stock, e, batch.qty, recipeIndex, need)
 			end
 		end
 		for _, entry in ipairs(entries) do
 			if not emitted[entry.recipeID] then
-				EmitChunked(steps, stock, entry, nil, recipeIndex)
+				EmitChunked(steps, stock, entry, nil, recipeIndex, need)
 			end
 		end
 	else
@@ -2280,9 +2302,10 @@ local function BuildQueueSteps()
 		-- gold between spends instead of assuming the proceeds
 		-- exist up front
 		for _, entry in ipairs(entries) do
-			EmitChunked(steps, stock, entry, nil, recipeIndex)
+			EmitChunked(steps, stock, entry, nil, recipeIndex, need)
 		end
 	end
+	if need then return need end
 	if #steps == 0 then return nil, "queue is empty" end
 	return steps
 end
@@ -2293,13 +2316,7 @@ end
 -- carried output).
 function C.QueueMissing()
 	local need = {}
-	local steps = BuildQueueSteps()
-	if not steps then return need end
-	for _, s in ipairs(steps) do
-		if (s.kind == "buy" or s.kind == "vendbuy") and s.itemID and (s.qty or 0) > 0 then
-			need[s.itemID] = (need[s.itemID] or 0) + s.qty
-		end
-	end
+	BuildQueueSteps(need)
 	return need
 end
 
