@@ -241,18 +241,30 @@ class Lane2DuplicationTest(unittest.TestCase):
             end
         end
 
-        -- 2) Single catalog scan across 60 low-purse waves:
+        -- 2) Single catalog scan + single MarketCheapest + zero step builds across 60 waves:
         local dummyCount = 200
         local recipes = { [101] = { itemID = 99, mats = { { id = 10, qty = 2 } } } }
         for i = 1, dummyCount do
             recipes[1000 + i] = { itemID = 5000 + i, mats = { { id = 10, qty = 1 } } }
         end
-        local recipeScans = 0
+        local recipeScans, cheapestCalls, nameCalls = 0, 0, 0
         local origNext = next
         next = function(t, k)
             if t == recipes then recipeScans = recipeScans + 1 end
             return origNext(t, k)
         end
+        local origItemName = GM.ItemName
+        GM.ItemName = function(id)
+            nameCalls = nameCalls + 1
+            return origItemName(id)
+        end
+        GM.Auctioning = {
+            MarketCheapest = function(id)
+                cheapestCalls = cheapestCalls + 1
+                return 200
+            end,
+            PostUnit = function(_, c) return c end,
+        }
         purse = 1
         stock = { [10] = { bags = 2 } }
         GoblinMindCrafting = {
@@ -261,7 +273,9 @@ class Lane2DuplicationTest(unittest.TestCase):
             queueOrder = { 101 },
         }
         local mLow = GM.Crafting.QueueMissing()
+        local cheapMiss = cheapestCalls
         next = origNext
+        GM.ItemName = origItemName
         assert(GM.Crafting.QueueEmit())
         local bLow = 0
         for _, s in ipairs(plan.steps) do
@@ -271,19 +285,30 @@ class Lane2DuplicationTest(unittest.TestCase):
         end
         return mSplit[10] or 0, bSplit[10] or 0,
                mSplit[11] or 0, bSplit[11] or 0,
-               mLow[10] or 0, bLow, recipeScans
+               mLow[10] or 0, bLow, recipeScans, cheapMiss, cheapestCalls, nameCalls
         """
         for name, runtime in RUNTIMES:
             with self.subTest(runtime=name):
-                ms10, bs10, ms11, bs11, mlow, blow, scans = craft_runtime(runtime).execute(probe)
+                ms10, bs10, ms11, bs11, mlow, blow, scans, cheap_miss, cheap_tot, names = (
+                    craft_runtime(runtime).execute(probe)
+                )
                 print(
                     f"{name}: split(raw={ms10}/{bs10}, interm={ms11}/{bs11}) "
-                    f"low_purse(missing={mlow}/{blow}, recipe_scans={scans})"
+                    f"low_purse(missing={mlow}/{blow}, recipe_scans={scans}, "
+                    f"market_cheapest={cheap_miss}/{cheap_tot}, item_names={names})"
                 )
                 self.assertEqual((ms10, bs10, ms11, bs11), (45, 45, 0, 0))
                 self.assertEqual((mlow, blow), (118, 118))
                 self.assertLessEqual(
                     scans, 205, "shared recipeIndex should scan catalog at most once across 60 waves"
+                )
+                self.assertEqual(
+                    (cheap_miss, cheap_tot),
+                    (1, 2),
+                    "MarketCheapest should run once per output item per QueueMissing/QueueEmit call",
+                )
+                self.assertEqual(
+                    names, 0, "QueueMissing should accumulate shortfalls without building plan steps"
                 )
 
     def test_fitcount_all_13_mirrors_match_canonical_guards(self):
