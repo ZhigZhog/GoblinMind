@@ -2986,7 +2986,7 @@ _RELEASE_SCOPES = frozenset('CAMWOWUS1Realm5PvE-' + f
                             for f in ('Alliance', 'Horde', 'Neutral'))
 _RELEASE_MARKET_FIELDS = (
     'mb', 'mbx', 'mbx2', 'n', 'sup', 'p', 'mkt', 'hist', 'recent',
-    'rmkt', 'rhist', 'rsale', 'rsalep', 'vel', 'veln', 'p10', 'p90',
+    'rmkt', 'rhist', 'rsale', 'rsalep', 'veln', 'p10', 'p90',
 )
 
 
