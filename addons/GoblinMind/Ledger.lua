@@ -300,7 +300,7 @@ function GM.Ledger.Init()
 	-- hooks nudge the same flush, coalescing with any real event.
 	function GM.Ledger.MailTake(index)
 		local receipt
-		if (not confirmed or (coldMail and not coldMail.frozen))
+		if (not coldMail or not coldMail.frozen)
 			and index and GetInboxInvoiceInfo and GetInboxHeaderInfo then
 			local requested = SellerMailMoney(index)
 			if requested > 0 then

@@ -183,6 +183,50 @@ class LedgerReconcileTest(unittest.TestCase):
                 print(f"{label} Open All cash / receivable: {got}", flush=True)
                 self.assertEqual(got, (125, 25))
 
+    def test_sequential_open_all_settles_both_takes_as_mail(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Inventory"),
+                              OWNED_SETUP + HOOK_SETUP + """
+                    inbox = { 10, 15 }
+                    function GetInboxNumItems() return #inbox end
+                    function GetInboxInvoiceInfo() return "seller" end
+                    function GetInboxHeaderInfo(i) return nil, nil, nil, nil, inbox[i] end
+                    function AutoLootMailItem() end
+                """)
+                got = lua.execute("""
+                    local t = _NOW.t
+                    GoblinMindSettings._money = 100
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { je = { cash = 100, rcbl = 50, ext = -150 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    local function Pay(amount)
+                        GoblinMindSettings._money = amount
+                        fire_event("PLAYER_MONEY")
+                        table.remove(inbox, 1)
+                        fire_event("MAIL_INBOX_UPDATE")
+                    end
+                    local function Tick(first, last)
+                        for step = first, last do
+                            _NOW.t = t + step * 0.05
+                            run_due()
+                        end
+                    end
+                    AutoLootMailItem(1)
+                    Pay(110)
+                    Tick(1, 9)
+                    local journal = GM.Ledger.db.gold
+                    local first, firstSrc = GM.Ledger.Accounts().rcbl, journal[#journal].src
+                    AutoLootMailItem(1) -- Open All now sees only the second row
+                    Pay(125)
+                    Tick(10, 40)
+                    local acct = GM.Ledger.Accounts()
+                    return first, firstSrc, acct.cash, acct.rcbl, journal[#journal].src
+                """)
+                print(f"{label} sequential Open All receivables and sources: {got}", flush=True)
+                self.assertEqual(got, (40, "mail", 125, 25, "mail"))
+
     def test_seller_payment_arrives_after_mail_close(self):
         for label, runtime in RUNTIMES:
             for delay, money_event in ((0.5, True), (1.8, False)):
