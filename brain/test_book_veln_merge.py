@@ -61,6 +61,26 @@ class BookVelnMergeTests(unittest.TestCase):
         row = self.emitted({'mkt': 500, 'vel': 200}, BOOK_T + 100)
         self.assertEqual((row.get('vel'), row.get('veln')), (234, 1))
 
+    def test_public_rate_survives_separately_from_the_winning_book_rate(self):
+        chunks = {
+            ('AUCTIONDB_NON_COMMODITY', SCOPE): {
+                'downloadTime': BOOK_T,
+                'fields': {1: 'itemString', 2: 'marketValue'},
+                'data': {1: {1: ITEM, 2: 500}},
+            },
+            ('AUCTIONDB_REGION_STAT', 'Forever-US'): {
+                'downloadTime': BOOK_T,
+                'fields': {1: 'itemString', 2: 'regionSoldPerDay'},
+                'data': {1: {1: ITEM, 2: 12}},
+            },
+        }
+        items, *_ = gb.tsm_items(chunks)
+        public = items[SCOPE][ITEM]
+        self.assertEqual((public['vel'], public['velSource']), (12, 'tsm'))
+        row = self.emitted(public, BOOK_T)
+        self.assertEqual((row['vel'], row['velSource'], row['tsmVel']),
+                         (234, 'market', 12))
+
     def test_fresher_book_vel_keeps_measured_veln(self):
         row = self.emitted({'mkt': 500, 'vel': 200}, BOOK_T - 100)
         self.assertEqual((row.get('vel'), row.get('veln')), (234, 1))

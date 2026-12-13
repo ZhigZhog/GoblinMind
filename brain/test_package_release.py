@@ -335,6 +335,8 @@ class PackageReleaseTests(unittest.TestCase):
     def test_market_snapshot_packages_only_public_rows_and_uses_selected_model(self):
         market = self.market_fixture()
         alliance = market["realms"][BOOK_SCOPE]
+        alliance["items"][2008]["tsmVel"] = 12
+        alliance["items"][2009]["velSource"] = "ledger"
         # Enough fields to force chunking in the snapshot itself.
         alliance["items"].update({i: {"p": i} for i in range(10000, 11000)})
         path = self.write_market(market)
@@ -393,6 +395,7 @@ class PackageReleaseTests(unittest.TestCase):
         self.assertAlmostEqual(row.demand.u, 8.2)
         self.assertAlmostEqual(row.vel, 8.2)
         self.assertEqual(row.veln, 5)
+        self.assertEqual(row.velSource, "demand")
         self.assertIsNone(row.reset.vel)
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].p10)
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].p50)
@@ -402,6 +405,24 @@ class PackageReleaseTests(unittest.TestCase):
         for scope, realm in market["realms"].items():
             self.assertEqual(db.realms[scope]["dataAge"], realm["dataAge"])
         print(f"{runtime}: scoped market snapshot and selected-model inference verified")
+
+    def test_market_snapshot_keeps_only_the_separate_public_rate(self):
+        market = self.market_fixture()
+        for realm in market["realms"].values():
+            realm["items"][2008].update(tsmVel=12, velSource="ledger")
+            realm["items"][2009]["velSource"] = "tsm"
+        result = self.package("--market-snapshot", str(self.write_market(market)))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        runtime = os.environ.get("GOBLIN_SIM_LUA", "lua51")
+        lua = importlib.import_module(f"lupa.{runtime}").LuaRuntime()
+        with zipfile.ZipFile(self.archive) as archive:
+            lua.execute(archive.read(DATA))
+        for _, realm in lua.globals().GoblinMindDB.realms.items():
+            public = realm["items"][2008]
+            self.assertEqual((public.vel, public.velSource), (12, "tsm"))
+            self.assertIsNone(public.veln)
+            self.assertIsNone(public.demand)
+            self.assertIsNone(realm["items"][2009].vel)
 
     def test_package_refuses_history_or_sales_in_addon_tree(self):
         path = self.write_market(self.market_fixture())
