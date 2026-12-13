@@ -1153,15 +1153,16 @@ function PQ.Solve(asks, workID)
 	local mailAlt = (mule and mule.mailTo)
 		or (venue and venue.mailTo)
 	if mailAlt then
-		local kept, mailed = {}, 0
+		local kept, mailed, postQty = {}, 0, 0
 		for _, s in ipairs(plan.steps) do
 			if s.kind == "post" or s.kind == "cancel" then
 				mailed = mailed + (s.qty or 0)
+				if s.kind == "post" then postQty = postQty + s.qty end
 			else tinsert(kept, s) end
 		end
 		if mailed > 0 then
 			tinsert(kept, { kind = "mail", itemID = workID,
-				item = workLink, qty = mailed, to = mailAlt,
+				item = workLink, qty = mailed, to = mailAlt, postQty = postQty,
 				name = "mail to " .. mailAlt })
 			tinsert(kept, { kind = "note", itemID = workID,
 				name = mailAlt .. " posts at the "
@@ -1633,10 +1634,15 @@ function PQ.SkipStep()
 		local trim, trimmed = step.qty, 0
 		for i = #plan.steps, PQ.stepIndex + 1, -1 do
 			local s = plan.steps[i]
-			if s.kind == "post" and not s.skipped then
-				local removed = math.min(s.qty, trim)
+			local postQty = s.kind == "post" and s.qty or s.kind == "mail" and s.postQty
+			if postQty and not s.skipped then
+				local removed = math.min(postQty, trim)
 				s.qty, trim = s.qty - removed, trim - removed
 				trimmed = trimmed + removed
+				if s.kind == "mail" then
+					s.postQty = postQty - removed
+					if s.qty == 0 then table.remove(plan.steps, i) end
+				end
 			end
 			if trim == 0 then break end
 		end
@@ -1657,6 +1663,9 @@ function PQ.SkipStep()
 				end
 				revenue = revenue + floor(s.unit * 0.95) * s.qty
 				postQty = postQty + s.qty
+			elseif s.kind == "mail" and s.postQty and not s.skipped then
+				revenue = revenue + (plan.resale or 0) * s.postQty
+				postQty = postQty + s.postQty
 			end
 		end
 		if plan.daysToClear and trimmed > 0 then
