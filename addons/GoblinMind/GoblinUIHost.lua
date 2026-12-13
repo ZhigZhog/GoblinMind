@@ -353,6 +353,7 @@ lib:RegisterLocale("GoblinMind", "enUS", {
 	["LEVEL PLAN PREVIEW"] = "LEVEL PLAN PREVIEW",
 	["Librams"] = "Librams",
 	["listed"] = "listed",
+	["no data for this realm"] = "no data for this realm",
 	["listed · live"] = "listed · live",
 	["listed · mesh"] = "listed · mesh",
 	["listed · saved"] = "listed · saved",

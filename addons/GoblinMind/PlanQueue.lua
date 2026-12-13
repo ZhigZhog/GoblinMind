@@ -1943,10 +1943,10 @@ end
 -- verdict. Step rows and the mode summary keep reading PQ.plan —
 -- that's the model's own structure, indexed lazily per row
 local function Data()
+	local sync, realm, region, scopeMissing
+	if GM.ScopeDataAges then sync, realm, region, scopeMissing = GM.ScopeDataAges() end
 	local vm = {
-		sync = GM.SyncAge and GM.SyncAge(),
-		realm = GM.RealmAge and GM.RealmAge(),
-		region = GM.RegionAge and GM.RegionAge(),
+		sync = sync, realm = realm, region = region, scopeMissing = scopeMissing,
 		maxAge = GM.Model.Pref("dataMaxAge"),
 		bookAge = GM.AH.BookAge and GM.AH.BookAge(),
 		ahBusy = GM.AH.Busy and GM.AH.Busy() and true or false,
@@ -2121,12 +2121,13 @@ function PQ.Refresh(vm)
 	local region = AgeTxt(vm.region)
 	local parts = {}
 	if not (sync or realm) then
-		tinsert(parts, GM.CC("warn") .. "no data file|r")
+		tinsert(parts, GM.CC("warn")
+			.. (vm.scopeMissing and GM.L("no data for this realm") or "no data file") .. "|r")
 	else
 		if realm then tinsert(parts, "DB " .. realm) end
 		if sync then tinsert(parts, "sync " .. sync) end
-		if region then tinsert(parts, "rgn " .. region) end
 	end
+	if region then tinsert(parts, "rgn " .. region) end
 	local dbTxt = table.concat(parts, " ")
 	local bAge = vm.bookAge
 	local bookTxt = ""

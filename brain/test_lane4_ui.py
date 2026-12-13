@@ -53,6 +53,22 @@ return plan, PQ, ui
 """
 
 PANE_CHECKS = {
+    "planner freshness hides global timestamps for a missing realm": r"""
+        local _, refresh = debug.getupvalue(GM.PlanQueue.Refresh, 1)
+        local ui = ui_state(refresh)
+        local now = time()
+        GoblinMindDB = { generated = now - 30, realmAge = now - 60,
+            regionAge = now - 90, dataAge = now - 60,
+            realms = { OtherRealm = { dataAge = now - 60, items = {} } } }
+        GM.PlanQueue.Refresh()
+        local dark = ui.age:GetText()
+        GoblinMindDB.realms[GM.Scope()] = { dataAge = now - 180, items = {} }
+        GM.PlanQueue.Refresh()
+        local lit = ui.age:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+        return dark:find("no data for this realm", 1, true)
+            and not dark:find("sync ", 1, true)
+            and lit:find("DB 3m sync 30s rgn 1m", 1, true)
+    """,
     "settings exposes full parser diagnostics without wrapping names": r"""
         GM.Settings.Show()
         local ui = ui_state(GM.Settings.Refresh)

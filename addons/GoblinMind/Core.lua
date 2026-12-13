@@ -1299,6 +1299,19 @@ function GM.RegionAge()
 	end
 end
 
+function GM.ScopeDataAges()
+	local realms = GoblinMindDB and GoblinMindDB.realms
+	local scoped = realms and realms[GM.Scope()]
+	if realms and not scoped then return nil, nil, GM.RegionAge(), true end
+	local age
+	if scoped then
+		age = scoped.dataAge and GM.Time.Age(scoped.dataAge)
+	else
+		age = GM.RealmAge()
+	end
+	return GM.SyncAge(), age, GM.RegionAge(), false
+end
+
 -- realm-scoped items win; flat `items` is the single-realm/legacy
 -- fallback the brain also fills with the primary scope.
 function GM.EmittedItems()
