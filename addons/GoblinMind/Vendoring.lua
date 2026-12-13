@@ -367,6 +367,7 @@ pcall(bbf.RegisterEvent, bbf, "MERCHANT_UPDATE")
 pcall(bbf.RegisterEvent, bbf, "BUYBACK_UPDATE")
 bbf:SetScript("OnEvent", function(_, e)
 	if e == "MERCHANT_SHOW" then
+		if GM.Ledger and GM.Ledger.SeedMoney then GM.Ledger.SeedMoney() end
 		bbSnap = ReadBuyback()
 		LearnMerchantStock()
 	elseif e == "MERCHANT_UPDATE" then

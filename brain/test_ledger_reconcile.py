@@ -26,6 +26,17 @@ OWNED_SETUP = """
     }
 """
 
+HOOK_SETUP = """
+    function hooksecurefunc(name, hook)
+        local original = _G[name]
+        _G[name] = function(...)
+            if original then original(...) end
+            hook(...)
+        end
+    end
+    GM.CharKey = function() return "Tester-Realm" end
+"""
+
 
 def addon_source(name):
     path = ADDON / f"{name}.lua"
@@ -47,6 +58,44 @@ def session(runtime, modules, setup=""):
 
 
 class LedgerReconcileTest(unittest.TestCase):
+    def test_cold_vendor_buy_does_not_use_replayed_cash_as_cost(self):
+        for label, runtime in RUNTIMES:
+            for merchant_opened in (False, True):
+                with self.subTest(runtime=label, merchant_opened=merchant_opened):
+                    lua = session(runtime, ("Ledger", "Vendoring"), HOOK_SETUP + """
+                        GM.LinkID = function() return 123 end
+                        function GetMerchantItemLink() return "|Hitem:123|h[Test item]|h" end
+                        function GetMerchantItemInfo() return nil, nil, 20000, 1 end
+                    """)
+                    got = lua.execute("""
+                        GoblinMindSettings._money = 900000
+                        GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                            gold = { { je = { cash = 1000000, ext = -1000000 } } },
+                        } } }
+                        GM.Ledger.Init()
+                        if ... then fire_event("MERCHANT_SHOW") end
+                        BuyMerchantItem(1, 1)
+                        assert(GM.Ledger.Pending().buys == 1)
+                        GoblinMindSettings._money = 880000
+                        fire_event("PLAYER_MONEY")
+                        for _ = 1, 2 do
+                            _NOW.t = _NOW.t + 1
+                            run_due()
+                        end
+                        local basis = GM.Ledger.Basis(123)
+                        GoblinMindSettings._money = 870000 -- unrelated spend
+                        fire_event("PLAYER_MONEY")
+                        for _ = 1, 2 do
+                            _NOW.t = _NOW.t + 1
+                            run_due()
+                        end
+                        return basis, GM.Ledger.Basis(123), GM.Ledger.Accounts().cash
+                    """, merchant_opened)
+                    print(f"{label} vendor buy, prior MERCHANT_SHOW={merchant_opened}: {got}",
+                          flush=True)
+                    basis = 20000 if merchant_opened else 0
+                    self.assertEqual(got, (basis, basis, 870000))
+
     def test_buyout_before_first_money_event(self):
         for label, runtime in RUNTIMES:
             with self.subTest(runtime=label):

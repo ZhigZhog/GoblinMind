@@ -49,6 +49,7 @@ local function CompactLoot(tx)
 end
 local GOLD_CAP = 200
 local pendingOut = {}
+local pendingBuy = {}
 
 local CharKey = GM.CharKey
 
@@ -152,13 +153,15 @@ function GM.Ledger.Init()
 		-- A balance snap already compares against replayed cash, which
 		-- includes modeled spends. Only future deltas need pairing.
 		pendingOut = {}
+		pendingBuy = {}
 		-- snap via Gold, not Adjust: inflow the journal never saw —
 		-- an eventless proceeds take, off-feed collect — settles the
 		-- receivable first instead of landing wholesale on ext
 		local bal = GM.Ledger.Accounts
 			and (GM.Ledger.Accounts().cash or 0) or 0
 		local d = now - bal
-		if d ~= 0 then GM.Ledger.Gold(d, "reconcile") end
+		if d > 0 then GM.Ledger.Gold(d, "reconcile")
+		elseif d < 0 then GM.Ledger.Adjust("cash", now, "reconcile") end
 	end
 	function GM.Ledger.SeedMoney()
 		if confirmed then return end
@@ -617,7 +620,6 @@ end
 -- fallback for buys whose delta never arrives (extended-cost
 -- items, missed events). Expiry journals the row anyway —
 -- detected with provisional cost beats invisible.
-local pendingBuy = {}
 local BUY_WINDOW = 15
 
 function GM.Ledger.ExpectBuy(itemID, qty, unit, extra)
