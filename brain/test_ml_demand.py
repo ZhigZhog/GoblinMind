@@ -55,7 +55,7 @@ class DemandEmitTests(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def emit(self, *, model=None, sell=None, events=None, scope=SCOPE,
-             trained=NOW - 100, lots=None, budget=False, release=True):
+             trained=NOW - 100, lots=None, budget=False, release=True, mbx=None):
         ledger = ''
         if sell:
             t, q, u = sell
@@ -73,9 +73,10 @@ class DemandEmitTests(unittest.TestCase):
         if budget:
             budget_lua = (f'riskBudget=0.4,wealthHist={{{{t={NOW},g=50000,'
                           f'c="A"}}}},')
+        non_own = '' if mbx is None else f',mbx={mbx}'
         self.sv.write_text(
             f'GoblinMindSettings = {{{budget_lua}books={{["{scope}"]='
-            f'{{t={NOW - 1},items={{[{ITEM}]={{mb=100,sup=4,n=1}}}}'
+            f'{{t={NOW - 1},items={{[{ITEM}]={{mb=100,sup=4,n=1{non_own}}}}}'
             f'{lots_lua}}}}}}}\n{ledger}',
             encoding='utf-8')
         art = export.artifact(
@@ -109,6 +110,12 @@ class DemandEmitTests(unittest.TestCase):
         self.assertAlmostEqual(row['vel'], 41.1429 / 5, places=3)
         self.assertEqual(row['veln'], 5.0)
         self.assertEqual(row['demand']['p'], 100)
+
+    def test_demand_uses_the_non_own_history_price(self):
+        row = self.emit(mbx=150)['items'][ITEM]
+        self.assertEqual(row['mb'], 100)
+        self.assertEqual(row['demand']['p'], 150)
+        self.assertNotIn('demand', self.emit(mbx=-1)['items'][ITEM])
 
     def test_no_demand_weights_falls_back(self):
         self.sv.write_text(
