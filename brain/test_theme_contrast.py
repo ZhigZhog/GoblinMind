@@ -31,6 +31,30 @@ def contrast(text, fill):
     return (high + 0.05) / (low + 0.05)
 
 
+def check_button_states(runtime, ref):
+    from test_lane4_ui import EXECUTE_PLAN, make_runtime
+
+    lua = make_runtime(runtime, ref)
+    _, _, ui = lua.execute(EXECUTE_PLAN)
+    button = ui.exec
+    assert button.text.GetText(button.text) == "EXPECTED LOSS · CONFIRM"
+
+    def hex_color(color):
+        return "".join(f"{round(color[i] * 255):02x}" for i in (1, 2, 3))
+
+    def ratio():
+        return contrast(hex_color(button.text.color), hex_color(button._gmBg.color))
+
+    rest = ratio()
+    button._scripts.OnEnter(button)
+    hover = ratio()
+    button._scripts.OnLeave(button)
+    passed = min(rest, hover) >= 4.5 and ratio() == rest
+    print(f"{runtime.__name__}: {'PASS' if passed else 'FAIL'} EXPECTED LOSS · CONFIRM "
+          f"rest {rest:.2f}:1; hover {hover:.2f}:1 (minimum 4.50:1)")
+    return passed
+
+
 def check(runtime, ref):
     lua = runtime.LuaRuntime()
     lua.execute(source("brain/sim/wow_stub.lua", ref))
@@ -66,5 +90,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ref", help="Read the addon and stub from this Git ref")
     args = parser.parse_args()
-    results = [check(runtime, args.ref) for runtime in (lua51, luajit21)]
+    results = [gate(runtime, args.ref)
+               for runtime in (lua51, luajit21)
+               for gate in (check, check_button_states)]
     raise SystemExit(0 if all(results) else 1)

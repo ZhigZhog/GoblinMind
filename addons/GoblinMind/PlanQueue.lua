@@ -322,7 +322,8 @@ local function Build()
 	-- buttons align under the left column (the plan table's edge)
 	ui.exec = GM.Widgets.Button(frame, {
 		w = 190, h = 30, size = 12, wrap = false, raw = true, label = "EXECUTE NEXT STEP",
-		fill = "accent", textColor = "contLowest", hoverFill = "contHighest",
+		fill = "accent", textColor = "contLowest",
+		hoverFill = "contHighest", hoverColor = "accent",
 		disabledFill = "contHigh", disabledColor = "textDim",
 		onClick = function() PQ.ExecuteNext() end,
 	})
