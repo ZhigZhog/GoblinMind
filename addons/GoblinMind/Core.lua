@@ -3,7 +3,6 @@ local L = GM.L or function(s) return s end
 -- expose the namespace for /run and external tooling — without this
 -- every file-local GM is invisible to the console
 GoblinMind = GM
-print("GoblinMind: Core.lua executing")
 
 local DEFAULTS = {
 	riskBudget = 0.40,      -- max fraction of gold a plan may commit
