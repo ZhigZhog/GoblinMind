@@ -166,7 +166,8 @@ def _demand_probe(dpredictor):
               for i in range(events)]
         row = demand_model.feature_row(recs, now, ev, [], {},
                                        (None, False, []))
-        dem = dpredictor.infer(dpredictor.scope, row) if row else None
+        dem = (dpredictor.infer(dpredictor.scope, row, include_pool=True)
+               if row else None)
         if dem:
             pts.append((events, dem['vel'], dem['veln'],
                         events / 7.0, dem['pool_daily']))
