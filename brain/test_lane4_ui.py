@@ -53,6 +53,13 @@ return plan, PQ, ui
 """
 
 PANE_CHECKS = {
+    "writ price, crafter, status and age cells": r"""
+        GM.WritsUI.Build(UIParent)
+        local ui = ui_state(GM.WritsUI.Paint)
+        local r, wr = ui.sRows[1], ui.wRows[1]
+        return r.price.points[1].x + r.price:GetWidth() < r.who.points[1].x
+            and r.price.wrap == false and wr.state.wrap == false and wr.age.wrap == false
+    """,
     "crafting recipe columns": r"""
         GM.CraftingUI.Show()
         local ui = ui_state(GM.CraftingUI.Refresh)
