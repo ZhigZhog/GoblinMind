@@ -220,7 +220,7 @@ function GM.Ledger.Init()
 				math.min(coldMail.requested, now - coldMail.cash))
 			-- Stop assigning later wallet activity to the take, but keep
 			-- its observed credit until a fresh inbox can account for it.
-			coldMail.frozen = coldMail.finished
+			coldMail.frozen = coldMail.finished == true
 		end
 		SettleColdMail()
 	end
@@ -278,11 +278,13 @@ function GM.Ledger.Init()
 	-- hooks nudge the same flush, coalescing with any real event.
 	function GM.Ledger.MailTake(index)
 		local receipt
-		if not confirmed and index and GetInboxInvoiceInfo and GetInboxHeaderInfo then
+		if (not confirmed or (coldMail and not coldMail.frozen))
+			and index and GetInboxInvoiceInfo and GetInboxHeaderInfo then
 			local requested = SellerMailMoney(index)
 			if requested > 0 then
 				if coldMail then
 					coldMail.requested = math.min(coldMail.inbox, coldMail.requested + requested)
+					receipt = coldMail
 				else
 					receipt = { inbox = CollectibleProceeds(), cash = GetMoney(),
 						requested = requested, credit = 0, settled = 0 }
@@ -299,10 +301,12 @@ function GM.Ledger.Init()
 			end
 		end
 		GM.Time.After(0.35, NudgeMoney)
-		GM.Time.After(1.2, function()
-			if receipt then receipt.finished = true end
+		local function FinishTake()
+			if receipt and receipt.finished == FinishTake then receipt.finished = true end
 			NudgeMoney()
-		end)
+		end
+		if receipt then receipt.finished = FinishTake end
+		GM.Time.After(1.2, FinishTake)
 	end
 	for _, fn in ipairs({ "TakeInboxMoney", "AutoLootMailItem" }) do
 		if type(_G[fn]) == "function" and hooksecurefunc then

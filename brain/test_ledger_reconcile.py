@@ -145,6 +145,44 @@ class LedgerReconcileTest(unittest.TestCase):
                 print(f"{label} stale / spent / refreshed / repeated / cash: {got}", flush=True)
                 self.assertEqual(got, (50, 50, 40, 40, 107))
 
+    def test_cold_seller_open_all_continues_after_wallet_seed(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Inventory"),
+                              OWNED_SETUP + HOOK_SETUP + """
+                    inbox = { 10, 15 }
+                    function GetInboxNumItems() return #inbox end
+                    function GetInboxInvoiceInfo() return "seller" end
+                    function GetInboxHeaderInfo(i) return nil, nil, nil, nil, inbox[i] end
+                    function AutoLootMailItem() end
+                """)
+                got = lua.execute("""
+                    GoblinMindSettings._money = 100
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { je = { cash = 100, rcbl = 50, ext = -150 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    AutoLootMailItem(1)
+                    _NOW.t = _NOW.t + 0.4
+                    run_due() -- first nudge seeds before either payment
+                    table.remove(inbox, 1)
+                    fire_event("MAIL_INBOX_UPDATE")
+                    _NOW.t = _NOW.t + 0.05
+                    AutoLootMailItem(1) -- Open All's next lootable row
+                    GoblinMindSettings._money = 125
+                    fire_event("PLAYER_MONEY")
+                    table.remove(inbox, 1)
+                    fire_event("MAIL_INBOX_UPDATE")
+                    for _ = 1, 8 do
+                        _NOW.t = _NOW.t + 0.25
+                        run_due()
+                    end
+                    local acct = GM.Ledger.Accounts()
+                    return acct.cash, acct.rcbl
+                """)
+                print(f"{label} Open All cash / receivable: {got}", flush=True)
+                self.assertEqual(got, (125, 25))
+
     def test_cold_cash_settles_only_confirmed_seller_mail(self):
         cases = {
             "vendor sale": (110, 50),
