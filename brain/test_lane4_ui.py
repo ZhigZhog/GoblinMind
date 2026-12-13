@@ -14,7 +14,11 @@ def make_runtime(runtime, ref):
         lua.execute(read(f"brain/sim/{name}"))
     lua.globals().record_missing = lambda key: None
     lua.execute(SETUP)
-    lua.execute("getmetatable(CreateFrame('Frame')).__index.SetTextHeight = function() end")
+    lua.execute("""
+        local methods = getmetatable(CreateFrame('Frame')).__index
+        function methods:SetTextHeight(height) self.fontSize = height end
+        function methods:SetWordWrap(wrap) self.wrap = wrap end
+    """)
     ui_files = re.findall(r'<Script file="([^"]+)"', read(UI + "embeds.xml", ref))
     mind_files = [line for line in read(MIND + "GoblinMind.toc", ref).splitlines()
                   if line.endswith(".lua")]
@@ -61,7 +65,17 @@ def run(runtime, label, ref):
           f"{queue.stepIndex}/8, spend={plan.spend}, deposit={plan.deposit}, "
           f"net={plan.ev}, rows marked skipped={skipped} "
           f"(expected deposit={deposit}, net={net}, skipped=True)")
-    return passed
+    pretty = lua.eval(r'''function(ui)
+        local range = ui.stepRange
+        if not range then return "missing", "missing" end
+        local first = (range:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+        ui.list._scripts.OnMouseWheel(ui.list, -1)
+        return first, (range:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+    end''')
+    first, last = pretty(ui)
+    ranged = (first, last) == ("1–6 of 8", "3–8 of 8")
+    print(f"{'PASS' if ranged else 'FAIL'} {label}: step range {first!r} → {last!r}")
+    return passed and ranged
 
 
 if __name__ == "__main__":

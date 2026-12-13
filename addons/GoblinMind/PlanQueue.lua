@@ -272,6 +272,11 @@ local function Build()
 		fs:SetText(h[1])
 		ui.headerCols[h[1]] = fs
 	end
+	ui.stepRange = GM.MakeFontString(header, GM.FONT, 10, "textDim")
+	ui.stepRange:SetPoint("LEFT", 224, 0)
+	ui.stepRange:SetWidth(130)
+	ui.stepRange:SetJustifyH("CENTER")
+	ui.stepRange:SetWordWrap(false)
 
 	-- Step rows
 	ui.list = GM.Widgets.Panel(frame, { fill = "contLowest" })
@@ -2206,6 +2211,7 @@ function PQ.Refresh(vm)
 	end
 	local off = math.min(ui.manualOff or ui.stepOff or 0, maxOff)
 	ui.stepOff = off
+	GM.Widgets.ScrollText(ui.stepRange, off, want, nSteps)
 	for i = 1, #ui.rows do
 		local row = ui.rows[i]
 		local n = i + off
