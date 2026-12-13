@@ -109,13 +109,13 @@ class DemandEmitTests(unittest.TestCase):
         # emp: 8u/7d, n=1, shrink 4 -> (1*(8/7) + 4*10)/5
         self.assertAlmostEqual(row['vel'], 41.1429 / 5, places=3)
         self.assertEqual(row['veln'], 5.0)
+        self.assertEqual(row['demand']['p'], 100)
 
     def test_demand_uses_the_non_own_history_price(self):
         row = self.emit(mbx=150)['items'][ITEM]
         self.assertEqual(row['mb'], 100)
         self.assertEqual(row['demand']['p'], 150)
         self.assertNotIn('demand', self.emit(mbx=-1)['items'][ITEM])
-        self.assertEqual(row['demand']['p'], 100)
 
     def test_no_demand_weights_falls_back(self):
         self.sv.write_text(
