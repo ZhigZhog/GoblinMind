@@ -60,7 +60,7 @@ GM.Widgets = {
 	-- W.FitCount mirror (real impls live in Widgets.lua)
 	FitCount = function(panel, top, rowH, fallback, bottom)
 		local h = (type(panel) == 'table' and panel.GetHeight and panel:GetHeight()) or 0
-		if h <= 0 then return fallback end
+		if type(h) ~= "number" or h <= 0 then return fallback end
 		return math.max(0, math.floor((h - top - (bottom or 8)) / rowH))
 	end,
     BindCommit = function(edit, fn) edit:SetScript("OnEnterPressed", fn) end,
@@ -201,6 +201,7 @@ def picker(runtime, ref, size):
     lua = runtime.LuaRuntime()
     lua.execute(STUB.read_text(encoding="utf-8"))
     lua.execute("SlashCmdList = {}; print = function() end")
+    lua.execute(source("Codec.lua", ref), "GoblinMind", lua.globals().GM)
     lua.execute(source("Core.lua", ref), "GoblinMind", lua.globals().GM)
     lua.globals().CATALOG_SIZE = size
     lua.execute(SETUP)

@@ -131,33 +131,23 @@ end
 function ctxMT:SegmentedControl(parent, opts)
 	opts = opts or {}
 	local node = self:Leaf(parent, {})
-	local segs = {}
-	node._value = opts.value or 1
-
 	local n = #opts.options
-	for i, label in ipairs(opts.options) do
-		local b = self.widgets.Button(node.frame, {
-			label = label, raw = true,
-			makeLabel = function(frame) return ButtonLabel(self, frame) end,
-			color = function(key) return self:Color(key) end,
-			paintFill = function(frame, key) self:Fill(frame, key) end,
-			fill = "contHigh", selectedFill = "accent", selectedColor = "onAccent",
-			onClick = function()
-				node:SetValue(i)
-				if opts.onChange then opts.onChange(i) end
-			end,
-		})
-		segs[i] = b
-	end
+	local strip = self.widgets.SegmentStrip(node.frame, {
+		holder = node.frame,
+		managed = true,
+		raw = true,
+		options = opts.options,
+		value = opts.value or 1,
+		makeLabel = function(frame) return ButtonLabel(self, frame) end,
+		color = function(key) return self:Color(key) end,
+		paintFill = function(frame, key) self:Fill(frame, key) end,
+		fill = "contHigh", selectedFill = "accent", selectedColor = "onAccent",
+		onChange = opts.onChange,
+	})
+	local segs = strip._segs
 	node._segs = segs
 	node._h = opts.height or internal.CONTROL_H
-
-	local function paint()
-		for i, b in ipairs(segs) do
-			b:SetControlSelected(i == node._value)
-		end
-	end
-	node._paint = paint
+	node._paint = strip.paint
 
 	function node:onArrange(w, h)
 		local segW = w / n
@@ -166,13 +156,10 @@ function ctxMT:SegmentedControl(parent, opts)
 			b:SetPoint("TOPLEFT", (i - 1) * segW, 0)
 			b:SetSize(segW, h)
 		end
-		paint()
+		strip.paint()
 	end
-	function node:SetValue(i)
-		self._value = i
-		paint()
-	end
-	function node:GetValue() return self._value end
+	function node:SetValue(i) strip.SetValue(i) end
+	function node:GetValue() return strip.GetValue() end
 	function node:measure()
 		local w = 0
 		for _, b in ipairs(segs) do
@@ -181,7 +168,6 @@ function ctxMT:SegmentedControl(parent, opts)
 		return math.max(w, n * internal.CONTROL_H), node._h
 	end
 
-	paint()
 	return node
 end
 
@@ -209,19 +195,16 @@ function ctxMT:CycleButton(parent, opts)
 	local node = self:Button(parent, {
 		variant = "quiet",
 		text = opts.options[opts.value or 1] or "",
-		onClick = function()
-			local v = (node._v or opts.value or 1) % #opts.options + 1
-			node._v = v
-			node:SetText(opts.options[v])
-			if opts.onChange then opts.onChange(v) end
-		end,
 	})
-	node._v = opts.value or 1
-	function node:SetValue(i)
-		node._v = i
-		node:SetText(opts.options[i])
-	end
-	function node:GetValue() return node._v end
+	self.widgets.CycleControl(parent, {
+		button = node.button,
+		setText = function(t) node:SetText(t) end,
+		options = opts.options,
+		value = opts.value or 1,
+		onChange = opts.onChange,
+	})
+	function node:SetValue(i) node.button.SetValue(i) end
+	function node:GetValue() return node.button.GetValue() end
 	return node
 end
 

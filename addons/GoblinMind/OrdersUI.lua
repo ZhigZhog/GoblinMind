@@ -48,7 +48,7 @@ local INT_LBL = { off = "—", buy = "BUY", prepaid = "PREPAID",
 local INT_COL = { off = "textDim", buy = "secondary",
 	prepaid = "accent", craft = "pos", sell = "warn" }
 
-local function ItemRef(id) return "i:" .. (tonumber(id) or id) end
+local function ItemRef(id) return "i:" .. GM.ItemKey(id) end
 
 -- browse row pool grows to fit the pane — MkBrowseRow is called
 -- by Build (warm pool) and by paint (BrowseWant beyond the warm
@@ -478,9 +478,9 @@ end
 -- my open order on an item on this board — the live buy/prepaid
 -- intent the row reports. Others' orders are wants, not intent.
 local function LiveOrder(id, vm)
-	local want = tonumber(id) or id
+	local want = GM.ItemKey(id)
 	for _, o in ipairs(vm.orders) do
-		if (tonumber(o.itemID) or o.itemID) == want
+		if GM.ItemKey(o.itemID) == want
 				and o.posterUUID == vm.me then return o end
 	end
 end
@@ -664,7 +664,7 @@ local function SpineDisp(vm)
 	end
 	local emitted = {}
 	local function emitItem(id)
-		id = tonumber(id) or id
+		id = GM.ItemKey(id)
 		if emitted[id] then return end
 		emitted[id] = true
 		local ref = ItemRef(id)
@@ -689,7 +689,7 @@ local function SpineDisp(vm)
 	local function emitSec(key, label, items, depth, batchable)
 		local vis, seenIt = {}, {}
 		for _, id in ipairs(items) do
-			id = tonumber(id) or id
+			id = GM.ItemKey(id)
 			if not seenIt[id] and matchItem(id) then
 				seenIt[id] = true
 				vis[#vis + 1] = id
@@ -709,7 +709,7 @@ local function SpineDisp(vm)
 	-- OPEN: ungrouped items with wants, my claims, a standing intent
 	local open, seen = {}, {}
 	local function openAdd(id)
-		id = id and (tonumber(id) or id)
+		id = id and GM.ItemKey(id)
 		if id and not seen[id]
 			and not GM.Groups.GroupForItem(id) then
 			seen[id] = true
@@ -1407,7 +1407,7 @@ local function BrowseIndex()
 	for rid in pairs(items) do
 		-- emits quote some numeric ids — string keys poison the
 		-- sort's a.id < b.id and downstream ItemIcon calls
-		local id = tonumber(rid) or rid
+		local id = GM.ItemKey(rid)
 		local n = GM.ItemName(id)
 		idx[#idx + 1] = { id = id, name = n,
 			lname = (n or ""):lower() }

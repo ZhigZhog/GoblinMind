@@ -365,14 +365,30 @@ function lib:NewWidgetBackend(host)
 		end)
 	end
 
-	local function RichHintFrame(ctx, SP)
-		if ctx._hint then return ctx._hint end
-		local f = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+	local function EnsureHintFrame(owner, opts)
+		if owner._hint then return owner._hint end
+		local f = CreateFrame("Frame", opts.name, UIParent, opts.template)
 		f:SetFrameStrata("TOOLTIP")
-		f:SetClampedToScreen(true)
-		ctx:Fill(f, "contMedium")
-		ctx:Border(f, "outline")
+		pcall(f.SetClampedToScreen, f, true)
+		if opts.paint then
+			opts.paint(f)
+		elseif host.Panel then
+			host.Panel(f, opts.fill or "contHigh", opts.border)
+		end
 		f:Hide()
+		owner._hint = f
+		return f
+	end
+
+	local function RichHintFrame(ctx, SP)
+		local f = EnsureHintFrame(ctx, {
+			template = "BackdropTemplate",
+			paint = function(frame)
+				ctx:Fill(frame, "contMedium")
+				ctx:Border(frame, "outline")
+			end,
+		})
+		if f._ttl then return f end
 
 		local ttl = f:CreateFontString(nil, "OVERLAY")
 		ttl:SetPoint("TOPLEFT", SP.md, -SP.sm)
@@ -390,8 +406,59 @@ function lib:NewWidgetBackend(host)
 		if host.LangWrapFS then host.LangWrapFS(body) end
 		body:SetJustifyH("LEFT")
 		f._body = body
-		ctx._hint = f
 		return f
+	end
+
+	-- Owned hover hint in lines mode (pooled single-line rows above target)
+	function W.HintShow(target, lines, opts)
+		if not lines or not lines[1] then return end
+		opts = opts or {}
+		local owner = opts.owner or W
+		local tip = EnsureHintFrame(owner, {
+			name = opts.name or "GoblinMindHint",
+			fill = opts.fill or "contHigh",
+			border = opts.border,
+			paint = opts.paint,
+		})
+		tip.lines = tip.lines or {}
+		local w, n = 0, math.min(#lines, opts.maxLines or 12)
+		for i = 1, n do
+			local fs = tip.lines[i]
+			if not fs then
+				fs = opts.makeLine and opts.makeLine(tip)
+					or host.MakeFontString(tip, host.FONT, 10, "text")
+				fs:SetPoint("TOPLEFT", 8, -7 - (i - 1) * 13)
+				tip.lines[i] = fs
+			end
+			-- truncate on DISPLAY length: a byte-wise sub() can sever a
+			-- |cff…|r escape mid-code or a UTF-8 glyph mid-sequence.
+			local s = tostring(lines[i])
+			if #s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") > 96 then
+				s = s:gsub("|c%x%x%x%x%x%x%x%x", "")
+					:gsub("|r", ""):sub(1, 96)
+			end
+			fs:SetText(s)
+			fs:SetTextColor(i == 1 and 1 or 0.8,
+				i == 1 and 1 or 0.8, i == 1 and 1 or 0.75)
+			fs:Show()
+			local sw = fs.GetStringWidth and fs:GetStringWidth() or 0
+			if sw > w then w = sw end
+		end
+		for j = n + 1, #tip.lines do tip.lines[j]:Hide() end
+		tip:SetSize(w + 16, 10 + n * 13)
+		tip:ClearAllPoints()
+		if opts.point then
+			tip:SetPoint(opts.point[1], target, opts.point[2], opts.point[3] or 0, opts.point[4] or 0)
+		else
+			tip:SetPoint("BOTTOMLEFT", target, "TOPLEFT", 0, 4)
+		end
+		tip:Show()
+		return tip
+	end
+
+	function W.HintHide(owner)
+		local tip = (owner or W)._hint
+		if tip then tip:Hide() end
 	end
 
 	-- ctx:HintShow(target, content) — content = string, or
@@ -429,7 +496,7 @@ function lib:NewWidgetBackend(host)
 	end
 
 	function W.RichHintHide(self)
-		if self._hint then self._hint:Hide() end
+		W.HintHide(self)
 	end
 
 	function W.SetMark(eb, state)
@@ -547,59 +614,436 @@ function lib:NewWidgetBackend(host)
 		return row
 	end
 
+	-- Shared segmented strip: supports controlled (get/set) and uncontrolled
+	-- (value/SetValue/GetValue) binding over W.Button segments.
+	function W.SegmentStrip(parent, opts)
+		opts = opts or {}
+		local holder = opts.holder or CreateFrame("Frame", nil, parent)
+		if opts.w and opts.h then holder:SetSize(opts.w, opts.h) end
+		local controlled = opts.get ~= nil
+		local values, segs = {}, {}
+		local current = not controlled and opts.value or nil
+
+		local function readValue()
+			if controlled then return opts.get() end
+			return current
+		end
+
+		local function paint()
+			local v = readValue()
+			for i, b in ipairs(segs) do
+				b:SetControlSelected(values[i] == v)
+			end
+		end
+
+		local prev
+		for i, item in ipairs(opts.options or {}) do
+			local label, val
+			if type(item) == "table" then
+				label, val = item.label, item.value
+			else
+				label, val = item, i
+			end
+			values[i] = val
+			local b = W.Button(holder, {
+				w = opts.segW, h = opts.h,
+				font = opts.font, label = label, raw = opts.raw,
+				makeLabel = opts.makeLabel, color = opts.color,
+				paintFill = opts.paintFill,
+				fill = opts.fill or "contHigh",
+				selectedFill = opts.selectedFill,
+				selectedColor = opts.selectedColor or "accent",
+				onClick = function()
+					if controlled then
+						if opts.set then opts.set(val) end
+					else
+						current = val
+					end
+					paint()
+					if opts.onChange then opts.onChange(val) end
+				end,
+			})
+			if not opts.managed then
+				if prev then
+					b:SetPoint("LEFT", prev, "RIGHT", opts.gap or 1, 0)
+				else
+					b:SetPoint("LEFT")
+				end
+				prev = b
+			end
+			segs[i] = b
+		end
+
+		holder._segs = segs
+		holder._values = values
+		holder.paint = paint
+		function holder.SetValue(v)
+			if controlled then
+				if opts.set then opts.set(v) end
+			else
+				current = v
+			end
+			paint()
+		end
+		function holder.GetValue() return readValue() end
+		paint()
+		return holder
+	end
+
+	-- Shared wrap-around cycle policy (recovers to domain[1] if outside).
+	function W.CycleAdvance(domain, current)
+		if not domain or #domain == 0 then return nil end
+		for i, v in ipairs(domain) do
+			if v == current then
+				return domain[i % #domain + 1]
+			end
+		end
+		return domain[1]
+	end
+
+	-- Shared cycle button: controlled (get/set/domain/display) or uncontrolled
+	-- (options/value) over W.Button.
+	function W.CycleControl(parent, opts)
+		opts = opts or {}
+		local controlled = opts.get ~= nil
+		local domain = opts.domain
+		if not domain and opts.options then
+			domain = {}
+			for i = 1, #opts.options do domain[i] = i end
+		end
+		local display = opts.display or opts.options
+		local current = not controlled and (opts.value or (domain and domain[1])) or nil
+
+		local function readValue()
+			if controlled then return opts.get() end
+			return current
+		end
+
+		local b = opts.button or W.Button(parent, {
+			w = opts.w or 76, h = opts.h or 18,
+			font = opts.font or host.FONT_MED,
+			fill = opts.fill or "contHigh",
+			textColor = opts.textColor or "text",
+		})
+
+		local function paint()
+			local v = readValue()
+			local text = (display and display[v]) or tostring(v)
+			if opts.setText then opts.setText(text)
+			elseif b.SetControlText then b:SetControlText(text)
+			elseif b.SetText then b:SetText(text) end
+		end
+
+		local function onClick()
+			local nextValue = W.CycleAdvance(domain, readValue())
+			if controlled then
+				if opts.set then opts.set(nextValue) end
+			else
+				current = nextValue
+			end
+			paint()
+			if opts.onChange then opts.onChange(nextValue) end
+		end
+
+		if b.SetAction then b:SetAction(onClick) end
+		b.paint = paint
+		function b.SetValue(v)
+			if controlled then
+				if opts.set then opts.set(v) end
+			else
+				current = v
+			end
+			paint()
+		end
+		function b.GetValue() return readValue() end
+		paint()
+		return b
+	end
+
+	-- Shared tab strip: supports keyed ({key, label}) or indexed ({label})
+	-- defs, fixed underline layout or managed layout via makeButton.
+	function W.TabStrip(parent, defs, onPick, opts)
+		opts = opts or {}
+		local strip = { btns = {} }
+		local selected
+		local x = 0
+		local step = opts.step or 62
+		local color = opts.color or host.RGB
+
+		for i, d in ipairs(defs or {}) do
+			local key, label
+			if type(d) == "table" then
+				key, label = d[1], d[2]
+			else
+				key, label = i, d
+			end
+			local b
+			if opts.makeButton then
+				b = opts.makeButton(i, key, label, function()
+					if opts.autoSelect then strip.set(key) end
+					if onPick then onPick(key) end
+				end)
+			else
+				b = W.Button(parent, {
+					w = opts.w or 56, h = opts.h or 20,
+					font = opts.font or host.FONT_BOLD,
+					size = opts.size or 9,
+					label = label, raw = opts.raw,
+					textColor = opts.textColor or "textDim",
+					hoverColor = opts.hoverColor or "text",
+					selectedColor = opts.selectedColor or "accent",
+					textPoint = opts.textPoint or { "CENTER", 0, 2 },
+					textWidth = opts.textWidth or 52,
+					wrap = false,
+					onClick = function()
+						if opts.autoSelect then strip.set(key) end
+						if onPick then onPick(key) end
+					end,
+				})
+				b:SetPoint("TOPLEFT", x, 0)
+				if opts.underline ~= false then
+					local ul = type(opts.underline) == "table" and opts.underline or {}
+					b.line = b:CreateTexture(nil, "ARTWORK")
+					b.line:SetSize(ul.w or 44, ul.h or 2)
+					b.line:SetPoint("BOTTOM", 0, ul.y or 1)
+					b.line:SetColorTexture(color(ul.color or "accent"))
+					b.line:Hide()
+				end
+				x = x + step
+			end
+			strip.btns[key] = b
+		end
+
+		function strip.set(key)
+			selected = key
+			for k, b in pairs(strip.btns) do
+				local active = (k == key)
+				if b.SetSelected then
+					b:SetSelected(active)
+				else
+					b.active = active or nil
+					if b.line then b.line:SetShown(active) end
+					if b.SetControlSelected then
+						b:SetControlSelected(active)
+					end
+				end
+			end
+		end
+		function strip.get() return selected end
+		return strip
+	end
+
 	function W.OverlayMenu(owner, anchor, entries, opts)
-		if not owner._popup then
-			local p = W.Panel(UIParent, { fill = "contMedium", border = "outline",
-				template = "BackdropTemplate", paint = opts.paint })
-			p:SetFrameStrata("TOOLTIP")
-			p:SetClampedToScreen(true)
+		opts = opts or {}
+		local key = opts.slot or "_popup"
+		local p = owner[key]
+		if opts.toggleOnSameAnchor and p and p:IsShown() and p.btn == anchor then
+			p:Hide()
+			if p.catcher then p.catcher:Hide() end
+			return p
+		end
+		if not p then
+			local parent = opts.parent or UIParent
+			p = W.Panel(parent, {
+				fill = opts.fill or "contMedium",
+				border = opts.border or "outline",
+				template = opts.template,
+				paint = opts.paint,
+			})
+			if opts.strata then p:SetFrameStrata(opts.strata) end
+			if opts.level and owner.GetFrameLevel then
+				p:SetFrameLevel(owner:GetFrameLevel() + opts.level)
+			end
+			if opts.clamped ~= false then p:SetClampedToScreen(true) end
 			p:EnableMouse(true)
 			p._items = {}
+			p.btns = p._items
 			p:Hide()
-			-- close on outside click
-			p:SetScript("OnShow", function()
-				p._closeTimer = p._closeTimer
-					or CreateFrame("Frame", nil, p)
-				p._closeTimer:SetScript("OnUpdate", function()
-					if not p:IsMouseOver() and IsMouseButtonDown() then
-						p:Hide()
+			if opts.catcher then
+				local catcher = W.DismissLayer(owner, UIParent, (opts.level or 40) - 1, function(c)
+					p:Hide()
+					c:Hide()
+				end)
+				p.catcher = catcher
+				p:SetScript("OnHide", function(self)
+					if self._searchEb then self._searchEb:ClearFocus() end
+				end)
+			else
+				-- close on outside click
+				p:SetScript("OnShow", function()
+					p._closeTimer = p._closeTimer
+						or CreateFrame("Frame", nil, p)
+					p._closeTimer:SetScript("OnUpdate", function()
+						if not p:IsMouseOver() and IsMouseButtonDown() then
+							p:Hide()
+						end
+					end)
+				end)
+				p:SetScript("OnHide", function()
+					if p._closeTimer then
+						p._closeTimer:SetScript("OnUpdate", nil)
 					end
 				end)
-			end)
-			p:SetScript("OnHide", function()
-				if p._closeTimer then
-					p._closeTimer:SetScript("OnUpdate", nil)
+			end
+			owner[key] = p
+		end
+		if not (entries and #entries > 0) then return end
+
+		local function hideMenu()
+			p:Hide()
+			if p.catcher then p.catcher:Hide() end
+		end
+
+		p._l10nExempt = opts.l10nExempt and true or nil
+		local inset = opts.inset or 2
+		local rowH = opts.rowHeight or 18
+		local rawAll = opts.raw
+		local function labelOf(e)
+			return (rawAll or e.raw) and e.label or LT(e.label)
+		end
+
+		local w = opts.w
+		if not w then
+			w = opts.minW or 120
+			local probe = p._probe
+			if not probe then
+				probe = opts.makeLabel and opts.makeLabel(p)
+					or host.MakeFontString(p, host.FONT, 10, "text")
+				if probe.Hide then probe:Hide() end
+				p._probe = probe
+			end
+			local pad = opts.textPadding and (opts.textPadding * 2) or 24
+			for _, e in ipairs(entries) do
+				probe:SetText(labelOf(e))
+				w = math.max(w, math.ceil(probe:GetStringWidth()) + pad)
+			end
+			if opts.maxW then w = math.min(w, opts.maxW) end
+		end
+
+		local MAX = opts.maxRows or #entries
+		p.off = 0
+		local q = ""
+		local filtered = entries
+		local function Refilter()
+			if q == "" then
+				filtered = entries
+			else
+				filtered = {}
+				local needle = q:lower()
+				for _, e in ipairs(entries) do
+					if tostring(labelOf(e)):lower():find(needle, 1, true) then
+						filtered[#filtered + 1] = e
+					end
 				end
-			end)
-			owner._popup = p
+			end
+			p.off = 0
 		end
-		local p = owner._popup
-		-- rebuild item rows
-		for _, it in ipairs(p._items) do it:Hide() end
-		wipe(p._items)
-		local y = -opts.inset
-		local w = 120
-		for i, e in ipairs(entries) do
-			local b = W.Button(p, { h = opts.rowHeight, raw = true, label = e.label,
-				textPoint = { "LEFT", opts.textInset, 0 }, makeLabel = opts.makeLabel,
-				color = opts.color, paintFill = opts.paint,
-				fill = "contMedium", hoverFill = "contHighest",
-				textColor = e.disabled and "textDim" or "text",
-				onClick = not e.disabled and function()
-					p:Hide()
+
+		local head = 0
+		if opts.search then
+			local eb = p._searchEb
+			if not eb then
+				eb = W.Edit(p, { w = 152, hint = "search…", mode = "overlay",
+					onChange = function(self)
+						if p._searchFn then p._searchFn(self:GetText() or "") end
+					end })
+				p._searchEb = eb
+			end
+			eb:SetWidth(w - 8)
+			eb:SetPoint("TOPLEFT", 4, -4)
+			eb:SetText("")
+			eb:Show()
+			if eb.SetFocus then eb:SetFocus() end
+			head = 20
+		elseif p._searchEb then
+			p._searchEb:Hide()
+			p._searchEb:SetText("")
+		end
+
+		local Paint
+		p._searchFn = function(text)
+			q = text
+			Refilter()
+			Paint()
+			p:SetSize(w + inset * 2, inset * 2 + head + math.min(#filtered, MAX) * rowH)
+		end
+
+		Paint = function()
+			for _, b in ipairs(p._items) do b:Hide() end
+			local vis = math.min(#filtered, MAX)
+			for i = 1, vis do
+				local e = filtered[p.off + i]
+				if not e then break end
+				local b = p._items[i]
+				local lbl = labelOf(e)
+				local click = not e.disabled and function()
+					hideMenu()
 					if opts.onPick then opts.onPick(e) end
+					if e.cb then e.cb(e) end
 					if e.onClick then e.onClick(e) end
-				end or nil })
-			b:SetPoint("TOPLEFT", opts.inset, y)
-			w = math.max(w, b.text:GetStringWidth() + opts.textPadding * 2)
-			y = y - opts.rowHeight
-			p._items[i] = b
+				end or nil
+				if opts.makeEntry then
+					if not b then
+						b = opts.makeEntry(p)
+						p._items[i] = b
+					end
+					b:SetPoint("TOPLEFT", inset, -inset - head - (i - 1) * rowH)
+					b:SetEntry(lbl, e.checked, e.disabled, w, opts.justify or "LEFT", click)
+				else
+					if not b then
+						b = W.Button(p, {
+							h = rowH, raw = true, label = lbl,
+							textPoint = { "LEFT", opts.textInset or 6, 0 },
+							makeLabel = opts.makeLabel,
+							color = opts.color, paintFill = opts.paint,
+							fill = opts.fill or "contMedium",
+							hoverFill = opts.hoverFill or "contHighest",
+							textColor = e.disabled and "textDim" or "text",
+							onClick = click,
+						})
+						p._items[i] = b
+					else
+						b:SetControlText(lbl)
+						b:SetControlTextColor(e.disabled and "textDim" or "text")
+						b:SetAction(click)
+					end
+					b:SetPoint("TOPLEFT", inset, -inset - head - (i - 1) * rowH)
+					b:SetWidth(w)
+				end
+				b:Show()
+			end
+			if opts.l10nExempt ~= nil and host.LangSetExemptTree then
+				host.LangSetExemptTree(p, p._l10nExempt)
+			end
 		end
-		for _, it in ipairs(p._items) do it:SetWidth(w - opts.inset * 2) end
-		p:SetSize(w, -y + opts.inset)
+
+		if opts.maxRows then
+			p:EnableMouseWheel(true)
+			p:SetScript("OnMouseWheel", function(_, d)
+				p.off = math.min(math.max(0, #filtered - MAX),
+					math.max(0, p.off - d))
+				Paint()
+			end)
+		end
+
+		Paint()
+		local totalW = w + inset * 2
+		p:SetSize(totalW, inset * 2 + head + math.min(#filtered, MAX) * rowH)
 		p:ClearAllPoints()
-		p:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+		if opts.align == "right" then
+			local br = not opts.fixedRight and anchor and anchor.GetRight and anchor:GetRight() or 0
+			if not opts.fixedRight and br - totalW < 0 then
+				p:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+			else
+				p:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -2)
+			end
+			if not opts.fixedRight then p:SetClampedToScreen(true) end
+		else
+			p:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+		end
+		p.btn = anchor
 		p:Show()
+		if p.catcher then p.catcher:Show() end
 		return p
 	end
 

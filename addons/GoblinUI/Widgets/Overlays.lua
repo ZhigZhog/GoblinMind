@@ -35,6 +35,7 @@ end
 -- {{label=, value=, disabled=}, ...}; one shared frame
 function ctxMT:PopupMenu(anchor, entries, opts)
 	return self.widgets.OverlayMenu(self, anchor, entries, {
+		template = "BackdropTemplate", strata = "TOOLTIP", raw = true,
 		inset = SP.xs, rowHeight = internal.ROW_RO_H, textInset = SP.sm,
 		textPadding = SP.lg, onPick = opts and opts.onPick,
 		color = function(key) return self:Color(key) end,
