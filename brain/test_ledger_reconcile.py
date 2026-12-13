@@ -58,6 +58,50 @@ def session(runtime, modules, setup=""):
 
 
 class LedgerReconcileTest(unittest.TestCase):
+    def test_wealth_waits_for_receivable_verification(self):
+        for label, runtime in RUNTIMES:
+            for claim in (50, 0):
+                with self.subTest(runtime=label, claim=claim):
+                    lua = session(runtime, ("Core", "Ledger", "Inventory", "Budgets"),
+                                  OWNED_SETUP)
+                    got = lua.execute("""
+                        local claim = ...
+                        GM.AH.open = false
+                        local start = time()
+                        GoblinMindSettings._money = 100
+                        GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                            gold = { { je = { cash = 100, rcbl = claim, ext = -100 - claim } } },
+                        } } }
+                        fire_event("ADDON_LOADED", "GoblinMind")
+                        GM.db.wealthHist = { { t = start - 120, g = 100, a = 0, h = 0,
+                            r = claim, d = 0, c = "Tester-Realm" } }
+                        fire_event("PLAYER_LOGIN")
+                        _NOW.t = start + 30
+                        run_due()
+                        assert(GM.Inventory.OwnedLoaded() and GM.Inventory.MailLoaded())
+                        GoblinMindSettings._money = 105
+                        GM.db.budgetFree = {}
+                        _NOW.t = start + 300
+                        run_due()
+                        local hist = GM.db.wealthHist
+                        local before, beforeRcbl = #hist, hist[#hist].r
+                        local budgetAt = GM.db.budgets[1].hist[1].t - start
+                        local freeAt = GM.db.budgetFree[1].t - start
+                        if claim > 0 then
+                            GM.AH.open = true
+                            ownedRows[1] = { auctionID = 101, itemID = 123, status = 1,
+                                buyoutAmount = claim, quantity = 1, timeLeftSeconds = 30 }
+                            fire_event("OWNED_AUCTIONS_UPDATED")
+                            assert(GM.Ledger._rcblTrusted)
+                        end
+                        _NOW.t = start + 600
+                        run_due()
+                        return before, beforeRcbl, budgetAt, freeAt, #hist,
+                            hist[#hist].g, hist[#hist].r
+                    """, claim)
+                    print(f"{label} wealth, startup claim={claim}: {got}", flush=True)
+                    self.assertEqual(got, (1 if claim else 2, claim, 300, 300, 2, 105, claim))
+
     def test_cold_seller_take_with_delayed_inbox_headers(self):
         for label, runtime in RUNTIMES:
             with self.subTest(runtime=label):

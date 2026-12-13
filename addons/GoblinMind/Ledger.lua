@@ -796,16 +796,16 @@ end
 function GM.Ledger.RcblLive(charKey)
 	local bal = (GM.Ledger.Accounts(charKey).rcbl or 0)
 	if charKey and charKey ~= GM.Ledger._ck then
-		return bal  -- alts have no verify path on this seat
+		return bal, false  -- alts have no verify path on this seat
 	end
-	if GM.Ledger._rcblTrusted then return bal end
+	if GM.Ledger._rcblTrusted then return bal, false end
 	local claim = GM.Ledger._rcblClaim
 	if claim == nil then
 		claim = bal  -- snapshot on first read: any rcbl credited
 		-- before this without an enum is itself unverified
 		GM.Ledger._rcblClaim = claim
 	end
-	return math.max(0, bal - claim)
+	return math.max(0, bal - claim), math.min(bal, claim) > 0
 end
 
 -- ============ expectation register ============

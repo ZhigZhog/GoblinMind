@@ -751,6 +751,12 @@ function B.Sample()
 	-- wealth series for the account chart: real gold on hand + the
 	-- posted-buyout snapshot, so the plot shows what you'd be worth
 	-- if every listing sold at asking
+	local rcbl = 0
+	if GM.Ledger and GM.Ledger.RcblLive then
+		local withheld
+		rcbl, withheld = GM.Ledger.RcblLive()
+		if withheld then return end
+	end
 	local w = GM.db.wealthHist
 	if not w then w = {} GM.db.wealthHist = w end
 	local gold = GetMoney and GetMoney() or 0
@@ -769,11 +775,6 @@ function B.Sample()
 	local acct = GM.Ledger and GM.Ledger.Accounts
 		and GM.Ledger.Accounts() or {}
 	local dep = acct.dep or 0
-	-- unverified SV receivable claims don't get sampled — a stale
-	-- claim writes phantom spikes into the series until the AH enum
-	-- re-derives truth (RcblLive withholds it till then)
-	local rcbl = GM.Ledger and GM.Ledger.RcblLive
-		and GM.Ledger.RcblLive() or 0
 	-- an all-zero sample is never information — it's a penniless alt
 	-- writing into the shared SV or an init race where money and
 	-- inventory haven't populated yet, and either way it draws as a
