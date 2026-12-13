@@ -1201,7 +1201,15 @@ function GM.AH.ShopMore()
 		and C_AuctionHouse.HasFullBrowseResults() then
 		GM.AH.shop.paging = nil
 	else
-		pcall(C_AuctionHouse.RequestMoreBrowseResults)
+		GM.AH.Dispatch("browse", function()
+			if not GM.AH.shop.paging or GM.AH.Busy() then return end
+			if C_AuctionHouse.HasFullBrowseResults
+				and C_AuctionHouse.HasFullBrowseResults() then
+				GM.AH.shop.paging = nil
+				return
+			end
+			pcall(C_AuctionHouse.RequestMoreBrowseResults)
+		end)
 	end
 end
 
@@ -1687,9 +1695,12 @@ function GM.AH.DumpRows(itemID, maxRows)
 	else
 		local n = C_AuctionHouse.GetNumReplicateItems() or 0
 		if n == 0 and GM.AH.open and C_AuctionHouse.ReplicateItems then
-			GM.Print("snapshot empty — calling ReplicateItems, retrying in 4s…")
-			pcall(C_AuctionHouse.ReplicateItems)
-			GM.Time.After(4, function() DumpReplicate(itemID, maxRows) end)
+			GM.Print("snapshot empty — queueing ReplicateItems, retrying in 4s…")
+			GM.AH.Dispatch("replicate", function()
+				if not GM.AH.open then return end
+				pcall(C_AuctionHouse.ReplicateItems)
+				GM.Time.After(4, function() DumpReplicate(itemID, maxRows) end)
+			end)
 		else
 			DumpReplicate(itemID, maxRows)
 		end
@@ -2089,15 +2100,27 @@ function GM.AH.OnBrowseResults()
 	if C_AuctionHouse.HasFullBrowseResults and C_AuctionHouse.HasFullBrowseResults() then
 		FinishBrowse(b)
 	else
-		-- request the next page; the ADDED event drives the next pass.
-		-- retry once after 4s if the event never comes
-		pcall(C_AuctionHouse.RequestMoreBrowseResults)
+		-- request the next page through the FIFO dispatcher so the
+		-- readiness check and 1.5s spacing apply; retry once after 4s
+		-- if the ADDED event never comes
 		local mySeen = b.seen
+		local function reqMore()
+			GM.AH.Dispatch("browse", function()
+				if GM.AH.browse ~= b or b.seen ~= mySeen then return end
+				if C_AuctionHouse.HasFullBrowseResults
+					and C_AuctionHouse.HasFullBrowseResults() then
+					FinishBrowse(b)
+					return
+				end
+				pcall(C_AuctionHouse.RequestMoreBrowseResults)
+			end)
+		end
+		reqMore()
 		GM.Time.After(4, function()
 			if GM.AH.browse == b and b.seen == mySeen then
 				b.tries = b.tries + 1
 				if b.tries <= 3 then
-					pcall(C_AuctionHouse.RequestMoreBrowseResults)
+					reqMore()
 				else
 					-- keep the partial book — hundreds of priced items
 					-- beat throwing the whole build away
