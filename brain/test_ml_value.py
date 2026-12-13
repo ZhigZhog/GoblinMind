@@ -56,10 +56,11 @@ class ValueEmitTests(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def emit(self, *, age=60, mb=100, supply='sup=4,', scope=SCOPE,
-             trained=NOW - 100, model=None, prior=200):
+             trained=NOW - 100, model=None, prior=200, mbx=None):
+        non_own = '' if mbx is None else f'mbx={mbx},'
         self.sv.write_text(
             f'GoblinMindSettings = {{books={{["{scope}"]={{t={NOW - 1},'
-            f'items={{[{ITEM}]={{mb={mb},{supply}n=1}}}}}}}}}}',
+            f'items={{[{ITEM}]={{mb={mb},{non_own}{supply}n=1}}}}}}}}}}',
             encoding='utf-8')
         art = export.artifact({'value': weights() if model is None else model},
                               {}, trained_t=trained)
@@ -86,6 +87,12 @@ class ValueEmitTests(unittest.TestCase):
         row = self.emit(model=model)
         self.assertEqual([row[k] for k in ('p10', 'p50', 'p90')], [73, 110, 168])
         self.assertEqual(row['p'], 100)
+
+    def test_value_uses_the_non_own_history_price(self):
+        row = self.emit(mbx=150)
+        self.assertEqual(row['mb'], 100)
+        self.assertEqual(row['p50'], 165)
+        self.assertNotIn('p50', self.emit(mbx=-1))
 
     def test_persistence_is_on_interval_boundary_when_model_expects_a_drop(self):
         model = weights()

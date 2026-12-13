@@ -1442,6 +1442,13 @@ def _market_value(samples, now):
     return int(sum(x * p for x, p in mid) / sum(x for x, _ in mid))
 
 
+def _history_price(row):
+    mbx = row.get('mbx')
+    if isinstance(mbx, (int, float)) and mbx > 0:
+        return mbx
+    return None if mbx == -1 else row.get('mb')
+
+
 def _obs_wall(e):
     """The item row's observed non-own ask wall: mbx2 preferred (the
     price behind a lone dump lot — one cheap bait re-anchors nothing),
@@ -3234,10 +3241,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                     # "squid = 1g" while real asks sat at 11s).
                     # mbx=-1 = own-only wall: no non-own read exists,
                     # so the price stays nil rather than record own
-                    _pr = e.get('mbx')
-                    if not isinstance(_pr, (int, float)) or _pr <= 0:
-                        _pr = None if _pr == -1 else e.get('mb')
-                    rec.append([snap_t, _pr, e.get('sup'),
+                    rec.append([snap_t, _history_price(e), e.get('sup'),
                                 e.get('n')])
     if not for_release:
         tier_book_hist(hist, int(now))
@@ -3451,6 +3455,8 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         merged = dict(tsm_scope_items)
         for iid, e in items.items():
             prior = tsm_scope_items.get(iid) or {}
+            expected = (observed_at[iid], _history_price(latest[iid]),
+                        e.get('sup'))
             m = dict(prior)
             # feed demoted to coverage-filler: a book row is the market
             # of record for every field it produces — the old freshness
@@ -3483,7 +3489,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                     model_history.get(str(iid), ()),
                     now, iid, vendor_inf or None, drop_sources or None,
                     value_model.observed_prior(prior, tsm_asof, observed_at[iid]),
-                    expected=(observed_at[iid], e.get('mb'), e.get('sup')))
+                    expected=expected)
                 q = predictor.infer(model_scope, row, calibration)
                 if value_model.accepts_interval(q, anchor):
                     m.update(q)
@@ -3503,8 +3509,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                     sells_by_iid.get(bid), prior,
                     (vendor_buy_tbl.get(bid), bid in vendor_inf,
                      drop_sources.get(bid) or ()),
-                    expected=(observed_at[iid], e.get('mb'),
-                              e.get('sup')))
+                    expected=expected)
                 dem = drow and dpredictor.infer(model_scope, drow)
                 if dem:
                     m['demand'] = dem['demand']
