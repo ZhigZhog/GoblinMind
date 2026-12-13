@@ -456,6 +456,49 @@ class PackageReleaseTests(unittest.TestCase):
                 self.assertIn(message, result.stderr)
                 self.assertFalse(self.archive.exists())
 
+    def assert_private_addon_file_refused(self, name):
+        path = self.write_market(self.market_fixture())
+        misplaced = self.root / "addons" / "GoblinMind" / "nested" / name
+        misplaced.parent.mkdir(parents=True, exist_ok=True)
+        misplaced.write_text("synthetic private input", encoding="utf-8")
+        result = self.package("--market-snapshot", str(path))
+        shipped = []
+        if self.archive.exists():
+            with zipfile.ZipFile(self.archive) as archive:
+                shipped = [entry for entry in archive.namelist()
+                           if entry.endswith(name)]
+        self.assertNotEqual(result.returncode, 0, f"shipped={shipped}\n{result.stdout}")
+        self.assertIn("Refusing to package private build input:", result.stderr)
+        self.assertIn(misplaced.name, result.stderr)
+        self.assertFalse(self.archive.exists())
+
+    def test_package_refuses_feeds_config(self):
+        self.assert_private_addon_file_refused("feeds.json")
+
+    def test_package_refuses_brain_log(self):
+        self.assert_private_addon_file_refused("brain.log")
+
+    def test_package_refuses_filed_bugs(self):
+        self.assert_private_addon_file_refused("filed_bugs.json")
+
+    def test_package_refuses_saved_variables(self):
+        self.assert_private_addon_file_refused("SavedVariables/GoblinMind.lua")
+
+    def test_package_refuses_wtf_path(self):
+        self.assert_private_addon_file_refused("wTf/Account/GoblinMind.lua")
+
+    def test_package_refuses_book_daily(self):
+        self.assert_private_addon_file_refused("book_daily.json")
+
+    def test_package_refuses_api_state(self):
+        self.assert_private_addon_file_refused("api_state.json")
+
+    def test_package_refuses_api_book(self):
+        self.assert_private_addon_file_refused("api_book.json")
+
+    def test_package_refuses_backend_db(self):
+        self.assert_private_addon_file_refused("goblin_backend.db")
+
 
 if __name__ == "__main__":
     unittest.main()

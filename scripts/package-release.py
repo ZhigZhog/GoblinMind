@@ -40,7 +40,12 @@ ML_FILES = ("ml/__init__.py", "ml/backtest.py", "ml/dataset.py",
             "ml/npnet.py", "ml/proof.py", "ml/provenance.py",
             "ml/sweep.py", "ml/train.py")
 ML_DOCS = ("ml/proof.md", "ml/report.md")
-INFERENCE_INPUT_NAMES = {"book_history.json", "sale_events.json"}
+PRIVATE_INPUT_NAMES = {
+    "feeds.json", "brain.log", "filed_bugs.json", "book_history.json",
+    "book_daily.json", "sale_events.json", "api_state.json", "api_book.json",
+    "goblin_backend.db",
+}
+PRIVATE_PATH_PARTS = {"savedvariables", "wtf"}
 
 BRAIN_FILES = ("goblin_brain.py", "vendor_buy.json",
                "vendor_inf.json",
@@ -155,7 +160,9 @@ def main():
                        else _brain_src(fn))
                 entries.append((src, f"GoblinMind/brain/{fn}"))
         for src, name in entries:
-            if (os.path.basename(name).lower() in INFERENCE_INPUT_NAMES
+            parts = name.replace("\\", "/").lower().split("/")
+            if (parts[-1] in PRIVATE_INPUT_NAMES
+                    or PRIVATE_PATH_PARTS.intersection(parts)
                     or any(os.path.samefile(src, p) for p in build_inputs
                            if os.path.isfile(src) and os.path.isfile(p))):
                 sys.exit(f"Refusing to package private build input: {name}")
