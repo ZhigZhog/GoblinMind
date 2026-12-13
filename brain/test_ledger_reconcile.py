@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""Drive ledger reconciliation through the real addon event handlers."""
+
+import argparse
+import subprocess
+import unittest
+
+from lupa import lua51, luajit21
+
+from test_bid_only import ADDON, ROOT, SETUP
+
+
+REF = None
+RUNTIMES = (("Lua 5.1", lua51), ("LuaJIT", luajit21))
+
+OWNED_SETUP = """
+    SlashCmdList = {}
+    _NAME, _REALM = "Tester", "Realm"
+    function GetRealmName() return _REALM end
+    GM.AH = { open = true }
+    ownedRows = {}
+    C_AuctionHouse = {
+        GetNumOwnedAuctions = function() return #ownedRows end,
+        GetOwnedAuctionInfo = function(i) return ownedRows[i] end,
+        HasFullOwnedAuctionResults = function() return true end,
+    }
+"""
+
+HOOK_SETUP = """
+    function hooksecurefunc(name, hook)
+        local original = _G[name]
+        _G[name] = function(...)
+            if original then original(...) end
+            hook(...)
+        end
+    end
+    GM.CharKey = function() return "Tester-Realm" end
+"""
+
+
+def addon_source(name):
+    path = ADDON / f"{name}.lua"
+    if REF:
+        return subprocess.check_output(
+            ["git", "show", f"{REF}:{path.relative_to(ROOT).as_posix()}"],
+            cwd=ROOT, encoding="utf-8",
+        )
+    return path.read_text(encoding="utf-8")
+
+
+def session(runtime, modules, setup=""):
+    lua = runtime.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
+    lua.execute(setup)
+    for name in modules:
+        lua.execute(addon_source(name), "GoblinMind", lua.globals().GM)
+    return lua
+
+
+class LedgerReconcileTest(unittest.TestCase):
+    def test_cold_cash_settles_only_confirmed_seller_mail(self):
+        cases = {
+            "vendor sale": (110, 50),
+            "eventless seller take": (110, 40),
+            "late eventless seller take": (110, 40),
+            "seller take with money event": (110, 40),
+            "failed seller take with unrelated inflow": (110, 50),
+            "ordinary money mail": (110, 50),
+        }
+        for label, runtime in RUNTIMES:
+            for effect, expected in cases.items():
+                with self.subTest(runtime=label, effect=effect):
+                    lua = session(runtime, ("Ledger", "Vendoring"), HOOK_SETUP + """
+                        local sold = false
+                        GM.LinkID = function() return 123 end
+                        function GetNumBuybackItems() return sold and 1 or 0 end
+                        function GetBuybackItemLink() return "|Hitem:123|h[Test item]|h" end
+                        function GetBuybackItemInfo() return nil, nil, 10, 1 end
+                        function vendorSale()
+                            sold = true
+                            fire_event("BUYBACK_UPDATE")
+                        end
+                        inboxMoney = 10
+                        function GM.MailCount() return 1 end
+                        function GetInboxInvoiceInfo() return invoiceType end
+                        function GetInboxHeaderInfo() return nil, nil, nil, nil, inboxMoney end
+                        function TakeInboxMoney() end
+                        function AutoLootMailItem() end
+                    """)
+                    got = lua.execute("""
+                        local effect = ...
+                        GoblinMindSettings._money = 100
+                        local cash = effect == "vendor sale" and 100 or 60
+                        GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                            gold = { { je = { cash = cash, rcbl = 50, ext = -cash - 50 } } },
+                        } } }
+                        GM.Ledger.Init()
+                        if effect == "vendor sale" then
+                            fire_event("MERCHANT_SHOW")
+                            vendorSale()
+                            assert(GM.Ledger.db.transactions[1].ty == "vendor")
+                        else
+                            if effect ~= "ordinary money mail" then invoiceType = "seller" end
+                            if effect == "eventless seller take" then
+                                TakeInboxMoney(1)
+                            else
+                                AutoLootMailItem(1)
+                            end
+                        end
+                        if effect == "late eventless seller take" then
+                            _NOW.t = _NOW.t + 0.5
+                            run_due() -- the first nudge seeds before delivery
+                        end
+                        GoblinMindSettings._money = 110
+                        if not effect:find("eventless", 1, true) then fire_event("PLAYER_MONEY") end
+                        if effect ~= "failed seller take with unrelated inflow" then
+                            inboxMoney = 0
+                        end
+                        for _ = 1, 4 do
+                            _NOW.t = _NOW.t + 0.5
+                            run_due()
+                        end
+                        local acct = GM.Ledger.Accounts()
+                        return acct.cash, acct.rcbl
+                    """, effect)
+                    print(f"{label} {effect}: {got}", flush=True)
+                    self.assertEqual(got, expected)
+
+    def test_cold_vendor_buy_does_not_use_replayed_cash_as_cost(self):
+        for label, runtime in RUNTIMES:
+            for merchant_opened in (False, True):
+                with self.subTest(runtime=label, merchant_opened=merchant_opened):
+                    lua = session(runtime, ("Ledger", "Vendoring"), HOOK_SETUP + """
+                        GM.LinkID = function() return 123 end
+                        function GetMerchantItemLink() return "|Hitem:123|h[Test item]|h" end
+                        function GetMerchantItemInfo() return nil, nil, 20000, 1 end
+                    """)
+                    got = lua.execute("""
+                        GoblinMindSettings._money = 900000
+                        GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                            gold = { { je = { cash = 1000000, ext = -1000000 } } },
+                        } } }
+                        GM.Ledger.Init()
+                        if ... then fire_event("MERCHANT_SHOW") end
+                        BuyMerchantItem(1, 1)
+                        assert(GM.Ledger.Pending().buys == 1)
+                        GoblinMindSettings._money = 880000
+                        fire_event("PLAYER_MONEY")
+                        for _ = 1, 2 do
+                            _NOW.t = _NOW.t + 1
+                            run_due()
+                        end
+                        local basis = GM.Ledger.Basis(123)
+                        GoblinMindSettings._money = 870000 -- unrelated spend
+                        fire_event("PLAYER_MONEY")
+                        for _ = 1, 2 do
+                            _NOW.t = _NOW.t + 1
+                            run_due()
+                        end
+                        return basis, GM.Ledger.Basis(123), GM.Ledger.Accounts().cash
+                    """, merchant_opened)
+                    print(f"{label} vendor buy, prior MERCHANT_SHOW={merchant_opened}: {got}",
+                          flush=True)
+                    basis = 20000 if merchant_opened else 0
+                    self.assertEqual(got, (basis, basis, 870000))
+
+    def test_cold_planned_vendor_buy_preserves_measured_cost(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Vendoring"), HOOK_SETUP + """
+                    SlashCmdList = {}
+                    _NAME = "Tester"
+                    function GetRealmName() return "Realm" end
+                    function GetMerchantItemLink() return "|Hitem:123|h[Test item]|h" end
+                    function GetMerchantItemInfo() return nil, nil, 20000, 1 end
+                    function GetMerchantItemMaxStack() return 1 end
+                    function BuyMerchantItem() GoblinMindSettings._money = 880000 end
+                """)
+                got = lua.execute("""
+                    GoblinMindSettings._money = 900000
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { je = { cash = 1000000, ext = -1000000 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    fire_event("MERCHANT_SHOW")
+                    GM.MerchantBuy(1, 1)
+                    assert(GM.Ledger.Pending().buys == 1)
+                    fire_event("PLAYER_MONEY")
+                    for _ = 1, 2 do
+                        _NOW.t = _NOW.t + 1
+                        run_due()
+                    end
+                    return GM.Ledger.Basis(123), GM.Ledger.Accounts().cash
+                """)
+                print(f"{label} planned cold vendor buy: {got}", flush=True)
+                self.assertEqual(got, (20000, 880000))
+
+    def test_buyout_before_first_money_event(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Ledger", "AH"), SETUP + """
+                    GM.CharKey = function() return "Tester-Realm" end
+                    GoblinMindSettings._money = 200
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { t = time() - 1, je = { cash = 250, ext = -250 } } },
+                    } } }
+                """)
+                got = lua.execute("""
+                    GM.Ledger.Init()
+                    GM.AH.open = true
+                    assert(GM.AH.Execute({ kind = "buy", itemID = 123,
+                        auctionID = 101, qty = 1, total = 50 }))
+                    assert(placed[1] == 101 and placed[2] == 50)
+                    GoblinMindSettings._money = 150
+                    fire_event("BIDS_UPDATED")
+                    local tx = GM.Ledger.db.transactions
+                    assert(#tx == 1 and tx[1].ty == "buy" and tx[1].je.cash == -50)
+                    fire_event("PLAYER_MONEY")
+                    local seeded = GM.Ledger.Accounts().cash
+                    GoblinMindSettings._money = 130 -- unrelated spend
+                    fire_event("PLAYER_MONEY")
+                    for _ = 1, 2 do
+                        _NOW.t = _NOW.t + 1
+                        run_due()
+                    end
+                    return seeded, GM.Ledger.Accounts().cash
+                """)
+                print(f"{label} buyout seed / subsequent spend: {got}", flush=True)
+                self.assertEqual(got, (150, 130))
+
+    def test_empty_owned_enum_does_not_verify_replayed_receivable(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Inventory"), OWNED_SETUP)
+                got = lua.execute("""
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { t = time() - 1, je = { rcbl = 250, ext = -250 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    local ledger = GM.Ledger
+                    local before = ledger.RcblLive()
+                    fire_event("OWNED_AUCTIONS_UPDATED")
+                    local first, raw = ledger.RcblLive(), ledger.Accounts().rcbl
+                    _NOW.t = _NOW.t + 14
+                    fire_event("OWNED_AUCTIONS_UPDATED")
+                    local early = ledger.RcblLive()
+                    _NOW.t = _NOW.t + 2
+                    run_due() -- scheduled re-read confirms the sustained empty result
+                    return before, first, raw, early, ledger.RcblLive(),
+                        ledger.Accounts().rcbl, ledger._rcblTrusted == true
+                """)
+                print(f"{label} empty owned enum: {got}", flush=True)
+                self.assertEqual(got, (0, 0, 250, 0, 0, 0, True))
+
+    def test_char_key_migration_revalidates_replayed_receivable(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Inventory"), OWNED_SETUP)
+                got = lua.execute("""
+                    _REALM = ""
+                    function GetNormalizedRealmName() return _REALM end
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { t = time() - 1, je = { rcbl = 250, ext = -250 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    local ledger = GM.Ledger
+                    assert(ledger._ck == "Tester")
+                    fire_event("OWNED_AUCTIONS_UPDATED")
+                    assert(ledger._rcblTrusted and ledger.RcblLive() == 0)
+                    _REALM = "Realm"
+                    GM.MigrateCharKeys()
+                    assert(ledger._ck == "Tester-Realm" and ledger.Accounts().rcbl == 250)
+                    local migrated, trusted = ledger.RcblLive("Tester-Realm"),
+                        ledger._rcblTrusted == true
+                    ownedRows[1] = { auctionID = 101, itemID = 123, quantity = 1,
+                        buyoutAmount = 250, status = 1, timeLeftSeconds = 30 }
+                    fire_event("OWNED_AUCTIONS_UPDATED")
+                    return migrated, trusted, ledger.RcblLive("Tester-Realm"),
+                        ledger._rcblTrusted == true
+                """)
+                print(f"{label} migrated / reverified receivable: {got}", flush=True)
+                self.assertEqual(got, (0, False, 250, True))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--ref", help="load addon Lua from this git revision")
+    args, unittest_args = parser.parse_known_args()
+    REF = args.ref
+    unittest.main(argv=[__file__, *unittest_args])

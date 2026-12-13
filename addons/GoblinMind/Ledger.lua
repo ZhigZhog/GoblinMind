@@ -48,6 +48,8 @@ local function CompactLoot(tx)
 	for i = 1, #out do tx[i] = out[i] end
 end
 local GOLD_CAP = 200
+local pendingOut = {}
+local pendingBuy = {}
 
 local CharKey = GM.CharKey
 
@@ -145,20 +147,50 @@ function GM.Ledger.Init()
 	-- only seeds + snaps cash to truth — early reads can be 0.
 	local mf = CreateFrame("Frame")
 	pcall(mf.RegisterEvent, mf, "PLAYER_MONEY")
-	local confirmed, flushing
+	local confirmed, flushing, coldMail
 	local function SeedMoney(now)
 		confirmed = now
-		-- snap via Gold, not Adjust: inflow the journal never saw —
-		-- an eventless proceeds take, off-feed collect — settles the
-		-- receivable first instead of landing wholesale on ext
-		local bal = GM.Ledger.Accounts
-			and (GM.Ledger.Accounts().cash or 0) or 0
-		local d = now - bal
-		if d ~= 0 then GM.Ledger.Gold(d, "reconcile") end
+		-- A balance snap already compares against replayed cash, which
+		-- includes modeled spends. Only future deltas need pairing.
+		pendingOut = {}
+		pendingBuy = {}
+		GM.Ledger.Adjust("cash", now, "reconcile")
 	end
-	function GM.Ledger.SeedMoney()
+	function GM.Ledger.SeedMoney(now)
 		if confirmed then return end
-		SeedMoney(GetMoney and GetMoney() or 0)
+		SeedMoney(now or (GetMoney and GetMoney()) or 0)
+	end
+	local function SellerMailMoney(index)
+		if GetInboxInvoiceInfo(index) == "seller" then
+			return select(5, GetInboxHeaderInfo(index)) or 0
+		end
+		return 0
+	end
+	local function CollectibleProceeds()
+		local total = 0
+		for i = 1, GM.MailCount() do total = total + SellerMailMoney(i) end
+		return total
+	end
+	local function RecordMoney(now)
+		if not confirmed then
+			SeedMoney(now)
+		else
+			local d = now - confirmed
+			confirmed = now
+			if d ~= 0 then GM.Ledger.Gold(d, "money", coldMail ~= nil) end
+		end
+		if not coldMail then return end
+		-- A take request can fail. Both the collectible seller money
+		-- and the purse must move before settling the cold receipt.
+		local collected = math.min(coldMail.inbox - CollectibleProceeds(),
+			now - coldMail.cash)
+		local owe = GM.Ledger.Accounts().rcbl
+		local settled = math.min(collected - coldMail.settled, owe)
+		if settled > 0 then
+			GM.Ledger.Adjust("rcbl", owe - settled, "mail")
+			coldMail.settled = coldMail.settled + settled
+		end
+		if coldMail.finished then coldMail = nil end
 	end
 	local function FlushMoney(retries)
 		local now = GetMoney and GetMoney() or 0
@@ -179,9 +211,7 @@ function GM.Ledger.Init()
 				local verify = GetMoney and GetMoney() or 0
 				if verify == now then
 					flushing = nil
-					local d = verify - (confirmed or verify)
-					confirmed = verify
-					if d ~= 0 then GM.Ledger.Gold(d, "money") end
+					RecordMoney(verify)
 				else
 					FlushMoney(retries - 1)
 				end
@@ -189,9 +219,7 @@ function GM.Ledger.Init()
 			return
 		end
 		flushing = nil
-		local d = now - (confirmed or now)
-		confirmed = now
-		if d ~= 0 then GM.Ledger.Gold(d, "money") end
+		RecordMoney(now)
 	end
 	mf:SetScript("OnEvent", function()
 		local now = GetMoney and GetMoney() or 0
@@ -211,27 +239,31 @@ function GM.Ledger.Init()
 	end)
 	-- proceeds takes don't reliably fire PLAYER_MONEY on this
 	-- client — a collect can land with no money event at all, so the
-	-- inflow would only surface in the next cash snap, skipping the
-	-- Gold settle and leaving rcbl up until the enum's truth-snap.
-	-- Hooking the collect calls nudges the same flush the event
-	-- schedules; a real event in the same window just coalesces.
-	function GM.Ledger.MailTake()
-		for _, delay in ipairs({ 0.35, 1.2 }) do
-			GM.Time.After(delay, function()
-				if not confirmed then
-					SeedMoney(GetMoney and GetMoney() or 0)
-				elseif not flushing then
-					flushing = true
-					GM.Time.After(0.25, function()
-						FlushMoney(20)
-					end)
-				end
-			end)
+	-- hooks nudge the same flush, coalescing with any real event.
+	function GM.Ledger.MailTake(index)
+		local receipt
+		if not confirmed and not coldMail and index and GetInboxInvoiceInfo
+			and GetInboxHeaderInfo and SellerMailMoney(index) > 0 then
+			receipt = { inbox = CollectibleProceeds(), cash = GetMoney(), settled = 0 }
+			coldMail = receipt
 		end
+		local function NudgeMoney()
+			if not confirmed then
+				RecordMoney(GetMoney and GetMoney() or 0)
+			elseif not flushing then
+				flushing = true
+				GM.Time.After(0.25, function() FlushMoney(20) end)
+			end
+		end
+		GM.Time.After(0.35, NudgeMoney)
+		GM.Time.After(1.2, function()
+			if receipt then receipt.finished = true end
+			NudgeMoney()
+		end)
 	end
 	for _, fn in ipairs({ "TakeInboxMoney", "AutoLootMailItem" }) do
 		if type(_G[fn]) == "function" and hooksecurefunc then
-			hooksecurefunc(fn, function() GM.Ledger.MailTake() end)
+			hooksecurefunc(fn, function(index) GM.Ledger.MailTake(index) end)
 		end
 	end
 end
@@ -370,7 +402,6 @@ end
 -- within a few seconds; pendingOut pairs them so Gold doesn't
 -- count them again. Session-local: a stale expectation that outlives
 -- its window gets dropped rather than shadowing a real outflow.
-local pendingOut = {}
 local OUT_WINDOW = 30
 
 local function ConsumeOutflow(amt)
@@ -614,7 +645,6 @@ end
 -- fallback for buys whose delta never arrives (extended-cost
 -- items, missed events). Expiry journals the row anyway —
 -- detected with provisional cost beats invisible.
-local pendingBuy = {}
 local BUY_WINDOW = 15
 
 function GM.Ledger.ExpectBuy(itemID, qty, unit, extra)
@@ -626,7 +656,7 @@ function GM.Ledger.ExpectBuy(itemID, qty, unit, extra)
 		kind = extra and extra.kind, nm = extra and extra.nm }
 end
 
-function GM.Ledger.Gold(delta, source)
+function GM.Ledger.Gold(delta, source, skipReceivable)
 	local L = GM.Ledger.db
 	if not L then return end
 	local g = L.gold
@@ -659,6 +689,8 @@ function GM.Ledger.Gold(delta, source)
 		je = { cash = -un, ext = un }
 	else
 		je = { cash = delta, ext = -delta }
+	end
+	if delta > 0 and not skipReceivable then
 		-- settle outstanding auction receivables first: positive
 		-- inflow is attributed to uncollected proceeds up to the rcbl
 		-- balance, remainder stays untracked (ext). Aggregate, not
@@ -921,10 +953,14 @@ function GM.Ledger.MigrateKeys()
 		L.byChar[ck] = live
 		L.byChar[oldCk] = nil
 		GM.Ledger._ck = ck
+		GM.Ledger._rcblTrusted = nil
 	end
 	GM.CanonicalizeCharKeys(L.byChar, function(a, b)
 		if not b then return a end
 		MergeHist(b, a)
+		if b == L.byChar[GM.Ledger._ck] then
+			GM.Ledger._rcblTrusted = nil
+		end
 		return b
 	end)
 	-- the claim lives in whichever bucket owned the pre-session
