@@ -524,6 +524,18 @@ class PackageReleaseTests(unittest.TestCase):
     def test_package_refuses_backend_db(self):
         self.assert_private_addon_file_refused("goblin_backend.db")
 
+    def test_package_refuses_backend_config(self):
+        self.assert_private_addon_file_refused("goblin_server.json")
+
+    def test_package_refuses_backend_log(self):
+        self.assert_private_addon_file_refused("goblin_server.log")
+
+    def test_package_refuses_backend_wal(self):
+        self.assert_private_addon_file_refused("goblin_backend.db-wal")
+
+    def test_package_refuses_backend_shm(self):
+        self.assert_private_addon_file_refused("goblin_backend.db-shm")
+
 
 if __name__ == "__main__":
     unittest.main()

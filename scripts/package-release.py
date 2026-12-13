@@ -43,7 +43,8 @@ ML_DOCS = ("ml/proof.md", "ml/report.md")
 PRIVATE_INPUT_NAMES = {
     "feeds.json", "brain.log", "filed_bugs.json", "book_history.json",
     "book_daily.json", "sale_events.json", "api_state.json", "api_book.json",
-    "goblin_backend.db",
+    "goblin_server.json", "goblin_server.log", "goblin_backend.db",
+    "goblin_backend.db-wal", "goblin_backend.db-shm",
 }
 PRIVATE_PATH_PARTS = {"savedvariables", "wtf"}
 
