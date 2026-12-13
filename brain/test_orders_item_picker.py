@@ -65,7 +65,7 @@ GM = {
     Widgets = {
         FitCount = function(panel, top, rowH, fallback, bottom)
             local h = (type(panel) == 'table' and panel.GetHeight and panel:GetHeight()) or 0
-            if h <= 0 then return fallback end
+            if type(h) ~= "number" or h <= 0 then return fallback end
             return math.max(0, math.floor((h - top - (bottom or 8)) / rowH))
         end,
         BindCommit = function(edit, fn) edit:SetScript("OnEnterPressed", fn) end,
@@ -122,7 +122,6 @@ GM = {
     ItemName = function(id) return names[id] end,
     ItemNameOr = function(id) return names[id] or "item " .. id end,
     MoneyShort = tostring,
-    ItemKey = function(id) return tonumber(id) or id end,
     Options = { Register = noop },
     ItemEntry = function(id) if id == 7440 then return {mkt = 42} end end,
     PlanQueue = {SetItem = function(id) plannerID = id end},
@@ -193,6 +192,8 @@ def open_picker(runtime, source, *, search=False):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(STUB)
     env = lua.globals()
+    codec = (ROOT / "addons/GoblinMind/Codec.lua").read_text(encoding="utf-8")
+    lua.execute(codec, "GoblinMind", env.GM)
     lua.execute(source, "GoblinMind", env.GM)
     env.open_picker(search)
     return env
