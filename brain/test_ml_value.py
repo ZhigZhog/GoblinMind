@@ -261,5 +261,60 @@ class ValueBacktestTests(unittest.TestCase):
             self.assertEqual(art['metrics']['models']['value'], metrics)
 
 
+    def test_conformal_overrides_reach_the_fit(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / 'book_history.json').touch()
+            seen = {}
+
+            def fake(*args, **kw):
+                seen.update(kw)
+                return weights(), {'accepted': True}, 'PASS'
+            with patch.object(backtest, 'run', side_effect=fake):
+                train.run(td, root / 'a.json', device='cpu',
+                          log=lambda _: None, record=False,
+                          conformal={'max': 5000})
+                self.assertEqual(seen['hyper'], {'conformal': {'max': 5000}})
+                train.run(td, root / 'b.json', device='cpu',
+                          log=lambda _: None, record=False)
+                self.assertIsNone(seen['hyper'])
+
+
+class TrainCliTests(unittest.TestCase):
+    def test_conformal_arg_parses_typed_pairs(self):
+        self.assertEqual(train._conformal_arg('rank=0.95,max=5000,'),
+                         {'rank': 0.95, 'max': 5000})
+        self.assertIsNone(train._conformal_arg(''))
+        for bad in ('size=5', 'max', 'rank0.9'):
+            with self.assertRaises(train.argparse.ArgumentTypeError):
+                train._conformal_arg(bad)
+
+    def test_cli_forwards_conformal(self):
+        with patch.object(train, 'run') as run:
+            train.main(['--data', 'd', '--out', 'o',
+                        '--conformal', 'max=5000,window=7200'])
+        self.assertEqual(run.call_args.kwargs['conformal'],
+                         {'max': 5000, 'window': 7200})
+
+    def test_single_model_retrain_keeps_sibling_backends(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / 'ml_models.json'
+            prev = export.artifact({'demand': {'d': 1}}, {'models': {}},
+                                   provenance={'backend': {'demand': 'numpy',
+                                                           'value': 'numpy'}})
+            out.write_text(json.dumps(prev), encoding='utf-8')
+            art = train._merge_previous(
+                export.artifact({'value': weights()}, {'models': {}},
+                                provenance={'backend': {'value': 'torch'}}),
+                out)
+        self.assertEqual(art['provenance']['backend'],
+                         {'demand': 'numpy', 'value': 'torch'})
+        self.assertEqual(art['weights']['demand'], {'d': 1})
+
+    def test_sweep_record_path_has_the_codename(self):
+        from ml import sweep
+        self.assertEqual(sweep.export.CODENAME, export.CODENAME)
+
+
 if __name__ == '__main__':
     unittest.main()

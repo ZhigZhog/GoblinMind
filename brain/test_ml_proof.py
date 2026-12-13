@@ -15,6 +15,7 @@ import random
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import demand_model                                # noqa: E402
@@ -198,12 +199,33 @@ class RunTests(unittest.TestCase):
             artifact(value_weights(), demand_weights()))
         verdicts = {name: ok for name, _, ok in checks}
         self.assertTrue(verdicts['hidden weights non-degenerate'])
-        self.assertIn('demand posterior responds to sale evidence',
-                      verdicts)
+        self.assertTrue(verdicts['demand posterior responds to sale evidence'])
         self.assertTrue(verdicts['demand holdout beats pooled baseline'])
         self.assertTrue(body.startswith('# Trained-model proof'))
         self.assertEqual(body.count('| PASS |')
                          + body.count('| **FAIL** |'), len(checks))
+
+    def demand_verdict(self, pts):
+        art = artifact(value_weights(), demand_weights())
+        with patch.object(proof, '_demand_probe', return_value=pts):
+            checks, _ = self.run_proof(art)
+        return {name: ok for name, _, ok in checks}[
+            'demand posterior responds to sale evidence']
+
+    def test_demand_check_accepts_shrinkage_from_either_side(self):
+        emp = 32 / 7.
+        rising = [(0, 0.2, 0., 0.), (32, 4.0, 1., emp)]
+        falling = [(0, 10., 0., 0.), (32, 5.17, 1., emp)]   # high pool prior
+        self.assertTrue(self.demand_verdict(rising))
+        self.assertTrue(self.demand_verdict(falling))
+
+    def test_demand_check_rejects_flat_or_diverging_posteriors(self):
+        emp = 32 / 7.
+        self.assertFalse(self.demand_verdict([(0, 3., 0., 0.),
+                                              (32, 3., 1., emp)]))
+        self.assertFalse(self.demand_verdict([(0, 5., 0., 0.),
+                                              (32, 8., 1., emp)]))
+        self.assertFalse(self.demand_verdict([]))
 
     def test_value_only_artifact_skips_demand_checks(self):
         checks, _ = self.run_proof(artifact(value_weights()))
