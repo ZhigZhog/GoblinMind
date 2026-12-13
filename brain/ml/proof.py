@@ -38,6 +38,7 @@ from value_model import FEATURES, OPTIONAL, Predictor  # noqa: E402
 
 SAMPLE_CAP = 30000       # held-out rows per metric — deterministic
                          # stride sampling keeps it representative
+DEMAND_PROBE_EVENTS = (0, 1, 2, 4, 8, 16, 32)
 
 
 def _sample(rows, cap=SAMPLE_CAP):
@@ -161,7 +162,7 @@ def _demand_probe(dpredictor):
     now = int(time.time())
     recs = [[now - 1800, 50000, 10, 4], [now - 3600, 50000, 10, 4]]
     pts = []
-    for events in (0, 1, 2, 4, 8, 16, 32):
+    for events in DEMAND_PROBE_EVENTS:
         ev = [(now - i * 3600 - 1, 1, 49000, True, 50000)
               for i in range(events)]
         row = demand_model.feature_row(recs, now, ev, [], {},
@@ -295,14 +296,20 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
         # within each row, allowing for vel rounded to four decimals.
         gains = [abs(pool - empirical) - abs(vel - empirical)
                  for events, vel, _, empirical, pool in pts if events]
-        converged = (all(g >= -0.00005 for g in gains)
+        scored_events = {p[0] for p in pts}
+        declined = [n for n in DEMAND_PROBE_EVENTS if n not in scored_events]
+        converged = (not declined and all(g >= -0.00005 for g in gains)
                      and any(g > 0.00005 for g in gains))
-        evidence = next((p for p in reversed(pts) if p[0]), None)
+        if declined:
+            counts = ', '.join(map(str, declined))
+            detail = f'declined probes at {counts} events'
+        else:
+            events, vel, _, empirical, pool = pts[-1]
+            detail = ('pool %.3f → vel %.3f vs empirical %.3f at %d events'
+                      % (pool, vel, empirical, events))
         checks.append((
             'demand posterior responds to sale evidence',
-            'pool %.3f → vel %.3f vs empirical %.3f at %d events'
-            % (evidence[4], evidence[1], evidence[3], evidence[0])
-            if evidence else 'no probe with sale evidence',
+            detail,
             converged))
         gate = dem_metrics.get('mae_log_units')
         base = dem_metrics.get('baseline_mae_log_units')

@@ -265,32 +265,48 @@ class RunTests(unittest.TestCase):
         return {name: ok for name, _, ok in checks}[
             'demand posterior responds to sale evidence']
 
+    def complete_probes(self, *points):
+        overrides = {p[0]: p for p in points}
+        return [overrides.get(n, (n, n / 7., n + 4., n / 7., n / 7.))
+                for n in (0, 1, 2, 4, 8, 16, 32)]
+
     def test_demand_check_accepts_shrinkage_from_either_side(self):
         emp = 32 / 7.
         rising = [(0, 0.2, 0., 0., 0.2), (32, 4.0, 1., emp, 0.2)]
         falling = [(0, 10., 0., 0., 10.), (32, 5.17, 1., emp, 10.)]
-        self.assertTrue(self.demand_verdict(rising))
-        self.assertTrue(self.demand_verdict(falling))
+        self.assertTrue(self.demand_verdict(self.complete_probes(*rising)))
+        self.assertTrue(self.demand_verdict(self.complete_probes(*falling)))
 
     def test_demand_check_rejects_flat_or_diverging_posteriors(self):
         emp = 32 / 7.
-        self.assertFalse(self.demand_verdict([(0, 3., 0., 0., 3.),
-                                              (32, 3., 1., emp, 3.)]))
-        self.assertFalse(self.demand_verdict([(0, 5., 0., 0., 5.),
-                                              (32, 8., 1., emp, 5.)]))
+        self.assertFalse(self.demand_verdict(self.complete_probes(
+            (0, 3., 0., 0., 3.), (32, 3., 1., emp, 3.))))
+        self.assertFalse(self.demand_verdict(self.complete_probes(
+            (0, 5., 0., 0., 5.), (32, 8., 1., emp, 5.))))
         self.assertFalse(self.demand_verdict([]))
 
     def test_demand_compares_each_posterior_to_its_own_pool(self):
-        self.assertTrue(self.demand_verdict([
+        self.assertTrue(self.demand_verdict(self.complete_probes(
             (0, 4.5, 4., 0., 4.5),
             (8, 1.5, 12., 8 / 7., 2.2),
             (32, 5., 36., 32 / 7., 9.),
-        ]))
-        self.assertFalse(self.demand_verdict([
+        )))
+        self.assertFalse(self.demand_verdict(self.complete_probes(
             (0, 10., 4., 0., 10.),
             (8, 2., 12., 8 / 7., 1.2),
             (32, 5., 36., 32 / 7., 9.),
-        ]))
+        )))
+
+    def test_demand_check_rejects_and_names_declined_probes(self):
+        art = artifact(value_weights(), demand_weights())
+        with patch.object(proof, '_demand_probe',
+                          return_value=[(32, 5., 36., 32 / 7., 9.)]):
+            checks, _ = self.run_proof(art)
+        evidence, passed = {name: (evidence, ok)
+                            for name, evidence, ok in checks}[
+            'demand posterior responds to sale evidence']
+        self.assertFalse(passed)
+        self.assertIn('0, 1, 2, 4, 8, 16', evidence)
 
     def test_value_only_artifact_skips_demand_checks(self):
         checks, _ = self.run_proof(artifact(value_weights()))
