@@ -377,6 +377,7 @@ class PackageReleaseTests(unittest.TestCase):
         with zipfile.ZipFile(self.archive) as archive:
             self.assertIsNone(archive.testzip())
             payload = archive.read(DATA)
+            self.assertIn("GoblinMind/brain/ml/train.py", archive.namelist())
             self.assertFalse({"history-input.json", "sales-input.json",
                               "book_history.json", "sale_events.json"} &
                              {Path(name).name for name in archive.namelist()})
@@ -409,7 +410,8 @@ class PackageReleaseTests(unittest.TestCase):
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].demand)
         for scope, realm in market["realms"].items():
             self.assertEqual(db.realms[scope]["dataAge"], realm["dataAge"])
-        print(f"{runtime}: scoped market snapshot and selected-model inference verified")
+        print(f"{runtime}: full --models ZIP CRC, training harness, scoped market "
+              "snapshot and selected-model inference verified")
 
     def test_market_snapshot_keeps_only_the_separate_public_rate(self):
         market = self.market_fixture()
@@ -460,6 +462,86 @@ class PackageReleaseTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
                 self.assertFalse(self.archive.exists())
+
+    def test_market_snapshot_rejects_malformed_lua(self):
+        cases = {
+            "missing final brace": lambda valid: valid.rstrip()[:-1],
+            "trailing garbage": lambda valid: valid + b"unexpected garbage\n",
+            "missing field separator": lambda valid: valid.replace(b",source=", b" source=", 1),
+            "leading NBSP": lambda valid: b"\xc2\xa0" + valid,
+            "trailing NBSP": lambda valid: valid + b"\xc2\xa0",
+        }
+        runtime = os.environ.get("GOBLIN_SIM_LUA", "lua51")
+        lupa = importlib.import_module(f"lupa.{runtime}")
+        for name, corrupt in cases.items():
+            with self.subTest(name=name):
+                path = self.write_market(self.market_fixture())
+                valid = path.read_bytes()
+                invalid = corrupt(valid)
+                self.assertNotEqual(valid, invalid)
+                with self.assertRaises(lupa.LuaSyntaxError):
+                    lupa.LuaRuntime().execute(invalid)
+                path.write_bytes(invalid)
+                result = self.package("--market-snapshot", str(path))
+                self.addCleanup(self.archive.unlink, missing_ok=True)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("invalid market snapshot Lua", result.stderr)
+                self.assertFalse(self.archive.exists())
+
+    def assert_private_addon_file_refused(self, name):
+        path = self.write_market(self.market_fixture())
+        misplaced = self.root / "addons" / "GoblinMind" / "nested" / name
+        misplaced.parent.mkdir(parents=True, exist_ok=True)
+        misplaced.write_text("synthetic private input", encoding="utf-8")
+        result = self.package("--market-snapshot", str(path))
+        shipped = []
+        if self.archive.exists():
+            with zipfile.ZipFile(self.archive) as archive:
+                shipped = [entry for entry in archive.namelist()
+                           if entry.endswith(name)]
+        self.assertNotEqual(result.returncode, 0, f"shipped={shipped}\n{result.stdout}")
+        self.assertIn("Refusing to package private build input:", result.stderr)
+        self.assertIn(misplaced.name, result.stderr)
+        self.assertFalse(self.archive.exists())
+
+    def test_package_refuses_feeds_config(self):
+        self.assert_private_addon_file_refused("feeds.json")
+
+    def test_package_refuses_brain_log(self):
+        self.assert_private_addon_file_refused("brain.log")
+
+    def test_package_refuses_filed_bugs(self):
+        self.assert_private_addon_file_refused("filed_bugs.json")
+
+    def test_package_refuses_saved_variables(self):
+        self.assert_private_addon_file_refused("SavedVariables/GoblinMind.lua")
+
+    def test_package_refuses_wtf_path(self):
+        self.assert_private_addon_file_refused("wTf/Account/GoblinMind.lua")
+
+    def test_package_refuses_book_daily(self):
+        self.assert_private_addon_file_refused("book_daily.json")
+
+    def test_package_refuses_api_state(self):
+        self.assert_private_addon_file_refused("api_state.json")
+
+    def test_package_refuses_api_book(self):
+        self.assert_private_addon_file_refused("api_book.json")
+
+    def test_package_refuses_backend_db(self):
+        self.assert_private_addon_file_refused("goblin_backend.db")
+
+    def test_package_refuses_backend_config(self):
+        self.assert_private_addon_file_refused("goblin_server.json")
+
+    def test_package_refuses_backend_log(self):
+        self.assert_private_addon_file_refused("goblin_server.log")
+
+    def test_package_refuses_backend_wal(self):
+        self.assert_private_addon_file_refused("goblin_backend.db-wal")
+
+    def test_package_refuses_backend_shm(self):
+        self.assert_private_addon_file_refused("goblin_backend.db-shm")
 
 
 if __name__ == "__main__":
