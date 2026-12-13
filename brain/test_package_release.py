@@ -341,9 +341,15 @@ class PackageReleaseTests(unittest.TestCase):
         self.assertIn(b"_gm_table({", path.read_bytes())
         now = alliance["dataAge"]
         t = str(2008)
-        (self.brain / "book_history.json").write_text(json.dumps({
-            BOOK_SCOPE: {t: [[now, 100, 4, 1]]},
+        history = self.root / "history-input.json"
+        history.write_text(json.dumps({
+            BOOK_SCOPE: {t: [[now - 60, 100, 4, 1]],
+                         "98989898": [[now - 60, 100, 4, 1]]},
         }), encoding="utf-8")
+        sales = self.root / "sales-input.json"
+        sales.write_text(json.dumps({BOOK_SCOPE: {
+            t: [[now - 45, 7, 150, 2, 3]],
+        }}), encoding="utf-8")
         (self.brain / "api_book.json").write_text(json.dumps({
             "books": {"Unrelated-Horde": {"t": now, "items": {t: {"mb": 100}}}},
         }), encoding="utf-8")
@@ -360,15 +366,20 @@ class PackageReleaseTests(unittest.TestCase):
             }},
         }), encoding="utf-8")
         inputs = {p: p.read_bytes() for p in self.brain.glob("*.json")}
-        result = self.package("--market-snapshot", str(path), "--models", str(model))
+        args = ("--market-snapshot", str(path), "--models", str(model),
+                "--book-history", str(history), "--sale-events", str(sales))
+        result = self.package(*args)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         with zipfile.ZipFile(self.archive) as archive:
             self.assertIsNone(archive.testzip())
             payload = archive.read(DATA)
+            self.assertFalse({"history-input.json", "sales-input.json",
+                              "book_history.json", "sale_events.json"} &
+                             {Path(name).name for name in archive.namelist()})
             self.assertEqual(archive.read("GoblinMind/brain/ml_models.json"),
                              model.read_bytes())
         for forbidden in (b"synthetic-secret", b"synthetic-private", b"backend=",
-                          b"writs=", b"drops=", b"plan=", b"Unrelated-Horde"):
+                          b"writs=", b"drops=", b"plan=", b"Unrelated-Horde", b"98989898"):
             self.assertNotIn(forbidden, payload)
         self.assertEqual({p: p.read_bytes() for p in self.brain.glob("*.json")}, inputs)
         runtime = os.environ.get("GOBLIN_SIM_LUA", "lua51")
@@ -379,7 +390,10 @@ class PackageReleaseTests(unittest.TestCase):
         self.assertIsNone(db["items"][9999])
         row = db.realms[BOOK_SCOPE]["items"][2008]
         self.assertEqual((row.hist, row.rmkt, row.p10, row.p90), (105, 115, 90, 130))
-        self.assertAlmostEqual(row.demand.u, 10)
+        self.assertAlmostEqual(row.demand.u, 8.2)
+        self.assertAlmostEqual(row.vel, 8.2)
+        self.assertEqual(row.veln, 5)
+        self.assertIsNone(row.reset.vel)
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].p10)
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].p50)
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].vel)
@@ -388,6 +402,19 @@ class PackageReleaseTests(unittest.TestCase):
         for scope, realm in market["realms"].items():
             self.assertEqual(db.realms[scope]["dataAge"], realm["dataAge"])
         print(f"{runtime}: scoped market snapshot and selected-model inference verified")
+
+    def test_package_refuses_history_or_sales_in_addon_tree(self):
+        path = self.write_market(self.market_fixture())
+        for name in ("book_history.json", "sale_events.json"):
+            with self.subTest(name=name):
+                misplaced = self.data.parent / name
+                misplaced.write_text("{}", encoding="utf-8")
+                result = self.package("--market-snapshot", str(path))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Refusing to package private build input:", result.stderr)
+                self.assertIn(name, result.stderr)
+                self.assertFalse(self.archive.exists())
+                misplaced.unlink()
 
     def test_market_snapshot_rejects_unapproved_scopes_timestamps_and_rows(self):
         for invalid, message in (

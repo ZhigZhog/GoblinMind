@@ -3054,9 +3054,20 @@ def _read_release_market(path, now):
     return books, realm_age, region_age
 
 
+def _read_release_series(path, scopes):
+    if path is None:
+        return {}
+    with open(path, encoding='utf-8') as fh:
+        by_scope = json.load(fh)
+    if not isinstance(by_scope, dict) or any(
+            not isinstance(by_scope.get(s, {}), dict) for s in scopes):
+        raise ValueError('expected scoped series in release inference input')
+    return {s: by_scope[s] for s in scopes if s in by_scope}
+
+
 def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
              sources=None, for_release=False, market_snapshot=None,
-             models_path=None):
+             models_path=None, book_history_path=None, sale_events_path=None):
     """Emit GoblinMindDB from our own feeds. Merges every
     GoblinMind.lua on the account: newest book snapshot wins per
     item, all snapshots feed the history, ledger sells sum across
@@ -3069,6 +3080,9 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     guard skips the emit."""
     if market_snapshot is not None and not for_release:
         raise ValueError('market snapshot is release-only')
+    if (book_history_path is not None or sale_events_path is not None) and (
+            market_snapshot is None or not for_release or models_path is None):
+        raise ValueError('release inference inputs require a market snapshot and model')
     if market_snapshot is not None:
         sources = ()
     elif sources is None:
@@ -3184,10 +3198,13 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
 
     # {scope: {iid: [[ts,mb,sup,n],...]}} keyed by canonical scope —
     # every book scope aliasing the same realm writes one series
-    hist = load_book_hist(books_by_scope)
-    # fold sales against the same scope set as history, so an alias
-    # whose named realm only history knows still finds its events
-    sales = load_sale_events(set(hist) | set(books_by_scope))
+    if market_snapshot is None:
+        hist = load_book_hist(books_by_scope)
+        # Fold sales against both scope sets so aliases find their events.
+        sales = load_sale_events(set(hist) | set(books_by_scope))
+    else:
+        hist = _read_release_series(book_history_path, books_by_scope)
+        sales = _read_release_series(sale_events_path, books_by_scope)
     # alias scopes (dark-API '-Alliance', the 'Realm-'/'-?' fallbacks,
     # remote books under either spelling) fold into the canonical
     # scope BEFORE the realms table builds — emitted realms keys must
@@ -3434,8 +3451,8 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                     else max(tsm_realm_age, tsm_region_age))
         model_scope = hist_scope[scope]
         model_history = hist.get(model_scope, {})
-        scope_sales = (sales.get(model_scope) or {}
-                       ) if dpredictor is not None else {}
+        scope_sales = sales.get(model_scope) if market_snapshot is not None else (
+            sales.get(model_scope) or {})
         # M.D: the newest lots-carrying book is the scope's live ladder
         # for reset_ev; the pooled undercut rate is uc's shrinkage prior
         scope_lots = {}
@@ -3443,10 +3460,11 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             if _b.get('lots'):
                 scope_lots = _b['lots']
         uc_pool = [0, 0]
-        for _r in model_history.values():
-            _h, _n = _undercut_pairs(_r)
-            uc_pool[0] += _h
-            uc_pool[1] += _n
+        if market_snapshot is None:
+            for _r in model_history.values():
+                _h, _n = _undercut_pairs(_r)
+                uc_pool[0] += _h
+                uc_pool[1] += _n
         lots_by_scope[scope] = scope_lots
         uc_pool_by_scope[scope] = uc_pool
         calibration = (predictor.refresh(now, model_history, vendor_inf or None,
@@ -3455,8 +3473,18 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         merged = dict(tsm_scope_items)
         for iid, e in items.items():
             prior = tsm_scope_items.get(iid) or {}
-            expected = (observed_at[iid], _history_price(latest[iid]),
-                        e.get('sup'))
+            observed = observed_at[iid]
+            records = model_history.get(str(iid), ())
+            if market_snapshot is not None and records and (
+                    calibration is not None or (dpredictor is not None
+                                                and dpredictor.scope == model_scope)):
+                # Use the bundle's actual observation clock, never invent
+                # a sample at the newer emit timestamp. Still require the
+                # price and supply to match the live market row.
+                records = [r for r in records if r and 0 < r[0] <= observed]
+                if records:
+                    observed = max(r[0] for r in records)
+            expected = (observed, _history_price(latest[iid]), e.get('sup'))
             m = dict(prior)
             # feed demoted to coverage-filler: a book row is the market
             # of record for every field it produces — the old freshness
@@ -3486,9 +3514,9 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                         prior.get(k) is not None for k in ('p', 'mkt')))):
                 # A TSM snapshot observed after this book cannot be its prior.
                 row = value_model.feature_row(
-                    model_history.get(str(iid), ()),
+                    records,
                     now, iid, vendor_inf or None, drop_sources or None,
-                    value_model.observed_prior(prior, tsm_asof, observed_at[iid]),
+                    value_model.observed_prior(prior, tsm_asof, observed),
                     expected=expected)
                 q = predictor.infer(model_scope, row, calibration)
                 if value_model.accepts_interval(q, anchor):
@@ -3501,11 +3529,14 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 m['veln'] = e['veln']
             else:
                 m.pop('veln', None)
-            if dpredictor is not None:
+            if dpredictor is not None and dpredictor.scope == model_scope:
                 bid = demand_model.base_id(iid)
+                events = (scope_sales.get(str(iid), () if market_snapshot is not None else None)
+                          if scope_sales is not None else None)
+                if market_snapshot is not None and events:
+                    events = [ev for ev in events if ev and ev[0] <= latest_t]
                 drow = demand_model.feature_row(
-                    model_history.get(str(iid), ()), now,
-                    scope_sales.get(str(iid)),
+                    records, now, events,
                     sells_by_iid.get(bid), prior,
                     (vendor_buy_tbl.get(bid), bid in vendor_inf,
                      drop_sources.get(bid) or ()),
@@ -3515,7 +3546,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                     m['demand'] = dem['demand']
                     # the model's vel is OUR vel — it rides only where
                     # our vel won the feed race above
-                    if our_vel_won:
+                    if our_vel_won or market_snapshot is not None:
                         m['vel'], m['veln'] = dem['vel'], dem['veln']
             merged[iid] = m
         realms[scope] = {
@@ -3569,9 +3600,11 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
     for scope, rd in realms.items():
         _lots = lots_by_scope.get(scope) or {}
         _pool = uc_pool_by_scope.get(scope) or (0, 0)
-        _hist = hist.get(hist_scope.get(scope, scope), {})
+        _hist = (hist.get(hist_scope.get(scope, scope), {})
+                 if market_snapshot is None else {})
         for iid, it in rd['items'].items():
-            sig = reset_signal(it)
+            sig = reset_signal(it if market_snapshot is None else {
+                k: v for k, v in it.items() if k not in ('vel', 'veln')})
             if sig:
                 reset_ev(sig, it, iid, _lots,
                          _hist.get(str(iid), ()),
@@ -3673,6 +3706,10 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         'fishPools': load_fish_pools(),
         'dropSources': drop_sources,
     }
+    if book_history_path is not None and not any(
+            'p50' in row or 'demand' in row
+            for realm_rows in realms.values() for row in realm_rows['items'].values()):
+        raise ValueError('release inference produced no predictions')
     data = None
     for out in out_paths:
         if data is None:

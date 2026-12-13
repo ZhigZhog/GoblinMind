@@ -13,6 +13,7 @@ Canonical layout (must match scripts/sync-addons.bat):
 
 Usage: python scripts/package-release.py <version> [<feed-or-AppData.lua>]
        [--models <trained ml_models.json>] [--market-snapshot <Data.lua>] [--lean]
+       [--book-history <book_history.json>] [--sale-events <sale_events.json>]
        The source defaults to the "forever" feed in brain/feeds.json.
        --market-snapshot uses a live Forever market snapshot instead of the
        install's AppData.lua and SavedVariables.
@@ -39,6 +40,7 @@ ML_FILES = ("ml/__init__.py", "ml/backtest.py", "ml/dataset.py",
             "ml/npnet.py", "ml/proof.py", "ml/provenance.py",
             "ml/sweep.py", "ml/train.py")
 ML_DOCS = ("ml/proof.md", "ml/report.md")
+INFERENCE_INPUT_NAMES = {"book_history.json", "sale_events.json"}
 
 BRAIN_FILES = ("goblin_brain.py", "vendor_buy.json",
                "vendor_inf.json",
@@ -67,7 +69,7 @@ def _brain_src(fn):
 
 
 def emit_release_data(source, destination, *, market_snapshot=None,
-                      models_path=None):
+                      models_path=None, book_history_path=None, sale_events_path=None):
     sys.path.insert(0, ROOT)
     from brain import goblin_brain
 
@@ -86,7 +88,8 @@ def emit_release_data(source, destination, *, market_snapshot=None,
                     "AppData.lua not found — book-only emit: %s", appdata)
         goblin_brain.cmd_book(appdata, [destination], root, feed, realm,
                               for_release=True, market_snapshot=market_snapshot,
-                              models_path=models_path)
+                              models_path=models_path, book_history_path=book_history_path,
+                              sale_events_path=sale_events_path)
         if not os.path.isfile(destination):
             sys.exit("Could not generate Data.lua: book emit did not write an output")
     except (OSError, ValueError) as exc:
@@ -103,6 +106,10 @@ def main():
                              "tracked empty stub")
     parser.add_argument("--market-snapshot", metavar="PATH",
                         help="use market-only fields from a live Forever Data.lua")
+    parser.add_argument("--book-history", metavar="PATH",
+                        help="build-time release inference history (not shipped)")
+    parser.add_argument("--sale-events", metavar="PATH",
+                        help="build-time demand-model sale events (not shipped)")
     parser.add_argument("--lean", action="store_true",
                         help="ship without the brain/ml/*.py training harness")
     args = parser.parse_args()
@@ -112,35 +119,50 @@ def main():
         parser.error("--market-snapshot replaces the feed or AppData.lua argument")
     if args.market_snapshot and not os.path.isfile(args.market_snapshot):
         sys.exit(f"--market-snapshot not found: {args.market_snapshot}")
+    if args.sale_events and not args.book_history:
+        parser.error("--sale-events requires --book-history")
+    if args.book_history and not (args.market_snapshot and args.models):
+        parser.error("--book-history requires --market-snapshot and --models")
+    build_inputs = [path for path in (args.market_snapshot, args.book_history,
+                                      args.sale_events) if path is not None]
     out = os.path.join(ROOT, "dist", f"GoblinMind-{args.version}.zip")
     addons = os.path.join(ROOT, "addons")
     with tempfile.TemporaryDirectory() as staging:
         generated = os.path.join(staging, "Data.lua")
         models_path = None
         if args.models:
+            if any(os.path.samefile(args.models, p) for p in build_inputs
+                   if os.path.isfile(p)):
+                sys.exit("--models must not be a private build input")
             models_path = os.path.join(staging, "ml_models.json")
             shutil.copyfile(args.models, models_path)
         emit_release_data(args.appdata or "forever", generated,
                           market_snapshot=args.market_snapshot,
-                          models_path=models_path)
+                          models_path=models_path, book_history_path=args.book_history,
+                          sale_events_path=args.sale_events)
+        entries = [(generated, DATA_PATH)]
+        for addon in ADDONS:
+            for dp, _, fns in os.walk(os.path.join(addons, addon)):
+                for fn in sorted(fns):
+                    p = os.path.join(dp, fn)
+                    relative = os.path.relpath(p, addons)
+                    if relative != DATA_PATH:
+                        entries.append((p, relative))
+        skip = ML_FILES if args.lean else ()
+        for fn in BRAIN_FILES:
+            if fn not in skip:
+                src = (models_path if fn == "ml_models.json" and models_path
+                       else _brain_src(fn))
+                entries.append((src, f"GoblinMind/brain/{fn}"))
+        for src, name in entries:
+            if (os.path.basename(name).lower() in INFERENCE_INPUT_NAMES
+                    or any(os.path.samefile(src, p) for p in build_inputs
+                           if os.path.isfile(src) and os.path.isfile(p))):
+                sys.exit(f"Refusing to package private build input: {name}")
         os.makedirs(os.path.dirname(out), exist_ok=True)
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-            for addon in ADDONS:
-                for dp, _, fns in os.walk(os.path.join(addons, addon)):
-                    for fn in sorted(fns):
-                        p = os.path.join(dp, fn)
-                        relative = os.path.relpath(p, addons)
-                        if relative != DATA_PATH:
-                            z.write(p, relative)
-            z.write(generated, DATA_PATH)
-            skip = ML_FILES if args.lean else ()
-            for fn in BRAIN_FILES:
-                if fn in skip:
-                    continue
-                src = (models_path
-                       if fn == "ml_models.json" and models_path
-                       else _brain_src(fn))
-                z.write(src, f"GoblinMind/brain/{fn}")
+            for src, name in entries:
+                z.write(src, name)
             count = len(z.namelist())
     print(f"{out} — {count} entries")
 
