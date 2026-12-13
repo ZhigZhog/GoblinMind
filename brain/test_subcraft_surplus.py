@@ -45,12 +45,14 @@ local function recipes()
 end
 
 local function result()
+	-- fd864f5 wave-chunked emit repeats legs per wave — sum across
+	-- the repeats rather than reading the last one's qty
 	local casts, buys, fetch, desc = 0, 0, 0, nil
 	for _, s in ipairs(plan.steps) do
-		if s.recipeID == 100 then casts = s.qty end
-		if s.kind == "buy" and s.itemID == 10 then buys = s.qty end
+		if s.recipeID == 100 then casts = casts + s.qty end
+		if s.kind == "buy" and s.itemID == 10 then buys = buys + s.qty end
 		if s.kind == "fetch" and s.itemID == 11 then
-			fetch, desc = s.qty, s.desc
+			fetch, desc = fetch + s.qty, s.desc
 		end
 	end
 	return casts, buys, fetch, desc
@@ -248,7 +250,7 @@ class SubcraftSurplusTest(unittest.TestCase):
                 ("bank open", 1, 2, False, True, 1,
                  f"fetch:1@1 {first} fetch:1@0 buy:1@1 mailcollect:1@1 {second}"),
                 ("queued tail", 2, 0, True, False, 2,
-                 f"{first} buy:2@0 mailcollect:2@0 CRAFT:102"),
+                 f"{first} buy:2@0 mailcollect:2@0 {second}"),
             )
             for label, bags, bank, tail, bank_open, buys, steps in cases:
                 with self.subTest(runtime=runtime.__name__, case=label):
@@ -312,7 +314,8 @@ class SubcraftSurplusTest(unittest.TestCase):
         for runtime in (lua51, luajit21):
             build = plan_for(runtime, fixture)
             for itinerary, label, expected in (
-                (False, "single recipe", "buy:2 mailcollect:2 CRAFT:102"),
+                (False, "single recipe",
+                 "CRAFT:102 post:1 buy:2 mailcollect:2 CRAFT:102 post:1"),
                 (True, "itinerary", "CRAFT:101 post:1 buy:2 mailcollect:2 CRAFT:102 post:1"),
             ):
                 with self.subTest(runtime=runtime.__name__, plan=label):

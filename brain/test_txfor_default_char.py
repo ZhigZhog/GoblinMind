@@ -35,6 +35,10 @@ assert(ledger.Accounts().rcbl == (mailDelay == nil and 0 or 500))
 assert(ledger.Accounts().dep == 777)
 fire_event("MAIL_INBOX_UPDATE")
 fire_event("OWNED_AUCTIONS_UPDATED")
+-- the rcbl snap rides the 15s sustained-candidate gate — the first
+-- read only arms it, the After(16) re-verify lands the Adjust
+_NOW.t = _NOW.t + 20
+run_due()
 local live = assert(GM.Inventory.OwnedByKey(9002))
 local balances = ledger.Accounts()
 return balances.rcbl, live.dep, balances.dep

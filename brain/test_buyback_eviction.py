@@ -37,6 +37,10 @@ local function money(delta)
 	fire_event("PLAYER_MONEY")
 	_NOW.t = _NOW.t + 1
 	run_due()
+	-- the flush's inner +0.1s re-verify lands past the frozen now —
+	-- a second advance drains it (real time flows, the sim must step)
+	_NOW.t = _NOW.t + 0.2
+	run_due()
 end
 return function(scenario)
 	ledger.Init()

@@ -263,6 +263,7 @@ end
 -- GM.MerchantBuy's own calls set _hookSkip so they don't double.
 local BUYBACK_CAPACITY = 12
 local bbSnap = {}
+local merchantMoney
 
 function V.BuybackTerms(index)
 	if GetBuybackItemInfo then
@@ -363,12 +364,16 @@ end
 
 local bbf = CreateFrame("Frame")
 pcall(bbf.RegisterEvent, bbf, "MERCHANT_SHOW")
+pcall(bbf.RegisterEvent, bbf, "MERCHANT_CLOSED")
 pcall(bbf.RegisterEvent, bbf, "MERCHANT_UPDATE")
 pcall(bbf.RegisterEvent, bbf, "BUYBACK_UPDATE")
 bbf:SetScript("OnEvent", function(_, e)
 	if e == "MERCHANT_SHOW" then
+		merchantMoney = GetMoney and GetMoney()
 		bbSnap = ReadBuyback()
 		LearnMerchantStock()
+	elseif e == "MERCHANT_CLOSED" then
+		merchantMoney = nil
 	elseif e == "MERCHANT_UPDATE" then
 		LearnMerchantStock()
 		BuybackDiff()
@@ -387,6 +392,9 @@ if hooksecurefunc then
 				and GetMerchantItemLink(idx)
 			local id = link and GM.LinkID(link)
 			if not id then return end
+			if merchantMoney and GM.Ledger.SeedMoney then
+				GM.Ledger.SeedMoney(merchantMoney)
+			end
 			-- always defer to the money outflow for the real cost;
 			-- the merchant price is only the no-delta fallback
 			GM.Ledger.ExpectBuy(id, count or 1, V.Price.buy(idx))

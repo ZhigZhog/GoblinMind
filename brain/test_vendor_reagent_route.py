@@ -34,12 +34,21 @@ return function(entry, ah, vendor)
 	else
 		GM.Crafting.Queue(recipe, 2)
 	end
-	local step = plan.steps[1]
-	assert(step.itemID == reagent and step.qty == 3 and step.bagBase == 1
-		and step.btag == "craft", "incorrect reagent purchase")
+	-- plans chunk purchases into purse-bound waves (fd864f5) — the
+	-- queue's real need is the SUM of the spend legs, not steps[1]
+	local buy, firstBuy = 0, nil
 	local kinds = {}
-	for i, s in ipairs(plan.steps) do kinds[i] = s.kind end
-	return table.concat(kinds, ","), step.unit, step.desc
+	for i, s in ipairs(plan.steps) do
+		kinds[i] = s.kind
+		if s.kind == "buy" or s.kind == "vendbuy" then
+			buy = buy + s.qty
+			firstBuy = firstBuy or s
+		end
+	end
+	assert(firstBuy and firstBuy.itemID == reagent and buy == 3
+		and firstBuy.bagBase == 1 and firstBuy.btag == "craft",
+		"incorrect reagent purchase")
+	return table.concat(kinds, ","), firstBuy.unit, firstBuy.desc
 end
 '''
 
@@ -64,6 +73,9 @@ GM.AH = {}
 GM.BagCount = function(id) return id == reagent and bags or 0 end
 pq.SetScanPlan = function(plan) pq.plan, pq.stepIndex = plan, 1 end
 pq.Refresh = function() end
+-- the cast-complete event listener lives behind Init — without it
+-- UNIT_SPELLCAST_SUCCEEDED lands on no frame and steps never tick
+GM.Crafting.Init()
 MerchantFrame = { IsShown = function() return merchantOpen end }
 GetMerchantNumItems = function() return 1 end
 GetMerchantItemLink = function() return "item:" .. reagent end
@@ -75,7 +87,10 @@ C_TradeSkillUI = {
 	GetAllRecipeIDs = function() return { recipe } end,
 	CraftRecipe = function(id, qty)
 		assert(id == recipe)
-		crafted = qty
+		-- wave crafts consume the mats they were chunked for — the
+		-- vendbuy leg's bag-delta check only sees real leftovers
+		bags = bags - 2 * qty
+		crafted = (crafted or 0) + qty
 	end,
 }
 return function(entry, scenario)
@@ -88,32 +103,48 @@ return function(entry, scenario)
 	else
 		GM.Crafting.Queue(recipe, 2)
 	end
-	local first, second, last = unpack(pq.plan.steps)
-	assert(first.kind == (vendorFirst and "vendbuy" or "fetch"))
-	assert(second.kind == (vendorFirst and "fetch" or "vendbuy"))
-	assert(first.itemID == reagent and first.qty == 2)
-	assert(second.itemID == reagent and second.qty == 2)
-	assert(last.recipeID == recipe and last.qty == 2)
-	if not vendorFirst then bags = 2 end -- bank pull has landed in bags
-	pq.ExecuteNext()
-	assert(pq.stepIndex == 2, "first step didn't finish")
+	-- fd864f5 wave-chunked emit: FETCH → craft wave → vendbuy → craft
+	-- wave, so the acquisition legs are found by kind, not position
+	local fetch, vb, crafts = nil, nil, 0
+	for _, s in ipairs(pq.plan.steps) do
+		if s.kind == "fetch" then fetch = s
+		elseif s.kind == "vendbuy" then vb = s
+		elseif s.kind == "note" and s.verb == "CRAFT" then crafts = crafts + 1 end
+	end
+	assert(fetch and fetch.itemID == reagent and fetch.qty == 2)
+	assert(vb and vb.itemID == reagent and vb.qty == 2)
+	assert(crafts == 2)
+	GM.Crafting.LineOpenFor = function() return true end
 	local held = false
 	if vendorFirst then
-		merchantOpen = false
-		pq.ExecuteNext() -- bank still closed: vendor units must not satisfy FETCH
-		held = pq.stepIndex == 2
+		-- merchant open, bank closed — FETCH leads the plan and holds
+		-- until the pull lands; the vendor leg can't leapfrog it
+		pq.ExecuteNext()
+		held = pq.stepIndex == 1
 		if held then
 			bags = bags + 2 -- bank pull has now landed
 			pq.ExecuteNext()
 		end
 	else
 		if scenario == "covered manually" then bags = bags + 2 end
-		merchantOpen = true
+		bags = bags + 2 -- bank pull lands in bags
 		pq.ExecuteNext()
 	end
-	assert(pq.stepIndex == 3, "acquisition steps didn't finish")
-	pq.ExecuteNext()
-	return first.bagBase, second.bagBase, calls, bought, bags, crafted, held
+	assert(pq.stepIndex == 2, "fetch didn't finish")
+	pq.ExecuteNext() -- craft wave 1 — a click fires the cast…
+	-- …and the engine's own completion event is what finishes the step
+	fire_event("UNIT_SPELLCAST_SUCCEEDED", "player", "c1", recipe)
+	-- the batch-settle poll only releases C.batchQty once the clock
+	-- has moved past the cast — the next click is refused otherwise
+	_NOW.t = _NOW.t + 1.5 run_due()
+	assert(pq.stepIndex == 3, "first craft didn't finish")
+	merchantOpen = true
+	pq.ExecuteNext() -- vendbuy — or satisfied by the manual bags
+	assert(pq.stepIndex == 4, "vendor leg didn't finish")
+	pq.ExecuteNext() -- craft wave 2
+	fire_event("UNIT_SPELLCAST_SUCCEEDED", "player", "c2", recipe)
+	_NOW.t = _NOW.t + 1.5 run_due()
+	return fetch.bagBase, vb.bagBase, calls, bought, bags, crafted, held
 end
 '''
 
@@ -144,17 +175,27 @@ class VendorReagentRouteTest(unittest.TestCase):
                         if ah is None and vendor == 50:
                             print(f"{lua.lua_implementation} {entry} no AH quote: "
                                   f"steps={steps} unit={cost} vendor_price={vendor}", flush=True)
-                        expected = "vendbuy,note" if kind == "vendbuy" else "buy,mailcollect,note"
-                        self.assertEqual((steps, cost), (expected, unit))
+                        # wave-chunked emit: spend legs may repeat, but
+                        # every one must route to the expected source —
+                        # and mail collection only pairs the AH route
+                        legs = [k for k in steps.split(",")
+                                if k in ("buy", "vendbuy")]
+                        self.assertTrue(legs and all(k == kind for k in legs),
+                                        f"{steps}: expected all spend legs {kind}")
+                        self.assertEqual("mailcollect" in steps.split(","),
+                                         kind == "buy")
+                        self.assertEqual(cost, unit)
                         if kind == "vendbuy":
                             money = lua.globals().GM.Money
                             self.assertEqual(desc, f"vendor {money(vendor)}/ea · AH {money(ah or None)}")
 
     def test_split_reagent_acquisition(self):
         cases = (
-            ("fetch first", (1, 2, 4, 2, False)),
-            ("vendor first", (1, 2, 4, 2, True)),
-            ("covered manually", (0, 0, 4, 2, False)),
+            # wave-era math: the craft stub consumes its mats, so bags
+            # end at 0 — 4 fetched/bought in, 2 crafts x 2 reagent out
+            ("fetch first", (1, 2, 0, 2, False)),
+            ("vendor first", (1, 2, 0, 2, True)),
+            ("covered manually", (0, 0, 0, 2, False)),
         )
         for runtime in (lua51, luajit21):
             lua = runtime.LuaRuntime(unpack_returned_tuples=True)

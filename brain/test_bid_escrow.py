@@ -54,6 +54,11 @@ return {
 		assert(bid(1, 41))
 		funds(9959)
 		tick(60)
+		-- frozen run_due only fires tasks due at the tick's instant —
+		-- each +0.25 hold re-arm and the +0.1 verify lands just past
+		-- it, so the chain needs one tick per deferred step
+		tick(1) -- hold re-arm: pendingBid cleared, flush proceeds
+		tick(1) -- the +0.1s verify: -41 journals cash→escrow
 		return balance()
 	end,
 	accepted = function(moneyFirst, cold)

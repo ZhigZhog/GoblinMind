@@ -2135,6 +2135,7 @@ function GM.MerchantBuy(idx, n)
 			and info.stackCount > 0 and info.stackCount or n
 	end
 	local want = n
+	if GM.Ledger and GM.Ledger.SeedMoney then GM.Ledger.SeedMoney() end
 	-- the BuyMerchantItem hook journals manual purchases — flag ours
 	-- so the journal block below stays the single write for this buy
 	if GM.Vendoring then GM.Vendoring._hookSkip = true end

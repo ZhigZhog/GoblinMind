@@ -897,27 +897,21 @@ function GM.Inventory.RefreshOwned()
 		-- receivable outlives the window, proceeds mail takes minutes
 		local cur = (GM.Ledger.Accounts
 			and GM.Ledger.Accounts() or {}).rcbl or 0
-		if pending ~= cur then
-			if rcblCand == pending and rcblArmed
-				and t - rcblArmed >= 15 then
-				rcblArmed, rcblCand = nil
-			else
-				if rcblCand ~= pending then
-					rcblCand, rcblArmed = pending, t
-					if not rcblRecheck then
-						rcblRecheck = true
-						GM.Time.After(16, function()
-							rcblRecheck = nil
-							GM.Inventory.RefreshOwned()
-						end)
-					end
-				end
-				pending = cur -- hold the last sustained value
-			end
-		else
+		if pending == cur or (rcblCand == pending and rcblArmed
+			and t - rcblArmed >= 15) then
 			rcblArmed, rcblCand = nil
+			GM.Ledger.Adjust("rcbl", pending, "reconcile")
+			GM.Ledger._rcblTrusted, GM.Ledger._rcblClaim = true, nil
+		elseif rcblCand ~= pending then
+			rcblCand, rcblArmed = pending, t
+			if not rcblRecheck then
+				rcblRecheck = true
+				GM.Time.After(16, function()
+					rcblRecheck = nil
+					GM.Inventory.RefreshOwned()
+				end)
+			end
 		end
-		GM.Ledger.Adjust("rcbl", pending, "reconcile")
 		local depLive = 0
 		for _, e in pairs(now) do
 			depLive = depLive + (e.dep or 0) * (e.n or 1)

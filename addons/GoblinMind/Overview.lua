@@ -420,7 +420,9 @@ function OV.RefreshChart()
 	do
 		local acct = GM.Ledger and GM.Ledger.Accounts
 			and GM.Ledger.Accounts() or {}
-		dep, rcbl = acct.dep or 0, acct.rcbl or 0
+		dep = acct.dep or 0
+		rcbl = GM.Ledger and GM.Ledger.RcblLive
+			and GM.Ledger.RcblLive() or 0
 	end
 	local now = gold + posted + held + rcbl + dep
 	ui.kpiTotal:SetText("TOTAL " .. GM.Money(now))
@@ -533,8 +535,11 @@ function OV.RefreshChart()
 	-- deposits outstanding, lifetime realized P&L (−pnl: credit
 	-- account, negative balance = profit)
 	if ui.kpiLedger then
-		local bal = GM.Ledger.Accounts and GM.Ledger.Accounts(ViewChar())
+		local ck = ViewChar()
+		local bal = GM.Ledger.Accounts and GM.Ledger.Accounts(ck)
 		if bal then
+			local rcblLive = GM.Ledger.RcblLive
+				and GM.Ledger.RcblLive(ck) or (bal.rcbl or 0)
 			local parts = {}
 			if bal.posted > 0 then
 				parts[#parts + 1] = "posted " .. GM.MoneyShort(bal.posted)
@@ -542,8 +547,8 @@ function OV.RefreshChart()
 			if bal.dep > 0 then
 				parts[#parts + 1] = "dep " .. GM.MoneyShort(bal.dep) .. " out"
 			end
-			if bal.rcbl > 0 then
-				parts[#parts + 1] = "incoming " .. GM.MoneyShort(bal.rcbl)
+			if rcblLive > 0 then
+				parts[#parts + 1] = "incoming " .. GM.MoneyShort(rcblLive)
 			end
 			if bal.pnl ~= 0 then
 				parts[#parts + 1] = "realized " .. GM.Signed(-bal.pnl)
@@ -858,8 +863,11 @@ local function RefreshAccounts()
 	if journal then
 		for _, row in ipairs(ui.acctRows) do row:Hide() end
 		ui.acctOnboard:Hide()
+		local ck = ViewChar()
 		local bal = GM.Ledger.Accounts
-			and GM.Ledger.Accounts(ViewChar()) or {}
+			and GM.Ledger.Accounts(ck) or {}
+		local rcblLive = GM.Ledger.RcblLive
+			and GM.Ledger.RcblLive(ck) or (bal.rcbl or 0)
 		local parts = { "cash " .. GM.MoneyShort(bal.cash or 0) }
 		if (bal.stock or 0) > 0 then
 			parts[#parts + 1] = "stock " .. GM.MoneyShort(bal.stock)
@@ -870,8 +878,8 @@ local function RefreshAccounts()
 		if (bal.dep or 0) > 0 then
 			parts[#parts + 1] = "dep " .. GM.MoneyShort(bal.dep) .. " out"
 		end
-		if (bal.rcbl or 0) > 0 then
-			parts[#parts + 1] = "incoming " .. GM.MoneyShort(bal.rcbl)
+		if rcblLive > 0 then
+			parts[#parts + 1] = "incoming " .. GM.MoneyShort(rcblLive)
 		end
 		if (bal.pnl or 0) ~= 0 then
 			-- pnl is a credit account: negative balance = profit,
