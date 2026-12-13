@@ -19,6 +19,22 @@ DATA = "GoblinMind_Data/Data.lua"
 BOOK_SCOPE = "CAMWOWUS1Realm5PvE-Alliance"
 TSM_SCOPE = "Normal-Alliance"
 STALE = b"GoblinMindDB = {generated=1}\n"
+ML_REPORTS = {
+    "ml/proof.md": b"# Test model proof\n",
+    "ml/report.md": b"# Test model report\n",
+}
+RUN_PACKAGER = """
+import importlib.util
+import sys
+from pathlib import Path
+
+sys.argv = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("package_release", sys.argv[0])
+packager = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(packager)
+packager.VAULT_REPORTS = Path(packager.ROOT) / "vault"
+packager.main()
+"""
 
 
 class PackageReleaseTests(unittest.TestCase):
@@ -31,13 +47,14 @@ class PackageReleaseTests(unittest.TestCase):
         shutil.copyfile(PACKAGER, self.script)
         self.brain = self.root / "brain"
         self.brain.mkdir()
-        # _brain_src resolves the vault-mounted report paths the
-        # dev tree doesn't carry — same source list the packager uses
         pkg = runpy.run_path(str(PACKAGER))
         for name in pkg["BRAIN_FILES"]:
             dest = self.brain / name
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(pkg["_brain_src"](name), dest)
+            if name in ML_REPORTS:
+                dest.write_bytes(ML_REPORTS[name])
+            else:
+                shutil.copyfile(ROOT / "brain" / name, dest)
         self.data = self.root / "addons" / DATA
         self.data.parent.mkdir(parents=True)
         self.data.write_bytes(STALE)
@@ -53,7 +70,8 @@ class PackageReleaseTests(unittest.TestCase):
 
     def package(self, *args):
         return subprocess.run(
-            [sys.executable, "-X", "utf8", str(self.script), "test", *args],
+            [sys.executable, "-X", "utf8", "-c", RUN_PACKAGER,
+             str(self.script), "test", *args],
             capture_output=True, text=True, encoding="utf-8",
         )
 
@@ -114,6 +132,8 @@ class PackageReleaseTests(unittest.TestCase):
             self.assertIn("GoblinMind/brain/ml/proof.py", archive.namelist())
             self.assertIn("GoblinMind/brain/ml/train.py", archive.namelist())
             self.assertIn("GoblinMind/brain/ml/proof.md", archive.namelist())
+            for name, contents in ML_REPORTS.items():
+                self.assertEqual(archive.read(f"GoblinMind/brain/{name}"), contents)
             self.assertNotIn("GoblinMind/brain/feeds.json", archive.namelist())
         self.assertEqual(self.data.read_bytes(), STALE)
         self.assertEqual(api_state.read_text(), state)
@@ -160,6 +180,7 @@ class PackageReleaseTests(unittest.TestCase):
             self.assertIn("GoblinMind/brain/value_model.py", names)
             self.assertIn("GoblinMind/brain/demand_model.py", names)
             self.assertIn("GoblinMind/brain/ml/proof.md", names)
+            self.assertIn("GoblinMind/brain/ml/report.md", names)
 
     def test_missing_or_empty_appdata_emits_book_only(self):
         # feed demoted to coverage-filler (2026-12-09): a missing or
