@@ -425,6 +425,7 @@ local function Build()
 
 	local main = u:Row(root, { gap = "sm" })
 	root:Add(main, { height = "fill" })
+	ui.planBody = main
 	local left = u:Column(main, { gap = "xs" })
 	main:Add(left, { width = LEFT_W, height = "fill" })
 	local function LeftPanel(fr, h)
@@ -2108,10 +2109,7 @@ function PQ.Refresh(vm)
 	if ui.home then
 		local h = PQ.homeMode
 		ui.home:SetShown(h)
-		for _, w in ipairs({ ui.item, ui.chart, ui.header, ui.list,
-			ui.stats, ui.sumBar, ui.exec, ui.rescan, ui.skip }) do
-			if w then w:SetShown(not h) end
-		end
+		ui.planBody:SetVisible(not h)
 		-- dash↔plan flips the current tab — rebuild the strip when it
 		-- changes (AddTabs no-ops on an unchanged key)
 		if GM.Dashboard and GM.Dashboard.AddTabs and ui.titleFs then
