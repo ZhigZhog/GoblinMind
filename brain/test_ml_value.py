@@ -261,5 +261,79 @@ class ValueBacktestTests(unittest.TestCase):
             self.assertEqual(art['metrics']['models']['value'], metrics)
 
 
+    def test_conformal_overrides_reach_the_fit(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / 'book_history.json').touch()
+            seen = {}
+
+            def fake(*args, **kw):
+                seen.update(kw)
+                return weights(), {'accepted': True}, 'PASS'
+            with patch.object(backtest, 'run', side_effect=fake):
+                train.run(td, root / 'a.json', device='cpu',
+                          log=lambda _: None, record=False,
+                          conformal={'max': 5000})
+                self.assertEqual(seen['hyper'], {'conformal': {'max': 5000}})
+                train.run(td, root / 'b.json', device='cpu',
+                          log=lambda _: None, record=False)
+                self.assertIsNone(seen['hyper'])
+
+
+class TrainCliTests(unittest.TestCase):
+    def test_conformal_arg_parses_typed_pairs(self):
+        self.assertEqual(train._conformal_arg('rank=0.95,max=5000,'),
+                         {'rank': 0.95, 'max': 5000})
+        self.assertIsNone(train._conformal_arg(''))
+        for bad in ('size=5', 'max', 'rank0.9'):
+            with self.assertRaises(train.argparse.ArgumentTypeError):
+                train._conformal_arg(bad)
+
+    def test_cli_forwards_conformal(self):
+        with patch.object(train, 'run') as run:
+            train.main(['--data', 'd', '--out', 'o',
+                        '--conformal', 'max=5000,window=7200'])
+        self.assertEqual(run.call_args.kwargs['conformal'],
+                         {'max': 5000, 'window': 7200})
+
+    def test_single_model_retrain_keeps_sibling_backends(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / 'ml_models.json'
+            prev = export.artifact({'demand': {'d': 1}}, {'models': {}},
+                                   provenance={'backend': {'demand': 'numpy',
+                                                           'value': 'numpy'}})
+            out.write_text(json.dumps(prev), encoding='utf-8')
+            art = train._merge_previous(
+                export.artifact({'value': weights()}, {'models': {}},
+                                provenance={'backend': {'value': 'torch'}}),
+                out)
+        self.assertEqual(art['provenance']['backend'],
+                         {'demand': 'numpy', 'value': 'torch'})
+        self.assertEqual(art['weights']['demand'], {'d': 1})
+
+    def test_sweep_ledger_points_at_an_archived_report(self):
+        from ml import provenance, sweep
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out, ledger = root / 'sweep.md', root / 'ledger.jsonl'
+            cells = [[{'label': 'first', 'p50_mae': 1.}],
+                     [{'label': 'second', 'p50_mae': 2.}]]
+            with patch.object(sweep, 'run', side_effect=cells),                     patch.object(provenance, 'proofs_dir',
+                                 return_value=str(root / 'proofs')),                     patch.object(provenance, 'ledger_path',
+                                 return_value=str(ledger)),                     patch('builtins.print'):
+                for t in (100, 200):
+                    with patch.object(sweep.time, 'time', return_value=t):
+                        sweep.main(['--data', td, '--out', str(out)])
+            entries = [json.loads(l) for l in
+                       ledger.read_text(encoding='utf-8').splitlines()]
+            self.assertEqual([e['codename'] for e in entries],
+                             [export.CODENAME] * 2)
+            first, second = (Path(e['out']) for e in entries)
+            self.assertNotEqual(first, second)
+            self.assertNotEqual(first, out)
+            self.assertIn('| first |', first.read_text(encoding='utf-8'))
+            self.assertIn('| second |', out.read_text(encoding='utf-8'))
+
+
 if __name__ == '__main__':
     unittest.main()

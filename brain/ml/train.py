@@ -71,11 +71,18 @@ def _merge_previous(art, out):
         art['weights'].setdefault(k, v)
     for k, v in ((prev.get('metrics') or {}).get('models') or {}).items():
         art['metrics'].setdefault('models', {}).setdefault(k, v)
+    # backend is a per-model map — union it so a single-model retrain
+    # doesn't forget how its siblings were fit
+    pb, cb = ((prev.get('provenance') or {}).get('backend') or {},
+              (art.get('provenance') or {}).get('backend') or {})
+    if pb and cb and art.get('provenance'):
+        art['provenance']['backend'] = {**pb, **cb}
     return art
 
 
 def run(data_dir, out, dry_run=False, device='auto', only=None, k=3,
-        log=print, report_path=None, backend='torch', record=True):
+        log=print, report_path=None, backend='torch', record=True,
+        conformal=None):
     t0 = time.time()
     if not dry_run and (not only or 'value' in only):
         from ml import backtest, provenance
@@ -85,9 +92,10 @@ def run(data_dir, out, dry_run=False, device='auto', only=None, k=3,
                              'for chronological replay')
         report_path = report_path or os.path.join(
             provenance.reports_dir(), 'report.md')
+        hyper = ({'conformal': conformal} if conformal else None)
         weights, metrics, body = backtest.run(
             data_dir, models.ValueModel(), _device(device), report_path,
-            backend=backend)
+            backend=backend, hyper=hyper)
         log(body)
         log('wrote %s' % report_path)
         if not metrics['accepted']:
@@ -208,6 +216,25 @@ def _nan_rows(cols):
     return np.isnan(cols).all(axis=1)
 
 
+_CONFORMAL_KEYS = {'rank': float, 'min': int, 'max': int, 'window': int}
+
+
+def _conformal_arg(text):
+    """`rank=0.95,max=5000` -> {'rank': 0.95, 'max': 5000}; Predictor's
+    contract validates ranges at fit."""
+    out = {}
+    for part in text.split(','):
+        if not part:
+            continue
+        key, eq, val = part.partition('=')
+        if not eq or key.strip() not in _CONFORMAL_KEYS:
+            raise argparse.ArgumentTypeError(
+                '--conformal takes key=value pairs from: %s'
+                % ','.join(sorted(_CONFORMAL_KEYS)))
+        out[key.strip()] = _CONFORMAL_KEYS[key.strip()](val)
+    return out or None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog='goblin_brain.py ml-train',
                                  description=__doc__.splitlines()[0])
@@ -228,10 +255,14 @@ def main(argv=None):
                     help='label horizon in days for a raw bundle')
     ap.add_argument('--backend', choices=('torch', 'numpy'), default='torch',
                     help='training backend (default torch)')
+    ap.add_argument('--conformal', type=_conformal_arg,
+                    help='comma list of tuned conformal overrides baked '
+                    'into weights.conformal, e.g. max=5000,rank=0.95')
     a = ap.parse_args(argv)
     try:
         run(a.data, a.out, a.dry_run, a.device, a.model, a.k,
-            report_path=a.report, backend=a.backend)
+            report_path=a.report, backend=a.backend,
+            conformal=a.conformal)
     except (ValueError, OSError) as e:
         ap.exit(1, f'{e}\n')
 
