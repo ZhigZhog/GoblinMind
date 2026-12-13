@@ -48,6 +48,7 @@ local function CompactLoot(tx)
 	for i = 1, #out do tx[i] = out[i] end
 end
 local GOLD_CAP = 200
+local pendingOut = {}
 
 local CharKey = GM.CharKey
 
@@ -148,6 +149,9 @@ function GM.Ledger.Init()
 	local confirmed, flushing
 	local function SeedMoney(now)
 		confirmed = now
+		-- A balance snap already compares against replayed cash, which
+		-- includes modeled spends. Only future deltas need pairing.
+		pendingOut = {}
 		-- snap via Gold, not Adjust: inflow the journal never saw —
 		-- an eventless proceeds take, off-feed collect — settles the
 		-- receivable first instead of landing wholesale on ext
@@ -370,7 +374,6 @@ end
 -- within a few seconds; pendingOut pairs them so Gold doesn't
 -- count them again. Session-local: a stale expectation that outlives
 -- its window gets dropped rather than shadowing a real outflow.
-local pendingOut = {}
 local OUT_WINDOW = 30
 
 local function ConsumeOutflow(amt)
