@@ -53,6 +53,20 @@ return plan, PQ, ui
 """
 
 PANE_CHECKS = {
+    "settings exposes full parser diagnostics without wrapping names": r"""
+        GM.Settings.Show()
+        local ui = ui_state(GM.Settings.Refresh)
+        ui.tabs.btns.profile:Click()
+        ui.srcName:SetText("example")
+        ui.srcExpr:SetText("1g @")
+        local add = find_text(ui.srcMsg.parent, "ADD").parent
+        add:Click()
+        if add._scripts.OnEnter then add._scripts.OnEnter(add) end
+        local hint = GM.ui._hint
+        return hint and hint:IsVisible() and hint._body.wrap == true
+            and hint._body:GetText():find('unexpected char "@"', 1, true) ~= nil
+            and ui.srcRows[1].n.wrap == false
+    """,
     "my auctions cells and won-bid delivery time": r"""
         GM.Inventory.BidRows = function()
             return {{ id = 123, status = "won", name = "Copper Ore",

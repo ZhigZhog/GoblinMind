@@ -627,6 +627,14 @@ local function Build()
 	ui.srcMsg:SetWidth(100)
 	ui.srcMsg:SetJustifyH("LEFT")
 	ui.srcMsg:SetWordWrap(false)
+	W.Tooltip(addBtn, {
+		show = function(btn)
+			local msg = ui.srcMsg:GetText()
+			if msg and msg ~= "" then GM.ui:HintShow(btn, msg) end
+		end,
+		hide = function() GM.ui:HintHide() end,
+		hideOnHide = true,
+	})
 	local function AddSource()
 		local name = strtrim(ui.srcName:GetText() or ""):lower()
 		local expr = strtrim(ui.srcExpr:GetText() or "")
@@ -662,6 +670,7 @@ local function Build()
 		row.n:SetPoint("LEFT")
 		row.n:SetWidth(110)
 		row.n:SetJustifyH("LEFT")
+		row.n:SetWordWrap(false)
 		row.e = GM.MakeFontString(row, GM.FONT, 9, "text")
 		row.e:SetPoint("LEFT", 118, 0)
 		row.e:SetWidth(398)
