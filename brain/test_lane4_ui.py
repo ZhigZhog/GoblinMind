@@ -113,6 +113,21 @@ return row
 """
 
 PANE_CHECKS = {
+    "Recent Ledger hides CLEAR on HOME and restores it on PLAN": r"""
+        local PQ = GM.PlanQueue
+        GM.AH.open = false
+        assert(PQ.Enqueue({mode = "warehousing", steps = {{kind = "note"}}}))
+        local _, refresh = debug.getupvalue(PQ.Refresh, 1)
+        local ui = ui_state(refresh)
+        assert(ui.clear:IsVisible() and not ui.home:IsVisible())
+        ui.frame._gmTabs[1]:Click()
+        local homeClean = find_text(ui.home, "RECENT LEDGER") ~= nil
+            and not ui.clear:IsVisible()
+        ui.frame._gmTabs[2]:Click()
+        local restored = ui.clear:IsVisible() and not ui.home:IsVisible()
+        ui.clear:Click()
+        return homeClean and restored and not PQ.plan and not ui.clear:IsVisible()
+    """,
     "planner freshness hides global timestamps for a missing realm": r"""
         local _, refresh = debug.getupvalue(GM.PlanQueue.Refresh, 1)
         local ui = ui_state(refresh)
