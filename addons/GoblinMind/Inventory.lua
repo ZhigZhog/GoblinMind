@@ -1588,7 +1588,7 @@ end)
 
 local f = CreateFrame("Frame")
 for _, evt in ipairs({
-	"MAIL_INBOX_UPDATE", "MAIL_SHOW",
+	"MAIL_INBOX_UPDATE", "MAIL_SHOW", "MAIL_CLOSED",
 	"OWNED_AUCTIONS_UPDATED", "AUCTION_HOUSE_SHOW",
 	"AUCTION_HOUSE_AUCTION_CREATED",
 	"BIDS_UPDATED", "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION",
@@ -1602,6 +1602,11 @@ f:SetScript("OnEvent", function(_, event, ...)
 	if event == "MAIL_INBOX_UPDATE" or event == "MAIL_SHOW" then
 		scanInbox()
 		scanAuctionMail()
+		if event == "MAIL_INBOX_UPDATE" and GM.Ledger and GM.Ledger.MailInboxUpdated then
+			GM.Ledger.MailInboxUpdated()
+		end
+	elseif event == "MAIL_CLOSED" then
+		if GM.Ledger and GM.Ledger.MailClosed then GM.Ledger.MailClosed() end
 	elseif event == "OWNED_AUCTIONS_UPDATED" then
 		GM.Inventory.RefreshOwned()
 	elseif event == "AUCTION_HOUSE_AUCTION_CREATED" then

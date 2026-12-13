@@ -58,6 +58,49 @@ def session(runtime, modules, setup=""):
 
 
 class LedgerReconcileTest(unittest.TestCase):
+    def test_cold_seller_take_with_delayed_inbox_headers(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Inventory"),
+                              OWNED_SETUP + HOOK_SETUP + """
+                    inboxMoney = 10
+                    function GetInboxNumItems() return 1 end
+                    function GetInboxInvoiceInfo() return "seller" end
+                    function GetInboxHeaderInfo() return nil, nil, nil, nil, inboxMoney end
+                    function TakeInboxMoney() end
+                """)
+                got = lua.execute("""
+                    GoblinMindSettings._money = 100
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { je = { cash = 100, rcbl = 50, ext = -150 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    TakeInboxMoney(1)
+                    GoblinMindSettings._money = 110
+                    fire_event("PLAYER_MONEY")
+                    for _ = 1, 6 do
+                        _NOW.t = _NOW.t + 0.5
+                        run_due()
+                    end
+                    local stale = GM.Ledger.Accounts().rcbl
+                    GoblinMindSettings._money = 107
+                    fire_event("PLAYER_MONEY")
+                    fire_event("MAIL_INBOX_UPDATE") -- still stale
+                    local spent = GM.Ledger.Accounts().rcbl
+                    inboxMoney = 0
+                    fire_event("MAIL_INBOX_UPDATE")
+                    local fresh = GM.Ledger.Accounts().rcbl
+                    fire_event("MAIL_INBOX_UPDATE")
+                    for _ = 1, 2 do
+                        _NOW.t = _NOW.t + 0.5
+                        run_due()
+                    end
+                    local acct = GM.Ledger.Accounts()
+                    return stale, spent, fresh, acct.rcbl, acct.cash
+                """)
+                print(f"{label} stale / spent / refreshed / repeated / cash: {got}", flush=True)
+                self.assertEqual(got, (50, 50, 40, 40, 107))
+
     def test_cold_cash_settles_only_confirmed_seller_mail(self):
         cases = {
             "vendor sale": (110, 50),
