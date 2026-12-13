@@ -360,6 +360,7 @@ end
 local WIN_SECS = { ["24H"] = 86400, ["7D"] = 604800 }
 local WIN_W, WIN_STEP, WIN_PAD = 34, 38, 10
 local SPLIT_GAP = 10
+local FOOTER_LEFT, FOOTER_GAP, FOOTER_RIGHT = 56, 10, 10
 
 function OV.RefreshChart()
 	if not ui then return end
@@ -520,7 +521,7 @@ function OV.RefreshChart()
 	-- trading P&L with listing-value drift — split it with the
 	-- ledger cashflow over the same window (needs half a day of
 	-- span before the per-day figures mean anything)
-	ui.kpiFlow:SetText("")
+	local flow = ""
 	if slopeOK and span >= 43200 then
 		local sell, buy = 0, 0
 		if GM.Ledger.Cashflow then
@@ -528,17 +529,18 @@ function OV.RefreshChart()
 		end
 		if sell > 0 or buy > 0 then
 			local realized = (sell - buy) * 86400 / span
-			ui.kpiFlow:SetText(GM.CC("textDim") .. "trading |r"
+			flow = GM.CC("textDim") .. "trading |r"
 				.. GM.Signed(realized) .. GM.CC("textDim")
 				.. "/d · reval |r" .. GM.Signed(slope * 86400 - realized)
-				.. GM.CC("textDim") .. "/d|r")
+				.. GM.CC("textDim") .. "/d|r"
 		end
 	end
 
 	-- journal replay: where the money actually sits — AH escrow,
 	-- deposits outstanding, lifetime realized P&L (−pnl: credit
 	-- account, negative balance = profit)
-	if ui.kpiLedger then
+	local ledger = ""
+	do
 		local ck = ViewChar()
 		local bal = GM.Ledger.Accounts and GM.Ledger.Accounts(ck)
 		if bal then
@@ -557,10 +559,19 @@ function OV.RefreshChart()
 			if bal.pnl ~= 0 then
 				parts[#parts + 1] = "realized " .. GM.Signed(-bal.pnl)
 			end
-			ui.kpiLedger:SetText(GM.CC("textDim") .. "ledger |r"
-				.. table.concat(parts, " · "))
+			ledger = GM.CC("textDim") .. "ledger |r" .. table.concat(parts, " · ")
 		end
 	end
+
+	local footerW = chart:GetWidth() - FOOTER_LEFT - FOOTER_RIGHT
+	local ledgerW = footerW
+	if flow ~= "" then
+		footerW = footerW - FOOTER_GAP
+		ui.kpiFlow:SetText(flow)
+		ledgerW = math.max(footerW / 2, footerW - W.TextWidth(ui.kpiFlow))
+	end
+	W.FitText(ui.kpiLedger, ledger, ledgerW)
+	W.FitText(ui.kpiFlow, flow, footerW - W.TextWidth(ui.kpiLedger))
 
 	if vMax <= 0 or tMax <= tMin then
 		ui.chartMsg:SetText(
@@ -1159,15 +1170,14 @@ local function Build()
 	ui.kpiDelta = GM.MakeFontString(chart, GM.FONT, 9, "textDim")
 	ui.kpiDelta:SetPoint("TOPLEFT", 10, -40)
 	ui.kpiDelta:SetWordWrap(false)
-	-- footer strip stacks two rows above the time labels: ledger
-	-- (anchor) then flow CHAINED to its right edge — a long ledger
-	-- line pushes flow rather than painting through it; past the
-	-- gutter labels (x<52) and above the time row (y<12)
+	-- footer shares one line above the time labels and past the gutter
 	ui.kpiLedger = GM.MakeFontString(chart, GM.FONT, 8, "textDim")
-	ui.kpiLedger:SetPoint("BOTTOMLEFT", chart, "BOTTOMLEFT", 56, 12)
+	ui.kpiLedger:SetPoint("BOTTOMLEFT", chart, "BOTTOMLEFT", FOOTER_LEFT, 12)
+	ui.kpiLedger:SetJustifyH("LEFT")
 	ui.kpiLedger:SetWordWrap(false)
 	ui.kpiFlow = GM.MakeFontString(chart, GM.FONT, 8, "textDim")
-	ui.kpiFlow:SetPoint("LEFT", ui.kpiLedger, "RIGHT", 10, 0)
+	ui.kpiFlow:SetPoint("LEFT", ui.kpiLedger, "RIGHT", FOOTER_GAP, 0)
+	ui.kpiFlow:SetJustifyH("LEFT")
 	ui.kpiFlow:SetWordWrap(false)
 	-- window segments: filter the sampled window (ALL = whole buffer)
 	ui.chartWin = "ALL"
