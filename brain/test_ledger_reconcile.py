@@ -13,6 +13,19 @@ from test_bid_only import ADDON, ROOT, SETUP
 REF = None
 RUNTIMES = (("Lua 5.1", lua51), ("LuaJIT", luajit21))
 
+OWNED_SETUP = """
+    SlashCmdList = {}
+    _NAME, _REALM = "Tester", "Realm"
+    function GetRealmName() return _REALM end
+    GM.AH = { open = true }
+    ownedRows = {}
+    C_AuctionHouse = {
+        GetNumOwnedAuctions = function() return #ownedRows end,
+        GetOwnedAuctionInfo = function(i) return ownedRows[i] end,
+        HasFullOwnedAuctionResults = function() return true end,
+    }
+"""
+
 
 def addon_source(name):
     path = ADDON / f"{name}.lua"
@@ -27,7 +40,6 @@ def addon_source(name):
 def session(runtime, modules, setup=""):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
-    lua.execute(SETUP)
     lua.execute(setup)
     for name in modules:
         lua.execute(addon_source(name), "GoblinMind", lua.globals().GM)
@@ -38,7 +50,7 @@ class LedgerReconcileTest(unittest.TestCase):
     def test_buyout_before_first_money_event(self):
         for label, runtime in RUNTIMES:
             with self.subTest(runtime=label):
-                lua = session(runtime, ("Ledger", "AH"), """
+                lua = session(runtime, ("Ledger", "AH"), SETUP + """
                     GM.CharKey = function() return "Tester-Realm" end
                     GoblinMindSettings._money = 200
                     GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
@@ -67,6 +79,30 @@ class LedgerReconcileTest(unittest.TestCase):
                 """)
                 print(f"{label} buyout seed / subsequent spend: {got}", flush=True)
                 self.assertEqual(got, (150, 130))
+
+    def test_empty_owned_enum_does_not_verify_replayed_receivable(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Inventory"), OWNED_SETUP)
+                got = lua.execute("""
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { t = time() - 1, je = { rcbl = 250, ext = -250 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    local ledger = GM.Ledger
+                    local before = ledger.RcblLive()
+                    fire_event("OWNED_AUCTIONS_UPDATED")
+                    local first, raw = ledger.RcblLive(), ledger.Accounts().rcbl
+                    _NOW.t = _NOW.t + 14
+                    fire_event("OWNED_AUCTIONS_UPDATED")
+                    local early = ledger.RcblLive()
+                    _NOW.t = _NOW.t + 2
+                    run_due() -- scheduled re-read confirms the sustained empty result
+                    return before, first, raw, early, ledger.RcblLive(),
+                        ledger.Accounts().rcbl, ledger._rcblTrusted == true
+                """)
+                print(f"{label} empty owned enum: {got}", flush=True)
+                self.assertEqual(got, (0, 0, 250, 0, 0, 0, True))
 
 
 if __name__ == "__main__":
