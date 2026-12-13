@@ -198,30 +198,25 @@ function ctxMT:PageTabs(parent, opts)
 	local row = self:AttachRoot(f,
 		{ direction = "row", gap = "xs", align = "center" })
 	node._subRoots = { row }
-	node._selected = 1
-	node._btns = {}
 
-	for i, label in ipairs(tabs) do
-		local b = self:Button(node, {
-			text = label,
-			variant = "ghost",
-			onClick = function()
-				node:SetPage(i)
-				if opts.onChange then opts.onChange(i) end
-			end,
-		})
-		row:Add(b, { height = "fill" })
-		node._btns[i] = b
-	end
+	local strip = self.widgets.TabStrip(f, tabs, opts.onChange, {
+		managed = true,
+		autoSelect = true,
+		makeButton = function(_, _, label, onClick)
+			local b = self:Button(node, {
+				text = label,
+				variant = "ghost",
+				onClick = onClick,
+			})
+			row:Add(b, { height = "fill" })
+			return b
+		end,
+	})
+	node._btns = strip.btns
 
 	function node:measure() return 0, internal.CONTROL_H end
-	function node:SetPage(i)
-		self._selected = i
-		for j, b in ipairs(self._btns) do
-			b:SetSelected(j == i)
-		end
-	end
-	function node:GetPage() return self._selected end
+	function node:SetPage(i) strip.set(i) end
+	function node:GetPage() return strip.get() end
 	node:SetPage(1)
 	return node
 end

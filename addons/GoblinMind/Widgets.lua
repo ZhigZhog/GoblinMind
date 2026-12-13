@@ -234,58 +234,6 @@ end
 -- chain looped into a C stack overflow (Questie/FDJ/EnhanceQoL all
 -- hook this tooltip; the trigger was a simple Bronze Tube hint).
 -- Hints are static text and don't need the engine's machinery.
-local hint
-local function HintTip()
-	if hint then return hint end
-	hint = CreateFrame("Frame", "GoblinMindHint", UIParent)
-	GM.Panel(hint, "contHigh")
-	hint:SetFrameStrata("TOOLTIP")
-	pcall(hint.SetClampedToScreen, hint, true)
-	hint.lines = {}
-	hint:Hide()
-	return hint
-end
-
--- direct show/hide for sites that used to SetOwner+SetText on
--- GameTooltip (same foreign-chain exposure as W.Tip's old path)
-function W.HintShow(f, lines)
-	if not lines or not lines[1] then return end
-	local tip = HintTip()
-	local w, n = 0, math.min(#lines, 12)
-	for i = 1, n do
-		local fs = tip.lines[i]
-		if not fs then
-			fs = GM.MakeFontString(tip, GM.FONT, 10, "text")
-			fs:SetPoint("TOPLEFT", 8, -7 - (i - 1) * 13)
-			tip.lines[i] = fs
-		end
-		-- truncate on DISPLAY length: a byte-wise sub() can sever a
-		-- |cff…|r escape mid-code or a UTF-8 glyph mid-sequence, and
-		-- the remainder renders as literal "|cff…" text in the tip.
-		-- Escapes are free — they occupy bytes but no pixels
-		local s = tostring(lines[i])
-		if #s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") > 96 then
-			s = s:gsub("|c%x%x%x%x%x%x%x%x", "")
-				:gsub("|r", ""):sub(1, 96)
-		end
-		fs:SetText(s)
-		fs:SetTextColor(i == 1 and 1 or 0.8,
-			i == 1 and 1 or 0.8, i == 1 and 1 or 0.75)
-		fs:Show()
-		local sw = fs.GetStringWidth and fs:GetStringWidth() or 0
-		if sw > w then w = sw end
-	end
-	for j = n + 1, #tip.lines do tip.lines[j]:Hide() end
-	tip:SetSize(w + 16, 10 + n * 13)
-	tip:ClearAllPoints()
-	tip:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 0, 4)
-	tip:Show()
-end
-
-function W.HintHide()
-	if hint then hint:Hide() end
-end
-
 function W.Tip(f, linesFn)
 	-- accepts a fn returning lines, a lines table, a plain
 	-- string, or nil (no tip)
@@ -303,7 +251,7 @@ function W.Tip(f, linesFn)
 	-- hover chain blew the C stack mid-craft-run
 	W.Tooltip(f, {
 		show = function(self) W.HintShow(self, linesFn(self)) end,
-		hide = W.HintHide,
+		hide = function() W.HintHide() end,
 	}, "hint")
 end
 
@@ -453,52 +401,24 @@ function W.PaintSeg(b, selected)
 end
 
 function W.BoolSegments(parent, onChange, get, set)
-	local holder = CreateFrame("Frame", nil, parent)
-	holder:SetSize(76, 18)
-	local function Segment(label, value)
-		return W.Button(holder, { w = 38, h = 18, font = GM.FONT_MED,
-			label = label, raw = true, fill = "contHigh", selectedColor = "accent",
-			onClick = function()
-				set(value)
-				holder.paint()
-				onChange()
-			end })
-	end
-	local on = Segment("On", true)
-	local off = Segment("Off", false)
-	on:SetPoint("LEFT")
-	off:SetPoint("LEFT", on, "RIGHT", 1, 0)
-	function holder.paint()
-		local value = get()
-		on:SetControlSelected(value)
-		off:SetControlSelected(not value)
-	end
-	holder.paint()
-	return holder
+	return W.SegmentStrip(parent, {
+		w = 76, h = 18, segW = 38, gap = 1,
+		font = GM.FONT_MED, fill = "contHigh", selectedColor = "accent",
+		options = {
+			{ label = "On", value = true },
+			{ label = "Off", value = false },
+		},
+		get = get, set = set, onChange = onChange,
+	})
 end
 
 function W.CycleButton(parent, onChange, w, get, set, domain, display)
-	local b = W.Button(parent, { w = w or 76, h = 18, font = GM.FONT_MED,
-		fill = "contHigh", textColor = "text" })
-	function b.paint()
-		local value = get()
-		b:SetControlText(display and display[value] or tostring(value))
-	end
-	b:SetAction(function()
-		local value = get()
-		local nextValue = domain[1]
-		for i, v in ipairs(domain) do
-			if v == value then
-				nextValue = domain[i % #domain + 1]
-				break
-			end
-		end
-		set(nextValue)
-		b.paint()
-		onChange()
-	end)
-	b.paint()
-	return b
+	return W.CycleControl(parent, {
+		w = w or 76, h = 18, font = GM.FONT_MED,
+		fill = "contHigh", textColor = "text",
+		get = get, set = set, domain = domain, display = display,
+		onChange = onChange,
+	})
 end
 
 -- scanline fill of a polygon: each horizontal band lays one pooled
@@ -935,42 +855,13 @@ end
 -- active one (reads as tabs, not action buttons). defs = {{key,label}}
 -- onPick(key) fires on click. Returns {btns={key=btn}, set=fn}.
 function W.PageTabs(parent, defs, onPick)
-	local strip = {}
-	strip.btns = {}
-	local x = 0
-	for _, d in ipairs(defs) do
-		local key, label = d[1], d[2]
-		local b = CreateFrame("Button", nil, parent)
-		b:SetSize(56, 20)
-		b:SetPoint("TOPLEFT", x, 0)
-		b.text = GM.MakeFontString(b, GM.FONT_BOLD, 9, "textDim")
-		b.text:SetPoint("CENTER", 0, 2)
-		b.text:SetWidth(52)
-		b.text:SetWordWrap(false)
-		b.text:SetText(LT(label))
-		b.line = b:CreateTexture(nil, "ARTWORK")
-		b.line:SetSize(44, 2)
-		b.line:SetPoint("BOTTOM", 0, 1)
-		b.line:SetColorTexture(GM.RGB("accent"))
-		b.line:Hide()
-		b:SetScript("OnEnter", function()
-			if not b.active then b.text:SetTextColor(GM.RGB("text")) end
-		end)
-		b:SetScript("OnLeave", function()
-			if not b.active then b.text:SetTextColor(GM.RGB("textDim")) end
-		end)
-		b:SetScript("OnClick", function() onPick(key) end)
-		strip.btns[key] = b
-		x = x + 62
-	end
-	function strip.set(key)
-		for k, b in pairs(strip.btns) do
-			b.active = (k == key) or nil
-			b.line:SetShown(k == key)
-			b.text:SetTextColor(GM.RGB(k == key and "accent" or "textDim"))
-		end
-	end
-	return strip
+	return W.TabStrip(parent, defs, onPick, {
+		w = 56, h = 20, step = 62,
+		font = GM.FONT_BOLD, size = 9,
+		textColor = "textDim", hoverColor = "text", selectedColor = "accent",
+		textPoint = { "CENTER", 0, 2 }, textWidth = 52,
+		underline = { w = 44, h = 2, y = 1, color = "accent" },
+	})
 end
 
 -- vertical variant of PageTabs — left-rail section tabs. Same
@@ -1052,154 +943,29 @@ end
 function W.PopupMenu(btn, entries, opts)
 	opts = opts or {}
 	local host = opts.host or (btn and btn:GetParent()) or UIParent
-	local m = host._gmMenu
-	if m and m:IsShown() and m.btn == btn then
-		m:Hide()
-		if m.catcher then m.catcher:Hide() end
-		return
-	end
-	if not m then
-		local catcher = W.DismissLayer(host, UIParent, (opts.level or 40) - 1, function(catcher)
-			host._gmMenu:Hide()
-			catcher:Hide()
-		end)
-		m = W.Panel(host, { fill = "contLow", border = "outline" })
-		m:SetFrameLevel(host:GetFrameLevel() + (opts.level or 40))
-		m.catcher = catcher
-		-- a hidden menu must not keep the filter box's key focus —
-		-- typing would sink into an invisible field
-		m:SetScript("OnHide", function(self)
-			if self._searchEb then self._searchEb:ClearFocus() end
-		end)
-		host._gmMenu = m
-	end
-	if not (entries and #entries > 0) then return end
-	m._l10nExempt = opts.l10nExempt and true or nil
-	-- auto-size to the widest entry when no explicit width is given —
-	-- dynamic content (group paths) runs long; the cap stops a
-	-- monster entry from eating the screen
-	local w = opts.w
-	if not w then
-		local probe = m._probe
-		if not probe then
-			probe = GM.MakeFontString(m, GM.FONT, 10, "text")
-			m._probe = probe
-		end
-		w = 160
-		for _, e in ipairs(entries) do
-			probe:SetText((opts.raw or e.raw) and e.label
-				or LT(e.label))
-			w = math.max(w, math.ceil(probe:GetStringWidth()) + 24)
-		end
-		w = math.min(w, opts.maxW or 420)
-	end
-	local MAX = opts.maxRows or 14
-	m.btns = m.btns or {}
-	m.off = 0
-
-	-- search row: opts.search pins a filter box at the top; the row
-	-- list runs on the filtered subset and the menu shrinks to fit —
-	-- live substring match on the DISPLAY label (LT'd unless raw)
-	local q = ""
-	local filtered = entries
-	local function Refilter()
-		if q == "" then
-			filtered = entries
-		else
-			filtered = {}
-			local needle = q:lower()
-			for _, e in ipairs(entries) do
-				local lbl = (opts.raw or e.raw) and e.label or LT(e.label)
-				if tostring(lbl):lower():find(needle, 1, true) then
-					filtered[#filtered + 1] = e
-				end
-			end
-		end
-		m.off = 0
-	end
-
-	local head = 0
-	if opts.search then
-		local eb = m._searchEb
-		if not eb then
-			eb = W.HintEdit(m, 152, "search…", function(self)
-				if m._searchFn then
-					m._searchFn(self:GetText() or "")
-				end
-			end)
-			m._searchEb = eb
-		end
-		eb:SetWidth(w - 8)
-		eb:SetPoint("TOPLEFT", 4, -4)
-		eb:SetText("")
-		eb:Show()
-		eb:SetFocus()
-		head = 20
-	elseif m._searchEb then
-		m._searchEb:Hide()
-		m._searchEb:SetText("")
-	end
-
-	local Paint
-	m._searchFn = function(text)
-		q = text
-		Refilter()
-		Paint()
-		m:SetSize(w + 4, 4 + head + math.min(#filtered, MAX) * 18)
-	end
-
-	Paint = function()
-		for _, b in ipairs(m.btns) do b:Hide() end
-		local vis = math.min(#filtered, MAX)
-		for i = 1, vis do
-			local e = filtered[m.off + i]
-			if not e then break end
-			local b = m.btns[i]
-			if not b then
-				b = W.MenuEntry(m, {})
-				m.btns[i] = b
-			end
-			b:SetPoint("TOPLEFT", 2, -2 - head - (i - 1) * 18)
-			-- raw: dynamic data (group paths, zone names) — LT on
-			-- those logs "unregistered L key" against the strict
-			-- localizer for every entry, every open
-			local label = (opts.raw or e.raw) and e.label or LT(e.label)
-			b:SetEntry(label, e.checked, false, w, opts.justify or "LEFT", function()
-				m:Hide()
-				m.catcher:Hide()
-				e.cb()
-			end)
-			b:Show()
-		end
-		-- exempt menus keep every label raw — buttons can mint on
-		-- later filtered paints, so this must re-walk each time;
-		-- the toggle is bidirectional: the pooled buttons belong to
-		-- the next open too, so a non-exempt open must unmark them
-		if GM.LangSetExemptTree then
-			GM.LangSetExemptTree(m, m._l10nExempt)
-		end
-	end
-	m:EnableMouseWheel(true)
-	m:SetScript("OnMouseWheel", function(_, d)
-		m.off = math.min(math.max(0, #filtered - MAX),
-			math.max(0, m.off - d))
-		Paint()
-	end)
-	Paint()
-	m:SetSize(w + 4, 4 + head + math.min(#filtered, MAX) * 18)
-	-- TOPRIGHT grows the menu left of the button — flip when that
-	-- would underflow the screen edge; the clamp is the hard guard
-	m:ClearAllPoints()
-	local br = not opts.fixedRight and btn and btn:GetRight() or 0
-	if not opts.fixedRight and br - (w + 4) < 0 then
-		m:SetPoint("TOPLEFT", btn, "BOTTOMLEFT", 0, -2)
-	else
-		m:SetPoint("TOPRIGHT", btn, "BOTTOMRIGHT", 0, -2)
-	end
-	if not opts.fixedRight then m:SetClampedToScreen(true) end
-	m.btn = btn
-	m:Show()
-	m.catcher:Show()
+	return W.OverlayMenu(host, btn, entries, {
+		slot = "_gmMenu",
+		parent = host,
+		fill = "contLow",
+		border = "outline",
+		level = opts.level or 40,
+		catcher = true,
+		toggleOnSameAnchor = true,
+		w = opts.w,
+		minW = 160,
+		maxW = opts.maxW or 420,
+		maxRows = opts.maxRows or 14,
+		inset = 2,
+		rowHeight = 18,
+		search = opts.search,
+		raw = opts.raw,
+		justify = opts.justify or "LEFT",
+		l10nExempt = opts.l10nExempt and true or false,
+		align = "right",
+		fixedRight = opts.fixedRight,
+		clamped = not opts.fixedRight,
+		makeEntry = function(parent) return W.MenuEntry(parent, {}) end,
+	})
 end
 
 -- forward decl: XferOpen/AcctRow/AcctAdd all repaint through it;
