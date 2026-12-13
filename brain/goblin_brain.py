@@ -872,10 +872,12 @@ VEL_DAYS = 7             # ledger window for sales/day
 _LUA_NUMBER = re.compile(r'-?\d+\.?\d*([eE][+-]?\d+)?')
 _LUA_WORD = re.compile(r'[A-Za-z_]\w*')
 _LUA_FIELD = re.compile(r'[A-Za-z_]\w*\s*=')
+_LUA_LITERAL_FIELD = re.compile(_LUA_FIELD.pattern, re.ASCII)
+_LUA_WHITESPACE = ' \t\n\r\f\v'
 
 
 def _lua_ws(s, i):
-    while i < len(s) and s[i] in ' \t\r\n':
+    while i < len(s) and s[i] in _LUA_WHITESPACE:
         i += 1
     return i
 
@@ -976,9 +978,10 @@ def _lua_table(s, i, *, strict=False, chunked=True):
             if strict:
                 raise ValueError('invalid bracketed table field')
             i = j
-        m = _LUA_FIELD.match(s, i)
+        m = (_LUA_LITERAL_FIELD if strict else _LUA_FIELD).match(s, i)
         if m:
-            key = m.group(0)[:-1].strip()
+            key = m.group(0)[:-1]
+            key = key.strip(_LUA_WHITESPACE) if strict else key.strip()
             if strict and (not _IDENT.fullmatch(key) or key in _LUA_KW):
                 raise ValueError('invalid named table field')
             v, i = _lua_value(s, m.end(), strict=strict, chunked=chunked)
@@ -3041,16 +3044,16 @@ def _read_release_market(path, now):
     """Read a live market snapshot as literals; never execute Lua."""
     with open(path, encoding='utf-8') as fh:
         src = fh.read()
-    start = re.match(r'\s*(?:--(?!\[=*\[)[^\n]*\n\s*)*', src).end()
+    start = re.match(r'\s*(?:--(?!\[=*\[)[^\n]*\n\s*)*', src, re.ASCII).end()
     chunked = src.startswith(_LUA_CHUNK_HELPER, start)
     if chunked:
         start += len(_LUA_CHUNK_HELPER)
-    assignment = re.compile(r'\s*GoblinMindDB\s*=\s*\{').match(src, start)
+    assignment = re.compile(r'\s*GoblinMindDB\s*=\s*\{', re.ASCII).match(src, start)
     try:
         if not assignment:
             raise ValueError('expected a GoblinMindDB table assignment')
         db, end = _lua_table(src, assignment.end(), strict=True, chunked=chunked)
-        if src[end:].strip() not in ('', ';'):
+        if src[end:].strip(_LUA_WHITESPACE) not in ('', ';'):
             raise ValueError('unexpected text after GoblinMindDB')
     except (ValueError, RecursionError) as exc:
         raise ValueError(f'invalid market snapshot Lua: {exc}') from exc

@@ -463,6 +463,8 @@ class PackageReleaseTests(unittest.TestCase):
             "missing final brace": lambda valid: valid.rstrip()[:-1],
             "trailing garbage": lambda valid: valid + b"unexpected garbage\n",
             "missing field separator": lambda valid: valid.replace(b",source=", b" source=", 1),
+            "leading NBSP": lambda valid: b"\xc2\xa0" + valid,
+            "trailing NBSP": lambda valid: valid + b"\xc2\xa0",
         }
         runtime = os.environ.get("GOBLIN_SIM_LUA", "lua51")
         lupa = importlib.import_module(f"lupa.{runtime}")
