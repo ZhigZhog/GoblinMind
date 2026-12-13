@@ -53,6 +53,14 @@ return plan, PQ, ui
 """
 
 PANE_CHECKS = {
+    "overview split ends before the range controls": r"""
+        GM.Overview.Show()
+        local ui = ui_state(GM.Overview.Refresh)
+        local lastPoint = ui.kpiSplit.points[2]
+        return lastPoint and lastPoint.peer == ui.winSegs[1]
+            and lastPoint.rel == "LEFT" and lastPoint.x < 0
+            and ui.kpiSplit.wrap == false
+    """,
     "groups member subtitle is one line": r"""
         GM.GroupsUI.Show()
         local row = ui_state(GM.GroupsUI.Refresh).memRows[1]

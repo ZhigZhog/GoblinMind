@@ -1142,6 +1142,7 @@ local function Build()
 	ui.kpiTotal:SetWordWrap(false)
 	ui.kpiSplit = GM.MakeFontString(chart, GM.FONT, 9, "textDim")
 	ui.kpiSplit:SetPoint("LEFT", ui.kpiTotal, "RIGHT", 10, -3)
+	ui.kpiSplit:SetJustifyH("LEFT")
 	ui.kpiSplit:SetWordWrap(false)
 	ui.kpiDelta = GM.MakeFontString(chart, GM.FONT, 9, "textDim")
 	ui.kpiDelta:SetPoint("TOPLEFT", 10, -40)
@@ -1176,6 +1177,7 @@ local function Build()
 		ui.winSegs[i] = seg
 		W.PaintSeg(seg, lab == "ALL")
 	end
+	ui.kpiSplit:SetPoint("RIGHT", ui.winSegs[1], "LEFT", -10, 0)
 	local accts, acctT = W.TitledPanel(acctP, "ACCOUNTS · FUNCTION", 6, -240, 712, 270)
 	ui.acctTitle = acctT
 	-- view toggle: budget accounts vs the double-entry journal —
