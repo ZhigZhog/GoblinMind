@@ -58,6 +58,74 @@ def session(runtime, modules, setup=""):
 
 
 class LedgerReconcileTest(unittest.TestCase):
+    def test_cold_cash_settles_only_confirmed_seller_mail(self):
+        cases = {
+            "vendor sale": (110, 50),
+            "eventless seller take": (110, 40),
+            "late eventless seller take": (110, 40),
+            "seller take with money event": (110, 40),
+            "failed seller take with unrelated inflow": (110, 50),
+            "ordinary money mail": (110, 50),
+        }
+        for label, runtime in RUNTIMES:
+            for effect, expected in cases.items():
+                with self.subTest(runtime=label, effect=effect):
+                    lua = session(runtime, ("Ledger", "Vendoring"), HOOK_SETUP + """
+                        local sold = false
+                        GM.LinkID = function() return 123 end
+                        function GetNumBuybackItems() return sold and 1 or 0 end
+                        function GetBuybackItemLink() return "|Hitem:123|h[Test item]|h" end
+                        function GetBuybackItemInfo() return nil, nil, 10, 1 end
+                        function vendorSale()
+                            sold = true
+                            fire_event("BUYBACK_UPDATE")
+                        end
+                        inboxMoney = 10
+                        function GM.MailCount() return 1 end
+                        function GetInboxInvoiceInfo() return invoiceType end
+                        function GetInboxHeaderInfo() return nil, nil, nil, nil, inboxMoney end
+                        function TakeInboxMoney() end
+                        function AutoLootMailItem() end
+                    """)
+                    got = lua.execute("""
+                        local effect = ...
+                        GoblinMindSettings._money = 100
+                        local cash = effect == "vendor sale" and 100 or 60
+                        GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                            gold = { { je = { cash = cash, rcbl = 50, ext = -cash - 50 } } },
+                        } } }
+                        GM.Ledger.Init()
+                        if effect == "vendor sale" then
+                            fire_event("MERCHANT_SHOW")
+                            vendorSale()
+                            assert(GM.Ledger.db.transactions[1].ty == "vendor")
+                        else
+                            if effect ~= "ordinary money mail" then invoiceType = "seller" end
+                            if effect == "eventless seller take" then
+                                TakeInboxMoney(1)
+                            else
+                                AutoLootMailItem(1)
+                            end
+                        end
+                        if effect == "late eventless seller take" then
+                            _NOW.t = _NOW.t + 0.5
+                            run_due() -- the first nudge seeds before delivery
+                        end
+                        GoblinMindSettings._money = 110
+                        if not effect:find("eventless", 1, true) then fire_event("PLAYER_MONEY") end
+                        if effect ~= "failed seller take with unrelated inflow" then
+                            inboxMoney = 0
+                        end
+                        for _ = 1, 4 do
+                            _NOW.t = _NOW.t + 0.5
+                            run_due()
+                        end
+                        local acct = GM.Ledger.Accounts()
+                        return acct.cash, acct.rcbl
+                    """, effect)
+                    print(f"{label} {effect}: {got}", flush=True)
+                    self.assertEqual(got, expected)
+
     def test_cold_vendor_buy_does_not_use_replayed_cash_as_cost(self):
         for label, runtime in RUNTIMES:
             for merchant_opened in (False, True):
