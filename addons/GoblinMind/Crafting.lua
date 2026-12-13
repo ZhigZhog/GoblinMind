@@ -645,8 +645,8 @@ local function Scan()
 				numMade = sc and sc.quantityMin or prev.numMade or 1,
 				cat = info.categoryID or prev.cat,
 				diff = info.relativeDifficulty or info.difficulty or prev.diff,
-				req = prev.req or rq,
-				reqTxt = prev.reqTxt or rqTxt,
+				req = rq or prev.req,
+				reqTxt = rqTxt or prev.reqTxt,
 				srcTxt = prev.srcTxt or SourceTextFor(recipeID),
 			}
 			n = n + 1
@@ -1710,7 +1710,9 @@ function C.List()
 		tinsert(out, {
 			recipeID = id, itemID = r.itemID, name = r.name,
 			prof = r.prof, mats = r.mats, diff = r.diff,
-			nup = r.nup, unlearned = r.unlearned, req = r.req,
+			nup = r.nup, unlearned = r.unlearned,
+			req = (GM.Trade and GM.Trade.ReqSkill
+				and GM.Trade.ReqSkill(id, r.req)) or r.req,
 			cost = e.fullCost, price = e.price, profit = e.profit,
 			effCost = e.effCost, effProfit = e.effProfit,
 			coverage = e.coverage, eco = e,

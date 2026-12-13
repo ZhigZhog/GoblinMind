@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-"""Merge vmangos world-DB recipe sources into recipe_sources.json.
+"""Import vmangos world-DB recipe sources and skill bands.
 
-Complements import_recipe_db.py (cmangos mysqldump): vmangos ships a
-SQLite world db whose `skill_line_ability` table carries the
-skill-line-gated trainer spells that world-db trainer tables never
-list — vanilla trainers offer them dynamically from the client's
-SkillLineAbility (e.g. Goblin Rocket Boots 8895, absent from every
-npc_trainer). Emits the same record shape:
+Queries the vmangos SQLite world db and emits recipe_sources.json
+and recipe_bands.json keyed by recipe CRAFT SPELL id (the same id
+C_TradeSkillUI uses as recipeID):
 
     {spell: [ {"kind":"trainer","name":"X","cost":?,"req":?},
               {"kind":"auto","name":"…"},
@@ -14,19 +11,15 @@ npc_trainer). Emits the same record shape:
               {"kind":"drop","name":"X","chance":?},
               {"kind":"quest","name":"Q"} ] }
 
-NPC rows also carry "pos":[map,x,y] (first spawn), "zone" from the
-nearest taxi_nodes entry's 'Town, Zone' name (else the map name) and
-"town" from a close points_of_interest landmark (<800yd) or the taxi
-town (<3000yd); quest rows carry "zone" from ZoneOrSort. Duplicate
-(kind,name) rows are backfilled with these keys on re-run.
+Every learn spell (npc_trainer, npc_trainer_template, gossip_scripts,
+item_template class=9, quest_template RewSpell/RewSpellCast) is
+resolved through spell_template effect=36 -> effectTriggerSpell so
+every row lands on the craft spell id that C_TradeSkillUI reports.
 
-Merge rules vs the existing JSON:
-  * specific (named) source rows from either db win as-is, deduped
-    by (kind, name)
-  * the generic "any <Prof> trainer" row is only added when a spell
-    has sources but no trainer row (skill-gated recipes ARE offered
-    by every profession trainer — naming one would be wrong)
-  * "auto" rows mark learn_on_get_skill spells (Linen Bandage etc.)
+NPC and gameobject rows carry "pos":[map,x,y] (first spawn), "zone"
+from the nearest taxi_nodes entry's 'Town, Zone' name (else the map
+name) and "town" from a close points_of_interest landmark (<800yd)
+or the taxi town (<3000yd); quest rows carry "zone" from ZoneOrSort.
 
 Usage: python import_vmangos_db.py [mangos.sqlite] [recipe_sources.json]
        defaults: brain/data/mangos.sqlite -> brain/recipe_sources.json
@@ -53,6 +46,7 @@ SKILL_NAMES = {
 # reads the same as 3 in the pane; world drops come off hundreds of
 # loot templates, so per-spell totals also need a hard cap
 MAX_NAMED = 4
+MAX_VENDORS = 12
 MAX_DROPS = 6
 
 
@@ -99,12 +93,14 @@ def poi_points(c, spawns):
 
 def taxi_nodes(c):
     """(map,x,y,town,zone) for each flight node — names like
-    'Sentinel Hill, Westfall' carry the zone after the comma. 105
-    nodes blanket the world, so the nearest one's zone part is a
-    solid zone assignment (wrong only near borders)."""
+    'Sentinel Hill, Westfall' carry the zone after the comma.
+    Filter to real flight-master nodes (mount_creature_id > 0) so
+    zeppelin/boat transport markers ('Generic, World target for
+    Zeppelin Paths', etc.) never steal nearby NPCs' locations."""
     out = []
     for m, x, y, name in c.execute(
-            "select map_id, x, y, name from taxi_nodes"):
+            "select map_id, x, y, name from taxi_nodes "
+            "where mount_creature_id1>0 or mount_creature_id2>0"):
         if not name:
             continue
         town, _, zone = name.partition(", ")
@@ -177,10 +173,8 @@ def npc_geo(names, spawns, pois, taxis, mapnames):
     return g
 
 
-def learn_spells(c):
-    """item entry -> craft spell it teaches. vmangos recipe items
-    (class=9) point spellid_N at a LEARN spell; spell_template rows
-    with effect=36 carry the craft spell in effectTriggerSpell_N."""
+def learn_spell_map(c):
+    """learn spell id -> craft spell id via spell_template effect=36."""
     trig = {}
     for n in (1, 2, 3):
         for sid, tgt in c.execute(
@@ -188,13 +182,36 @@ def learn_spells(c):
                 f"spell_template where effect{n}=36 and "
                 f"effectTriggerSpell{n}>0"):
             trig[sid] = tgt
+    return trig
+
+
+def craft_skill_map(c):
+    """craft spell id -> skill_id for every profession ability at BUILD."""
     out = {}
-    for n in range(1, 6):
-        for item, spell in c.execute(
-                f"select entry, spellid_{n} from item_template "
-                f"where class=9 and spellid_{n}>0"):
-            out[item] = trig.get(spell, spell)
+    for spell, skill in c.execute(
+            "select spell_id, skill_id from skill_line_ability "
+            "where build=?", (BUILD,)):
+        if skill in SKILL_NAMES:
+            out.setdefault(spell, skill)
     return out
+
+
+def learn_spells(c, trig, craft_skills):
+    """item entry -> craft spell it teaches, plus spell -> min
+    item_template.required_skill_rank for class=9 recipe items."""
+    out = {}
+    reqs = {}
+    for n in range(1, 6):
+        for item, spell, rskr in c.execute(
+                f"select entry, spellid_{n}, required_skill_rank "
+                f"from item_template where class=9 and spellid_{n}>0"):
+            csp = trig.get(spell, spell)
+            if csp not in craft_skills:
+                continue
+            out[item] = csp
+            if rskr:
+                reqs[csp] = min(reqs.get(csp, rskr), rskr)
+    return out, reqs
 
 
 def npc_names(c):
@@ -202,54 +219,161 @@ def npc_names(c):
         "select entry, name from creature_template")}
 
 
-def trainer_rows(c, names, geo):
-    """npc_trainer + npc_trainer_template -> spell -> source rows."""
+def go_spawn_map(c):
+    """gameobject-template entry -> first (map,x,y) spawn."""
+    sp = {}
+    for ent, m, x, y in c.execute(
+            "select id, map, position_x, position_y from gameobject"):
+        if ent and ent not in sp:
+            sp[ent] = (m, round(x), round(y))
+    return sp
+
+
+def _extract_skill_req(c, cid, skill_id):
+    """Walk vmangos conditions tree for CONDITION_SKILL (type=7)."""
+    if not cid:
+        return None
+    for _, tp, v1, v2 in c.execute(
+            "select condition_entry, type, value1, value2 "
+            "from conditions where condition_entry=?", (cid,)):
+        if tp == 7 and v1 == skill_id and v2:
+            return v2
+        if tp in (-1, -2):
+            r = (_extract_skill_req(c, v1, skill_id)
+                 or _extract_skill_req(c, v2, skill_id))
+            if r:
+                return r
+    return None
+
+
+def trainer_rows(c, names, trig, craft_skills, geo):
+    """npc_trainer + npc_trainer_template -> craft spell -> source rows
+    (resolved through learn_spell_map, spawned NPCs only, capped at
+    MAX_NAMED per spell), plus craft spell -> min trainer reqskillvalue."""
+    spawns = geo[0]
     rows = {}
-    for ent, spell, cost, rq, rv in c.execute(
-            "select entry, spell, spellcost, reqskill, reqskillvalue "
-            "from npc_trainer where build_min<=? and build_max>=? "
-            "or build_min is null", (BUILD, BUILD)):
+    reqs = {}
+
+    def add(ent, spell, cost, rv):
+        csp = trig.get(spell, spell)
+        if csp not in craft_skills:
+            return
+        if ent not in spawns:
+            return
         name = names.get(ent)
         if not name:
-            continue
+            return
+        if rv:
+            reqs[csp] = min(reqs.get(csp, rv), rv)
         rec = {"kind": "trainer", "name": name}
         if cost:
             rec["cost"] = cost
         if rv:
             rec["req"] = rv
         locate(rec, ent, *geo)
-        rows.setdefault(spell, []).append(rec)
+        rows.setdefault(csp, []).append(rec)
+
+    for ent, spell, cost, rq, rv in c.execute(
+            "select entry, spell, spellcost, reqskill, reqskillvalue "
+            "from npc_trainer where build_min<=? and build_max>=? "
+            "or build_min is null", (BUILD, BUILD)):
+        add(ent, spell, cost, rv)
     # template table: entry is a trainer-template id resolved through
     # creature_template.trainer_id
     tmpl_npcs = {}
     for ent, tid in c.execute(
             "select entry, trainer_id from creature_template "
             "where trainer_id>0"):
-        if names.get(ent):
+        if names.get(ent) and ent in spawns:
             tmpl_npcs.setdefault(tid, []).append(ent)
     for tid, spell, cost, rq, rv in c.execute(
             "select entry, spell, spellcost, reqskill, reqskillvalue "
             "from npc_trainer_template where build_min<=? and "
             "build_max>=? or build_min is null", (BUILD, BUILD)):
         for ent in (tmpl_npcs.get(tid) or [])[:MAX_NAMED]:
-            rec = {"kind": "trainer", "name": names[ent]}
-            if cost:
-                rec["cost"] = cost
+            add(ent, spell, cost, rv)
+    # dedupe by trainer name and cap at MAX_NAMED per spell
+    for csp, recs in rows.items():
+        seen, kept = set(), []
+        for r in recs:
+            if r["name"] in seen:
+                continue
+            seen.add(r["name"])
+            kept.append(r)
+            if len(kept) >= MAX_NAMED:
+                break
+        rows[csp] = kept
+    return rows, reqs
+
+
+def gossip_rows(c, names, trig, craft_skills, geo):
+    """gossip_scripts command=15 (SCRIPT_COMMAND_CAST_SPELL) teaching
+    crafting recipes (Artisan First Aid doctors, Everlook/Gadgetzan
+    transporter trainers, Henry Stern, Gloom'rel, punchographs, etc.)."""
+    spawns, pois, taxis, mapnames = geo
+    go_spawns = go_spawn_map(c)
+    go_menus = {}
+    for ent, nm, mid in c.execute(
+            "select distinct entry, name, data3 from gameobject_template "
+            "where type=2 and data3>0"):
+        if nm:
+            go_menus.setdefault(mid, []).append((ent, nm))
+    npc_menus = {}
+    for ent, nm, mid in c.execute(
+            "select distinct entry, name, gossip_menu_id "
+            "from creature_template where gossip_menu_id>0"):
+        if nm and ent in spawns:
+            npc_menus.setdefault(mid, []).append((ent, nm))
+    parent_menus = {}
+    for pmid, cmid in c.execute(
+            "select distinct menu_id, action_menu_id "
+            "from gossip_menu_option where action_menu_id>0"):
+        parent_menus.setdefault(cmid, []).append(pmid)
+
+    rows = {}
+    reqs = {}
+    for sid, dl in c.execute(
+            "select distinct id, datalong from gossip_scripts "
+            "where command=15"):
+        csp = trig.get(dl, dl)
+        if csp not in craft_skills:
+            continue
+        sk = craft_skills[csp]
+        for mid, cid in c.execute(
+                "select menu_id, condition_id from gossip_menu_option "
+                "where action_script_id=?", (sid,)):
+            rv = _extract_skill_req(c, cid, sk)
             if rv:
-                rec["req"] = rv
-            locate(rec, ent, *geo)
-            rows.setdefault(spell, []).append(rec)
-    return rows
+                reqs[csp] = min(reqs.get(csp, rv), rv)
+            menus = [mid] + parent_menus.get(mid, [])
+            for m in menus:
+                for ent, nm in npc_menus.get(m, []):
+                    rec = {"kind": "trainer", "name": nm}
+                    if rv:
+                        rec["req"] = rv
+                    locate(rec, ent, *geo)
+                    rows.setdefault(csp, []).append(rec)
+                for ent, nm in go_menus.get(m, []):
+                    rec = {"kind": "trainer", "name": nm}
+                    if rv:
+                        rec["req"] = rv
+                    gsp = go_spawns.get(ent)
+                    if gsp:
+                        _zone_at(gsp[0], gsp[1], gsp[2],
+                                 pois, taxis, mapnames, rec)
+                    rows.setdefault(csp, []).append(rec)
+    return rows, reqs
 
 
 def vendor_rows(c, names, taught, geo):
     """npc_vendor sells RECIPE ITEMS -> map back to taught spells."""
+    spawns = geo[0]
     rows = {}
 
     def add(ent, item):
         spell = taught.get(item)
         name = names.get(ent)
-        if not (spell and name):
+        if not (spell and name and ent in spawns):
             return
         rec = {"kind": "vendor", "name": name}
         cost = prices.get(item)
@@ -266,12 +390,22 @@ def vendor_rows(c, names, taught, geo):
     for ent, vid in c.execute(
             "select entry, vendor_id from creature_template "
             "where vendor_id>0"):
-        if names.get(ent):
+        if names.get(ent) and ent in spawns:
             vend_npcs.setdefault(vid, []).append(ent)
     for vid, item in c.execute(
             "select entry, item from npc_vendor_template"):
-        for ent in (vend_npcs.get(vid) or [])[:MAX_NAMED]:
+        for ent in (vend_npcs.get(vid) or [])[:MAX_VENDORS]:
             add(ent, item)
+    for spell, recs in rows.items():
+        seen, kept = set(), []
+        for r in recs:
+            if r["name"] in seen:
+                continue
+            seen.add(r["name"])
+            kept.append(r)
+            if len(kept) >= MAX_VENDORS:
+                break
+        rows[spell] = kept
     return rows
 
 
@@ -331,68 +465,80 @@ def drop_rows(c, names, taught, geo):
     return rows
 
 
-def quest_rows(c, taught, areas):
-    """quest_template reward columns on recipe items. ZoneOrSort>0
-    names the quest's zone — the only table in the db that maps a
-    source directly to an area name."""
+def quest_rows(c, taught, trig, craft_skills, areas):
+    """quest_template reward columns on recipe items AND direct spell
+    rewards (RewSpell / RewSpellCast). ZoneOrSort>0 names the quest's
+    zone. Also returns craft spell -> min quest RequiredSkillValue."""
     cols = [f"RewChoiceItemId{n}" for n in range(1, 7)] \
         + [f"RewItemId{n}" for n in range(1, 5)]
     sel = ", ".join(cols)
     rows = {}
+    reqs = {}
+
+    def add_quest(spell, title, zos, rsk, rsv):
+        if not (spell and title) or spell not in craft_skills:
+            return
+        if title.startswith("<UNUSED>") or title.startswith("[UNUSED]"):
+            return
+        rec = {"kind": "quest", "name": title}
+        z = areas.get(zos) if zos and zos > 0 else None
+        if z:
+            rec["zone"] = z
+        rows.setdefault(spell, []).append(rec)
+        if rsk == craft_skills[spell] and rsv and rsv > 1:
+            reqs[spell] = min(reqs.get(spell, rsv), rsv)
+
     for r in c.execute(
-            f"select entry, Title, ZoneOrSort, {sel} "
+            f"select entry, Title, ZoneOrSort, RequiredSkill, "
+            f"RequiredSkillValue, RewSpell, RewSpellCast, {sel} "
             f"from quest_template"):
-        title, zos = r[1], r[2]
-        for item in r[3:]:
+        title, zos, rsk, rsv, rew_sp, rew_cast = r[1:7]
+        for item in r[7:]:
             spell = taught.get(item)
-            if spell and title:
-                rec = {"kind": "quest", "name": title}
-                z = areas.get(zos) if zos > 0 else None
-                if z:
-                    rec["zone"] = z
-                rows.setdefault(spell, []).append(rec)
-    return rows
+            if spell:
+                add_quest(spell, title, zos, rsk, rsv)
+        for sp in (rew_sp, rew_cast):
+            if sp and sp > 0:
+                add_quest(trig.get(sp, sp), title, zos, rsk, rsv)
+    return rows, reqs
 
 
-def skill_rows(c):
-    """skill_line_ability: the trainer-table hole. learn_on_get_skill
-    0 = any profession trainer offers it (skill-gated); 1 = granted
-    automatically when the skill ranks up. build-filtered."""
-    rows = {}
+def auto_rows(c):
+    """skill_line_ability learn_on_get_skill=1 spells (granted
+    automatically when the profession is learned, e.g. Linen Bandage)."""
     auto = {}
     q = ("select skill_id, spell_id from skill_line_ability "
-         "where learn_on_get_skill=? and build=?")
-    for skill, spell in c.execute(q, (0, BUILD)):
-        prof = SKILL_NAMES.get(skill)
-        if prof:
-            rows.setdefault(spell, []).append(
-                {"kind": "trainer", "name": f"any {prof} trainer",
-                 "generic": True})
-    for skill, spell in c.execute(q, (1, BUILD)):
+         "where learn_on_get_skill=1 and build=?")
+    for skill, spell in c.execute(q, (BUILD,)):
         prof = SKILL_NAMES.get(skill)
         if prof:
             auto.setdefault(spell, []).append(
                 {"kind": "auto",
                  "name": f"learned automatically ({prof} skillup)"})
-    return rows, auto
+    return auto
 
 
-def band_rows(c):
+def band_rows(c, tr_reqs, item_reqs, gossip_reqs, quest_reqs):
     """skill_line_ability skill-up bands per recipe spell — the curve
     the level solver interpolates on. Semantics verified against
     vmangos Player.cpp (SkillGainChance callsite): color edges are
       yellow = min_value   green = (min+max)//2   gray = max_value
     with stepped chances orange 100 / yellow 75 / green 25 / gray 0.
-    max_value=0 rows are no-cap specials (poisons/lockpicking) and
-    class spells ride unrelated skill ids — both excluded by the
-    named-skill + max>0 filter. First row wins on in-build dups."""
+    req = authoritative learn skill requirement: trainer reqskillvalue
+    > item required_skill_rank > gossip CONDITION_SKILL > quest
+    RequiredSkillValue > skill_line_ability.req_skill_value."""
     bands = {}
     q = ("select spell_id, skill_id, req_skill_value, min_value,"
          " max_value, learn_on_get_skill from skill_line_ability"
          " where build=? and max_value > 0")
-    for spell, skill, req, mn, mx, auto in c.execute(q, (BUILD,)):
+    for spell, skill, sla_req, mn, mx, auto in c.execute(q, (BUILD,)):
         if skill not in SKILL_NAMES:
             continue
+        req = (tr_reqs.get(spell)
+               or item_reqs.get(spell)
+               or gossip_reqs.get(spell)
+               or quest_reqs.get(spell)
+               or sla_req)
         bands.setdefault(spell, {
             "skill": skill, "req": req, "min": mn, "max": mx,
             "auto": bool(auto)})
@@ -419,29 +565,21 @@ def pool_rows(c):
     return out
 
 
-def merge(into, *row_maps, generic_ok=True):
-    """union source lists per spell, dedupe by (kind, name); generic
-    'any <Prof> trainer' only when no specific trainer row exists."""
+def merge(into, *row_maps):
+    """union source lists per spell, dedupe by (kind, name)."""
     for m in row_maps:
         for spell, recs in m.items():
             dst = into.setdefault(spell, [])
             have = {(r["kind"], r["name"]): r for r in dst}
-            has_named_trainer = any(
-                r["kind"] == "trainer" and not r.get("generic")
-                for r in dst)
             for r in recs:
-                if r.get("generic") and has_named_trainer:
-                    continue
                 dup = have.get((r["kind"], r["name"]))
                 if dup is not None:
-                    # backfill keys the older import didn't emit
                     for k in ("zone", "town", "pos", "req", "cost",
                               "chance"):
                         if k in r and k not in dup:
                             dup[k] = r[k]
                     continue
                 r = dict(r)
-                r.pop("generic", None)
                 dst.append(r)
                 have[(r["kind"], r["name"])] = r
 
@@ -452,35 +590,42 @@ def main():
                  "release into brain/data/")
     c = sqlite3.connect(str(SRC))
     names = npc_names(c)
-    taught = learn_spells(c)
+    trig = learn_spell_map(c)
+    craft_skills = craft_skill_map(c)
+    taught, item_reqs = learn_spells(c, trig, craft_skills)
     spawns = spawn_map(c)
     geo = (spawns, poi_points(c, spawns), taxi_nodes(c), map_names(c))
     areas = area_names(c)
     out = {}
+    # Augment existing non-generic vendor/drop/quest rows for valid
+    # craft spells (drops stale generic "any <Prof> trainer" rows and
+    # unresolved learn-spell keys).
     if OUT.exists():
-        out = {int(k): v for k, v in
-               json.loads(OUT.read_text(encoding="utf8")).items()}
-    # named sources first — the generic "any <Prof> trainer" row must
-    # merge last so it can defer to real trainer names
-    merge(out, trainer_rows(c, names, geo))
+        for k, recs in json.loads(OUT.read_text(encoding="utf8")).items():
+            sid = int(k)
+            if sid not in craft_skills:
+                continue
+            kept = [r for r in recs
+                    if r.get("kind") in ("vendor", "drop", "quest")]
+            if kept:
+                out[sid] = kept
+    tr_rows, tr_reqs = trainer_rows(c, names, trig, craft_skills, geo)
+    go_rows, go_reqs = gossip_rows(c, names, trig, craft_skills, geo)
+    q_rows, q_reqs = quest_rows(c, taught, trig, craft_skills, areas)
+    merge(out, tr_rows)
+    merge(out, go_rows)
     merge(out, vendor_rows(c, names, taught, geo))
     merge(out, drop_rows(c, names, taught, geo))
-    merge(out, quest_rows(c, taught, areas))
-    sk, auto = skill_rows(c)
-    merge(out, sk)
-    merge(out, auto)
-    # name-index backfill: cmangos rows and template-capped NPCs (e.g.
-    # Kartosh, one of many warlock trainers on template 14) get zones
-    # from any spawned creature entry sharing their name
+    merge(out, q_rows)
+    merge(out, auto_rows(c))
+    # name-index backfill for any NPC row missing geo
     geo_idx = npc_geo(names, spawns, geo[1], geo[2], geo[3])
     for recs in out.values():
         for r in recs:
             n = r.get("name")
             if n and "zone" not in r and n in geo_idx:
                 r.update(geo_idx[n])
-    # enforce the per-spell drop cap on the merged result too — older
-    # imports may already carry a flood of low-value drop rows; keep
-    # the best chance per NPC name, then the top MAX_DROPS
+    # enforce the per-spell drop cap
     for spell, recs in out.items():
         drops = [r for r in recs if r.get("kind") == "drop"]
         if len(drops) <= MAX_DROPS:
@@ -498,10 +643,12 @@ def main():
                    encoding="utf8")
     print(f"{len(out)} spells -> {OUT}")
     print("8895:", out.get(8895))
+    print("18629:", out.get(18629))
+    print("18630:", out.get(18630))
     # skill-up bands — separate artifact: the sources map is a flat
     # spell->sources table and must stay one. _bands_doc carries the
     # verified semantics so the consumer never re-derives them
-    bands = band_rows(c)
+    bands = band_rows(c, tr_reqs, item_reqs, go_reqs, q_reqs)
     bands["_bands_doc"] = (
         "color edges: yellow=min green=(min+max)//2 gray=max; "
         "stepped chances orange 100 / yellow 75 / green 25 / gray 0 "
