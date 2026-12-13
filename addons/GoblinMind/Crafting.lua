@@ -1248,7 +1248,7 @@ end
 -- C.Economics' effCost, the single math path). Returns the aggregated
 -- coverage map, craft order (subs before dependents), sub-craft
 -- counts, and the queued-entry index.
-local function ResolveSources(entries, sharedStock, orderedBatch)
+local function ResolveSources(entries, sharedStock)
 	local agg = {}        -- itemID → {fetch,alt,buy} across everything
 	local craftOrder = {} -- recipeIDs, subs appended before dependents
 	local orderSet = {}
@@ -1376,11 +1376,6 @@ local function ResolveSources(entries, sharedStock, orderedBatch)
 
 	for _, q in ipairs(ordered) do
 		queuedQty[q.recipeID] = q
-		local r = GoblinMindCrafting.recipes[q.recipeID]
-		if not orderedBatch and r and q.itemID then
-			local p = Pool(q.itemID)
-			p.bags = p.bags + q.qty * (r.numMade or 1)
-		end
 	end
 	for _, q in ipairs(ordered) do
 		local inPath = { [q.recipeID] = true }
@@ -1461,10 +1456,10 @@ local function RouteSteps(steps, projected)
 	return out
 end
 
-local function BuildPlanSteps(entries, sharedStock, orderedBatch)
+local function BuildPlanSteps(entries, sharedStock)
 	local steps = {}
 	local agg, craftOrder, subCrafts, queuedQty, bagged, bagBase =
-		ResolveSources(entries, sharedStock, orderedBatch)
+		ResolveSources(entries, sharedStock)
 	local function Baseline(id)
 		return bagBase and bagBase[id] or GM.BagCount(id)
 	end
@@ -1542,7 +1537,7 @@ local function EmitCraftSegment(steps, stock, e, qty)
 		recipeID = e.recipeID, qty = qty,
 		itemID = r and r.itemID,
 		name = r and r.name, prof = r and r.prof } },
-		stock, true)) do
+		stock)) do
 		tinsert(steps, st)
 	end
 	if r and r.itemID then
@@ -2215,26 +2210,10 @@ function C.QueueList()
 	return out
 end
 
--- aggregated missing mats across the whole queue: itemID → qty still
--- needed after every tracked location AND after cheap sub-crafts are
--- resolved (a craftable shortfall counts its OWN buy shortfall, not
--- the finished item). Same ResolveSources math the plan emits.
-function C.QueueMissing()
-	local need = {}
-	local agg = ResolveSources(C.QueueList())
-	for id, s in pairs(agg) do
-		if s.buy > 0 then need[id] = (need[id] or 0) + s.buy end
-	end
-	return need
-end
-
--- emit one plan for the whole queue: aggregated fetch/alt/buy mat
--- steps (buys priciest first) then craft steps in dependency order.
--- When a missing mat is itself craftable and crafting it costs less
--- than buying (effective cost — coverage applied, C.Economics is the
--- single math path), the plan recurses into ITS mats and emits a
--- sub-craft step instead of a buy.
-function C.QueueEmit()
+-- side-effect-free wave projection shared by QueueMissing and QueueEmit:
+-- sequenced queues keep level-plan order (with unlearned TRAIN notes) and
+-- plain queues emit purse-bounded buy→craft→post waves over carried stock.
+local function BuildQueueSteps()
 	local entries = C.QueueList()
 	if #entries == 0 then return nil, "queue is empty" end
 	-- sequenced queue (level plan): emit per-recipe SEGMENTS in plan
@@ -2256,10 +2235,9 @@ function C.QueueEmit()
 			end
 		end
 	end
-	local steps
+	local steps = {}
+	local stock = {}
 	if stamped then
-		steps = {}
-		local stock = {}
 		local byId, emitted = {}, {}
 		for _, e in ipairs(entries) do byId[e.recipeID] = e end
 		for _, batch in ipairs(seq) do
@@ -2296,13 +2274,34 @@ function C.QueueEmit()
 		-- purse-bounded buy→craft→post waves so the plan recovers
 		-- gold between spends instead of assuming the proceeds
 		-- exist up front
-		steps = {}
-		local stock = {}
 		for _, entry in ipairs(entries) do
 			EmitChunked(steps, stock, entry)
 		end
 	end
 	if #steps == 0 then return nil, "queue is empty" end
+	return steps
+end
+
+-- aggregated missing mats across the whole queue: itemID → qty still
+-- needed across the exact wave projection QueueEmit will emit (AH buys
+-- and vendor buys after bags, bank/alts, cheap sub-crafts, and unposted
+-- carried output).
+function C.QueueMissing()
+	local need = {}
+	local steps = BuildQueueSteps()
+	if not steps then return need end
+	for _, s in ipairs(steps) do
+		if (s.kind == "buy" or s.kind == "vendbuy") and s.itemID and (s.qty or 0) > 0 then
+			need[s.itemID] = (need[s.itemID] or 0) + s.qty
+		end
+	end
+	return need
+end
+
+-- emit one plan for the whole queue from the shared wave projection.
+function C.QueueEmit()
+	local steps, err = BuildQueueSteps()
+	if not steps then return nil, err end
 	GM.PlanQueue.SetScanPlan({ steps = steps, mode = "craft",
 		source = "craft:queue" })
 	return true
