@@ -924,10 +924,14 @@ function GM.Ledger.MigrateKeys()
 		L.byChar[ck] = live
 		L.byChar[oldCk] = nil
 		GM.Ledger._ck = ck
+		GM.Ledger._rcblTrusted = nil
 	end
 	GM.CanonicalizeCharKeys(L.byChar, function(a, b)
 		if not b then return a end
 		MergeHist(b, a)
+		if b == L.byChar[GM.Ledger._ck] then
+			GM.Ledger._rcblTrusted = nil
+		end
 		return b
 	end)
 	-- the claim lives in whichever bucket owned the pre-session

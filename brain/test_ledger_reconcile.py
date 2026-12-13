@@ -104,6 +104,35 @@ class LedgerReconcileTest(unittest.TestCase):
                 print(f"{label} empty owned enum: {got}", flush=True)
                 self.assertEqual(got, (0, 0, 250, 0, 0, 0, True))
 
+    def test_char_key_migration_revalidates_replayed_receivable(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Inventory"), OWNED_SETUP)
+                got = lua.execute("""
+                    _REALM = ""
+                    function GetNormalizedRealmName() return _REALM end
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { t = time() - 1, je = { rcbl = 250, ext = -250 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    local ledger = GM.Ledger
+                    assert(ledger._ck == "Tester")
+                    fire_event("OWNED_AUCTIONS_UPDATED")
+                    assert(ledger._rcblTrusted and ledger.RcblLive() == 0)
+                    _REALM = "Realm"
+                    GM.MigrateCharKeys()
+                    assert(ledger._ck == "Tester-Realm" and ledger.Accounts().rcbl == 250)
+                    local migrated, trusted = ledger.RcblLive("Tester-Realm"),
+                        ledger._rcblTrusted == true
+                    ownedRows[1] = { auctionID = 101, itemID = 123, quantity = 1,
+                        buyoutAmount = 250, status = 1, timeLeftSeconds = 30 }
+                    fire_event("OWNED_AUCTIONS_UPDATED")
+                    return migrated, trusted, ledger.RcblLive("Tester-Realm"),
+                        ledger._rcblTrusted == true
+                """)
+                print(f"{label} migrated / reverified receivable: {got}", flush=True)
+                self.assertEqual(got, (0, False, 250, True))
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
