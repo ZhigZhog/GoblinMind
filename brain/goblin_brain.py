@@ -3552,9 +3552,15 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 dem = drow and dpredictor.infer(model_scope, drow)
                 if dem:
                     m['demand'] = dem['demand']
-                    # Live emits only replace a winning book rate.
-                    # Releases prefer the prediction over the fallback.
-                    if our_vel_won or for_release:
+                    # TradePlan.lua PlanVelocity caps at veln / VEL_DAYS;
+                    # Reset.lua MIN_VEL_EVENTS and TradePlan's default are 5.
+                    tsm_vel = m.get('tsmVel')
+                    if (for_release and tsm_vel is not None
+                            and dem['veln'] < 5
+                            and dem['veln'] / VEL_DAYS < dem['vel']):
+                        m['vel'], m['velSource'] = tsm_vel, 'tsm'
+                        m.pop('veln', None)
+                    elif our_vel_won or for_release:
                         m['vel'], m['veln'] = dem['vel'], dem['veln']
                         m['velSource'] = 'demand'
             merged[iid] = m

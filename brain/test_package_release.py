@@ -337,6 +337,7 @@ class PackageReleaseTests(unittest.TestCase):
         alliance = market["realms"][BOOK_SCOPE]
         alliance["items"][2008]["tsmVel"] = 12
         alliance["items"][2009]["velSource"] = "ledger"
+        alliance["items"][2010] = {**alliance["items"][2008], "tsmVel": 15}
         # Enough fields to force chunking in the snapshot itself.
         alliance["items"].update({i: {"p": i} for i in range(10000, 11000)})
         path = self.write_market(market)
@@ -346,6 +347,7 @@ class PackageReleaseTests(unittest.TestCase):
         history = self.root / "history-input.json"
         history.write_text(json.dumps({
             BOOK_SCOPE: {t: [[now - 60, 100, 4, 1]],
+                         "2010": [[now - 60, 100, 4, 1]],
                          "98989898": [[now - 60, 100, 4, 1]]},
         }), encoding="utf-8")
         sales = self.root / "sales-input.json"
@@ -397,6 +399,9 @@ class PackageReleaseTests(unittest.TestCase):
         self.assertEqual(row.veln, 5)
         self.assertEqual(row.velSource, "demand")
         self.assertIsNone(row.reset.vel)
+        thin = db.realms[BOOK_SCOPE]["items"][2010]
+        self.assertEqual((thin.vel, thin.veln, thin.velSource), (15, None, "tsm"))
+        self.assertEqual(thin.demand.u, 10)
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].p10)
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].p50)
         self.assertIsNone(db.realms[BOOK_SCOPE]["items"][2009].vel)
