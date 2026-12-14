@@ -385,6 +385,35 @@ class ValueBacktestTests(unittest.TestCase):
                 self.assertIsNone(seen['hyper'])
 
 
+class FitContractTests(unittest.TestCase):
+    def _rows(self, n=8):
+        vec = tuple(float(i % 7 + 1) for i in range(len(FEATURES)))
+        return [backtest.Example(NOW + k * 60, NOW + k * 60 + 60,
+                                 100 + k, 100, (100.0, vec))
+                for k in range(n)]
+
+    def test_ablated_fit_skips_the_ship_contract(self):
+        # --drop ablation weights can never satisfy the artifact
+        # contract — fit() must not run the ship gate on them
+        # (ml-sweep re-validates contract itself to pick scoring)
+        from ml import models, sweep
+        dropped = sweep.FAMILIES['book7d']
+        with patch.object(value_model, 'Predictor',
+                          side_effect=ValueError('contract')) as pred:
+            w = models.ValueModel().fit(
+                self._rows(), SCOPE, backend='numpy',
+                hyper={'epochs': 1, 'drop': sorted(dropped)})
+        self.assertFalse(pred.called)
+        self.assertFalse(set(w['features']) & dropped)
+
+    def test_unablated_fit_still_validates_the_contract(self):
+        from ml import models
+        with patch.object(value_model, 'Predictor') as pred:
+            models.ValueModel().fit(self._rows(), SCOPE,
+                                    backend='numpy', hyper={'epochs': 1})
+        self.assertTrue(pred.called)
+
+
 class TrainCliTests(unittest.TestCase):
     def test_conformal_arg_parses_typed_pairs(self):
         self.assertEqual(train._conformal_arg('rank=0.95,max=5000,'),

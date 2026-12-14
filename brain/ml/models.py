@@ -86,7 +86,12 @@ class ValueModel:
                                                'batch')}}
         if h.get('conformal'):
             weights['conformal'] = h['conformal']
-        Predictor(weights)
+        # ablated weights can never satisfy the ship contract (a
+        # dropped family is a required feature) — Predictor's check
+        # exists to catch drift on the shipping path, and ml-sweep
+        # re-validates contract itself to pick the scoring path
+        if not dropped:
+            Predictor(weights)
         return weights
 
     @staticmethod
