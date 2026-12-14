@@ -205,11 +205,20 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 			elseif not r.mats or not r.mats[1] then
 				noMats = noMats + 1
 			else
-				uni[#uni + 1] = {
-					id = id, r = r, band = b,
-					req = (T.ReqSkill and T.ReqSkill(id, r.req))
-						or max(b.req or 0, r.req or 0),
-				}
+				local specBlocked = false
+				if r.unlearned and T.SpecReq then
+					local specID, _, specKnown = T.SpecReq(id)
+					if specID and specKnown ~= true then
+						specBlocked = true
+					end
+				end
+				if not specBlocked then
+					uni[#uni + 1] = {
+						id = id, r = r, band = b,
+						req = (T.ReqSkill and T.ReqSkill(id, r.req))
+							or max(b.req or 0, r.req or 0),
+					}
+				end
 			end
 		end
 	end

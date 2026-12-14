@@ -199,14 +199,18 @@ def npc_geo(names, spawns, pois, taxis, mapnames):
 
 
 def learn_spell_map(c):
-    """learn spell id -> craft spell id via spell_template effect=36."""
+    """learn spell id -> list of craft spell ids via spell_template
+    effect=36. Some learn spells teach two spells (e.g. 12768 teaches
+    both 12716 Goblin Mortar and 13240 Reload Goblin Mortar)."""
     trig = {}
     for n in (1, 2, 3):
         for sid, tgt in c.execute(
                 f"select entry, effectTriggerSpell{n} from "
                 f"spell_template where effect{n}=36 and "
                 f"effectTriggerSpell{n}>0"):
-            trig[sid] = tgt
+            lst = trig.setdefault(sid, [])
+            if tgt not in lst:
+                lst.append(tgt)
     return trig
 
 
@@ -233,14 +237,14 @@ def learn_spells(c, trig, craft_skills):
                 f"select entry, spellid_{n}, required_skill_rank, "
                 f"required_spell from item_template "
                 f"where class=9 and spellid_{n}>0"):
-            csp = trig.get(spell, spell)
-            if csp not in craft_skills:
-                continue
-            out[item] = csp
-            if rskr:
-                reqs[csp] = min(reqs.get(csp, rskr), rskr)
-            if rsp in SPEC_SPELLS:
-                specs.setdefault(csp, rsp)
+            for csp in trig.get(spell, (spell,)):
+                if csp not in craft_skills:
+                    continue
+                out[item] = csp
+                if rskr:
+                    reqs[csp] = min(reqs.get(csp, rskr), rskr)
+                if rsp in SPEC_SPELLS:
+                    specs.setdefault(csp, rsp)
     return out, reqs, specs
 
 
@@ -278,24 +282,35 @@ def _extract_skill_req(c, cid, skill_id):
 
 def _extract_quest_req(c, cid):
     """Walk vmangos conditions tree for CONDITION_QUESTREWARDED (type=8).
-    Returns the required quest's Title (e.g. 'The Spectral Chalice' for
-    Gloom'rel's Smelt Dark Iron, 'Triage' for Artisan First Aid)."""
+    Returns (quest_ids, Title) collecting every rewarded-quest branch (e.g.
+    ([4083], 'The Spectral Chalice') for Gloom'rel's Smelt Dark Iron, or
+    ([6622, 6624], 'Triage') for Artisan First Aid's Horde/Alliance OR)."""
     if not cid:
         return None
-    for _, tp, v1, v2 in c.execute(
-            "select condition_entry, type, value1, value2 "
-            "from conditions where condition_entry=?", (cid,)):
-        if tp == 8 and v1:
-            row = c.execute(
-                "select Title from quest_template where entry=?",
-                (v1,)).fetchone()
-            if row and row[0]:
-                return row[0]
-        if tp in (-1, -2):
-            r = _extract_quest_req(c, v1) or _extract_quest_req(c, v2)
-            if r:
-                return r
-    return None
+    ids, title = [], None
+
+    def walk(node):
+        nonlocal title
+        if not node:
+            return
+        for _, tp, v1, v2 in c.execute(
+                "select condition_entry, type, value1, value2 "
+                "from conditions where condition_entry=?", (node,)):
+            if tp == 8 and v1:
+                row = c.execute(
+                    "select Title from quest_template where entry=?",
+                    (v1,)).fetchone()
+                if row and row[0]:
+                    if v1 not in ids:
+                        ids.append(v1)
+                    if not title:
+                        title = row[0]
+            elif tp in (-1, -2):
+                walk(v1)
+                walk(v2)
+
+    walk(cid)
+    return (ids, title) if ids and title else None
 
 
 def trainer_rows(c, names, trig, craft_skills, geo):
@@ -315,24 +330,24 @@ def trainer_rows(c, names, trig, craft_skills, geo):
     spec_sets = {}
 
     def add(ent, spell, cost, rv):
-        csp = trig.get(spell, spell)
-        if csp not in craft_skills:
-            return
         if ent not in spawns:
             return
         name = names.get(ent)
         if not name:
             return
-        if rv:
-            reqs[csp] = min(reqs.get(csp, rv), rv)
-        spec_sets.setdefault(csp, set()).add(npc_spec.get(ent))
-        rec = {"kind": "trainer", "name": name}
-        if cost:
-            rec["cost"] = cost
-        if rv:
-            rec["req"] = rv
-        locate(rec, ent, *geo)
-        rows.setdefault(csp, []).append(rec)
+        for csp in trig.get(spell, (spell,)):
+            if csp not in craft_skills:
+                continue
+            if rv:
+                reqs[csp] = min(reqs.get(csp, rv), rv)
+            spec_sets.setdefault(csp, set()).add(npc_spec.get(ent))
+            rec = {"kind": "trainer", "name": name}
+            if cost:
+                rec["cost"] = cost
+            if rv:
+                rec["req"] = rv
+            locate(rec, ent, *geo)
+            rows.setdefault(csp, []).append(rec)
 
     for ent, spell, cost, rq, rv in c.execute(
             "select entry, spell, spellcost, reqskill, reqskillvalue "
@@ -401,38 +416,38 @@ def gossip_rows(c, names, trig, craft_skills, geo):
     for sid, dl in c.execute(
             "select distinct id, datalong from gossip_scripts "
             "where command=15"):
-        csp = trig.get(dl, dl)
-        if csp not in craft_skills:
-            continue
-        sk = craft_skills[csp]
-        for mid, cid in c.execute(
-                "select menu_id, condition_id from gossip_menu_option "
-                "where action_script_id=?", (sid,)):
-            rv = _extract_skill_req(c, cid, sk)
-            qreq = _extract_quest_req(c, cid)
-            if rv:
-                reqs[csp] = min(reqs.get(csp, rv), rv)
-            menus = [mid] + parent_menus.get(mid, [])
-            for m in menus:
-                for ent, nm in npc_menus.get(m, []):
-                    rec = {"kind": "trainer", "name": nm}
-                    if rv:
-                        rec["req"] = rv
-                    if qreq:
-                        rec["quest"] = qreq
-                    locate(rec, ent, *geo)
-                    rows.setdefault(csp, []).append(rec)
-                for ent, nm in go_menus.get(m, []):
-                    rec = {"kind": "trainer", "name": nm}
-                    if rv:
-                        rec["req"] = rv
-                    if qreq:
-                        rec["quest"] = qreq
-                    gsp = go_spawns.get(ent)
-                    if gsp:
-                        _zone_at(gsp[0], gsp[1], gsp[2],
-                                 pois, taxis, mapnames, rec)
-                    rows.setdefault(csp, []).append(rec)
+        for csp in trig.get(dl, (dl,)):
+            if csp not in craft_skills:
+                continue
+            sk = craft_skills[csp]
+            for mid, cid in c.execute(
+                    "select menu_id, condition_id from gossip_menu_option "
+                    "where action_script_id=?", (sid,)):
+                rv = _extract_skill_req(c, cid, sk)
+                qreq = _extract_quest_req(c, cid)
+                if rv:
+                    reqs[csp] = min(reqs.get(csp, rv), rv)
+                menus = [mid] + parent_menus.get(mid, [])
+                for m in menus:
+                    for ent, nm in npc_menus.get(m, []):
+                        rec = {"kind": "trainer", "name": nm}
+                        if rv:
+                            rec["req"] = rv
+                        if qreq:
+                            rec["questIds"], rec["quest"] = qreq
+                        locate(rec, ent, *geo)
+                        rows.setdefault(csp, []).append(rec)
+                    for ent, nm in go_menus.get(m, []):
+                        rec = {"kind": "trainer", "name": nm}
+                        if rv:
+                            rec["req"] = rv
+                        if qreq:
+                            rec["questIds"], rec["quest"] = qreq
+                        gsp = go_spawns.get(ent)
+                        if gsp:
+                            _zone_at(gsp[0], gsp[1], gsp[2],
+                                     pois, taxis, mapnames, rec)
+                        rows.setdefault(csp, []).append(rec)
     return rows, reqs
 
 
@@ -570,7 +585,8 @@ def quest_rows(c, taught, trig, craft_skills, areas):
                 add_quest(spell, title, zos, rsk, rsv)
         for sp in (rew_sp, rew_cast):
             if sp and sp > 0:
-                add_quest(trig.get(sp, sp), title, zos, rsk, rsv)
+                for csp in trig.get(sp, (sp,)):
+                    add_quest(csp, title, zos, rsk, rsv)
     return rows, reqs
 
 

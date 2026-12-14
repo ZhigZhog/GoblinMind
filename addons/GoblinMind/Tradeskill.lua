@@ -156,6 +156,48 @@ function T.SpecReq(spellID)
 	return b.spec, b.specName or ("specialization " .. tostring(b.spec)), known
 end
 
+-- quest prerequisite gate for a recipe spell: returns (questName, done)
+-- when every emitted acquisition source requires completing a quest first
+-- (e.g. Gloom'rel's Smelt Dark Iron -> "The Spectral Chalice", Artisan
+-- First Aid doctors -> "Triage"), or nil when any source is ungated.
+-- done is true/false via C_QuestLog.IsQuestFlaggedCompleted /
+-- IsQuestFlaggedCompleted (satisfied if any questId in questIds is
+-- flagged completed, covering Horde/Alliance faction pairs), else nil.
+function T.QuestReq(spellID)
+	local srcs = GoblinMindDB and GoblinMindDB.recipeSources
+		and GoblinMindDB.recipeSources[spellID]
+	if not (srcs and srcs[1]) then return nil end
+	local qname
+	for _, s in ipairs(srcs) do
+		if s.kind ~= "quest" then
+			if not (s.quest and s.questIds and s.questIds[1]) then
+				return nil
+			end
+			if not qname then qname = s.quest end
+		end
+	end
+	if not qname then return nil end
+	local fn = (C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted)
+		or IsQuestFlaggedCompleted
+	local done
+	if fn then
+		local checked = false
+		for _, s in ipairs(srcs) do
+			if s.questIds then
+				for _, qid in ipairs(s.questIds) do
+					local ok, v = pcall(fn, qid)
+					if ok then
+						checked = true
+						if v then return qname, true end
+					end
+				end
+			end
+		end
+		if checked then done = false end
+	end
+	return qname, done
+end
+
 -- ======================== profession state =======================
 local function PackSlots(...)
 	return { n = select("#", ...), ... }

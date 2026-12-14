@@ -105,6 +105,7 @@ def check_data_artifacts(ref):
         )
 
     # 4. Cross-profession sanity: Goblin Rocket Boots (8895) resolved via learn spell 12776
+    # and Goblin Mortar (12716) resolved via multi-effect learn spell 12768
     assert bands["8895"]["req"] == 225, f"8895 band: {bands['8895']}"
     assert bands["8895"].get("spec") == 20222 and bands["8895"].get("specName") == "Goblin Engineer", (
         f"8895 missing Goblin Engineer spec: {bands['8895']}"
@@ -112,6 +113,13 @@ def check_data_artifacts(ref):
     tr_8895 = {r["name"] for r in sources.get("8895", []) if r["kind"] == "trainer"}
     assert {"Nixx Sprocketspring", "Vazario Linkgrease"} <= tr_8895, f"8895 trainers: {tr_8895}"
     assert "World Engineering Trainer" not in tr_8895, f"unspawned debug trainer leaked: {tr_8895}"
+
+    assert bands["12716"]["req"] == 205, f"12716 band: {bands['12716']}"
+    assert bands["12716"].get("spec") == 20222 and bands["12716"].get("specName") == "Goblin Engineer", (
+        f"12716 missing Goblin Engineer spec: {bands['12716']}"
+    )
+    tr_12716 = {r["name"] for r in sources.get("12716", []) if r["kind"] == "trainer"}
+    assert "Nixx Sprocketspring" in tr_12716, f"12716 missing Nixx Sprocketspring: {sources.get('12716')}"
 
     # 4b. Big Bronze Knife (3491): Forever 1.60.1 req=80, yellow=110, gray=140
     # (Wowhead Forever spell=3491 + Forever client SkillLineAbility 1.60.1.71091)
@@ -121,12 +129,12 @@ def check_data_artifacts(ref):
         if r.get("kind") == "trainer":
             assert r.get("req") == 80, f"3491 trainer req: {r}"
 
-    # 4c. Smelt Dark Iron (14891): Gloom'rel requires quest "The Spectral Chalice"
+    # 4c. Smelt Dark Iron (14891): Gloom'rel requires quest "The Spectral Chalice" (4083)
     gloom = next(
         (r for r in sources.get("14891", []) if r.get("name") == "Gloom'rel"),
         None,
     )
-    assert gloom and gloom.get("quest") == "The Spectral Chalice", (
+    assert gloom and gloom.get("quest") == "The Spectral Chalice" and gloom.get("questIds") == [4083], (
         f"14891 Gloom'rel missing Spectral Chalice quest prereq: {sources.get('14891')}"
     )
 
@@ -237,7 +245,7 @@ def make_lua_env(runtime, ref, sources, bands):
             return edit
         end
     """)
-    subset_ids = ("10841", "18629", "18630", "7929", "7935", "8895", "3491", "14891")
+    subset_ids = ("10841", "18629", "18630", "7929", "7935", "8895", "12716", "3491", "14891", "10566")
     sub_src = {k: sources[k] for k in subset_ids if k in sources}
     sub_bnd = {k: bands[k] for k in subset_ids if k in bands}
     lua.execute(
@@ -269,7 +277,11 @@ def check_lua_runtime(runtime, ref):
         _ENG_SKILL = 225
         _MINE_SKILL = 230
         _KNOWN_SPELLS = {}
+        _DONE_QUESTS = { [6624] = true }
         IsSpellKnown = function(id) return _KNOWN_SPELLS[id] == true end
+        C_QuestLog = {
+            IsQuestFlaggedCompleted = function(id) return _DONE_QUESTS[id] == true end,
+        }
         GetProfessions = function() return 2, 3, nil, nil, 1 end
         GetProfessionInfo = function(idx)
             if idx == 1 then return "First Aid", 0, _SKILL, 300, 0, 0, 129 end
@@ -379,8 +391,8 @@ def check_lua_runtime(runtime, ref):
     assert "requires First Aid (260) — learnable now" in det260, f"det260: {det260!r}"
 
     # 3. Specialization gate (Goblin Rocket Boots 8895 requires Goblin Engineer 20222)
-    # and gossip quest prerequisite (Smelt Dark Iron 14891 requires The Spectral Chalice).
-    det_no_spec, det_with_spec, det_no_api, det_dark_iron = lua.eval(r"""
+    # and gossip quest prerequisite (Smelt Dark Iron 14891 requires The Spectral Chalice 4083).
+    det_no_spec, det_with_spec, det_no_api, det_di_no_q, det_di_done_q = lua.eval(r"""
         (function()
             local function allText()
                 local parts = {}
@@ -415,18 +427,44 @@ def check_lua_runtime(runtime, ref):
             local d_nil = allText()
             IsSpellKnown = saved
 
+            _DONE_QUESTS[4083] = nil
+            GM.CraftingUI.Refresh()
             assert(clickRecipe(14891), "14891 should be selectable in CraftingUI")
-            local d_di = allText()
-            return d_no, d_yes, d_nil, d_di
+            local d_di_no = allText()
+
+            _DONE_QUESTS[4083] = true
+            GM.CraftingUI.Refresh()
+            local d_di_yes = allText()
+            return d_no, d_yes, d_nil, d_di_no, d_di_yes
         end)()
     """)
     assert "requires Engineering (225), Goblin Engineer — missing Goblin Engineer" in det_no_spec, det_no_spec
     assert "learnable now" not in det_no_spec, f"8895 falsely learnable without spec: {det_no_spec!r}"
     assert "requires Engineering (225), Goblin Engineer — learnable now" in det_with_spec, det_with_spec
     assert "learnable now" not in det_no_api, f"8895 falsely learnable without IsSpellKnown: {det_no_api!r}"
-    assert "Gloom'rel (after quest: The Spectral Chalice) — Blackrock Depths" in det_dark_iron, det_dark_iron
+    assert "requires Mining (230) — requires quest: The Spectral Chalice" in det_di_no_q, det_di_no_q
+    assert "learnable now" not in det_di_no_q, f"14891 falsely learnable without quest 4083: {det_di_no_q!r}"
+    assert "Gloom'rel (after quest: The Spectral Chalice) — Blackrock Depths" in det_di_no_q, det_di_no_q
+    assert "requires Mining (230) — learnable now" in det_di_done_q, det_di_done_q
+
+    # Wild Leather Boots (10566) has both kind="quest" and quest-gated trainer rows;
+    # kind="quest" must NOT bypass QuestReq before quest 2851/2858 is completed.
+    wl_q_no, wl_done_no, wl_q_yes, wl_done_yes = lua.eval("""
+        (function()
+            _DONE_QUESTS[2851] = nil
+            _DONE_QUESTS[2858] = nil
+            local q1, d1 = GM.Trade.QuestReq(10566)
+            _DONE_QUESTS[2851] = true
+            local q2, d2 = GM.Trade.QuestReq(10566)
+            return q1, d1, q2, d2
+        end)()
+    """)
+    assert wl_q_no == "Wild Leather Boots" and wl_done_no is False, (wl_q_no, wl_done_no)
+    assert wl_q_yes == "Wild Leather Boots" and wl_done_yes is True, (wl_q_yes, wl_done_yes)
 
     # 4. TradePlan.LevelPlan respects authoritative req=260 even with stale r.req=200
+    # AND respects specialization gates (never picks unlearned Goblin Rocket Boots 8895
+    # without Goblin Engineer 20222).
     lua.execute("""
         GM.Price = function(k, id)
             if k == "dbmarket" or k == "dbminbuyout" then return 100 end
@@ -447,6 +485,27 @@ def check_lua_runtime(runtime, ref):
         end)()
     """)
     assert plan_260 == 18629, f"LevelPlan 260->265 expected 18629, got {plan_260}"
+
+    plan_eng_no_spec = lua.eval("""
+        (function()
+            _KNOWN_SPELLS = {}
+            local p = GM.Trade.LevelPlan("engineering", 225, 226)
+            return p and p.steps and #p.steps or 0
+        end)()
+    """)
+    assert plan_eng_no_spec == 0, (
+        f"LevelPlan engineering 225->226 picked spec-gated 8895 without Goblin Engineer: {plan_eng_no_spec} steps"
+    )
+    plan_eng_with_spec = lua.eval("""
+        (function()
+            _KNOWN_SPELLS = { [20222] = true }
+            local p = GM.Trade.LevelPlan("engineering", 225, 226)
+            return p and p.steps and p.steps[1] and p.steps[1].recipeID or nil
+        end)()
+    """)
+    assert plan_eng_with_spec == 8895, (
+        f"LevelPlan engineering 225->226 with Goblin Engineer expected 8895, got {plan_eng_with_spec}"
+    )
 
     return "C.List 260/290/225, CraftingUI det250+det260, LevelPlan 250/260 ok"
 
