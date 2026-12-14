@@ -159,7 +159,9 @@ end
 -- view-model: the ranked mule routes plus the summary aggregates —
 -- all model reads, no frame writes
 local function Data()
-	local rows, nSus = 0, 0
+	-- rows starts nil, not 0 — 0 is truthy in Lua, so "rows or {}"
+	-- below would keep a 0 and ipairs would error on a missing Venue
+	local rows, nSus = nil, 0
 	if GM.Venue and GM.Venue.Spreads then
 		rows, nSus = GM.Venue.Spreads()
 	end
