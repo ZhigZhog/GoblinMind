@@ -128,6 +128,48 @@ class PackageReleaseTests(unittest.TestCase):
         stage(self.root)
         self.assertEqual(target.read_bytes(), model.read_bytes())
 
+    def test_package_rejects_incompatible_default_model(self):
+        path = self.write_market(self.market_fixture())
+        model = self.brain / "ml_models.json"
+        model.write_text(json.dumps({
+            "model_v": ML_MODEL_V - 1, "weights": {}, "metrics": {},
+        }), encoding="utf-8")
+        explicit = self.package("--market-snapshot", str(path), "--models", str(model))
+        self.assertNotEqual(explicit.returncode, 0, explicit.stdout)
+        implicit = self.package("--market-snapshot", str(path))
+        self.assertNotEqual(implicit.returncode, 0, implicit.stdout)
+        for result in (explicit, implicit):
+            self.assertIn("Could not generate Data.lua: could not load the selected ML artifact",
+                          result.stderr)
+        self.assertFalse(self.archive.exists())
+
+    def test_package_reports_missing_provenance_before_writing_zip(self):
+        for name in ML_REPORTS:
+            (self.brain / name).unlink()
+        path = self.write_market(self.market_fixture())
+        result = self.package("--market-snapshot", str(path))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        partial = None
+        if self.archive.exists():
+            with zipfile.ZipFile(self.archive) as archive:
+                partial = len(archive.namelist())
+        self.assertIsNone(partial, f"partial ZIP has {partial} entries")
+        self.assertIn("Missing required release reports:", result.stderr)
+        for name in ML_REPORTS:
+            self.assertIn(Path(name).name, result.stderr)
+
+    def test_failed_zip_write_preserves_existing_archive(self):
+        path = self.write_market(self.market_fixture())
+        result = self.package("--market-snapshot", str(path))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        original = self.archive.read_bytes()
+        (self.brain / "goblin_server.example.json").unlink()
+        result = self.package("--market-snapshot", str(path))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertTrue(self.archive.read_bytes() == original,
+                        "failed build overwrote the previous complete ZIP")
+        self.assertEqual(list(self.archive.parent.iterdir()), [self.archive])
+
     def test_zip_contains_fresh_schema_valid_data(self):
         started = int(time.time())
         self.write_appdata(started - 60)

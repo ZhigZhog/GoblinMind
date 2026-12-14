@@ -132,17 +132,22 @@ def main():
         parser.error("--book-history requires --market-snapshot and --models")
     build_inputs = [path for path in (args.market_snapshot, args.book_history,
                                       args.sale_events) if path is not None]
+    reports = {name: _brain_src(name) for name in ML_DOCS}
+    missing_reports = [path for path in reports.values() if not os.path.isfile(path)]
+    if missing_reports:
+        sys.exit("Missing required release reports: " + ", ".join(missing_reports))
     out = os.path.join(ROOT, "dist", f"GoblinMind-{args.version}.zip")
     addons = os.path.join(ROOT, "addons")
+    model_src = args.models or _brain_src("ml_models.json")
     with tempfile.TemporaryDirectory() as staging:
         generated = os.path.join(staging, "Data.lua")
         models_path = None
-        if args.models:
-            if any(os.path.samefile(args.models, p) for p in build_inputs
+        if os.path.isfile(model_src):
+            if any(os.path.samefile(model_src, p) for p in build_inputs
                    if os.path.isfile(p)):
-                sys.exit("--models must not be a private build input")
+                sys.exit("The ML artifact must not be a private build input")
             models_path = os.path.join(staging, "ml_models.json")
-            shutil.copyfile(args.models, models_path)
+            shutil.copyfile(model_src, models_path)
         emit_release_data(args.appdata or "forever", generated,
                           market_snapshot=args.market_snapshot,
                           models_path=models_path, book_history_path=args.book_history,
@@ -159,7 +164,7 @@ def main():
         for fn in BRAIN_FILES:
             if fn not in skip:
                 src = (models_path if fn == "ml_models.json" and models_path
-                       else _brain_src(fn))
+                       else reports[fn] if fn in reports else _brain_src(fn))
                 entries.append((src, f"GoblinMind/brain/{fn}"))
         for src, name in entries:
             parts = name.replace("\\", "/").lower().split("/")
@@ -168,12 +173,18 @@ def main():
                     or any(os.path.samefile(src, p) for p in build_inputs
                            if os.path.isfile(src) and os.path.isfile(p))):
                 sys.exit(f"Refusing to package private build input: {name}")
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-            for src, name in entries:
-                z.write(src, name)
-            count = len(z.namelist())
-    print(f"{out} — {count} entries")
+        out_dir = os.path.dirname(out)
+        try:
+            os.makedirs(out_dir, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=out_dir) as archive_stage:
+                pending = os.path.join(archive_stage, "release.zip")
+                with zipfile.ZipFile(pending, "w", zipfile.ZIP_DEFLATED) as z:
+                    for src, name in entries:
+                        z.write(src, name)
+                os.replace(pending, out)
+        except OSError as exc:
+            sys.exit(f"Could not write release ZIP: {exc}")
+    print(f"{out} — {len(entries)} entries")
 
 
 if __name__ == "__main__":
