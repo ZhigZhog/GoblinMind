@@ -2459,14 +2459,19 @@ function PQ.Refresh(vm)
 		end
 		-- shrink a label that outruns the button: GetStringWidth
 		-- under-measures Montserrat bold on this client (Dashboard's
-		-- VerifyFit comment), so add headroom before trusting it
+		-- VerifyFit comment), so add headroom before trusting it.
+		-- Shrink by real pt size, not SetTextHeight — rescaling the
+		-- rasterized height pixelates; a smaller SetFont stays sharp.
 		do
 			local fs = ui.exec.text
-			fs:SetTextHeight(12)
+			fs:SetFont(GM.FONT_BOLD, 12, "")
 			local w = (fs.GetStringWidth and fs:GetStringWidth() or 0) * 1.08
-			if w > 182 then
-				fs:SetTextHeight(math.max(9, floor(12 * 182 / w)))
-			end
+			local pt = w > 182 and math.max(9, floor(12 * 182 / w)) or 12
+			if pt ~= 12 then fs:SetFont(GM.FONT_BOLD, pt, "") end
+			-- keep the login fixup spec in sync or FixupFonts puts the
+			-- un-shrunk 12 back on the next pass
+			local spec = GM._fontFixups and GM._fontFixups[fs]
+			if spec then spec[2] = pt end
 		end
 		-- vendor steps (buy/sell/junk) gate on the merchant frame
 		-- the same way buy/post/cancel gate on GM.AH.open
