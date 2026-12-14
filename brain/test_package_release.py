@@ -128,6 +128,21 @@ class PackageReleaseTests(unittest.TestCase):
         stage(self.root)
         self.assertEqual(target.read_bytes(), model.read_bytes())
 
+    def test_package_rejects_incompatible_default_model(self):
+        path = self.write_market(self.market_fixture())
+        model = self.brain / "ml_models.json"
+        model.write_text(json.dumps({
+            "model_v": ML_MODEL_V - 1, "weights": {}, "metrics": {},
+        }), encoding="utf-8")
+        explicit = self.package("--market-snapshot", str(path), "--models", str(model))
+        self.assertNotEqual(explicit.returncode, 0, explicit.stdout)
+        implicit = self.package("--market-snapshot", str(path))
+        self.assertNotEqual(implicit.returncode, 0, implicit.stdout)
+        for result in (explicit, implicit):
+            self.assertIn("Could not generate Data.lua: could not load the selected ML artifact",
+                          result.stderr)
+        self.assertFalse(self.archive.exists())
+
     def test_zip_contains_fresh_schema_valid_data(self):
         started = int(time.time())
         self.write_appdata(started - 60)

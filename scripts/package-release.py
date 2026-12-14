@@ -134,15 +134,16 @@ def main():
                                       args.sale_events) if path is not None]
     out = os.path.join(ROOT, "dist", f"GoblinMind-{args.version}.zip")
     addons = os.path.join(ROOT, "addons")
+    model_src = args.models or _brain_src("ml_models.json")
     with tempfile.TemporaryDirectory() as staging:
         generated = os.path.join(staging, "Data.lua")
         models_path = None
-        if args.models:
-            if any(os.path.samefile(args.models, p) for p in build_inputs
+        if os.path.isfile(model_src):
+            if any(os.path.samefile(model_src, p) for p in build_inputs
                    if os.path.isfile(p)):
-                sys.exit("--models must not be a private build input")
+                sys.exit("The ML artifact must not be a private build input")
             models_path = os.path.join(staging, "ml_models.json")
-            shutil.copyfile(args.models, models_path)
+            shutil.copyfile(model_src, models_path)
         emit_release_data(args.appdata or "forever", generated,
                           market_snapshot=args.market_snapshot,
                           models_path=models_path, book_history_path=args.book_history,
