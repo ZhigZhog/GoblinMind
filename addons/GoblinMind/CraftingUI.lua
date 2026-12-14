@@ -983,7 +983,13 @@ local function RecipeRows(recipes)
 				if GM.Trade and GM.Trade.SpecReq then
 					specID, _, specKnown = GM.Trade.SpecReq(row.recipeID)
 				end
-				if (not ui.canLearn or not specID or specKnown == true)
+				local qName, qDone
+				if GM.Trade and GM.Trade.QuestReq then
+					qName, qDone = GM.Trade.QuestReq(row.recipeID)
+				end
+				if (not ui.canLearn
+						or ((not specID or specKnown == true)
+							and (not qName or qDone == true)))
 					and ((row.req and (not lv or row.req <= lv.lvl))
 						or (not row.req
 							and (not row.diff or row.diff <= 2))) then
@@ -1540,6 +1546,10 @@ function CU.Refresh(vm)
 		if GM.Trade and GM.Trade.SpecReq then
 			specID, specName, specKnown = GM.Trade.SpecReq(ui.sel)
 		end
+		local qName, qDone
+		if GM.Trade and GM.Trade.QuestReq then
+			qName, qDone = GM.Trade.QuestReq(ui.sel)
+		end
 		local reqStr = req and format(" — requires %s (%d)",
 			dr.prof or "profession", req) or ""
 		if specID then
@@ -1552,6 +1562,8 @@ function CU.Refresh(vm)
 				reach = " — above your skill"
 			elseif specID and specKnown ~= true then
 				reach = " — missing " .. specName
+			elseif qName and qDone ~= true then
+				reach = " — requires quest: " .. qName
 			else
 				reach = " — learnable now"
 			end
