@@ -748,7 +748,11 @@ local function OnCastComplete(unit, castGUID, spellID)
 				C.batchQty = nil
 				local made = bb.got or 0
 				if bb.itemID and bb.itemCount then
-					local d = bb.itemCount(bb.itemID) - (bb.before or 0)
+					-- items, not casts: a ×200 slug cast reads as 200
+					-- without the yield divide — step/journal counts
+					-- are all in casts
+					local d = floor((bb.itemCount(bb.itemID)
+						- (bb.before or 0)) / (bb.per or 1))
 					if d > made then made = d end
 				end
 				local extra = min(made, bb.n or 1) - (bb.got or 0)
@@ -2128,7 +2132,7 @@ function C.Craft(recipeID, qty)
 	C.pendingCast = { id = recipeID }
 	local itemCount = (C_Item and C_Item.GetItemCount) or GetItemCount
 	C.batchQty = { id = recipeID, n = n,
-		itemID = r.itemID, itemCount = itemCount,
+		itemID = r.itemID, itemCount = itemCount, per = r.numMade or 1,
 		before = (itemCount and r.itemID) and itemCount(r.itemID) or 0 }
 	local ok, err = pcall(C_TradeSkillUI.CraftRecipe,
 		recipeID, n, nil, nil, nil, nil)
