@@ -4,11 +4,12 @@ A standalone auction-house intelligence addon for **World of Warcraft:
 Forever** (interface `16001`). Price model, execution planner, player
 buy-order boards, crafting planner + profit-seeking level solver,
 ledger, gathering routes + map overlays, group/operation system,
-market terminal, buyout ladder, reset planner, session takeovers —
+market terminal, buyout ladder, reset planner, neutral-market mule
+routing, session takeovers —
 TSM-styled dark UI with higher-contrast secondary and error text,
 **no TSM required**.
 
-**1.0.0-rc3** — see [GitHub Releases](https://github.com/ZhigZhog/GoblinMind/releases)
+**1.1.0 — Gallywix** — see [GitHub Releases](https://github.com/ZhigZhog/GoblinMind/releases)
 for downloads and the [changelog](CHANGELOG.md) for what's new.
 See the [roadmap](ROADMAP.md) for what's next.
 Expect rough edges; see [Bug reports](#bug-reports) for reporting options.
@@ -66,7 +67,9 @@ identify the source of those observations.
 
 Since **1.0.0-rc3** the shipped brain carries a trained model set
 (`brain/ml_models.json`), trained on real book history and sale
-events:
+events. **1.1.0 ships Gallywix v5**, whose snapshot features count
+real calendar days instead of raw scan counts — the model stays
+accurate when a data feed suddenly starts reporting more often:
 
 - **Value model** — a small neural net predicts where each item's
   price moves from its book features (momentum, supply, spread,
@@ -82,15 +85,33 @@ events:
   your risk-budget setting, and open-position exposure.
 
 Is it a real model or a dressed-up heuristic? `brain/ml/proof.md`
-records the verification battery run on the shipped artifact:
-held-out median error is ~6x lower than the old heuristic (1,544 vs
-9,471 copper), it beats a predict-nothing-moves baseline by ~16% on
-the labels that actually moved (8,572 vs 10,264), its 80% prediction
-interval covers ~80% of changed labels on replay, and scrambling
-input features degrades it — the net reads its inputs. Retrain on
-your own history with `python brain/goblin_brain.py ml-train --data
-<dir>` (needs `numpy` + `torch` installed for training) and re-verify
-with `python brain/ml/proof.py <data-dir>` (plain Python).
+(shipped in the zip) records the verification battery run on the
+shipped artifact — ten objective checks, all passing:
+
+- **It predicts better than the rules it replaced.** On price
+  history the model never saw, its typical error is less than half
+  the heuristic's (median error 3,942 vs 9,197 copper).
+- **It wins where it matters.** Most price "changes" are tiny
+  relists nobody can forecast — jitter under the auction house's
+  5% cut. On moves bigger than that — the ones worth acting on —
+  it beats "predict nothing changes" by ~7% and the heuristic
+  by ~12%.
+- **Its confidence bands are honest.** The "the price lands here
+  80% of the time" range actually contains ~78% of real moves —
+  and 99% of all readings.
+- **It really reads its inputs.** Scrambling each input family
+  makes predictions worse — by up to ~5% for the most important
+  one.
+- **The demand model learns from your sales.** Its per-item
+  velocity estimate moves with observed sales and beats guessing
+  the realm-average rate by ~37% on items it never saw.
+
+The training toolkit lives in the repository (`brain/ml/`); the
+release ships the trained weights plus the proof and report.
+Retrain on your own history with `python brain/goblin_brain.py
+ml-train --data <dir>` (needs `numpy`; `torch` optional for the
+reference backend) and re-verify with
+`python brain/ml/proof.py <data-dir>` (plain Python).
 
 ## Using GoblinMind
 
@@ -162,6 +183,22 @@ The MARKET plan panel shows **Over budget −… · Confirm** when a step
 would exceed its budget envelope and is waiting for your override.
 Pending commodity quotes take precedence; an Ask Book quote is
 confirmed in the Ask Book.
+
+### Second market — the neutral AH (`/goblin xscan`)
+
+Forever's goblin auction houses run a separate market with a 15%
+cut. GoblinMind treats it as a second opinion everywhere: tooltips
+and the market terminal show the neutral market's own prices, and
+the plan chart draws its history as a faint second line.
+**X-SCAN** ranks the items whose faction-vs-neutral spread beats
+the margin and trip floors — routes flagged as manufactured
+(laundering-suspect) prices are filtered out. Clicking a route
+builds a real mule plan — buy here, post there — and the executor
+warns when the house you're standing in isn't the one the route
+needs. Below level 40 the goblin houses are out of reach, so a
+registered 40+ alt opens a mail leg instead: the plan mails the
+stock to the alt with a note to finish the post on that side. One
+toggle in settings switches the whole side off.
 
 ### Buyout ladder (`/goblin ladder <price> [qty]`)
 
@@ -384,6 +421,7 @@ shared board writes can relay through a peer with tracker access.
 | `/goblin reset` | AH window with the reset planner |
 | `/goblin autoscan [on\|off]` | toggle or set automatic book refresh while the AH is open |
 | `/goblin crafts` | crafting planner |
+| `/goblin xscan` / `arb` | cross-market spread list + mule routes |
 | `/goblin gather` / `farm` | gathering leaderboard + route controls |
 | `/goblin hud [yards]` / `gatherhud [yards]` | toggle the nearby-node HUD or set its range |
 | `/goblin gatherimport` / `glimport` | import GatherLite node data |

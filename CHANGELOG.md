@@ -1,5 +1,95 @@
 # GoblinMind changelog
 
+## 1.1.0 — Gallywix — 2026-12-14
+
+### Gallywix — model_v 5
+
+- The shipped model is now **Gallywix v5**: snapshot features measure
+  real calendar-day coverage instead of raw snapshot counts, so the
+  model stays accurate when a price feed suddenly reports far more
+  often. Prediction coverage on held-out data went from ~11% of rows
+  to ~98%. (#248)
+- The conformal prediction band is retuned for the denser feed —
+  its 80% interval now contains ~78% of real price moves (in the
+  75–85% target band) instead of missing regime jumps.
+- The proof battery is repaired and reconciled: checks score on
+  **materially-changed labels** (moves ≥ 5% — the auction house's
+  own cut), because sub-5% relist jitter is unpredictable by
+  construction. Canonical result: **10/10 PASS**. (#242, #234)
+- `ml-train --conformal` ships tuned parameters in the artifact;
+  `ml-sweep` ablation probes (`--drop FAMILY`) work again. (#235,
+  #253)
+- Release naming: `GoblinMind-<version>-<Codename>V<model_v>.zip`.
+
+### Second market — the neutral auction house
+
+- GoblinMind now models the goblin/neutral AH as a **separate
+  market scope** — its own book, price history, velocity, and a 15%
+  house cut. Neutral scans never contaminate faction history.
+- **Venue layer**: a best-venue verdict compares both houses per
+  item and step — tooltip and market surfaces show the second
+  opinion, the plan chart draws the neutral series as a faint
+  second line, and the executor warns when you're standing in the
+  wrong house for a tagged step.
+- **X-SCAN** (`/goblin xscan`): ranks items by cross-market spread
+  over margin + trip floors; clicking a route builds a mule plan —
+  buy here, post there. Laundering-suspect routes (manufactured
+  sibling prices) are flagged and hidden.
+- **Access gate**: below level 40 the goblin houses are out of
+  reach; a registered 40+ alt opens a mail leg — the plan mails
+  the stock to the alt with a note instead of posting directly.
+  One settings toggle switches the whole side off.
+
+### Interface
+
+- The standalone **SHOPPING window is retired** — its surfaces live
+  in the AH window's SHOP page, the CRAFT window, and the Sniper.
+  What remains is the buy executor.
+- **Options registry**: each feature window owns its settings-page
+  controls instead of Settings hard-coding them.
+- Ledger chart lines are char-colored, lone-pool accounts hide, and
+  the exec button label shrinks by real font size (no more
+  pixelated warn text). (#254)
+- AH name search gains a punctuation-blind fallback; row pools fit
+  the live pane height. (#213, #212)
+
+### Data and backend
+
+- **The TSM feed is demoted to coverage-filler** — your own book
+  rows win on every field they produce; the feed only fills gaps.
+  Observed non-own ask walls (`mbx`/`mbx2`) bound emitted prices so
+  moon-shot asks can't poison the model.
+- Neutral-house detection is layered (ruleset house + subzone
+  fallback + provenance), and the api feed self-identifies each
+  install's market.
+- Receivable claims are withheld until the auction enum verifies
+  them — transient mail/scan reads no longer spike the wealth
+  chart. (#221)
+- Own asks are flagged at enum time so your own posts never read
+  as "the market" in history.
+- Release databases split oversized Data.lua tables for LuaJIT and
+  the packager rejects incompatible model artifacts, local-only
+  files, and malformed snapshots. (#236, #250, #243)
+
+### Fixes
+
+- Recipe requirements: multi-effect learn spells, specialization
+  gates, and quest prerequisites check correctly (Big Bronze Knife
+  and friends). (#247, #245, #251)
+- Ledger: confirmed money deltas are journaled (not accumulated
+  reads), receivables survive until payment lands, alt accounts
+  can be deleted, and mail proceeds settle on delayed events.
+  (#227)
+- Plan executor: skip-deposit keeps the alt-listing deposit,
+  venueConfirm resets on every plan change, and mail steps leave
+  no orphaned notes. (#231)
+- AH browse retry watchdog arms on actual send; Groups heals
+  multi-group membership and collapses redundant op assignments;
+  postCap counts live listings, not just the new batch.
+- Localization layer: self-registering `L()`, fontstring-level
+  interception, pseudo-localization test surface, searchable
+  dropdown option kind.
+
 ## 1.0.0-rc3 — 2026-12-08
 
 ### Trained price and demand models
