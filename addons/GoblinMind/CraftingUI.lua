@@ -979,8 +979,14 @@ local function RecipeRows(recipes)
 				-- learnable info; hiding it helps nobody.
 				local lv = ui.levels and row.prof
 					and ui.levels[row.prof]
-				if (row.req and (not lv or row.req <= lv.lvl))
-					or (not row.req and (not row.diff or row.diff <= 2)) then
+				local specID, _, specKnown
+				if GM.Trade and GM.Trade.SpecReq then
+					specID, _, specKnown = GM.Trade.SpecReq(row.recipeID)
+				end
+				if (not ui.canLearn or not specID or specKnown == true)
+					and ((row.req and (not lv or row.req <= lv.lvl))
+						or (not row.req
+							and (not row.diff or row.diff <= 2))) then
 					out[#out + 1] = row
 				end
 			else
@@ -1530,9 +1536,26 @@ function CU.Refresh(vm)
 		local lv = ui.levels and dr.prof and ui.levels[dr.prof]
 		local req = (GM.Trade and GM.Trade.ReqSkill
 			and GM.Trade.ReqSkill(ui.sel, dr.req)) or dr.req
-		local reach = req
-			and ((lv and lv.lvl >= req and " — learnable now")
-				or (lv and " — above your skill") or "") or ""
+		local specID, specName, specKnown
+		if GM.Trade and GM.Trade.SpecReq then
+			specID, specName, specKnown = GM.Trade.SpecReq(ui.sel)
+		end
+		local reqStr = req and format(" — requires %s (%d)",
+			dr.prof or "profession", req) or ""
+		if specID then
+			reqStr = reqStr .. (req and (", " .. specName)
+				or (" — requires " .. specName))
+		end
+		local reach = ""
+		if req and lv then
+			if lv.lvl < req then
+				reach = " — above your skill"
+			elseif specID and specKnown ~= true then
+				reach = " — missing " .. specName
+			else
+				reach = " — learnable now"
+			end
+		end
 		-- emitted acquisition data (import_vmangos_db → GoblinMindDB
 		-- .recipeSources) beats the generic fallback — coverage is
 		-- partial by design, so the generic text stays for misses
@@ -1547,6 +1570,8 @@ function CU.Refresh(vm)
 					p = "• trained by " .. (s.name or "a trainer")
 						.. (s.cost and s.cost > 0
 							and " (" .. GM.Money(s.cost) .. ")" or "")
+						.. (s.quest
+							and (" (after quest: " .. s.quest .. ")") or "")
 				elseif s.kind == "vendor" then
 					p = "• sold by " .. (s.name or "a vendor")
 				elseif s.kind == "drop" then
@@ -1575,8 +1600,7 @@ function CU.Refresh(vm)
 		end
 		ui.detSub:SetText(
 			GM.CC("warn") .. "UNLEARNED|r"
-			.. (req and format(" — requires %s (%d)",
-				dr.prof or "profession", req) or "")
+			.. reqStr
 			.. reach
 			.. (dr.reqTxt and "\n" .. dr.reqTxt or "") .. "\n"
 			.. (srcTxt

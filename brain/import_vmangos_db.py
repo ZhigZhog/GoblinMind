@@ -49,6 +49,31 @@ MAX_NAMED = 4
 MAX_VENDORS = 12
 MAX_DROPS = 6
 
+# Vanilla crafting specialization spell IDs (creature_template.trainer_spell
+# and item_template.required_spell).
+SPEC_SPELLS = {
+    9787,   # Weaponsmith
+    9788,   # Armorsmith
+    10656,  # Dragonscale Leatherworking
+    10658,  # Elemental Leatherworking
+    10660,  # Tribal Leatherworking
+    17039,  # Master Swordsmith
+    17040,  # Master Hammersmith
+    17041,  # Master Axesmith
+    20219,  # Gnomish Engineer
+    20222,  # Goblin Engineer
+}
+
+# Verified Forever 1.60.1 deltas over vanilla 1.12 (vmangos build 5875).
+# Overrides {req, min, max} in recipe_bands.json and trainer row req in
+# recipe_sources.json.
+FOREVER_BAND_OVERRIDES = {
+    # Big Bronze Knife: Wowhead Forever patch 1.60.1
+    # (https://www.wowhead.com/forever/spell=3491/big-bronze-knife) +
+    # Forever client SkillLineAbility 1.60.1.71091 (yellow=110, gray=140).
+    3491: {"req": 80, "min": 110, "max": 140},
+}
+
 
 POI_TOWN_SQ = 800 ** 2      # POIs name subzones — only count when close
 TAXI_TOWN_SQ = 3000 ** 2    # taxi-node town label cutoff
@@ -198,20 +223,25 @@ def craft_skill_map(c):
 
 def learn_spells(c, trig, craft_skills):
     """item entry -> craft spell it teaches, plus spell -> min
-    item_template.required_skill_rank for class=9 recipe items."""
+    item_template.required_skill_rank and specialization required_spell
+    for class=9 recipe items."""
     out = {}
     reqs = {}
+    specs = {}
     for n in range(1, 6):
-        for item, spell, rskr in c.execute(
-                f"select entry, spellid_{n}, required_skill_rank "
-                f"from item_template where class=9 and spellid_{n}>0"):
+        for item, spell, rskr, rsp in c.execute(
+                f"select entry, spellid_{n}, required_skill_rank, "
+                f"required_spell from item_template "
+                f"where class=9 and spellid_{n}>0"):
             csp = trig.get(spell, spell)
             if csp not in craft_skills:
                 continue
             out[item] = csp
             if rskr:
                 reqs[csp] = min(reqs.get(csp, rskr), rskr)
-    return out, reqs
+            if rsp in SPEC_SPELLS:
+                specs.setdefault(csp, rsp)
+    return out, reqs, specs
 
 
 def npc_names(c):
@@ -246,13 +276,43 @@ def _extract_skill_req(c, cid, skill_id):
     return None
 
 
+def _extract_quest_req(c, cid):
+    """Walk vmangos conditions tree for CONDITION_QUESTREWARDED (type=8).
+    Returns the required quest's Title (e.g. 'The Spectral Chalice' for
+    Gloom'rel's Smelt Dark Iron, 'Triage' for Artisan First Aid)."""
+    if not cid:
+        return None
+    for _, tp, v1, v2 in c.execute(
+            "select condition_entry, type, value1, value2 "
+            "from conditions where condition_entry=?", (cid,)):
+        if tp == 8 and v1:
+            row = c.execute(
+                "select Title from quest_template where entry=?",
+                (v1,)).fetchone()
+            if row and row[0]:
+                return row[0]
+        if tp in (-1, -2):
+            r = _extract_quest_req(c, v1) or _extract_quest_req(c, v2)
+            if r:
+                return r
+    return None
+
+
 def trainer_rows(c, names, trig, craft_skills, geo):
     """npc_trainer + npc_trainer_template -> craft spell -> source rows
     (resolved through learn_spell_map, spawned NPCs only, capped at
-    MAX_NAMED per spell), plus craft spell -> min trainer reqskillvalue."""
+    MAX_NAMED per spell), plus craft spell -> min trainer reqskillvalue
+    and unanimous specialization spell requirement."""
     spawns = geo[0]
+    npc_spec = {
+        e: sp for e, sp in c.execute(
+            "select entry, trainer_spell from creature_template "
+            "where trainer_spell>0")
+        if sp in SPEC_SPELLS
+    }
     rows = {}
     reqs = {}
+    spec_sets = {}
 
     def add(ent, spell, cost, rv):
         csp = trig.get(spell, spell)
@@ -265,6 +325,7 @@ def trainer_rows(c, names, trig, craft_skills, geo):
             return
         if rv:
             reqs[csp] = min(reqs.get(csp, rv), rv)
+        spec_sets.setdefault(csp, set()).add(npc_spec.get(ent))
         rec = {"kind": "trainer", "name": name}
         if cost:
             rec["cost"] = cost
@@ -303,7 +364,12 @@ def trainer_rows(c, names, trig, craft_skills, geo):
             if len(kept) >= MAX_NAMED:
                 break
         rows[csp] = kept
-    return rows, reqs
+    specs = {
+        csp: next(iter(ss))
+        for csp, ss in spec_sets.items()
+        if len(ss) == 1 and None not in ss
+    }
+    return rows, reqs, specs
 
 
 def gossip_rows(c, names, trig, craft_skills, geo):
@@ -343,6 +409,7 @@ def gossip_rows(c, names, trig, craft_skills, geo):
                 "select menu_id, condition_id from gossip_menu_option "
                 "where action_script_id=?", (sid,)):
             rv = _extract_skill_req(c, cid, sk)
+            qreq = _extract_quest_req(c, cid)
             if rv:
                 reqs[csp] = min(reqs.get(csp, rv), rv)
             menus = [mid] + parent_menus.get(mid, [])
@@ -351,12 +418,16 @@ def gossip_rows(c, names, trig, craft_skills, geo):
                     rec = {"kind": "trainer", "name": nm}
                     if rv:
                         rec["req"] = rv
+                    if qreq:
+                        rec["quest"] = qreq
                     locate(rec, ent, *geo)
                     rows.setdefault(csp, []).append(rec)
                 for ent, nm in go_menus.get(m, []):
                     rec = {"kind": "trainer", "name": nm}
                     if rv:
                         rec["req"] = rv
+                    if qreq:
+                        rec["quest"] = qreq
                     gsp = go_spawns.get(ent)
                     if gsp:
                         _zone_at(gsp[0], gsp[1], gsp[2],
@@ -518,7 +589,8 @@ def auto_rows(c):
     return auto
 
 
-def band_rows(c, tr_reqs, item_reqs, gossip_reqs, quest_reqs):
+def band_rows(c, tr_reqs, item_reqs, gossip_reqs, quest_reqs,
+              specs, spec_names):
     """skill_line_ability skill-up bands per recipe spell — the curve
     the level solver interpolates on. Semantics verified against
     vmangos Player.cpp (SkillGainChance callsite): color edges are
@@ -539,9 +611,17 @@ def band_rows(c, tr_reqs, item_reqs, gossip_reqs, quest_reqs):
                or gossip_reqs.get(spell)
                or quest_reqs.get(spell)
                or sla_req)
-        bands.setdefault(spell, {
+        row = {
             "skill": skill, "req": req, "min": mn, "max": mx,
-            "auto": bool(auto)})
+            "auto": bool(auto)}
+        sp = specs.get(spell)
+        if sp and sp in spec_names:
+            row["spec"] = sp
+            row["specName"] = spec_names[sp]
+        ov = FOREVER_BAND_OVERRIDES.get(spell)
+        if ov:
+            row.update(ov)
+        bands.setdefault(spell, row)
     return bands
 
 
@@ -592,10 +672,15 @@ def main():
     names = npc_names(c)
     trig = learn_spell_map(c)
     craft_skills = craft_skill_map(c)
-    taught, item_reqs = learn_spells(c, trig, craft_skills)
+    taught, item_reqs, item_specs = learn_spells(c, trig, craft_skills)
     spawns = spawn_map(c)
     geo = (spawns, poi_points(c, spawns), taxi_nodes(c), map_names(c))
     areas = area_names(c)
+    spec_names = {
+        e: n for e, n in c.execute(
+            "select entry, name from spell_template where entry in (%s)"
+            % ",".join(str(s) for s in SPEC_SPELLS))
+    }
     out = {}
     # Augment existing non-generic vendor/drop/quest rows for valid
     # craft spells (drops stale generic "any <Prof> trainer" rows and
@@ -609,7 +694,8 @@ def main():
                     if r.get("kind") in ("vendor", "drop", "quest")]
             if kept:
                 out[sid] = kept
-    tr_rows, tr_reqs = trainer_rows(c, names, trig, craft_skills, geo)
+    tr_rows, tr_reqs, tr_specs = trainer_rows(
+        c, names, trig, craft_skills, geo)
     go_rows, go_reqs = gossip_rows(c, names, trig, craft_skills, geo)
     q_rows, q_reqs = quest_rows(c, taught, trig, craft_skills, areas)
     merge(out, tr_rows)
@@ -618,6 +704,12 @@ def main():
     merge(out, drop_rows(c, names, taught, geo))
     merge(out, q_rows)
     merge(out, auto_rows(c))
+    # Apply verified Forever 1.60.1 trainer-req overrides
+    for spell, ov in FOREVER_BAND_OVERRIDES.items():
+        if "req" in ov and spell in out:
+            for r in out[spell]:
+                if r.get("kind") == "trainer":
+                    r["req"] = ov["req"]
     # name-index backfill for any NPC row missing geo
     geo_idx = npc_geo(names, spawns, geo[1], geo[2], geo[3])
     for recs in out.values():
@@ -648,7 +740,9 @@ def main():
     # skill-up bands — separate artifact: the sources map is a flat
     # spell->sources table and must stay one. _bands_doc carries the
     # verified semantics so the consumer never re-derives them
-    bands = band_rows(c, tr_reqs, item_reqs, go_reqs, q_reqs)
+    specs = {**item_specs, **tr_specs}
+    bands = band_rows(
+        c, tr_reqs, item_reqs, go_reqs, q_reqs, specs, spec_names)
     bands["_bands_doc"] = (
         "color edges: yellow=min green=(min+max)//2 gray=max; "
         "stepped chances orange 100 / yellow 75 / green 25 / gray 0 "
