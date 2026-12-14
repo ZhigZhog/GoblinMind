@@ -216,7 +216,7 @@ def main(argv=None):
         t = int(time.time())
         # a.out is overwritten each run — the ledger points at an
         # immutable copy so earlier entries keep their own cells
-        snap = provenance.snapshot(a.out, t)
+        snap = provenance.snapshot(a.out, t, text=body)
         provenance.record({'t': t, 'kind': 'sweep',
                            'codename': export.CODENAME,
                            'code_rev': provenance.code_rev()[0],

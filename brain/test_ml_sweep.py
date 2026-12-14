@@ -38,6 +38,41 @@ class SweepReportTests(unittest.TestCase):
             self.assertIn('| second |', Path(second['out']).read_text(
                 encoding='utf-8'))
 
+    def test_overlapping_sweeps_archive_their_own_report_bodies(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / 'sweep.md'
+            args = ['--data', td, '--out', str(out)]
+            results = [[{'label': 'h4', 'p50_mae': 1.}],
+                       [{'label': 'h8', 'p50_mae': 2.}]]
+            report = sweep.report
+            bodies = {}
+
+            def interleave(rows, path):
+                body = report(rows, path)
+                label = rows[0]['label']
+                bodies[label] = body
+                if label == 'h4':
+                    sweep.main(args)
+                return body
+
+            with (patch.object(provenance, 'reports_dir', return_value=td),
+                  patch.object(sweep.time, 'time', return_value=1797191252),
+                  patch.object(sweep, 'run', side_effect=results),
+                  patch.object(sweep, 'report', side_effect=interleave),
+                  redirect_stdout(io.StringIO())):
+                sweep.main(args)
+                ledger = Path(provenance.ledger_path()).read_text(
+                    encoding='utf-8')
+
+            entries = [json.loads(line) for line in ledger.splitlines()]
+            self.assertEqual([e['best']['label'] for e in entries],
+                             ['h8', 'h4'])
+            self.assertNotEqual(entries[0]['out'], entries[1]['out'])
+            for entry in entries:
+                self.assertEqual(Path(entry['out']).read_text(
+                    encoding='utf-8'), bodies[entry['best']['label']])
+            self.assertEqual(out.read_text(encoding='utf-8'), bodies['h8'])
+
 
 if __name__ == '__main__':
     unittest.main()

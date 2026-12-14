@@ -10,6 +10,7 @@ readers. All of it lives in the Second Brain
 (Projects/GoblinMind/ml/) when the vault is mounted —
 reports_dir() — so the scientific record isn't repo content.
 """
+import io
 from itertools import count
 import json
 import os
@@ -66,15 +67,17 @@ def collect(backend_by_model, data, device):
             'device': device, 'data': data}
 
 
-def snapshot(src, tag, out_dir=None):
+def snapshot(src, tag, out_dir=None, *, text=None):
     """Archive a report without overwriting an earlier run of the same tag."""
-    if not src or not os.path.isfile(src):
+    if not src or (text is None and not os.path.isfile(src)):
         return None
     out_dir = out_dir or proofs_dir()
     os.makedirs(out_dir, exist_ok=True)
     stem = os.path.join(out_dir, '%s-%s' % (
         os.path.splitext(os.path.basename(src))[0], tag))
-    with open(src, 'rb') as source:
+    source = (open(src, 'rb') if text is None else
+              io.BytesIO(text.replace('\n', os.linesep).encode('utf-8')))
+    with source:
         for i in count():
             dst = (stem if i == 0 else f'{stem}-{i}') + '.md'
             try:
