@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import demand_model                                # noqa: E402
+from goblin_brain import ML_MODEL_V                 # noqa: E402
 from ml import proof                               # noqa: E402
 from ml.backtest import Example                    # noqa: E402
 from value_model import (FEATURES, OPTIONAL, Predictor,  # noqa: E402
@@ -83,7 +84,7 @@ def artifact(value, demand=None):
     weights = {'value': value}
     if demand:
         weights['demand'] = demand
-    return {'model_v': 4, 'trained_t': START + SNAPSHOTS * CADENCE,
+    return {'model_v': ML_MODEL_V, 'trained_t': START + SNAPSHOTS * CADENCE,
             'codename': 'gallywix',
             'metrics': {'models': {'demand': {
                 'mae_log_units': 0.4, 'baseline_mae_log_units': 0.8,
@@ -227,6 +228,22 @@ class RunTests(unittest.TestCase):
             checks = proof.run(td, str(path), str(out),
                                log=lambda _: None, record=False)
             return checks, out.read_text(encoding='utf-8')
+
+    def test_incompatible_model_is_rejected_before_replay(self):
+        previous = ML_MODEL_V - 1
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / 'ml_models.json'
+            out = Path(td) / 'proof.md'
+            path.write_text(json.dumps(dict(artifact(value_weights()),
+                                            model_v=previous)), encoding='utf-8')
+            with patch.object(proof.dataset, 'load_inputs') as load, \
+                    patch('ml.provenance.record') as record:
+                with self.assertRaisesRegex(ValueError,
+                                            f'model_v {previous} is not {ML_MODEL_V}'):
+                    proof.run(td, str(path), str(out))
+                load.assert_not_called()
+                record.assert_not_called()
+            self.assertFalse(out.exists())
 
     def test_synthetic_artifact_replays_end_to_end(self):
         checks, body = self.run_proof(

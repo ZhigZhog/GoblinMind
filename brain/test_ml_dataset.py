@@ -568,6 +568,8 @@ class ModelArtifactTests(unittest.TestCase):
                 'weights': {}}
         with self.assertLogs(gb.LOG, 'WARNING'):
             self.assertIsNone(self.load(dict(good, model_v=99)))
+        with self.assertLogs(gb.LOG, 'WARNING'):
+            self.assertIsNone(self.load(dict(good, model_v=4)))
         with patch.object(gb, 'ML_MODEL_V', 1), self.assertLogs(gb.LOG, 'WARNING'):
             self.assertIsNone(self.load(dict(good, model_v=True)))
         with self.assertLogs(gb.LOG, 'WARNING'):

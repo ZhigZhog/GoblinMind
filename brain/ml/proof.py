@@ -183,6 +183,9 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
                                         'proof.md')
     with open(artifact_path, encoding='utf-8') as fh:
         art = json.load(fh)
+    version = art.get('model_v') if isinstance(art, dict) else None
+    if type(version) is not int or version != gb.ML_MODEL_V:
+        raise ValueError(f'artifact model_v {version!r} is not {gb.ML_MODEL_V}')
     weights, metrics = art['weights'], art.get('metrics', {})
 
     inputs = dataset.load_inputs(bundle)

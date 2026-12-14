@@ -12,9 +12,12 @@ import tempfile
 import time
 import unittest
 import zipfile
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 
 from demand_model import FEATURES as DEMAND_FEATURES
+from goblin_brain import ML_MODEL_V
 from value_model import DAY, FEATURES as VALUE_FEATURES, calibration_time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,6 +103,30 @@ class PackageReleaseTests(unittest.TestCase):
             '[2008]={mb=350,mbx=360,sup=7,n=2},[2010]={mb=500}}}}}}\n',
             encoding="utf-8",
         )
+
+    def test_nightly_keeps_stub_for_an_incompatible_installed_model(self):
+        installed = self.root / "installed"
+        installed.mkdir()
+        model = installed / "ml_models.json"
+        target = self.brain / model.name
+        stub = target.read_bytes()
+        stage = runpy.run_path(str(ROOT / "scripts" / "nightly-release.py"))["stage_model"]
+        stage.__globals__["INSTALLED_BRAIN"] = str(installed)
+        model.write_text(json.dumps({
+            "model_v": ML_MODEL_V - 1, "weights": {}, "metrics": {},
+        }), encoding="utf-8")
+        warning = StringIO()
+        with redirect_stderr(warning):
+            stage(self.root)
+        self.assertEqual(target.read_bytes(), stub)
+        self.assertIn("keeping nightly model stub", warning.getvalue())
+        self.assertIn(f"is not {ML_MODEL_V}", warning.getvalue())
+
+        model.write_text(json.dumps({
+            "model_v": ML_MODEL_V, "weights": {}, "metrics": {},
+        }), encoding="utf-8")
+        stage(self.root)
+        self.assertEqual(target.read_bytes(), model.read_bytes())
 
     def test_zip_contains_fresh_schema_valid_data(self):
         started = int(time.time())
@@ -360,7 +387,7 @@ class PackageReleaseTests(unittest.TestCase):
         }), encoding="utf-8")
         model = self.root / "selected.json"
         model.write_text(json.dumps({
-            "model_v": 4, "trained_t": now, "metrics": {},
+            "model_v": ML_MODEL_V, "trained_t": now, "metrics": {},
             "weights": {"demand": {
                 "scope": BOOK_SCOPE, "k": 3, "hidden": 1,
                 "elasticity": -1.0, "shrink": 4.0,
@@ -422,20 +449,22 @@ class PackageReleaseTests(unittest.TestCase):
                              for i in (2008, 2009, 2010)}
         history = self.root / "history-input.json"
         recent = [at, 100, 4, 1]
-        boundary = [at - DAY + 1, 100, 4, 1]
+        boundary = [at - DAY + 1, 80, 4, 1]
+        previous = [at - DAY, 100, 4, 1]
         history.write_text(json.dumps({BOOK_SCOPE: {
-            "2008": [boundary, recent],
-            "2009": [boundary, [at - DAY + 2, 100, 4, 1], recent],
+            "2008": [previous, boundary, recent],
+            "2009": [[at - 2 * DAY, 100, 4, 1], previous, boundary, recent],
             "2010": [recent],
         }}), encoding="utf-8")
 
         features = VALUE_FEATURES[:-2]
         stats = [[0, 1, -20, 20] for _ in features]
-        stats[features.index("snapshots_1d")][2:] = [math.log1p(2)] * 2
+        stats[features.index("snapshots_3d")][2:] = [math.log1p(2)] * 2
+        stats[features.index("mb_ratio_1d")][2:] = [math.log(90) - math.log(100)] * 2
         model = self.root / "selected.json"
         now = market["generated"]
         model.write_text(json.dumps({
-            "model_v": 4, "trained_t": now, "metrics": {},
+            "model_v": ML_MODEL_V, "trained_t": now, "metrics": {},
             "weights": {"value": {
                 "scope": BOOK_SCOPE, "features": list(features), "hidden": 1,
                 "stats": stats, "taus": [0.1, 0.5, 0.9],

@@ -95,8 +95,11 @@ def feature_row(records, now, item_id, vendor_inf, drops, priors, expected=None)
         win = [r for r in usable if r[0] > now - days * DAY and observation(r)]
         logs = [math.log(r[1]) for r in win]
         steps = [abs(b - a) for a, b in zip(logs, logs[1:])]
+        first_utc_day = now // DAY - days + 1
+        observed_days = len({r[0] // DAY for r in win
+                             if r[0] // DAY >= first_utc_day})
         row += [math.log(median(r[1] for r in win)) - log_mb,
-                math.log1p(median(r[2] for r in win)), math.log1p(len(win)),
+                math.log1p(median(r[2] for r in win)), math.log1p(observed_days),
                 sum(s > 0 for s in steps) / len(steps) if steps else 0.,
                 sum(steps) / len(steps) if steps else 0.]
     for key in ('hist', 'rmkt'):
