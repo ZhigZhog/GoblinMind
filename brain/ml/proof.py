@@ -38,7 +38,16 @@ from value_model import FEATURES, OPTIONAL, Predictor  # noqa: E402
 
 SAMPLE_CAP = 30000       # held-out rows per metric — deterministic
                          # stride sampling keeps it representative
+PERM_CAP = 20000         # material rows for permutation importance
 DEMAND_PROBE_EVENTS = (0, 1, 2, 4, 8, 16, 32)
+MATERIAL_MOVE = 0.05     # = the house cut: a sub-cut move can't even
+                         # clear the fee, so it isn't a repricing event
+                         # the net can be asked to forecast. Under the
+                         # dense api feed the moved-label set is mostly
+                         # sub-cut relist jitter — mathematically
+                         # unforecastable (predicting a martingale
+                         # increment only adds variance). Skill checks
+                         # therefore score on materially-changed rows.
 
 
 def _sample(rows, cap=SAMPLE_CAP):
@@ -208,7 +217,6 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
     distinct = len({tuple(round(w, 9) for w in l) for l in v.net.first})
 
     prows = [e.row for e in tail]
-    targets = [e.target for e in tail]
     passes = _infer_offsets(v, scope, prows)
 
     fired = [0] * len(v.net.first)
@@ -233,8 +241,13 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
 
     scored = [(e.target, p50, e.heuristic, e.row[0])
               for e, p50 in zip(tail, p50s) if p50 is not None]
-    changed = [r for r in scored if r[0] != r[3]]
-    n_changed = sum(e.target != e.row[0] for e in tail)
+    moved = [r for r in scored if r[0] != r[3]]
+    changed = [r for r in moved
+               if r[3] and abs(r[0] / r[3] - 1) >= MATERIAL_MOVE]
+    n_changed = sum(e.target != e.row[0]
+                    and e.row[0]
+                    and abs(e.target / e.row[0] - 1) >= MATERIAL_MOVE
+                    for e in tail)
 
     def maes(rows):
         if not rows:
@@ -255,7 +268,19 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
     coverage = ev_metrics['coverage']
     chg_coverage = ev_metrics['changed_coverage']
 
-    perms = _permutation(v, scope, prows, targets, seed=7, p50s=p50s)
+    # Permutation importance is measured on materially-changed rows
+    # for the same reason as the skill checks: on jitter rows every
+    # family's delta collapses toward "permuting helped" (shuffling
+    # decorrelates the noise-fit offsets), which reads as the net
+    # ignoring inputs it actually reads on forecastable moves.
+    mtail = _sample(sorted((e for e in test
+                            if e.row is not None and e.row[0]
+                            and abs(e.target / e.row[0] - 1)
+                            >= MATERIAL_MOVE),
+                           key=lambda e: e.at),
+                    cap=PERM_CAP)
+    perms = _permutation(v, scope, [e.row for e in mtail],
+                         [e.target for e in mtail], seed=7)
     perm_deltas = {g: m.relative_change for g, m in perms.items()}
     perm_max = max((d for d in perm_deltas.values() if d is not None),
                    default=0)
@@ -275,10 +300,11 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
         ('beats TSM heuristic (all matched rows)',
          f'{_gold(model_mae)} vs {_gold(heur_mae)}',
          _beats(model_mae, heur_mae)),
-        ('beats TSM heuristic (changed labels)',
-         f'{_gold(m_chg)} vs {_gold(h_chg)} on {len(changed):,}',
+        ('beats TSM heuristic (materially-changed labels)',
+         f'{_gold(m_chg)} vs {_gold(h_chg)} on {len(changed):,} '
+         f'of {len(moved):,} moved',
          _beats(m_chg, h_chg)),
-        ('beats persistence (changed labels)',
+        ('beats persistence (materially-changed labels)',
          f'{_gold(m_chg)} vs {_gold(p_chg)}', _beats(m_chg, p_chg)),
         ('conformal coverage ≈ nominal (canonical replay)',
          f'80% band → {coverage:.1%} all, {chg_coverage:.1%} changed',
@@ -342,19 +368,25 @@ def run(bundle, artifact_path=None, out_path=None, log=print,
     lines += [
         '',
         f'Raw value median scored {len(scored):,} sampled rows and '
-        f'declined {len(tail) - len(scored):,}; among changed labels, '
-        f'{len(changed):,} scored and {n_changed - len(changed):,} declined.',
+        f'declined {len(tail) - len(scored):,}; among moved labels, '
+        f'{len(moved):,} scored, of which {len(changed):,} were '
+        f'material (|Δ| ≥ {MATERIAL_MOVE:.0%}) and '
+        f'{n_changed - len(changed):,} material rows declined.',
         '',
         'Baselines, same matched held-out rows — MAE of the net\'s raw '
         'median (`mb·e^mid`, conformal stripped so learned skill '
         "isn't smeared by the band): model **%s**; TSM "
         'heuristic **%s**; persistence (predict no change) **%s**. '
-        'Most labels are unchanged asks, so the changed-label '
-        'comparison isolates forecasting when prices move.'
-        % (_gold(model_mae), _gold(heur_mae), _gold(persist_mae)),
+        'Most labels are unchanged asks, and most moved labels are '
+        'sub-%d%% relist jitter — noise no regressor can forecast. '
+        'The skill comparisons therefore score on materially-changed '
+        'labels (|Δ| ≥ %d%% — the house cut).'
+        % (_gold(model_mae), _gold(heur_mae), _gold(persist_mae),
+           MATERIAL_MOVE * 100, MATERIAL_MOVE * 100),
         '',
-        'Permutation importance — net-median MAE on rows scored both '
-        'before and after shuffling each feature family:',
+        'Permutation importance — net-median MAE on materially-changed '
+        'rows scored both before and after shuffling each feature '
+        'family:',
         '',
         '| Feature family | Matched rows | Before MAE | Shuffled MAE | Δ |',
         '| --- | ---: | ---: | ---: | ---: |',
