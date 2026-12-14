@@ -169,22 +169,27 @@ function T.QuestReq(spellID)
 	if not (srcs and srcs[1]) then return nil end
 	local qname
 	for _, s in ipairs(srcs) do
-		if not (s.quest and s.questIds and s.questIds[1]) then
-			return nil
+		if s.kind ~= "quest" then
+			if not (s.quest and s.questIds and s.questIds[1]) then
+				return nil
+			end
+			if not qname then qname = s.quest end
 		end
-		if not qname then qname = s.quest end
 	end
+	if not qname then return nil end
 	local fn = (C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted)
 		or IsQuestFlaggedCompleted
 	local done
 	if fn then
 		local checked = false
 		for _, s in ipairs(srcs) do
-			for _, qid in ipairs(s.questIds) do
-				local ok, v = pcall(fn, qid)
-				if ok then
-					checked = true
-					if v then return qname, true end
+			if s.questIds then
+				for _, qid in ipairs(s.questIds) do
+					local ok, v = pcall(fn, qid)
+					if ok then
+						checked = true
+						if v then return qname, true end
+					end
 				end
 			end
 		end

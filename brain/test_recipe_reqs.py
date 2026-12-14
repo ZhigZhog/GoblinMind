@@ -245,7 +245,7 @@ def make_lua_env(runtime, ref, sources, bands):
             return edit
         end
     """)
-    subset_ids = ("10841", "18629", "18630", "7929", "7935", "8895", "12716", "3491", "14891")
+    subset_ids = ("10841", "18629", "18630", "7929", "7935", "8895", "12716", "3491", "14891", "10566")
     sub_src = {k: sources[k] for k in subset_ids if k in sources}
     sub_bnd = {k: bands[k] for k in subset_ids if k in bands}
     lua.execute(
@@ -446,6 +446,21 @@ def check_lua_runtime(runtime, ref):
     assert "learnable now" not in det_di_no_q, f"14891 falsely learnable without quest 4083: {det_di_no_q!r}"
     assert "Gloom'rel (after quest: The Spectral Chalice) — Blackrock Depths" in det_di_no_q, det_di_no_q
     assert "requires Mining (230) — learnable now" in det_di_done_q, det_di_done_q
+
+    # Wild Leather Boots (10566) has both kind="quest" and quest-gated trainer rows;
+    # kind="quest" must NOT bypass QuestReq before quest 2851/2858 is completed.
+    wl_q_no, wl_done_no, wl_q_yes, wl_done_yes = lua.eval("""
+        (function()
+            _DONE_QUESTS[2851] = nil
+            _DONE_QUESTS[2858] = nil
+            local q1, d1 = GM.Trade.QuestReq(10566)
+            _DONE_QUESTS[2851] = true
+            local q2, d2 = GM.Trade.QuestReq(10566)
+            return q1, d1, q2, d2
+        end)()
+    """)
+    assert wl_q_no == "Wild Leather Boots" and wl_done_no is False, (wl_q_no, wl_done_no)
+    assert wl_q_yes == "Wild Leather Boots" and wl_done_yes is True, (wl_q_yes, wl_done_yes)
 
     # 4. TradePlan.LevelPlan respects authoritative req=260 even with stale r.req=200
     # AND respects specialization gates (never picks unlearned Goblin Rocket Boots 8895
