@@ -24,6 +24,7 @@ Usage: python scripts/package-release.py <version> [<feed-or-AppData.lua>]
        addon and watcher are byte-identical to the full build.
 """
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -136,9 +137,24 @@ def main():
     missing_reports = [path for path in reports.values() if not os.path.isfile(path)]
     if missing_reports:
         sys.exit("Missing required release reports: " + ", ".join(missing_reports))
-    out = os.path.join(ROOT, "dist", f"GoblinMind-{args.version}.zip")
     addons = os.path.join(ROOT, "addons")
     model_src = args.models or _brain_src("ml_models.json")
+    # release naming: GoblinMind-<ver>-<Codename>V<model_v> when the
+    # shipped artifact carries both (1.1 convention); plain -<ver> for
+    # the stub or artifacts without a codename
+    artifact_tag = ""
+    if os.path.isfile(model_src):
+        try:
+            with open(model_src, encoding="utf-8") as f:
+                art = json.load(f)
+            tag = "".join(c for c in str(art.get("codename", ""))
+                          if c.isalnum()).title()
+            if tag and art.get("model_v"):
+                artifact_tag = f"-{tag}V{art['model_v']}"
+        except (OSError, ValueError):
+            pass
+    out = os.path.join(
+        ROOT, "dist", f"GoblinMind-{args.version}{artifact_tag}.zip")
     with tempfile.TemporaryDirectory() as staging:
         generated = os.path.join(staging, "Data.lua")
         models_path = None
