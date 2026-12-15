@@ -693,11 +693,6 @@ function GM.Inventory.RefreshOwned()
 			journaledSell[tx.x.auctionID] = true
 		end
 	end
-	-- invoice-absence is only evidence once the inbox has actually
-	-- been live this session — before that it's "not fetched", not
-	-- "collected"
-	local inboxLive = (GM.Inventory._inboxScans or 0) > 0
-		or GM.MailCount() > 0
 	local rowAids = {}
 	-- deposit truth for enum rows: a journaled post (or an
 	-- execute-time note) carries the real CalculateItemDeposit the
@@ -730,10 +725,23 @@ function GM.Inventory.RefreshOwned()
 		local inactive = info.status ~= nil and info.status ~= 0
 		if inactive then
 			if aid then rowAids[aid] = true end
+			-- a flagged row only claims a sale on positive evidence:
+			-- an aid-joined invoice (real or provisional) or a
+			-- journaled sell whose proceeds mail is still inbound.
+			-- Flag-only rows — Forever's expired/history leaks under
+			-- the same status≠0 — display nothing and count nothing:
+			-- each one rendered a ghost "Sold: incoming" pane row and
+			-- minted a phantom receivable sized to its whole ask until
+			-- the enum dropped it (the recurring r-spikes). A real
+			-- sale corroborates within a refresh or two — the delta
+			-- verdict journals it — or when its proceeds mail lands.
+			local mailInTransit = (info.timeLeftSeconds or 0) > 0
+			local evd = aid and (invAidNet[aid] or invAidTmp[aid]
+				or (journaledSell[aid] and mailInTransit))
 			-- carry the sold row for display: the MINE pane shows it
 			-- like Blizzard's Sold: prefix — proceeds amount + the
 			-- timeLeftSeconds countdown until the mail lands
-			if id then
+			if evd and id then
 				soldNow[#soldNow + 1] = {
 					itemID = id, qty = info.quantity or 1,
 					proceeds = info.buyoutAmount or info.buyout
@@ -756,7 +764,6 @@ function GM.Inventory.RefreshOwned()
 			local dupSold = aid and soldAidSeen[aid]
 			if aid then soldAidSeen[aid] = true end
 			if not dupSold then
-				local mailInTransit = (info.timeLeftSeconds or 0) > 0
 				if aid and invAidNet[aid] then
 					-- sold, invoice still uncollected — its net is
 					-- the exact receivable
@@ -767,8 +774,7 @@ function GM.Inventory.RefreshOwned()
 					invAidTmp[aid] = nil
 					rowPend[#rowPend + 1] = info.buyoutAmount
 						or info.buyout or info.bidAmount or 0
-				elseif not (aid and inboxLive and journaledSell[aid]
-					and not mailInTransit) then
+				elseif aid and journaledSell[aid] and mailInTransit then
 					rowPend[#rowPend + 1] = info.buyoutAmount
 						or info.buyout or info.bidAmount or 0
 				end

@@ -89,6 +89,13 @@ class LedgerReconcileTest(unittest.TestCase):
                         local freeAt = GM.db.budgetFree[1].t - start
                         if claim > 0 then
                             GM.AH.open = true
+                            -- the flagged row verifies a claim only on
+                            -- positive evidence — a journaled sell with
+                            -- the proceeds mail still inbound (inject the
+                            -- txn directly; Record would credit rcbl)
+                            local txns = GM.Ledger.TxFor()
+                            txns[#txns + 1] = { ty = "sell", i = 123, q = 1,
+                                u = claim, t = time(), x = { auctionID = 101 } }
                             ownedRows[1] = { auctionID = 101, itemID = 123, status = 1,
                                 buyoutAmount = claim, quantity = 1, timeLeftSeconds = 30 }
                             fire_event("OWNED_AUCTIONS_UPDATED")
@@ -243,6 +250,9 @@ class LedgerReconcileTest(unittest.TestCase):
                     local closed = GM.Ledger.Accounts().rcbl
                     inboxMoney = 0
                     GM.AH.open = true
+                    local txns = GM.Ledger.TxFor()
+                    txns[#txns + 1] = { ty = "sell", i = 123, q = 1,
+                        u = 40, t = time(), x = { auctionID = 102 } }
                     ownedRows[1] = { auctionID = 102, itemID = 123, status = 1,
                         buyoutAmount = 40, timeLeftSeconds = 60 }
                     fire_event("OWNED_AUCTIONS_UPDATED")
@@ -473,6 +483,9 @@ class LedgerReconcileTest(unittest.TestCase):
                     assert(ledger._ck == "Tester-Realm" and ledger.Accounts().rcbl == 250)
                     local migrated, trusted = ledger.RcblLive("Tester-Realm"),
                         ledger._rcblTrusted == true
+                    local txns = GM.Ledger.TxFor()
+                    txns[#txns + 1] = { ty = "sell", i = 123, q = 1,
+                        u = 250, t = time(), x = { auctionID = 101 } }
                     ownedRows[1] = { auctionID = 101, itemID = 123, quantity = 1,
                         buyoutAmount = 250, status = 1, timeLeftSeconds = 30 }
                     fire_event("OWNED_AUCTIONS_UPDATED")
@@ -481,6 +494,51 @@ class LedgerReconcileTest(unittest.TestCase):
                 """)
                 print(f"{label} migrated / reverified receivable: {got}", flush=True)
                 self.assertEqual(got, (0, False, 250, True))
+
+    def test_flag_only_rows_do_not_mint_receivables(self):
+        """Expired/history rows flag status~=0 exactly like real sales —
+        without an invoice join or a journaled sell they must count
+        nothing (the phantom-receivable gate)."""
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Inventory"), OWNED_SETUP)
+                got = lua.execute("""
+                    GM.AH.open = true
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { t = time() - 1, je = { rcbl = 0, ext = 0 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    -- flag-only row: whole-ask phantom until it drops
+                    ownedRows[1] = { auctionID = 201, itemID = 123, status = 1,
+                        buyoutAmount = 999, quantity = 200,
+                        timeLeftSeconds = 300 }
+                    fire_event("OWNED_AUCTIONS_UPDATED")
+                    _NOW.t = _NOW.t + 16
+                    fire_event("OWNED_AUCTIONS_UPDATED")
+                    _NOW.t = _NOW.t + 16
+                    run_due()
+                    local phantom = GM.Ledger.Accounts().rcbl
+                    -- same row + a journaled sale still in transit =
+                    -- corroborated — the real receivable (inject the
+                    -- txn; Record would credit rcbl itself)
+                    local txns = GM.Ledger.TxFor()
+                    txns[#txns + 1] = { ty = "sell", i = 123, q = 200,
+                        u = 999, t = time(), x = { auctionID = 201 } }
+                    fire_event("OWNED_AUCTIONS_UPDATED")
+                    _NOW.t = _NOW.t + 16
+                    run_due()
+                    local real = GM.Ledger.Accounts().rcbl
+                    -- collected (journal exists, countdown done):
+                    -- drops back out
+                    ownedRows[1].timeLeftSeconds = 0
+                    _NOW.t = _NOW.t + 20
+                    fire_event("OWNED_AUCTIONS_UPDATED")
+                    _NOW.t = _NOW.t + 16
+                    run_due()
+                    return phantom, real, GM.Ledger.Accounts().rcbl
+                """)
+                print(f"{label} flag-only / corroborated / settled: {got}", flush=True)
+                self.assertEqual(tuple(got), (0, 999, 0))
 
 
 if __name__ == "__main__":
