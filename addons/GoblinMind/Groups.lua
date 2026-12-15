@@ -181,9 +181,12 @@ end
 -- heal multi-membership: Assign strips an id from every other
 -- group, but SVs written before the strip can carry one id under
 -- several groups — ItemIndex resolves those nondeterministically.
--- First group wins in sorted-path order, Base Group always last
--- (its slot is the least intentional); the rebuild also folds
--- "123"/123 key dupes into the canonical numeric key.
+-- Deepest path wins — a subgroup's membership is more intentional
+-- than its ancestor's (op cascade resolves specific-over-general,
+-- so the surviving slot must be the specific one); alphabetical
+-- breaks sibling ties, Base Group always last (its slot is the
+-- least intentional). The rebuild also folds "123"/123 key dupes
+-- into the canonical numeric key.
 function GM.Groups.HealMembership()
 	local seen, paths = {}, {}
 	for p in pairs(GM.Groups.db.groups) do paths[#paths + 1] = p end
@@ -191,6 +194,9 @@ function GM.Groups.HealMembership()
 		if (a == "Base Group") ~= (b == "Base Group") then
 			return a ~= "Base Group"
 		end
+		local da, db = select(2, a:gsub("/", "")),
+			select(2, b:gsub("/", ""))
+		if da ~= db then return da > db end
 		return a < b
 	end)
 	for _, p in ipairs(paths) do
