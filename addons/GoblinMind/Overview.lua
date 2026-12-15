@@ -331,7 +331,7 @@ function OV.RefreshLog(vm)
 						or (e.ty == "cancel" or e.ty == "expire")
 							and " lost" or ""))
 				or ""
-			fs:SetText(format("%s  %s %s · %s%s%s%s",
+			fs:SetText(format("%s  %s %s · %s%s%s%s%s",
 				date("%H:%M", e.t),
 				e.ty == "sell" and GM.CC("pos") or
 					e.ty == "buy" and GM.CC("warn") or GM.CC("textDim"),
@@ -339,7 +339,8 @@ function OV.RefreshLog(vm)
 				TxName(e),
 				e.ty == "transfer" and (" " .. GM.Money(e.q))
 					or (" ×" .. e.q),
-				money and (" · " .. GM.Money(money)) or "", depTxt))
+				money and (" · " .. GM.Money(money)) or "", depTxt,
+				e.void and (GM.CC("textDim") .. " ·VOID|r") or ""))
 		end
 	end
 end
@@ -824,7 +825,8 @@ local function PaintJournalRow(r, e)
 	r[1]:SetText(date("%H:%M", e.t))
 	r[2]:SetText((e.ty == "sell" and GM.CC("pos") or
 		e.ty == "buy" and GM.CC("warn") or GM.CC("textDim"))
-		.. (TX_LABEL[e.ty] or e.ty) .. "|r")
+		.. (TX_LABEL[e.ty] or e.ty) .. "|r"
+		.. (e.void and (GM.CC("textDim") .. " ·VOID|r") or ""))
 	if e.ty == "transfer" then
 		r[3]:SetText(format("%s · %s", TxName(e), GM.Money(e.q)))
 	else
@@ -1432,12 +1434,13 @@ local function RefreshItem()
 		if e.i == id then
 			n = n + 1
 			if n <= #itP.txRows then
-				itP.txRows[n]:SetText(format("%s  %s%s ×%d%s",
+				itP.txRows[n]:SetText(format("%s  %s%s ×%d%s%s",
 					date("%b %d %H:%M", e.t),
 					e.ty == "sell" and GM.CC("pos") or
 						e.ty == "buy" and GM.CC("warn") or GM.CC("textDim"),
 					TX_LABEL[e.ty] or e.ty, e.q,
-					e.u and (" @ " .. GM.Money(e.u)) or ""))
+					e.u and (" @ " .. GM.Money(e.u)) or "",
+					e.void and (GM.CC("textDim") .. " ·VOID|r") or ""))
 			end
 		end
 	end

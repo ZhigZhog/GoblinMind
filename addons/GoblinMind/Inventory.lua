@@ -689,7 +689,7 @@ function GM.Inventory.RefreshOwned()
 	local txns = GM.Ledger and GM.Ledger.TxFor
 		and GM.Ledger.TxFor() or {}
 	for _, tx in ipairs(txns) do
-		if tx.ty == "sell" and tx.x and tx.x.auctionID then
+		if tx.ty == "sell" and not tx.void and tx.x and tx.x.auctionID then
 			journaledSell[tx.x.auctionID] = true
 		end
 	end
@@ -995,8 +995,6 @@ function GM.Inventory.RefreshOwned()
 				n = n - 1
 			end
 			if n > 0 then
-				local couldExpire = pl.e.tLeft
-					and (t - pl.e.at) >= pl.e.tLeft
 				for _ = 1, n do
 					if removedMarks[fp] then
 						-- the AuctionRemoved notification already said
@@ -1013,19 +1011,17 @@ function GM.Inventory.RefreshOwned()
 							qty = pl.e.qty, unit = unit,
 							auctionID = pl.e.aid or fp,
 							dep = pl.e.dep, nm = pl.e.name })
-					elseif couldExpire or expireMarks[fp] then
-						-- vanished on schedule without a cancel → expiry
+					else
+						-- vanished with NO sale evidence: on Forever an
+						-- expired lot drops pre-deadline looking identical
+						-- to a sale — the sold verdict minted phantom
+						-- revenue (rcbl + pnl + envelope income) the books
+						-- couldn't disprove. Book the honest resolution;
+						-- a real sale still journals its EXACT proceeds
+						-- when the invoice mail scans (TxnSeen dedups
+						-- sell-vs-sell, so nothing is double-counted).
 						GM.Ledger.Record("expire", { itemID = pl.e.itemID,
 							qty = pl.e.qty,
-							auctionID = pl.e.aid or fp,
-							dep = pl.e.dep, nm = pl.e.name })
-					else
-						-- buyout is per-item on Forever — sale proceeds
-						-- per unit are buyout minus the 5% AH cut
-						local unit = pl.e.buyout and pl.e.qty > 0
-							and math.floor(pl.e.buyout * 0.95) or nil
-						GM.Ledger.Record("sell", { itemID = pl.e.itemID,
-							qty = pl.e.qty, unit = unit,
 							auctionID = pl.e.aid or fp,
 							dep = pl.e.dep, nm = pl.e.name })
 					end

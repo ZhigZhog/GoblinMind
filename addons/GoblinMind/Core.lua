@@ -626,6 +626,47 @@ Cmd("crafttrace", function()
 	GM.Print("craft trace " .. (GM.Crafting.trace and "ON" or "OFF"))
 end, true)
 Cmd("owndump", function() GM.Inventory.DumpOwned() end, true)
+-- ledger repair: /goblin void lists the tail of the transaction
+-- stream with indices; /goblin void N voids record N — the row
+-- stays in the audit trail marked ·VOID but every sum, stat,
+-- envelope, and P&L surface recomputes without it
+Cmd("void", function(arg)
+	local txs = GM.Ledger.db and GM.Ledger.db.transactions or {}
+	local n = tonumber(arg)
+	if n then
+		local e = GM.Ledger.Void(n)
+		if e then
+			GM.Print(format("voided #%d: %s %s ×%s%s", n, e.ty or "?",
+				e.i and (GM.ItemName(e.i) or e.i) or "-",
+				tostring(e.q or "-"),
+				e.u and e.q and (" · " .. GM.Money(e.u * e.q)) or ""))
+		else
+			GM.Print("void: no record at #" .. tostring(n)
+				.. " (or already void)")
+		end
+		return
+	end
+	GM.Print("largest sells — /goblin void N voids a record:")
+	-- suspects surface by size: phantom sells read absurdly large
+	-- against real volume (the vanished-lot verdict's whole-ask book)
+	local idx = {}
+	for i, e in ipairs(txs) do
+		if e.ty == "sell" then idx[#idx + 1] = i end
+	end
+	table.sort(idx, function(a, b)
+		return (txs[a].u or 0) * (txs[a].q or 0)
+			> (txs[b].u or 0) * (txs[b].q or 0)
+	end)
+	for k = 1, math.min(12, #idx) do
+		local i, e = idx[k], txs[idx[k]]
+		GM.Print(format("#%d %s %-9s %s ×%s%s%s", i,
+			date("%m-%d %H:%M", e.t or 0), e.ty or "?",
+			e.i and (GM.ItemName(e.i) or e.i) or "-",
+			tostring(e.q or "-"),
+			e.u and e.q and (" · " .. GM.Money(e.u * e.q)) or "",
+			e.void and " ·VOID" or ""))
+	end
+end, true)
 Cmd("cancelprobe", function() GM.Inventory.CancelProbe() end, true)
 -- font health probe: a dead file reports zero glyph width — catches
 -- the first-run stall that blanked FONT_MED labels

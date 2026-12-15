@@ -540,6 +540,75 @@ class LedgerReconcileTest(unittest.TestCase):
                 print(f"{label} flag-only / corroborated / settled: {got}", flush=True)
                 self.assertEqual(tuple(got), (0, 999, 0))
 
+    def test_unverifiable_vanish_verdicts_expire_not_sell(self):
+        """A row that vanishes with no cancel/sold/expiry evidence must
+        book EXPIRE, not sell — Forever drops expired lots pre-deadline
+        looking identical to a sale, and the sold verdict minted phantom
+        revenue the books couldn't disprove (the 430g slug phantom)."""
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Inventory"), OWNED_SETUP)
+                got = lua.execute("""
+                    GM.AH.open = true
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {} } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    ownedRows[1] = { auctionID = 301, itemID = 123, status = 0,
+                        buyoutAmount = 500, quantity = 10,
+                        timeLeftSeconds = 40000 }
+                    fire_event("OWNED_AUCTIONS_UPDATED")
+                    _NOW.t = _NOW.t + 16
+                    ownedRows[1] = nil
+                    -- empty-read must SUSTAIN 15s before the cache may
+                    -- go empty (zero-result gate) — the first empty enum
+                    -- only arms it
+                    fire_event("OWNED_AUCTIONS_UPDATED")
+                    _NOW.t = _NOW.t + 16
+                    fire_event("OWNED_AUCTIONS_UPDATED")  -- cache empties,
+                    -- pendingLost registers fresh
+                    _NOW.t = _NOW.t + 16
+                    fire_event("OWNED_AUCTIONS_UPDATED")  -- 15s → verdict
+                    _NOW.t = _NOW.t + 2
+                    run_due()
+                    local txs = GM.Ledger.TxFor()
+                    local last = txs[#txs]
+                    return last and last.ty, GM.Ledger.Accounts().rcbl
+                """)
+                print(f"{label} unverifiable vanish verdict: {got}", flush=True)
+                self.assertEqual(tuple(got), ("expire", 0))
+
+    def test_void_unwinds_phantom_sell(self):
+        """Void marks the record, reverses the pnl leg (the account that
+        is never re-truthed), restores itemStats + paid basis, and drops
+        the row from cashflow — reconcile-owned legs stay in the audit
+        trail untouched."""
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core", "Ledger", "Inventory"), OWNED_SETUP)
+                got = lua.execute("""
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {} } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    GM.Ledger.Record("sell", { itemID = 10512, qty = 3200,
+                        unit = 1343, dep = 1280 })
+                    local txs = GM.Ledger.TxFor()
+                    local s = GM.Ledger.db.itemStats[10512]
+                    local pnl0 = GM.Ledger.Accounts().pnl
+                    local cf0 = GM.Ledger.Cashflow()
+                    local tx = GM.Ledger.Void(#txs)
+                    local cf1 = GM.Ledger.Cashflow()
+                    return tx.void, pnl0, GM.Ledger.Accounts().pnl,
+                        s.sellQ, s.sellT, cf0, cf1
+                """)
+                void, pnl0, pnl1, sellQ, sellT, cf0, cf1 = got
+                print(f"{label} void: pnl {pnl0}->{pnl1}, "
+                      f"sellQ={sellQ} sellT={sellT} cf {cf0}->{cf1}", flush=True)
+                self.assertTrue(void)
+                self.assertLess(pnl0, -4000000)   # fake profit booked
+                self.assertEqual(pnl1, 0)         # reversed onto ext
+                self.assertEqual(sellQ, 0)
+                self.assertEqual(sellT, 0)
+                self.assertGreater(cf0, 4000000)
+                self.assertEqual(cf1, 0)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
