@@ -2565,6 +2565,44 @@ def _split_fp_pref(p):
     return p.rsplit(':', 2)
 
 
+# mirror of AH.lua's BOOK_HEAL_T — books stamped before this were
+# written by the lot-total reader
+_BOOK_HEAL_T = 1797303600
+
+
+def _heal_book_rows(b):
+    """Drop stacked-lot rows from a pre-fix book: its own lots map
+    proves which iids were stacked (qty>1 fingerprints) — those rows'
+    mb/mbx/sup are lot totals, not unit prices. qty-1-only rows and
+    post-fix books (t >= _BOOK_HEAL_T) stay."""
+    its, lts = b.get('items'), b.get('lots')
+    if not its or not lts or (b.get('t') or 0) >= _BOOK_HEAL_T:
+        return
+    kill = set()
+    for fp in lts:
+        pref = _fp_pref(str(fp))
+        if pref.count(':') < 2:
+            continue
+        iid, qty, _u = _split_fp_pref(pref)
+        try:
+            if int(qty) > 1:
+                kill.add(str(iid))
+        except (TypeError, ValueError):
+            continue
+    if not kill:
+        return
+    for iid in list(its):
+        if str(iid) in kill or str(_iid_key(iid)) in kill:
+            its.pop(iid, None)
+    for fp in list(lts):
+        pref = _fp_pref(str(fp))
+        if pref.count(':') < 2:
+            continue
+        iid = _split_fp_pref(pref)[0]
+        if str(iid) in kill:
+            lts.pop(fp, None)
+
+
 def _iid_key(s):
     """book item key: plain ids normalize to int; 'v<id>:<sfx>:<lvl>'
     variant keys stay strings. Both survive the JSON emit unchanged
@@ -3298,6 +3336,17 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         for _s, _a in drop_acks_by_scope.items():
             folded.setdefault(_bcanon[_s], {}).update(_a)
         drop_acks_by_scope = folded
+    if market_snapshot is None:
+        # Stored-book heal, brain-side mirror of AH.lua's
+        # healBookRows: a book predating the lot-total fix proves its
+        # poisoned rows itself (any iid with a qty>1 fingerprint
+        # recorded lot totals as per-unit). Dropping here keeps stale
+        # books from re-injecting inflated rows into history, delta
+        # sales, uploads, and the merge until the addon's own heal
+        # drops them from the SV on next load.
+        for _bs in books_by_scope.values():
+            for _b in _bs:
+                _heal_book_rows(_b)
     if not for_release:
         # push each scope's newest local book upstream — remote-flagged
         # (pulled) entries skip themselves inside
