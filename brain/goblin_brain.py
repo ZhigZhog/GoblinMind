@@ -3495,6 +3495,14 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         vendor_buy_tbl = {}
     realms = {}
     lots_by_scope, uc_pool_by_scope = {}, {}
+    # scope-health: silent thinning reads downstream as "no data" —
+    # ship per-scope coverage counts + a warn flag so the client can
+    # say "book thin, rescan" instead of looking empty. Prior-emit
+    # counts persist in api_state for the shrink signal.
+    emit_health = market_snapshot is None and not for_release
+    prev_scope_items = (_load_api_state().get('scope_items') or {}
+                        if emit_health else {})
+    scope_item_counts = {}
     for scope, books in books_by_scope.items():
         # newest book per item defines the current listing picture
         latest, observed_at, latest_t = {}, {}, 0
@@ -3598,14 +3606,18 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         # output, not data. observed_at stamps the newest SAMPLE, so
         # the value-model's MAX_BOOK_AGE gate still kills predictions
         # on a stale series honestly.
+        live_known = 0
         if market_snapshot is None:
             for _iid, _recs in model_history.items():
-                iid = _iid_key(_iid)
-                if iid in items:
-                    continue
                 samples = [(r[0], r[1]) for r in _recs
                            if len(r) > 1 and r[0] and r[1]
                            and now - r[0] < HIST_KEEP]
+                if not samples:
+                    continue
+                live_known += 1
+                iid = _iid_key(_iid)
+                if iid in items:
+                    continue
                 p = _market_value(samples, now)
                 if not p:
                     continue
@@ -3719,6 +3731,36 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             or None,
             'generated': int(now),
         }
+        if emit_health:
+            n_items = len(merged)
+            n_obs = len(latest)          # observed in a current book
+            n_est = sum(1 for _e in merged.values() if _e.get('est'))
+            prev = prev_scope_items.get(scope) or {}
+            prev_o = prev.get('o')
+            # observed shrink — not emitted-row shrink: the coverage
+            # fill est-fills dropped items, which masks a collapsed
+            # book in `i` while `o` still tells the truth
+            shrink = (n_obs / prev_o if prev_o else None)
+            warn = 0
+            # thin: under half of what history knows is on the wall now
+            if live_known >= 30 and n_obs < live_known * 0.5:
+                warn |= 1
+            # shrank: live coverage <60% of the last emit's
+            if prev_o and prev_o >= 50 and shrink < 0.6:
+                warn |= 2
+            realms[scope]['health'] = {
+                'i': n_items, 'o': n_obs, 'e': n_est, 'k': live_known,
+                's': shrink, 'w': warn,
+            }
+            scope_item_counts[scope] = {'i': n_items, 'o': n_obs}
+            if warn:
+                LOG.warning('scope %s thin — %d observed / %d known '
+                            '(%d est-filled), emit %s%s — rescan advised',
+                            scope, n_obs, live_known, n_est,
+                            f'{n_items} items'
+                            + (f' ({shrink:.0%} of last)' if shrink
+                               else ''),
+                            '!' if warn & 2 else '')
         # crowd drop stats ride the scope's remote books — newest
         # drops-carrying book wins
         for b in sorted(books, key=lambda x: x.get('t') or 0):
@@ -3805,6 +3847,9 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                         {'i': c['iid'], 'q': c['qty'], 'c': c['cost'],
                          'e': c['ev'], 'u': c['uc'], 'r': c['rank']}
                         for c in solver.solve(plan, budget)]}
+
+    if scope_item_counts:
+        _api_put({'scope_items': scope_item_counts}, 'scope_items')
 
     # flat top-level mirror of the primary scope — keeps pre-realm
     # consumers working (largest scope wins)

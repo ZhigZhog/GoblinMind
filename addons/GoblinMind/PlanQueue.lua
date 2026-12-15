@@ -1985,6 +1985,7 @@ local function Data()
 		stepIndex = PQ.stepIndex,
 		pendingConfirm = GM.AH.pendingConfirm,
 		lossConfirm = PQ.lossConfirm,
+		health = GM.ScopeHealth and GM.ScopeHealth(),
 	}
 	-- home mode paints different panels — skip the plan vm
 	if ui and ui.home and PQ.homeMode then return vm end
@@ -2150,6 +2151,18 @@ function PQ.Refresh(vm)
 		if sync then tinsert(parts, "sync " .. sync) end
 	end
 	if region then tinsert(parts, "rgn " .. region) end
+	-- scope-health chip: the emit's own coverage verdict. A thin or
+	-- shrinking book is silent data decay — the chip names it and
+	-- FULL SCAN is the fix
+	local h = vm.health
+	if h and h.w and h.w > 0 then
+		-- bit 1 = coverage thin (more actionable: rescan) — it wins
+		-- over bit 2 (emit shrank) when both fire
+		local chip = (h.w % 2 == 1)
+			and format("book thin %d%%", h.k > 0 and (h.o / h.k * 100) or 0)
+			or "emit shrank"
+		tinsert(parts, GM.CC("warn") .. chip .. "|r")
+	end
 	local dbTxt = table.concat(parts, " ")
 	local bAge = vm.bookAge
 	local bookTxt = ""

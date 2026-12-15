@@ -1467,6 +1467,16 @@ function GM.DataAgeFor(scope)
 	if t then return time() - t end
 end
 
+-- Emit-shipped scope coverage: {i, o, e, k, s, w} = items emitted,
+-- observed on the wall now, est-filled, history-known, shrink vs the
+-- last emit, warn bitmask (1 = thin coverage, 2 = emit shrank).
+-- nil on old emits (the field postdates the ship boundary).
+function GM.ScopeHealth(scope)
+	local db = GoblinMindDB
+	local r = db and db.realms and db.realms[scope or GM.Scope()]
+	return r and r.health
+end
+
 -- Universal source pipeline: the emitted row is the base, but
 -- OBSERVATION fields (mb/mbx/sup/n — things the AH reported, not
 -- model outputs) get overlaid from fresher local sources: the live

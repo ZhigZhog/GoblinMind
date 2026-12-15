@@ -46,6 +46,9 @@ end
 -- key, and per fingerprint cap at the cached listing count (identical
 -- stacks share one fp — twins may each record, ghosts may not)
 local cancelLedger = {} -- [key] = {count, cap, t}
+-- scope-health nudge dedup: the emit's coverage verdict prints once
+-- per scope per session, at the house whose book is thin
+local healthWarned = {}
 
 local function RefreshUIs()
 	GM.View.Refresh("planner")
@@ -225,6 +228,25 @@ f:SetScript("OnEvent", function(_, event, ...)
 		-- a neutral house loads "-Neutral" data, faction stays clean
 		GM.AH.neutralHouse = GM.AH.IsNeutralHouse()
 		GM.AH.RestoreBook()
+		-- scope-health nudge: the emit flags thinning coverage — say
+		-- it once per scope per session so "no data" reads as "thin
+		-- book, rescan" instead of a broken pipeline
+		local health = GM.ScopeHealth and GM.ScopeHealth()
+		local scope = GM.Scope()
+		if health and health.w and health.w > 0
+			and scope and not healthWarned[scope] then
+			healthWarned[scope] = true
+			local house = (scope:match("%-([A-Za-z]+)$") or "?"):lower()
+			if health.w % 2 == 1 then
+				GM.Print(GM.CC("warn") .. format(
+					"%s book thin — %d observed of %d known; FULL SCAN advised|r",
+					house, health.o or 0, health.k or 0))
+			else
+				GM.Print(GM.CC("warn") .. format(
+					"%s emit shrank to %d%% of last (%d items) — feed or scan trouble|r",
+					house, (health.s or 0) * 100, health.i or 0))
+			end
+		end
 		-- follow the Blizzard AH window like a normal panel
 		GM.PlanQueue.Show()
 		-- auto-scan only when no book exists or it's a day old — full
