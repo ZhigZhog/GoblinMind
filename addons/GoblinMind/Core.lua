@@ -626,6 +626,28 @@ Cmd("crafttrace", function()
 	GM.Print("craft trace " .. (GM.Crafting.trace and "ON" or "OFF"))
 end, true)
 Cmd("owndump", function() GM.Inventory.DumpOwned() end, true)
+-- teach the house detector about a custom AH: /goblin ahfaction
+-- neutral|faction at the open window stamps this subzone's verdict —
+-- learned entries outrank the fac/name/subzone heuristics
+Cmd("ahfaction", function(arg)
+	local sub = GetSubZoneText and GetSubZoneText()
+	if not (GM.AH.open and sub and sub ~= "") then
+		GM.Print("open the auction house first")
+		return
+	end
+	local want = arg and arg:lower()
+	if want ~= "neutral" and want ~= "faction" then
+		GM.Print("usage: /goblin ahfaction neutral|faction"
+			.. " — teaching the " .. sub .. " house")
+		return
+	end
+	GM.db.ahHouses = GM.db.ahHouses or {}
+	GM.db.ahHouses[sub] = want == "neutral"
+	GM.AH.neutralHouse = GM.AH.IsNeutralHouse()
+	GM.AH.RestoreBook()
+	GM.Print(format("%s house learned as %s", sub,
+		GM.AH.neutralHouse and "NEUTRAL" or "faction"))
+end, true)
 -- ledger repair: /goblin void lists the tail of the transaction
 -- stream with indices; /goblin void N voids record N — the row
 -- stays in the audit trail marked ·VOID but every sum, stat,

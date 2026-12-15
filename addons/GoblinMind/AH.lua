@@ -164,6 +164,7 @@ local NEUTRAL_SUBZONES = {
 	["Gadgetzan"] = true,
 	["Booty Bay"] = true,
 	["Everlook"] = true,
+	["Riverlands"] = true,    -- Forever custom zone's goblin house
 }
 local HOUSE_UNITS = { "npc", "target", "mouseover" }
 local function HouseProbe()
@@ -183,6 +184,15 @@ end
 function GM.AH.IsNeutralHouse()
 	local probe = HouseProbe()
 	if GM.db then GM.db.ahHouseProbe = probe end
+	-- a taught verdict outranks every heuristic: custom-server
+	-- houses (the Riverlands' auctioneer) can't be enumerated ahead
+	-- of time — /goblin ahfaction neutral|faction teaches the map
+	local learned = GM.db and GM.db.ahHouses
+		and probe.sub and GM.db.ahHouses[probe.sub]
+	if learned ~= nil then
+		probe.hit = "learned"
+		return learned
+	end
 	-- faction group on the interact unit: anything that isn't
 	-- Alliance/Horde is a neutral house
 	local npc = probe.npc
