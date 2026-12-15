@@ -28,8 +28,12 @@ local FOOTER_DEFAULT = "drag items to assign · Enter saves · Esc discards"
 -- catalogue (click assigns to the selected group, drop items
 -- anywhere to add).
 
-local WIN_W, WIN_H = 860, 640
+local WIN_W, WIN_H = 980, 640
 local TREE_ROWS, LIST_ROWS = 22, 20
+-- col A width — group paths clip hard at 186 once the op badge
+-- reserves its right edge; the badge sizes to its own text so the
+-- name keeps every px the op doesn't need
+local TREE_W = 290
 
 -- placeholder text the compare sites need identical — one localized
 -- constant, not five driftable literals
@@ -118,7 +122,7 @@ local function BuildUI()
 	items:SetPoint("BOTTOMRIGHT", -10, 30)
 
 	-- col A: group tree + management
-	local treeP = W.ColPanel(items, 0, 186, "GROUPS", 0, 0)
+	local treeP = W.ColPanel(items, 0, TREE_W, "GROUPS", 0, 0)
 	local treeT = treeP.titleFs
 	ui.treePanel = treeP
 	treeP:EnableMouseWheel(true)
@@ -128,7 +132,7 @@ local function BuildUI()
 	end)
 	ui.treeRows = {}
 	local function MakeTreeRow(i)
-		local row = W.RowButton(treeP, { w = 172, h = 18, highlight = true })
+		local row = W.RowButton(treeP, { w = TREE_W - 14, h = 18, highlight = true })
 		row:SetPoint("TOPLEFT", 6, -22 - (i - 1) * 20)
 		row.gmTreeRow = true
 		-- real expander (was a decorative ▼ in the row text — it
@@ -211,7 +215,7 @@ local function BuildUI()
 	end
 	ui.MakeTreeRow = MakeTreeRow
 	for i = 1, TREE_ROWS do MakeTreeRow(i) end
-	ui.newBox = W.Edit(treeP, { w = 172, h = 20, mode = "mark",
+	ui.newBox = W.Edit(treeP, { w = TREE_W - 14, h = 20, mode = "mark",
 		raw = true, hint = NEWG_LBL, focusPlaceholder = true, onEscape = GU.Refresh })
 	ui.newBox:SetPoint("BOTTOMLEFT", 6, 52)
 	local addG = Btn(treeP, "+", 18, 18)
@@ -276,7 +280,7 @@ local function BuildUI()
 	ui.protBtn = protG
 
 	-- col B: members of selected group — also a drop target
-	local memP, memT, memRows, memMake = ListPanel(items, 194, 320, "ITEMS IN GROUP",
+	local memP, memT, memRows, memMake = ListPanel(items, TREE_W + 8, 320, "ITEMS IN GROUP",
 		function(_, d)
 			ui.memOff = math.max(0, ui.memOff - d * 2)
 			GU.RefreshMembers()
@@ -321,7 +325,7 @@ local function BuildUI()
 	end)
 
 	-- col C: catalogue — search + click to assign
-	local catP, catT, catRows, catMake = ListPanel(items, 522, 320, "CATALOGUE",
+	local catP, catT, catRows, catMake = ListPanel(items, TREE_W + 336, 324, "CATALOGUE",
 		function(_, d)
 			ui.catOff = math.max(0, ui.catOff - d * 2)
 			GU.RefreshCatalogue(true)
@@ -655,15 +659,22 @@ function GU.RefreshTree(vm)
 				ui.collapsed[g.path] and "▶" or "▼")
 			row.text:ClearAllPoints()
 			row.text:SetPoint("LEFT", indent + 14, 0)
-			row.text:SetWidth(172 - indent - 14 - 64)
 			local marker = g.depth > 1
 				and (GM.CC("secondary") .. "· |r") or ""
 			row.text:SetText(marker .. g.leaf
 				.. GM.CC("secondary") .. "  " .. g.n .. "|r")
+			-- badge takes only the px its op name actually renders —
+			-- deep-indented rows keep their name width
 			local opName, opAt = GM.Groups.OpSource(g.path, "auctioning")
 			row.op:SetText(opName or "")
 			row.op:SetTextColor(GM.RGB(
 				opAt == g.path and "accent" or "textDim"))
+			local bw = opName
+				and (row.op.GetStringWidth
+					and min(70, math.ceil(row.op:GetStringWidth()) + 2)
+					or min(70, #opName * 4)) or 0
+			row.op:SetWidth(bw)
+			row.text:SetWidth(TREE_W - 14 - indent - 14 - bw - 6)
 			row.text:SetTextColor(GM.RGB(
 				g.path == ui.editPath and "accent"
 					or TREE_DEPTH_COLOR[min(g.depth, #TREE_DEPTH_COLOR)]))
