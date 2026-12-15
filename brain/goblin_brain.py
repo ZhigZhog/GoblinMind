@@ -3566,7 +3566,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         same_faction = tsm_faction and \
             scope.rsplit('-', 1)[-1] == tsm_faction
         tsm_scope_items = (latest if market_snapshot is not None
-                           else tsm_main if same_faction else {})
+                           else (tsm_main or {}) if same_faction else {})
         if tsm_scope_items and market_snapshot is None:
             tsm_consumed.add(realm)
         tsm_asof = (latest_t if market_snapshot is not None
@@ -3589,6 +3589,35 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 uc_pool[1] += _n
         lots_by_scope[scope] = scope_lots
         uc_pool_by_scope[scope] = uc_pool
+        # Coverage fill ("regress with the AI"): a dropped replicate
+        # collect leaves traded items out of every current book — they
+        # would emit no row at all, which reads downstream as "no
+        # market". Items with a recorded series regress a row from it:
+        # p/mkt/hist/recent only — listing fields stay absent (nothing
+        # was OBSERVED this scan) and est tags the row as regression
+        # output, not data. observed_at stamps the newest SAMPLE, so
+        # the value-model's MAX_BOOK_AGE gate still kills predictions
+        # on a stale series honestly.
+        if market_snapshot is None:
+            for _iid, _recs in model_history.items():
+                iid = _iid_key(_iid)
+                if iid in items:
+                    continue
+                samples = [(r[0], r[1]) for r in _recs
+                           if len(r) > 1 and r[0] and r[1]
+                           and now - r[0] < HIST_KEEP]
+                p = _market_value(samples, now)
+                if not p:
+                    continue
+                items[iid] = {
+                    'p': p, 'mkt': p,
+                    'hist': _median([pr for _, pr in samples if pr]),
+                    'recent': _market_value(
+                        [(t, pr) for t, pr in samples
+                         if now - t <= 3 * 86400], now),
+                    'est': 1,
+                }
+                observed_at[iid] = max(r[0] for r in samples)
         calibration = (predictor.refresh(now, model_history, vendor_inf or None,
                                          drop_sources or None, tsm_scope_items, tsm_asof)
                        if predictor and predictor.scope == model_scope else None)
@@ -3606,7 +3635,11 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 records = [r for r in records if r and 0 < r[0] <= observed]
                 if records:
                     observed = max(r[0] for r in records)
-            expected = (observed, _history_price(latest[iid]), e.get('sup'))
+            # coverage-filled rows have no live observation to match —
+            # expected=None lets the model regress the newest HISTORY
+            # sample instead of asserting it equals a live row
+            expected = ((observed, _history_price(latest[iid]),
+                         e.get('sup')) if iid in latest else None)
             m = dict(prior)
             # feed demoted to coverage-filler: a book row is the market
             # of record for every field it produces — the old freshness
@@ -3617,7 +3650,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             # check on the value-model prediction
             anchor = m.get('mkt') or m.get('hist')
             for k in ('mbx', 'mbx2', 'n', 'mb', 'sup', 'p', 'mkt', 'vel', 'velSource',
-                      'hist', 'recent', 'rsale', 'rsalep'):
+                      'hist', 'recent', 'rsale', 'rsalep', 'est'):
                 if e.get(k) is not None:
                     m[k] = e[k]
             # the merged row rides under the same observed-wall bound —

@@ -1427,6 +1427,7 @@ function GM.AH.FullScan()
 	GM.PlanQueue.ScanStatus(msg)
 	if GM.Shopping and GM.Shopping.Status then GM.Shopping.Status(msg) end
 	local prevT = GM.AH.bookT
+	GM.AH.repRetry = 0 -- fresh retry budget per scan
 	GM.AH.wantBook = true
 	-- this client fires no completion event for replicate scans (neither
 	-- REPLICATE_ITEM_LIST_UPDATE nor the legacy name) — poll the buffer
@@ -1831,6 +1832,38 @@ function GM.AH.CollectBook()
 	local function Finish()
 		GM.AH.collecting = nil
 		GM.AH.wantBook = nil
+		-- a collect that comes back materially SMALLER than the book it
+		-- replaces is a dropped-stream signature, not the market
+		-- shrinking — the server trickles the buffer and the stable
+		-- window can fire inside a pause. Give the buffer one beat:
+		-- if rows kept landing, re-collect the fuller snapshot; if
+		-- flat, publish the partial anyway (the emit's coverage fill
+		-- regresses the holes from history — a stale estimate beats a
+		-- blank market)
+		local prevN = 0
+		for _ in pairs(GM.AH.book or {}) do prevN = prevN + 1 end
+		local newN = 0
+		for _ in pairs(book) do newN = newN + 1 end
+		if newN < prevN * 0.6 and prevN >= 100
+			and (GM.AH.repRetry or 0) < 1 then
+			GM.AH.repRetry = 1
+			GM.AH.collecting = true -- keep FullScan's "already running" guard
+			GM.PlanQueue.ScanStatus(GM.CC("warn") .. format(
+				"scan looks partial — %d items vs %d, re-checking…|r",
+				newN, prevN))
+			GM.Time.After(8, function()
+				GM.AH.collecting = nil
+				local nOk, nNow = pcall(C_AuctionHouse.GetNumReplicateItems)
+				nNow = (nOk and nNow) or 0
+				if GM.AH.open and nNow > n then
+					GM.AH.CollectBook()
+				elseif GM.AH.open then
+					Finish() -- stream really ended — publish the partial
+				end
+			end)
+			return
+		end
+		GM.AH.repRetry = 0
 		local scanT = time()
 		local prevBook, prevLots, prevT, items
 		local keys = GM.Mesh and GM.Mesh.OnBook and {}
