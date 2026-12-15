@@ -137,14 +137,23 @@ function A.PriceFor(aOps, itemID, normal, cheapest, baitUnit)
 	return unit
 end
 
+-- the price a post references: op normal, else the model market,
+-- else the observed non-own ask — a book-only market (a fresh
+-- neutral scope ships asks but no p/mkt yet) still posts against
+-- the live wall instead of dying on "no price"
+local function NormalRef(aOps, id)
+	return GM.Groups.EvalOp(aOps, "normal", id)
+		or GM.Price("dbmarket", id)
+		or A.MarketCheapest(id)
+end
+
 -- the post scan's per-item price: group normal (dbmarket fallback)
 -- run through PriceFor against the cheapest honest ask. One decision
 -- for every post producer — scan rows price it at scan time, emitted
 -- post steps (level plans) re-run it at the click.
 function A.PostUnit(id, cheapest, baitUnit)
 	local aOps = GM.Groups.GetOps(id, "auctioning")
-	local normal = GM.Groups.EvalOp(aOps, "normal", id)
-		or GM.Price("dbmarket", id)
+	local normal = NormalRef(aOps, id)
 	local unit, why = A.PriceFor(aOps, id, normal, cheapest, baitUnit)
 	return unit, why, aOps
 end
@@ -242,9 +251,8 @@ end
 -- fresh (<300s). Returns unit or nil,reason + the inputs for display.
 function A.PreviewPost(id)
 	local aOps = GM.Groups.GetOps(id, "auctioning")
-	if not GM.Price("dbmarket", id) then return nil, "no price" end
-	local normal = GM.Groups.EvalOp(aOps, "normal", id)
-		or GM.Price("dbmarket", id)
+	local normal = NormalRef(aOps, id)
+	if not normal then return nil, "no price" end
 	-- cheapest non-ours through the resolver: live book when it's the
 	-- freshest source, mesh beacon when newer, emitted row otherwise —
 	-- never a stale scan over a fresher feed
@@ -298,7 +306,7 @@ function A.PostScan(only)
 			-- are ignored, not merely confirmed — a post scan should
 			-- never plan things that shouldn't be on the AH
 			skipped[id] = "protected"
-		elseif not GM.Price("dbmarket", id) then
+		elseif not (GM.Price("dbmarket", id) or A.MarketCheapest(id)) then
 			skipped[id] = "no price"
 		else
 			tinsert(items, { id = id, qty = e.total, stacks = e.stacks })

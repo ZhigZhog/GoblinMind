@@ -244,6 +244,24 @@ PQ.plan = { mode = "postscan", steps = { { kind = "post", itemID = id,
 PQ.stepIndex = 1
 PQ.ExecuteNext()
 check("scan post steps keep their scan-time unit", table.concat(posts, ","), "1@65")
+
+-- a book-only market (fresh neutral scope — asks but no p/mkt yet)
+-- posts against the observed wall instead of dying "no price"
+start(1)
+PRICE[id], OPS.undercut, BOOK_LIVE = nil, 1, true
+GM.AH.book[id] = { mbx = 60 }
+PQ.ExecuteNext()
+check("book-only market: posts under the live wall",
+	table.concat(posts, ","), "1@59")
+
+-- no model AND no observed ask: still nothing to price against —
+-- the step stays armed rather than dumping at the emit-time unit
+start(1)
+PRICE[id], BOOK_LIVE = nil, false
+GM.AH.book[id] = nil
+PQ.ExecuteNext()
+check("fully dataless market: nothing posts, step stays armed",
+	#posts .. "; " .. PQ.stepIndex, "0; 2")
 '''
 
 
