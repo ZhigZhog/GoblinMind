@@ -361,7 +361,11 @@ function lib:NewWidgetBackend(host)
 		end)
 		frame:HookScript("OnHide", function(self)
 			local tip = bindings[layer]
-			if tip.hideOnHide and tip.hide then tip.hide(self) end
+			-- a hint anchored to a hidden frame is orphaned — the
+			-- OnLeave that would dismiss it can't fire while hidden,
+			-- so it pins on screen forever. Hide on parent-hide unless
+			-- the caller explicitly opted out.
+			if tip.hideOnHide ~= false and tip.hide then tip.hide(self) end
 		end)
 	end
 

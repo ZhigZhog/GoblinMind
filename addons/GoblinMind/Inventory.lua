@@ -531,6 +531,8 @@ end
 -- rehydrate at login — ownedPrimed deliberately stays FALSE: a stale
 -- snapshot must never feed post/sell ledger deltas; the first live
 -- refresh re-primes cleanly
+local PruneBids -- defined with the bids machinery below; LoadOwned
+                -- sweeps rehydrated rows against the wall clock too
 local ownedLoaded = false -- the ATTEMPT ran — PostedValue is honest
 function GM.Inventory.OwnedLoaded() return ownedLoaded end
 local function LoadOwned()
@@ -589,6 +591,10 @@ local function LoadOwned()
 		end)
 	end
 	for aid, b in pairs(snap.bids or {}) do bids[aid] = b end
+	-- rehydrated bid rows resolve against the wall clock too — a
+	-- terminal row that aged out while offline must not re-paint
+	-- the pane on every login
+	PruneBids(time())
 	SetOwnedAuctions(auctionCache)
 	lastOwnedAt = snap.at
 end
@@ -1187,6 +1193,7 @@ function GM.Inventory.RefreshBids()
 	if not (C_AuctionHouse and GM.AH.open) then return end
 	local me = UnitGUID and UnitGUID("player")
 	local t = time()
+	PruneBids(t)
 	for aid, b in pairs(bids) do
 		if b.status == "winning" or b.status == "outbid" then
 			local info = BidInfoByID(aid)
@@ -1200,12 +1207,42 @@ function GM.Inventory.RefreshBids()
 				-- vanished without a terminal notification: sold to us
 				-- surfaces as AuctionWon; silent removal = expired/outbid.
 				-- Same time gate as the owned snapshot — a throttled
-				-- enum can drop a live bid for one pass
+				-- enum can drop a live bid for one pass. Winning rows
+				-- resolve the same way — the old outbid-only gate left a
+				-- winning bid that vanished stranded as "winning" forever
 				b.goneAt = b.goneAt or t
-				if t - b.goneAt >= 15 and b.status == "outbid" then
+				if t - b.goneAt >= 15 then
 					b.status = "lost"
+					b.resolvedAt = t
 				end
 			end
+		end
+	end
+end
+
+-- bids rot: the pane wants actionable rows (outbid → rebid, winning →
+-- wait). Terminal rows are context for mail that already resolved —
+-- past a day they're dead weight in the pane and the persisted
+-- snapshot alike. Non-terminal rows whose deadline elapsed while
+-- unwatched resolved silently: 'gone' is the honest verdict (the mail
+-- owns whether it was a win) — and a row older than the longest
+-- possible auction can never come back.
+local BID_TERM_TTL = 86400
+local BID_MAX_AGE = 3 * 86400
+PruneBids = function(t)
+	for aid, b in pairs(bids) do
+		if b.status == "won" or b.status == "lost"
+			or b.status == "gone" then
+			if t - (b.wonAt or b.resolvedAt or b.at or 0) > BID_TERM_TTL then
+				bids[aid] = nil
+			end
+		elseif b.goneAt and t - b.goneAt >= 15 then
+			b.status = "lost"
+			b.resolvedAt = t
+		elseif (b.tl and b.at and t - b.at >= b.tl)
+			or t - (b.at or 0) > BID_MAX_AGE then
+			b.status = "gone"
+			b.resolvedAt = t
 		end
 	end
 end
