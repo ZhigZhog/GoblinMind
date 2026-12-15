@@ -149,14 +149,22 @@ function GM.History.Snapshot()
 			else
 				-- foreign scope: its own emitted row via the X.A read
 				-- layer; supply tail from ITS stored book, never the
-				-- live one
+				-- live one. A young scope emits wall-only rows —
+				-- mbx/mb carry the market read until p/mkt warm up.
 				local e = GM.ItemEntryFor
 					and GM.ItemEntryFor(set.scope, id)
-				p = e and (e.p or e.mkt)
+				p = e and (e.p or e.mkt or e.mbx or e.mb)
 				local sb = GM.db and GM.db.books
 					and GM.db.books[set.scope]
 				b = sb and sb.items
 					and (sb.items[id] or sb.items[tostring(id)])
+			end
+			-- no model price yet? the observed wall IS the series on
+			-- a young market — the same read NormalRef posts against.
+			-- (-1 is the "no second rung" sentinel, not a price.)
+			if not p and b then
+				p = (b.mbx and b.mbx > 0 and b.mbx)
+					or (b.mb and b.mb > 0 and b.mb)
 			end
 			if p then
 				local tail = b and ("." .. (b.sup or 0) .. "." .. (b.n or 0))
