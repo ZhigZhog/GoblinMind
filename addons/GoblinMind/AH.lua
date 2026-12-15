@@ -1291,6 +1291,50 @@ function GM.AH.SaveBook(items)
 	GM.db.book = nil
 end
 
+-- Stored-book heal for the lot-total reader bug: pre-fix scans
+-- recorded whole-lot prices as per-unit, so every stacked lot wrote
+-- an inflated mb/mbx into items and an inflated unit into lots
+-- fingerprints. A book predating the fix (s.t < BOOK_HEAL_T) proves
+-- its own poisoned rows — any iid whose lots map carries a qty>1
+-- fingerprint was stacked, so its price fields are lot totals, not
+-- unit prices. Those rows + fps drop; qty-1-only rows (recorded
+-- correctly) and post-fix books stay. Idempotent: the dropped rows
+-- can only return via a new scan, which also rewrites s.t.
+local BOOK_HEAL_T = 1797303600 -- 2026-12-14 ~21:40 — the fix's ship time
+
+local function healBookRows(s)
+	if not (s and s.items) or (s.t or 0) >= BOOK_HEAL_T then return end
+	local lots = s.lots
+	if not lots then return end
+	local kill = {}
+	for fp in pairs(lots) do
+		local a, b, c, d = strsplit(":", fp)
+		local qty, key
+		if fp:sub(1, 1) == "v" then
+			qty, key = tonumber(d), a .. ":" .. b .. ":" .. c
+		else
+			qty, key = tonumber(b), a
+		end
+		if qty and qty > 1 then kill[key] = true end
+	end
+	if not next(kill) then return end
+	local n = 0
+	for key in pairs(kill) do
+		local nk = tonumber(key)
+		if s.items[key] then s.items[key] = nil; n = n + 1
+		elseif nk and s.items[nk] then s.items[nk] = nil; n = n + 1 end
+	end
+	for fp in pairs(lots) do
+		local a, b, c = strsplit(":", fp)
+		local key = (fp:sub(1, 1) == "v") and (a .. ":" .. b .. ":" .. c) or a
+		if kill[key] then lots[fp] = nil end
+	end
+	if n > 0 and GM.Print then
+		GM.Print("book healed: " .. n .. " stacked-lot rows dropped"
+			.. (s.scope and (" in " .. s.scope) or ""))
+	end
+end
+
 function GM.AH.RestoreBook()
 	if GM.db and GM.db.books then
 		-- anonymous-realm orphans (the dark-API window wrote
@@ -1299,7 +1343,9 @@ function GM.AH.RestoreBook()
 		GM.CanonicalizeScopes(GM.db.books, function(a, b)
 			return ((a and a.t or 0) >= (b and b.t or 0)) and a or b
 		end)
+		for _, s in pairs(GM.db.books) do healBookRows(s) end
 	end
+	if GM.db and GM.db.book then healBookRows(GM.db.book) end
 	local s = GM.db and (
 		(GM.db.books and GM.db.books[GM.Scope()])
 		or GM.db.book) -- legacy flat book: no scope = accept once

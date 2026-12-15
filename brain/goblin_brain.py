@@ -1485,6 +1485,11 @@ def _market_value(samples, now):
 
 
 def _history_price(row):
+    # api-book rows store the ask CEILING in mbx (it feeds _obs_wall's
+    # cap) — their price is the floor, mb. Addon rows use mbx as the
+    # cheapest non-own ask, which IS the price.
+    if row.get('api'):
+        return row.get('mb')
     mbx = row.get('mbx')
     if isinstance(mbx, (int, float)) and mbx > 0:
         return mbx
@@ -1744,10 +1749,16 @@ def _api_book(data, now):
         if iid is None or not unit:
             continue
         u = int(round(unit))
-        e = items.setdefault(iid, {'mb': None, 'mbx': 0,
-                                   'sup': 0, 'n': 0})
+        e = items.setdefault(iid, {'mb': None, 'mbx': 0, 'mbx2': 0,
+                                   'sup': 0, 'n': 0, 'api': True})
+        # API dumps carry no own-flag: mb/mbx are both the floor —
+        # matching the addon book's "cheapest ex-own" as closely as
+        # the data allows. The ask ceiling rides mbx2 so _obs_wall
+        # still gets a real bound (before this, mbx held the wall and
+        # it leaked into emit mbx + the price series as ceilings).
         e['mb'] = u if e['mb'] is None else min(e['mb'], u)
-        e['mbx'] = max(e['mbx'], u)
+        e['mbx'] = min(e['mbx'] or u, u)
+        e['mbx2'] = max(e['mbx2'], u)
         e['sup'] = (e['sup'] or 0) + qty
         e['n'] = (e['n'] or 0) + 1
         # lot fingerprint for the §4 delta engine (same shape as
@@ -3761,6 +3772,11 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             # where the companion app lives — absolute paths so the
             # wizard can show them in a copyable box
             'brain': _brain_emit(),
+            # one-shot SavedVariable heal: after a data-model bug
+            # poisons recorded market values (lot-total / api-wall),
+            # purge scripts write heal_hist.json and History.lua
+            # drops the listed iids' GoblinMindHistory points once
+            'healHist': _heal_hist_emit(),
         }),
         'realms': realms,
         'items': flat.get('items', {}),
@@ -4570,6 +4586,27 @@ def _brain_emit():
     own install dir, but the watcher knows exactly where it sits)."""
     d = os.path.dirname(os.path.abspath(__file__))
     return {'dir': d, 'bat': os.path.join(d, 'goblin_brain.py')}
+
+
+def _heal_hist_emit():
+    """{t, iids} the addon should drop from GoblinMindHistory once.
+    Sourced from brain/heal_hist.json next to this script, written by
+    the purge scripts after a data-model fix. Emitted for 10 days
+    (GoblinMindHistory's own retention is 8 — stale points would have
+    self-pruned by then anyway)."""
+    try:
+        with open(os.path.join(os.path.dirname(
+                os.path.abspath(__file__)),
+                'heal_hist.json'), encoding='utf-8') as fh:
+            h = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    t = int(h.get('t') or 0)
+    if not t or time.time() - t > 10 * 86400:
+        return None
+    iids = [int(i) for i in (h.get('iids') or [])
+            if str(i).isdigit()]
+    return {'t': t, 'iids': iids} if iids else None
 
 
 def _lan_ip():
