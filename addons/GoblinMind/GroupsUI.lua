@@ -69,14 +69,14 @@ local function ItemRow(parent, w)
 	return row
 end
 
-local function ListPanel(parent, x, w, title, onWheel)
+local function ListPanel(parent, x, w, title, onWheel, topPad)
 	local p = W.ColPanel(parent, x, w, title, 0, 0)
 	p:EnableMouseWheel(true)
 	p:SetScript("OnMouseWheel", onWheel)
 	local rows = {}
 	local function MakeRow(i)
 		local row = ItemRow(p, w - 16)
-		row:SetPoint("TOPLEFT", 8, -24 - (i - 1) * 23)
+		row:SetPoint("TOPLEFT", 8, -(topPad or 24) - (i - 1) * 23)
 		rows[i] = row
 	end
 	for i = 1, LIST_ROWS do MakeRow(i) end
@@ -89,6 +89,16 @@ local function FillItemRow(row, id, right, sub)
 	row:SetItem({ id = id, name = id and RowName(id) or nil })
 	row.sub:SetText(sub or "")
 	row.vel:SetText(right or "")
+end
+
+-- shared flat-fill painter for the small toggle buttons (OWNED,
+-- SUBTREE) — the button paint needs a bg texture, not a panel
+local function PaintFlat(button, color)
+	if not button.bg then
+		button.bg = button:CreateTexture(nil, "BACKGROUND")
+		button.bg:SetAllPoints()
+	end
+	button.bg:SetColorTexture(GM.RGB(color))
 end
 
 local function BuildUI()
@@ -137,9 +147,16 @@ local function BuildUI()
 		row.collapse:Hide()
 		row.text = GM.MakeFontString(row, GM.FONT, 10, "text")
 		row.text:SetPoint("LEFT", 2, 0)
-		row.text:SetWidth(168)
 		row.text:SetJustifyH("LEFT")
 		row.text:SetWordWrap(false)
+		-- resolved auctioning op badge — the whole "which op applies
+		-- here" story lives on the row (accent = pinned on this
+		-- group, dim = inherited from an ancestor)
+		row.op = GM.MakeFontString(row, GM.FONT, 8, "textDim")
+		row.op:SetPoint("RIGHT", -4, 0)
+		row.op:SetWidth(60)
+		row.op:SetJustifyH("RIGHT")
+		row.op:SetWordWrap(false)
 		row:SetAction(function(self)
 			-- a drop resolving on this row shouldn't also select it —
 			-- ui.drag is still set when the release's OnClick fires
@@ -165,10 +182,19 @@ local function BuildUI()
 		GM.Widgets.Tooltip(row, {
 			show = function(self)
 				if not self.path then return end
-				GM.Widgets.HintShow(self, {
-					self.path,
-					"drag to nest · drop items to assign",
-				})
+				-- every op type's resolved assignment + the group it's
+				-- pinned on — "(via X)" marks an inherited resolution
+				local lines = { self.path }
+				for _, t in ipairs(GM.Groups.OP_TYPES) do
+					local n, at = GM.Groups.OpSource(self.path, t)
+					if n then
+						lines[#lines + 1] = t .. ": " .. n
+							.. (at ~= self.path
+								and ("  (via " .. at .. ")") or "")
+					end
+				end
+				lines[#lines + 1] = "drag to nest · drop items to assign"
+				GM.Widgets.HintShow(self, lines)
 			end,
 			hide = GM.Widgets.HintHide,
 		})
@@ -254,7 +280,7 @@ local function BuildUI()
 		function(_, d)
 			ui.memOff = math.max(0, ui.memOff - d * 2)
 			GU.RefreshMembers()
-		end)
+		end, 48)
 	ui.memPanel, ui.memTitle, ui.memRows = memP, memT, memRows
 	ui.memMake = memMake
 	memT:SetWidth(200) -- clip before it can reach the TOPRIGHT count
@@ -269,7 +295,30 @@ local function BuildUI()
 	end)
 	ui.memHint = GM.MakeFontString(memP, GM.FONT, 8, "secondary")
 	ui.memHint:SetPoint("BOTTOMLEFT", 8, 4)
-	ui.memHint:SetText("drop items here · x removes")
+	ui.memHint:SetText("type·op@pinning group · drop items here · x removes")
+	-- resolved-ops strip under the title: every type's effective op
+	-- + where it's pinned — the "which rules apply here" answer the
+	-- tree badge abbreviates (accent = pinned on this group)
+	ui.memOps = GM.MakeFontString(memP, GM.FONT, 8, "secondary")
+	ui.memOps:SetPoint("TOPLEFT", 8, -24)
+	ui.memOps:SetWidth(304)
+	ui.memOps:SetHeight(22)
+	ui.memOps:SetJustifyH("LEFT")
+	ui.memOps:SetWordWrap(true)
+	-- SUBTREE toggle: members + every descendant group, each row
+	-- tagged with the group it actually lives in
+	local sub = W.Button(memP, { w = 62, h = 14, label = "SUBTREE", raw = true,
+		fill = "contHigh", selectedFill = "accentDark", selectedColor = "accent",
+		paintFill = PaintFlat })
+	sub:SetPoint("BOTTOMRIGHT", -6, 4)
+	ui.subBtn = sub
+	sub:SetAction(function()
+		ui.subtree = not ui.subtree
+		ui.memCache = nil
+		ui.memOff = 0
+		sub:SetControlSelected(ui.subtree)
+		GU.RefreshMembers()
+	end)
 
 	-- col C: catalogue — search + click to assign
 	local catP, catT, catRows, catMake = ListPanel(items, 522, 320, "CATALOGUE",
@@ -301,13 +350,7 @@ local function BuildUI()
 	-- OWNED toggle: bags-only view vs the full DB catalogue
 	local own = W.Button(catP, { w = 54, h = 14, label = "OWNED", raw = true,
 		fill = "contHigh", selectedFill = "accentDark", selectedColor = "accent",
-		paintFill = function(button, color)
-			if not button.bg then
-				button.bg = button:CreateTexture(nil, "BACKGROUND")
-				button.bg:SetAllPoints()
-			end
-			button.bg:SetColorTexture(GM.RGB(color))
-		end })
+		paintFill = PaintFlat })
 	own:SetPoint("BOTTOMRIGHT", -6, 4)
 	ui.catHint:SetWidth(220)
 	ui.catHint:SetJustifyH("LEFT")
@@ -612,10 +655,15 @@ function GU.RefreshTree(vm)
 				ui.collapsed[g.path] and "▶" or "▼")
 			row.text:ClearAllPoints()
 			row.text:SetPoint("LEFT", indent + 14, 0)
+			row.text:SetWidth(172 - indent - 14 - 64)
 			local marker = g.depth > 1
 				and (GM.CC("secondary") .. "· |r") or ""
 			row.text:SetText(marker .. g.leaf
 				.. GM.CC("secondary") .. "  " .. g.n .. "|r")
+			local opName, opAt = GM.Groups.OpSource(g.path, "auctioning")
+			row.op:SetText(opName or "")
+			row.op:SetTextColor(GM.RGB(
+				opAt == g.path and "accent" or "textDim"))
 			row.text:SetTextColor(GM.RGB(
 				g.path == ui.editPath and "accent"
 					or TREE_DEPTH_COLOR[min(g.depth, #TREE_DEPTH_COLOR)]))
@@ -641,30 +689,59 @@ local function MemberList()
 	local path = editPath()
 	local v = GM.Groups.Version()
 	local c = ui.memCache
-	if c and c.path == path and c.v == v then return c.ids end
-	local ids, explicit = {}, {}
-	for id in GM.Groups.IterateItems(path) do
-		ids[#ids + 1] = id
-		explicit[id] = true
+	if c and c.path == path and c.v == v
+		and c.subtree == (ui.subtree and true or false) then
+		return c.ids, c.owners
 	end
-	-- Base Group holds every ungrouped item implicitly (TSM root
-	-- semantics): shown here but NOT written to the SV — moving one
-	-- out means assigning it somewhere via the catalogue, not unassign
-	if path == "Base Group" then
-		for _, id in ipairs(GM.Groups.UngroupedIds()) do
-			if not explicit[id] then ids[#ids + 1] = id end
+	local ids, owners = {}, {}
+	if ui.subtree then
+		for _, r in ipairs(GM.Groups.SubtreeItems(path)) do
+			ids[#ids + 1] = r.id
+			owners[r.id] = r.path
+		end
+	else
+		for id in GM.Groups.IterateItems(path) do
+			ids[#ids + 1] = id
+			owners[id] = path
+		end
+		-- Base Group holds every ungrouped item implicitly (TSM root
+		-- semantics): shown here but NOT written to the SV — moving
+		-- one out means assigning it somewhere via the catalogue
+		if path == "Base Group" then
+			for _, id in ipairs(GM.Groups.UngroupedIds()) do
+				if not owners[id] then ids[#ids + 1] = id end
+			end
 		end
 	end
 	sort(ids, function(a, b) return CatName(a) < CatName(b) end)
-	ui.memCache = { path = path, v = v, ids = ids }
-	return ids
+	ui.memCache = { path = path, v = v, ids = ids,
+		owners = owners, subtree = ui.subtree and true or false }
+	return ids, owners
 end
 
 function GU.RefreshMembers(vm)
+	local path = editPath()
 	local ids = (vm and vm.ids) or MemberList()
-	ui.memTitle:SetText(format("ITEMS IN %s (%d)", editPath(), #ids))
-	-- bottom hint line reserves ~20px
-	local want = W.FitCount(ui.memPanel, 24, 23, LIST_ROWS, 20)
+	local owners = (vm and vm.owners) or (ui.memCache and ui.memCache.owners) or {}
+	ui.memTitle:SetText(format("%s %s (%d)",
+		ui.subtree and "ITEMS UNDER" or "ITEMS IN", path, #ids))
+	-- resolved-ops strip: type·name@pinning-group per op type;
+	-- accent = pinned on the selected group, dim = inherited
+	local chunks = {}
+	for _, t in ipairs(GM.Groups.OP_TYPES) do
+		local n, at = GM.Groups.OpSource(path, t)
+		local localPin = at == path
+		chunks[#chunks + 1] = GM.CC(localPin and "accent" or "textDim")
+			.. t:sub(1, 3) .. "·" .. (n or "—")
+			.. (at and not localPin
+				and ("@" .. (GM.Groups.Leaf(at) or "")) or "")
+			.. "|r"
+	end
+	local g = GM.Groups.db.groups[path]
+	ui.memOps:SetText(table.concat(chunks, " ")
+		.. (g and g.protected and (GM.CC("accent") .. "  PROT|r") or ""))
+	-- strip (~24px) + bottom hint line reserve
+	local want = W.FitCount(ui.memPanel, 48, 23, LIST_ROWS, 20)
 	for i = #ui.memRows + 1, want do ui.memMake(i) end
 	local maxOff = math.max(0, #ids - want)
 	if ui.memOff > maxOff then ui.memOff = maxOff end
@@ -678,13 +755,19 @@ function GU.RefreshMembers(vm)
 			local own = ctx and ctx.stock.total
 				or GM.Inventory.Count and GM.Inventory.Count(id).total
 				or 0
+			local sub = own > 0 and ("own " .. own) or ""
+			-- subtree rows tag the group each item actually lives in
+			local owner = owners[id]
+			if owner and owner ~= path then
+				sub = sub .. (sub ~= "" and " · " or "· ")
+					.. (GM.Groups.Leaf(owner) or owner)
+			end
 			FillItemRow(row, id,
-				(e and e.p) and GM.Money(e.p) or "",
-				own > 0 and ("own " .. own) or "")
+				(e and e.p) and GM.Money(e.p) or "", sub)
 			-- Base Group members are the ungrouped set — an x there
 			-- can't remove them, so it's hidden; catalogue click is
 			-- the move path
-			local implicit = editPath() == "Base Group"
+			local implicit = (owner or path) == "Base Group"
 				and not GM.Groups.GroupForItem(id)
 			if implicit then
 				row.x:Hide()
@@ -802,7 +885,7 @@ local function Data()
 		groups = TreeList(),
 		protOn = g and g.protected,
 	}
-	vm.ids = MemberList()
+	vm.ids, vm.owners = MemberList()
 	vm.catList, vm.ungrouped = CatList()
 	return vm
 end
