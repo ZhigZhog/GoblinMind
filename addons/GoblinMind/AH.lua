@@ -1759,13 +1759,17 @@ function GM.AH.CollectBook()
 	for _, a in pairs(GM.Inventory.auctions or {}) do
 		if a.itemID and a.qty and a.buyout then
 			-- variant-keyed like the book: an own listing only
-			-- excludes from its own variant's mb/mbx
+			-- excludes from its own variant's mb/mbx. The replicate
+			-- key carries the LOT total — the owned enum's buyout is
+			-- per-item, so multiply through qty to land in the same
+			-- keyspace (was per-item, never matched for stackSize>1)
 			ownSet[GM.AH.BookKey(a.itemID, a.itemKey) .. ":"
-				.. a.qty .. ":" .. a.buyout] = true
+				.. a.qty .. ":" .. (a.buyout * a.qty)] = true
 		end
 	end
 	local rows, book, lots = {}, {}, {}
-	local i = 0
+	local i = 1 -- replicate indices are 1..n; 0-based iteration
+	-- pcall-swallows row 0 and silently drops the LAST row
 	local lastReport = 0
 	local buyIdx -- field position of buyoutPrice; detected once below
 	local function Finish()
@@ -1826,11 +1830,13 @@ function GM.AH.CollectBook()
 		local buyout = buyIdx and t[buyIdx] or nil
 		if link and stackSize and stackSize > 0 and buyout and buyout > 0 then
 			local id = GM.LinkID(link)
-			-- Forever convention is per-item buyout everywhere
-			-- (verified in item-search: qty=147 buyout=200 = 2s/bag);
-			-- replicate follows the same server store — do NOT
-			-- divide by stackSize or multi-stack items underprice
-			local unit = buyout
+			-- replicate's buyout is the LOT total, not per-item like
+			-- item-search's buyoutAmount (different field, same name —
+			-- the old comment extrapolated the wrong convention).
+			-- The lot fingerprints prove it: "10512:10000:70000" =
+			-- 10k slugs for 700s = 7c/unit. Divide or every
+			-- multi-stack item prices ×stackSize.
+			local unit = math.floor(buyout / stackSize + 0.5)
 			-- suffixed links aggregate under their variant key —
 			-- the base item's book row never sees them
 			local bk = id and GM.AH.BookKey(id,
@@ -1856,8 +1862,10 @@ function GM.AH.CollectBook()
 			-- bid sits right after buyout in the replicate tuple
 			-- (retail map: buyoutPrice=10, bidAmount=11 — Forever's
 			-- shift moves both). Number-typed only; a wrong index is
-			-- a string/flag and fails the check.
+			-- a string/flag and fails the check. Same lot-total
+			-- convention as buyout — consumers treat it per-unit.
 			local bid = type(t[buyIdx + 1]) == "number" and t[buyIdx + 1] or nil
+			if bid then bid = math.floor(bid / stackSize + 0.5) end
 			local rawTl
 			if type(C_AuctionHouse.GetReplicateItemTimeLeft) == "function" then
 				local ok, s = pcall(C_AuctionHouse.GetReplicateItemTimeLeft, idx)
@@ -1943,14 +1951,14 @@ function GM.AH.CollectBook()
 		-- slices back-to-back and held ~half of every frame for tens
 		-- of seconds under AUTO.
 		local t0 = Now()
-		while i < n and Now() - t0 < 5 do
+		while i <= n and Now() - t0 < 5 do
 			-- a throwing row (bad index, transient buffer state) must
 			-- not kill the chain — the next chunk only schedules at
 			-- the bottom of this function
 			pcall(ProcessRow, i)
 			i = i + 1
 		end
-		if i < n then
+		if i <= n then
 			-- status text is font work — ~2 updates/sec, not per chunk
 			if Now() - lastReport > 400 then
 				lastReport = Now()
