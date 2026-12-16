@@ -1464,8 +1464,10 @@ def _market_value(samples, now):
             if p and med / 3 <= p <= med * 3]
     if not kept:
         kept = [(t, p) for t, p in samples if p and p > 0]
+    # a future-stamped sample (clock skew, corrupt SV) would overflow
+    # the exponent and kill the emit — clamp age to 0 (freshest)
     w = sorted(
-        ((2.0 ** (-(now - t) / (4.0 * 86400)), p) for t, p in kept),
+        ((2.0 ** (-max(0.0, now - t) / (4.0 * 86400)), p) for t, p in kept),
         key=lambda x: x[1])
     total = sum(x[0] for x in w)
     if total <= 0:
