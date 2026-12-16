@@ -97,31 +97,19 @@ local function Withdraw(r, tab)
 end
 
 local function MakeRow(parent, i, arrow)
-	local row = W.RowButton(parent, { w = 304, h = ROW_H - 2,
-		stripe = i, highlight = true, itemField = "tipID" })
+	local row = W.TextRow(parent, { interactive = true, w = 304, h = ROW_H - 2,
+		stripe = i, highlight = true, itemField = "tipID",
+		icon = true,
+		modifiedClick = function(r) return r.tipID end,
+		act = { text = arrow },
+		cols = {
+			{ key = "name", left = 26, w = 180, align = "LEFT" },
+			{ key = "qty", left = 210, w = 40, align = "LEFT" },
+		} })
 	row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
-	W.ModifiedClick(row, function() return row.tipID end)
-	row.icon = row:CreateTexture(nil, "ARTWORK")
-	row.icon:SetSize(16, 16)
-	row.icon:SetPoint("LEFT", 4, 0)
-	row.name = GM.MakeFontString(row, GM.FONT, 10, "text")
-	row.name:SetPoint("LEFT", 26, 0)
-	row.name:SetWidth(180)
-	row.name:SetJustifyH("LEFT")
-	row.qty = GM.MakeFontString(row, GM.FONT, 10, "text")
-	row.qty:SetPoint("LEFT", 210, 0)
-	row.qty:SetWidth(40)
-	row.qty:SetJustifyH("LEFT")
-	row.qty:SetWordWrap(false)
-	local act = W.Button(row, { w = 36, h = 16,
-		size = 10, textColor = "accent", fill = "contHigh" })
-	act:SetPoint("RIGHT", -4, 0)
-	row.name:SetWordWrap(false)
-	act.text:SetText(arrow)
-	row.act = act
 	-- disabled moves explain themselves on hover — a dead arrow with
 	-- no reason reads as a bug
-	Tip(act, function()
+	Tip(row.act, function()
 		return row.actWhy and { row.actWhy } or nil
 	end)
 	return row

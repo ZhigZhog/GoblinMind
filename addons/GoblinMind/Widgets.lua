@@ -1887,6 +1887,10 @@ function W.Row(parent, opts)
 	return row
 end
 
+-- opts.cols → row[key] (or row[opts.cells][key] when cells names a
+-- store table); opts.icon → row.icon texture; opts.act → row.act
+-- W.Button pinned RIGHT; opts.modifiedClick binds W.ModifiedClick
+-- with the fn called as fn(row) so sites needn't close over the row.
 function W.TextRow(parent, opts)
 	local row
 	if opts.interactive then
@@ -1894,7 +1898,19 @@ function W.TextRow(parent, opts)
 	else
 		row = W.Row(parent, opts)
 	end
-	for _, col in ipairs(opts.cols) do
+	local store = row
+	if opts.cells then
+		store = {}
+		row[opts.cells] = store
+	end
+	if opts.icon then
+		local spec = type(opts.icon) == "table" and opts.icon or {}
+		local sz = spec.size or 16
+		row.icon = row:CreateTexture(nil, spec.layer or "ARTWORK")
+		row.icon:SetSize(sz, sz)
+		row.icon:SetPoint("LEFT", spec.x or 4, spec.y or 0)
+	end
+	for _, col in ipairs(opts.cols or {}) do
 		local fs = GM.MakeFontString(row, col.font or GM.FONT, col.size or 10, col.color or "text")
 		if col.rightFirst then fs:SetPoint("RIGHT", col.right, 0) end
 		if col.left then fs:SetPoint("LEFT", col.left, 0) end
@@ -1902,7 +1918,19 @@ function W.TextRow(parent, opts)
 		if col.w then fs:SetWidth(col.w) end
 		if col.align then fs:SetJustifyH(col.align) end
 		if col.wrap ~= true then fs:SetWordWrap(false) end
-		row[col.key] = fs
+		store[col.key] = fs
+	end
+	if opts.act then
+		local spec = opts.act
+		local act = W.Button(row, { w = spec.w or 36, h = spec.h or 16,
+			size = spec.size or 10, textColor = spec.textColor or "accent",
+			fill = spec.fill or "contHigh" })
+		act:SetPoint("RIGHT", spec.x or -4, spec.y or 0)
+		if spec.text then act.text:SetText(spec.text) end
+		row.act = act
+	end
+	if opts.modifiedClick then
+		W.ModifiedClick(row, function() return opts.modifiedClick(row) end)
 	end
 	return row
 end
