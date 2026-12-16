@@ -5272,20 +5272,35 @@ def _install_register():
               'just will not start with Windows')
 
 
+def _autostart_registered():
+    """Run-key value present, or a legacy Startup .bat still riding —
+    either one means the watcher already starts with Windows."""
+    if os.name != 'nt':
+        return False
+    rc = subprocess.call(
+        ['reg', 'query',
+         r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run',
+         '/v', 'GoblinMind Brain'],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if rc == 0:
+        return True
+    startup = os.path.join(
+        os.environ.get('APPDATA', ''), 'Microsoft', 'Windows',
+        'Start Menu', 'Programs', 'Startup',
+        'goblinmind-brain-watch.bat')
+    return os.path.exists(startup)
+
+
 def _bare_watch_args():
     """Bare `goblin_brain.py` run = the launcher role the deleted
     goblin-watch.bat played (CurseForge moderation bans .bat files in
     uploads, 2026-11): dual-mode — inside a WoW install `watch self`,
     in the dev tree `watch forever` (self needs the AddOns layout).
     Autostart is opt-in (`register` command) — a first run never
-    writes to the Startup folder."""
+    registers anything."""
     here = os.path.dirname(os.path.abspath(__file__))
     if re.search(r'[\\/]Interface[\\/]AddOns[\\/]', here, re.I):
-        startup = os.path.join(
-            os.environ.get('APPDATA', ''), 'Microsoft', 'Windows',
-            'Start Menu', 'Programs', 'Startup',
-            'goblinmind-brain-watch.bat')
-        if os.name == 'nt' and not os.path.exists(startup):
+        if not _autostart_registered():
             print('watcher is not registered to autostart — run '
                   '`goblin_brain.py register` once to start it with '
                   'Windows (nothing else changes)')

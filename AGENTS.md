@@ -338,8 +338,10 @@ Primary data = the in-house book feed below.
   carry `feed="<name>"`. **Porting to another client/realm = one
   feeds.json entry + one bat line — no code change.** Each feed's
   watcher writes only its own outputs, so multiple watchers can run
-  in parallel (one per install). **Auto-starts at login** via
-  `Startup\goblinmind-brain-watch.bat` — launches the INSTALLED
+  in parallel (one per install). **Auto-starts at login** via an HKCU
+  `...\CurrentVersion\Run` value (`GoblinMind Brain` — Run-key,
+  no script file; `goblin_brain.py register` writes it,
+  `install.py --remove` deletes it) — launches the INSTALLED
   copy (`AddOns\GoblinMind\brain\`, `watch self`) in a titled
   minimized console; `pythonw` + `&`/`disown` also works for a
   session-local watcher. The watcher **self-restarts when
@@ -374,8 +376,8 @@ Primary data = the in-house book feed below.
   **`/v1/book` serves a serialized per-scope cache**
   (`book_json`, invalidated on upload/GC, capped at 64 scopes
   — it's an unauthenticated endpoint so don't drop the cap);
-  merge order is `ORDER BY t, id` = deterministic output. Auto-starts via `Startup\goblinmind-server.bat`
-  from the installed brain dir; **self-restarts on file change**
+  merge order is `ORDER BY t, id` = deterministic output. Auto-starts via the `GoblinMind Server`
+  Run-key entry from the installed brain dir; **self-restarts on file change**
   like the watcher. **Watcher auto-spawns it too**: when the
   configured `backend.url` is loopback (`127.0.0.1`/`localhost`/
   `::1`) and a request hits ConnectionRefused, the watcher spawns
