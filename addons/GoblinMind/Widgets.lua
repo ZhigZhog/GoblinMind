@@ -1932,9 +1932,15 @@ function W.TextRow(parent, opts)
 	end
 	if opts.act then
 		local spec = opts.act
-		local act = W.Button(row, { w = spec.w or 36, h = spec.h or 16,
-			size = spec.size or 10, textColor = spec.textColor or "accent",
-			fill = spec.fill or "contHigh" })
+		local btnOpts = {}
+		for k, v in pairs(spec) do btnOpts[k] = v end
+		btnOpts.w = spec.w or 36
+		btnOpts.h = spec.h or 16
+		btnOpts.size = spec.size or 10
+		btnOpts.textColor = spec.textColor or "accent"
+		btnOpts.fill = spec.fill or "contHigh"
+		btnOpts.key, btnOpts.x, btnOpts.y, btnOpts.text = nil
+		local act = W.Button(row, btnOpts)
 		act:SetPoint("RIGHT", spec.x or -4, spec.y or 0)
 		if spec.text then act.text:SetText(spec.text) end
 		row[spec.key or "act"] = act
