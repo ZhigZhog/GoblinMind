@@ -249,6 +249,14 @@ f:SetScript("OnEvent", function(_, event, ...)
 		end
 		-- follow the Blizzard AH window like a normal panel
 		GM.PlanQueue.Show()
+		-- an armed plan's buy legs price off the last emit — scan them
+		-- live so a moved market doesn't dead-end at stale ceilings.
+		-- Delayed off the open path; the dispatcher serializes anyway
+		GM.Time.After(1.5, function()
+			if GM.AH.open and GM.PlanQueue.ScanPlan then
+				GM.PlanQueue.ScanPlan()
+			end
+		end)
 		-- auto-scan only when no book exists or it's a day old — full
 		-- scans are expensive (they stall window open); manual FULL SCAN
 		-- covers everything in between. Delayed so it doesn't stack on
