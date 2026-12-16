@@ -216,8 +216,14 @@ end
 
 local function BuyAsk(a)
 	if a.own then return end
-	-- a.id is the lot's auctionID — Ops normalizes commodity vs item
-	local r = GM.Ops.Buy(ui.sel.ctx or ui.sel.id, a)
+	-- a.id is the lot's auctionID; commodity asks never carry one —
+	-- flag the lot so Ops reaches the quote path (MarketUI's split),
+	-- but only for real commodities: an id-less book row on an item
+	-- auction still wants the rescan nudge, not a bogus quote
+	local isComm = not a.id and GM.AH.IsCommodity
+		and GM.AH.IsCommodity(ui.sel.id)
+	local r = GM.Ops.Buy(ui.sel.ctx or ui.sel.id,
+		isComm and { commodity = true, qty = a.qty, unit = a.unit } or a)
 	if r == "confirm" and not a.id then ui.confirmAsk = a end
 	AU.Refresh()
 end
