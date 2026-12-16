@@ -38,9 +38,11 @@ Primary data = the in-house book feed below.
   needed — the release never ships one). A bare `goblin_brain.py`
   run is dual-mode — the launcher role `goblin-watch.bat` played
   before CurseForge moderation banned .bat files in uploads
-  (2026-11): inside `...\Interface\AddOns\` it first-run-registers
-  autostart then `watch self`; anywhere else (dev tree) it falls
-  back to `watch forever`. `watch forever` remains the dev feed —
+  (2026-11): inside `...\Interface\AddOns\` it runs `watch self`;
+  anywhere else (dev tree) it falls back to `watch forever`.
+  Autostart is opt-in — `goblin_brain.py register` calls
+  `install.py --register` (the bare run used to self-register;
+  silent Startup writes are a moderation flag, removed 2026-12). `watch forever` remains the dev feed —
   the in-house feed. It re-emits `GoblinMindDB` on
   BOTH triggers: SavedVariables flush (/reload, logout → newest book
   wins per item, ledger sums across chars) AND settled AppData
@@ -1052,10 +1054,10 @@ Primary data = the in-house book feed below.
   clears pending flags. `install.py` non-host path is register-only
   (no prompts — config is in-game); `--host` keeps the interactive
   server path + writes `backend-invite.txt` (durable URL+key share
-  card beside the bat). **bare `goblin_brain.py` self-registers**: on
-  first run inside a WoW install it calls `install.py --register`
-  (writes the per-user Startup bat only) — one double-click is ever
-  needed. `GM.EmitAge()` (secs since
+  card beside the bat). **autostart is opt-in**: a bare `goblin_brain.py` run inside a WoW
+  install just starts `watch self` and prints a one-line hint;
+  `goblin_brain.py register` calls `install.py --register` (writes
+  the per-user Startup bat only). `GM.EmitAge()` (secs since
   `GoblinMindDB.generated`) drives companion-app hints — >900s =
   silent. `GM.db.hideUnlearned` = spoiler-free crafting (RecipeRows
   skips unlearned rows); toggled on the OPTIONS page.

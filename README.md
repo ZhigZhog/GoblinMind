@@ -37,11 +37,11 @@ Expect rough edges; see [Bug reports](#bug-reports) for reporting options.
    the AH window to request one yourself.
 5. **Optional:** run `python Interface/AddOns/GoblinMind/brain/goblin_brain.py`
    and leave it running, or double-click the installed script if
-   Python is associated with `.py` files. On Windows the bare script
-   registers itself for Startup on first run. From the installed
-   `brain/` folder, `python install.py` registers Startup without
-   launching the watcher and `python install.py --remove` removes the
-   Startup entries. Use the in-game guide to configure optional feeds.
+   Python is associated with `.py` files. Autostart is opt-in:
+   `python goblin_brain.py register` (or `install.py` bare) writes
+   the Windows Startup entry — a bare run never touches it — and
+   `python install.py --remove` removes the Startup entries.
+   Use the in-game guide to configure optional feeds.
    `/reload` or log out to flush SavedVariables for the watcher, then
    reload after it writes the updated database to see it in-game.
 

@@ -5252,28 +5252,43 @@ def cmd_watch(appdata, outs, interval=5, settle=APPDATA_SETTLE_SECONDS, feed='ts
         time.sleep(interval)
 
 
+def _install_register():
+    """Explicit opt-in autostart — `goblin_brain.py register` runs the
+    installer. Was implicit on the first bare run: silent Startup-
+    folder persistence is exactly the kind of thing addon moderation
+    squints at, so registration is now a verb, not a side effect."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    install = os.path.join(here, 'install.py')
+    if os.name != 'nt':
+        print('autostart registration is Windows-only — run the '
+              'watcher by hand here')
+        return
+    if not os.path.exists(install):
+        print('install.py not found next to goblin_brain.py')
+        return
+    rc = subprocess.call([sys.executable, install, '--register'])
+    if rc:
+        print('registration failed — the watcher still runs, it '
+              'just will not start with Windows')
+
+
 def _bare_watch_args():
     """Bare `goblin_brain.py` run = the launcher role the deleted
     goblin-watch.bat played (CurseForge moderation bans .bat files in
-    uploads, 2026-11): same dual-mode — inside a WoW install it
-    first-run-registers the watcher to start with Windows, then
-    `watch self`; in the dev tree `watch forever` (self needs the
-    AddOns layout)."""
+    uploads, 2026-11): dual-mode — inside a WoW install `watch self`,
+    in the dev tree `watch forever` (self needs the AddOns layout).
+    Autostart is opt-in (`register` command) — a first run never
+    writes to the Startup folder."""
     here = os.path.dirname(os.path.abspath(__file__))
     if re.search(r'[\\/]Interface[\\/]AddOns[\\/]', here, re.I):
         startup = os.path.join(
             os.environ.get('APPDATA', ''), 'Microsoft', 'Windows',
             'Start Menu', 'Programs', 'Startup',
             'goblinmind-brain-watch.bat')
-        # one double-click is ever needed — register autostart once
         if os.name == 'nt' and not os.path.exists(startup):
-            try:
-                subprocess.call([sys.executable,
-                                 os.path.join(here, 'install.py'),
-                                 '--register'])
-            except Exception as e:
-                print(f'autostart registration failed ({e}) — '
-                      'continuing anyway')
+            print('watcher is not registered to autostart — run '
+                  '`goblin_brain.py register` once to start it with '
+                  'Windows (nothing else changes)')
         print('starting watcher — watch self (leave running; close '
               'window to stop)')
         return ['watch', 'self', '-v', '--feed', 'book']
@@ -5427,8 +5442,11 @@ def main():
         return _run_ml_train(argv[1:])
     if argv[0] == 'ml-sweep':
         return _run_ml_sweep(argv[1:])
+    if argv[0] == 'register':
+        return _install_register()
     ap = argparse.ArgumentParser(
-        epilog='Additional commands: ml-train, ml-sweep (see --help).')
+        epilog='Additional commands: ml-train, ml-sweep (see --help), '
+               'register (install the autostart entry).')
     ap.add_argument('cmd', choices=sorted(COMMANDS))
     ap.add_argument('appdata', nargs='?',
                     help='feed name from feeds.json, an AppData.lua '
