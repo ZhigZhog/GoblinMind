@@ -1910,6 +1910,16 @@ function W.TextRow(parent, opts)
 		row.icon:SetSize(sz, sz)
 		row.icon:SetPoint("LEFT", spec.x or 4, spec.y or 0)
 	end
+	if opts.lead then
+		local spec = opts.lead
+		local b = W.Button(row, { w = spec.w or 14, h = spec.h or 14,
+			size = spec.size or 10, textColor = spec.textColor or "accent",
+			fill = spec.fill or "contLowest", border = spec.border })
+		b:SetPoint("LEFT", spec.x or 4, spec.y or 0)
+		if spec.frameLevel then b:SetFrameLevel(row:GetFrameLevel() + spec.frameLevel) end
+		if spec.text then b.text:SetText(spec.text) end
+		row[spec.key or "lead"] = b
+	end
 	for _, col in ipairs(opts.cols or {}) do
 		local fs = GM.MakeFontString(row, col.font or GM.FONT, col.size or 10, col.color or "text")
 		if col.rightFirst then fs:SetPoint("RIGHT", col.right, 0) end
@@ -1927,7 +1937,7 @@ function W.TextRow(parent, opts)
 			fill = spec.fill or "contHigh" })
 		act:SetPoint("RIGHT", spec.x or -4, spec.y or 0)
 		if spec.text then act.text:SetText(spec.text) end
-		row.act = act
+		row[spec.key or "act"] = act
 	end
 	if opts.modifiedClick then
 		W.ModifiedClick(row, function() return opts.modifiedClick(row) end)

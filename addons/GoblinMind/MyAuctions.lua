@@ -122,51 +122,21 @@ local function Build()
 	ui.mCount:SetPoint("TOPRIGHT", -8, -7)
 	ui.mRows = {}
 	for i = 1, MINE_VISIBLE do
-		local row = W.RowButton(fp, { w = 760, h = ROW_H - 2,
-			wheel = PostedWheel, stripe = i, highlight = true, itemField = "tipID" })
-		row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
 		-- rows blanket the pane — forward the wheel so scrolling
 		-- works over a row, not just the gutters
-		row.icon = row:CreateTexture(nil, "ARTWORK")
-		row.icon:SetSize(16, 16)
-		row.icon:SetPoint("LEFT", 4, 0)
-		row.name = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.name:SetPoint("LEFT", 26, 0)
-		row.name:SetWidth(184)
-		row.name:SetJustifyH("LEFT")
-		row.qty = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.qty:SetPoint("LEFT", 218, 0)
-		row.qty:SetWidth(36)
-		row.qty:SetJustifyH("LEFT")
-		row.qty:SetWordWrap(false)
-		row.unit = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.unit:SetPoint("LEFT", 260, 0)
-		row.unit:SetWidth(64)
-		row.unit:SetJustifyH("LEFT")
-		row.unit:SetWordWrap(false)
-		row.lot = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.lot:SetPoint("LEFT", 330, 0)
-		row.lot:SetWidth(84)
-		row.lot:SetJustifyH("LEFT")
-		row.lot:SetWordWrap(false)
-		row.name:SetWordWrap(false)
-		row.mkt = GM.MakeFontString(row, GM.FONT, 9, "textDim")
-		row.mkt:SetPoint("LEFT", 420, 0)
-		row.mkt:SetWidth(74)
-		row.mkt:SetJustifyH("LEFT")
-		row.mkt:SetWordWrap(false)
-		row.stat = GM.MakeFontString(row, GM.FONT_BOLD, 9, "textDim")
-		row.stat:SetPoint("LEFT", 500, 0)
-		row.stat:SetWidth(136)
-		row.stat:SetJustifyH("LEFT")
-		row.stat:SetWidth(134)
-		row.stat:SetJustifyH("LEFT")
-		row.stat:SetWordWrap(false)
-		row.time = GM.MakeFontString(row, GM.FONT, 9, "textDim")
-		row.time:SetPoint("LEFT", 640, 0)
-		row.time:SetWidth(112)
-		row.time:SetJustifyH("LEFT")
-		row.time:SetWordWrap(false)
+		local row = W.TextRow(fp, { interactive = true, w = 760, h = ROW_H - 2,
+			wheel = PostedWheel, stripe = i, highlight = true, itemField = "tipID",
+			icon = true,
+			cols = {
+				{ key = "name", left = 26, w = 184, align = "LEFT" },
+				{ key = "qty", left = 218, w = 36, align = "LEFT" },
+				{ key = "unit", left = 260, w = 64, align = "LEFT" },
+				{ key = "lot", left = 330, w = 84, align = "LEFT" },
+				{ key = "mkt", left = 420, w = 74, align = "LEFT", size = 9, color = "textDim" },
+				{ key = "stat", left = 500, w = 134, align = "LEFT", font = GM.FONT_BOLD, size = 9, color = "textDim" },
+				{ key = "time", left = 640, w = 112, align = "LEFT", size = 9, color = "textDim" },
+			} })
+		row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
 		ui.mRows[i] = row
 	end
 	ui.fEmpty = GM.MakeFontString(fp, GM.FONT, 10, "textDim")
@@ -194,43 +164,19 @@ local function Build()
 	ui.bCount:SetPoint("TOPRIGHT", -8, -7)
 	ui.bRows = {}
 	for i = 1, MINE_VISIBLE do
-		local row = W.RowButton(bp, { w = 760, h = ROW_H - 2,
-			wheel = BidWheel, stripe = i, highlight = true, itemField = "tipID" })
+		local row = W.TextRow(bp, { interactive = true, w = 760, h = ROW_H - 2,
+			wheel = BidWheel, stripe = i, highlight = true, itemField = "tipID",
+			icon = true,
+			act = { w = 56, size = 8, text = "REBID" },
+			cols = {
+				{ key = "name", left = 26, w = 184, align = "LEFT" },
+				{ key = "our", left = 218, w = 76, align = "LEFT" },
+				{ key = "cur", left = 300, w = 84, align = "LEFT" },
+				{ key = "bo", left = 390, w = 84, align = "LEFT", size = 9, color = "textDim" },
+				{ key = "time", left = 480, w = 74, align = "LEFT", size = 9, color = "textDim" },
+				{ key = "stat", left = 560, w = 40, align = "LEFT", font = GM.FONT_BOLD, size = 9, color = "textDim" },
+			} })
 		row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
-		row.icon = row:CreateTexture(nil, "ARTWORK")
-		row.icon:SetSize(16, 16)
-		row.icon:SetPoint("LEFT", 4, 0)
-		row.name = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.name:SetPoint("LEFT", 26, 0)
-		row.name:SetWidth(184)
-		row.name:SetJustifyH("LEFT")
-		row.our = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.our:SetPoint("LEFT", 218, 0)
-		row.cur = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.cur:SetPoint("LEFT", 300, 0)
-		row.bo = GM.MakeFontString(row, GM.FONT, 9, "textDim")
-		row.bo:SetPoint("LEFT", 390, 0)
-		row.name:SetWordWrap(false)
-		row.time = GM.MakeFontString(row, GM.FONT, 9, "textDim")
-		row.time:SetPoint("LEFT", 480, 0)
-		for _, col in ipairs({ { row.our, 76 }, { row.cur, 84 },
-			{ row.bo, 84 }, { row.time, 74 } }) do
-			col[1]:SetWidth(col[2])
-			col[1]:SetJustifyH("LEFT")
-			col[1]:SetWordWrap(false)
-		end
-		row.stat = GM.MakeFontString(row, GM.FONT_BOLD, 9, "textDim")
-		row.stat:SetPoint("LEFT", 560, 0)
-		row.stat:SetWidth(130)
-		row.stat:SetJustifyH("LEFT")
-		row.stat:SetWidth(40)
-		row.stat:SetJustifyH("LEFT")
-		row.stat:SetWordWrap(false)
-		local act = W.Button(row, { w = 56, h = 16,
-			size = 8, textColor = "accent", fill = "contHigh" })
-		act:SetPoint("RIGHT", -4, 0)
-		act.text:SetText("REBID")
-		row.act = act
 		ui.bRows[i] = row
 	end
 	ui.bEmpty = GM.MakeFontString(bp, GM.FONT, 10, "textDim")
@@ -240,38 +186,18 @@ local function Build()
 	ui.excl = {}
 	ui.bagRows = {}
 	for i = 1, VISIBLE do
-		local row = W.RowButton(host, { w = 768, h = ROW_H - 2,
-			wheel = BagWheel, stripe = i, highlight = true })
+		local row = W.TextRow(host, { interactive = true, w = 768, h = ROW_H - 2,
+			wheel = BagWheel, stripe = i, highlight = true,
+			lead = { key = "chk", x = 4, border = "outlineVar" },
+			icon = { size = 18, x = 24 },
+			cols = {
+				{ key = "name", left = 48, w = 180, align = "LEFT" },
+				{ key = "qty", left = 232, w = 52, align = "LEFT" },
+				{ key = "group", left = 290, w = 150, align = "LEFT", size = 9, color = "textDim" },
+				{ key = "unit", left = 444, w = 70, align = "LEFT" },
+				{ key = "verdict", left = 520, w = 84, align = "LEFT", wrap = true },
+			} })
 		row:SetPoint("TOPLEFT", 0, -((i - 1) * ROW_H))
-		row.chk = W.Button(row, { w = 14, h = 14,
-			size = 10, textColor = "accent", fill = "contLowest", border = "outlineVar" })
-		row.chk:SetPoint("LEFT", 4, 0)
-		row.icon = row:CreateTexture(nil, "ARTWORK")
-		row.icon:SetSize(18, 18)
-		row.icon:SetPoint("LEFT", 24, 0)
-		row.name = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.name:SetPoint("LEFT", 48, 0)
-		row.name:SetWidth(180)
-		row.name:SetJustifyH("LEFT")
-		row.qty = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.qty:SetPoint("LEFT", 232, 0)
-		row.qty:SetWidth(52)
-		row.qty:SetJustifyH("LEFT")
-		row.qty:SetWordWrap(false)
-		row.group = GM.MakeFontString(row, GM.FONT, 9, "textDim")
-		row.group:SetPoint("LEFT", 290, 0)
-		row.group:SetWidth(150)
-		row.group:SetJustifyH("LEFT")
-		row.name:SetWordWrap(false)
-		row.unit = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.unit:SetPoint("LEFT", 444, 0)
-		row.unit:SetWidth(70)
-		row.unit:SetJustifyH("LEFT")
-		row.unit:SetWordWrap(false)
-		row.verdict = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.verdict:SetPoint("LEFT", 520, 0)
-		row.verdict:SetWidth(84)
-		row.verdict:SetJustifyH("LEFT")
 		row:Hide()
 		ui.bagRows[i] = row
 	end

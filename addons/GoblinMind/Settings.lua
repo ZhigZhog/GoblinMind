@@ -664,23 +664,14 @@ local function Build()
 	-- pooled list rows — name · expression · DEL, sorted
 	ui.srcRows = {}
 	for i = 1, 5 do
-		local row = W.Row(src, { w = 576, h = 18 })
+		local row = W.TextRow(src, { w = 576, h = 18,
+			act = { key = "del", w = 30, h = 14, size = 8,
+				textColor = "err", text = "DEL", x = 0 },
+			cols = {
+				{ key = "n", left = 0, w = 110, align = "LEFT", font = GM.FONT_MED, color = "accent" },
+				{ key = "e", left = 118, w = 398, align = "LEFT", size = 9 },
+			} })
 		row:SetPoint("TOPLEFT", 12, -52 - (i - 1) * 18)
-		row.n = GM.MakeFontString(row, GM.FONT_MED, 10, "accent")
-		row.n:SetPoint("LEFT")
-		row.n:SetWidth(110)
-		row.n:SetJustifyH("LEFT")
-		row.n:SetWordWrap(false)
-		row.e = GM.MakeFontString(row, GM.FONT, 9, "text")
-		row.e:SetPoint("LEFT", 118, 0)
-		row.e:SetWidth(398)
-		row.e:SetJustifyH("LEFT")
-		row.e:SetWordWrap(false)
-		local del = W.Button(row, { w = 30, h = 14,
-			size = 8, textColor = "err", fill = "contHigh" })
-		del:SetPoint("RIGHT")
-		del.text:SetText("DEL")
-		row.del = del
 		ui.srcRows[i] = row
 	end
 	local hint = GM.MakeFontString(src, GM.FONT, 9, "secondary")
@@ -953,16 +944,11 @@ local function Build()
 	ui.tkSlot:SetPoint("TOPLEFT", 12, -168)
 	ui.tkItemRows = {}
 	for i = 1, 24 do
-		local r = W.Row(tk, { w = 576, h = 20 })
+		local r = W.TextRow(tk, { w = 576, h = 20,
+			icon = { size = 14 },
+			cols = { { key = "name", left = 26, w = 530, align = "LEFT", wrap = true } } })
 		r:SetPoint("TOPLEFT", 12, -198 - (i - 1) * 20)
 		W.Zebra(r, i)
-		r.icon = r:CreateTexture(nil, "ARTWORK")
-		r.icon:SetSize(14, 14)
-		r.icon:SetPoint("LEFT", 4, 0)
-		r.name = GM.MakeFontString(r, GM.FONT, 10, "text")
-		r.name:SetPoint("LEFT", 26, 0)
-		r.name:SetWidth(530)
-		r.name:SetJustifyH("LEFT")
 		local x = W.XBtn(r, 14)
 		x:SetPoint("RIGHT", -4, 0)
 		x:SetAction(function()
