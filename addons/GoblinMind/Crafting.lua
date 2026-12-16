@@ -603,6 +603,8 @@ local function Scan()
 							and prev.prof ~= "" and prev.prof or nil),
 					mats = mats,
 					numMade = sc.quantityMin or prev.numMade or 1,
+					numMax = sc.quantityMax or sc.quantityMin
+						or prev.numMax or 1,
 					cat = info.categoryID or prev.cat,
 					-- difficulty/cooldown exist on retail-shaped
 					-- GetRecipeInfo; nil-safe, detail pane uses them
@@ -643,6 +645,8 @@ local function Scan()
 						and prev.prof ~= "" and prev.prof or nil),
 				mats = mats,
 				numMade = sc and sc.quantityMin or prev.numMade or 1,
+				numMax = sc and (sc.quantityMax or sc.quantityMin)
+					or prev.numMax or 1,
 				cat = info.categoryID or prev.cat,
 				diff = info.relativeDifficulty or info.difficulty or prev.diff,
 				req = rq or prev.req,
@@ -1076,6 +1080,26 @@ function C.Economics(recipeID, qty)
 		effProfit = (priced and price) and price - effU or nil,
 		coverage = needT > 0 and owned / needT or 0,
 	}
+end
+
+-- median units one craft yields — quantityMax lands on ranged
+-- recipes (bombs make 2-4); planning math stays on the guaranteed
+-- min, this is the ESTIMATE the UI prices
+function C.EstMade(r)
+	local nm = r.numMade or 1
+	return (nm + (r.numMax or nm)) / 2
+end
+
+-- one craft's revenue − mat bill: mats burn per craft (cost priced
+-- on the guaranteed min), revenue lands on the median yield — NOT
+-- estMade × unit-profit, that would charge bonus units their own
+-- mat cost. eff pairs the cost with effProfit-shaped rows.
+function C.CraftEst(r, e, eff)
+	if not e or not e.price then return nil end
+	local unitCost = (eff and e.effCost or e.fullCost) or e.fullCost
+	if not unitCost then return nil end
+	return C.EstMade(r) * e.price - (r.numMade or 1) * unitCost,
+		(r.numMade or 1) * unitCost
 end
 
 -- cost to craft ONE output item (÷ numMade); nil if unknown recipe
@@ -1725,6 +1749,8 @@ function C.List()
 			cost = e.fullCost, price = e.price, profit = e.profit,
 			effCost = e.effCost, effProfit = e.effProfit,
 			coverage = e.coverage, eco = e,
+			estMade = C.EstMade(r),
+			craftProfit = C.CraftEst(r, e, e.effProfit ~= nil),
 			craftable = craftable, craftableAll = C.CraftableAll(id),
 			suggest = suggest,
 		})
@@ -2215,11 +2241,15 @@ function C.QueueList()
 	local function emit(id, qty)
 		local r = GoblinMindCrafting.recipes[id]
 		if not r then return end
-		local profit, p, cost = C.Profit(id)
+		local e = C.Economics(id)
+		local craftProfit, craftCost = C.CraftEst(r, e, false)
 		return {
 			recipeID = id, qty = qty, itemID = r.itemID,
 			name = r.name, prof = r.prof, mats = r.mats,
-			cost = cost, price = p, profit = profit,
+			cost = e and e.fullCost, price = e and e.price,
+			profit = e and e.profit,
+			estMade = C.EstMade(r),
+			craftProfit = craftProfit, craftCost = craftCost,
 			craftable = C.Craftable(id),
 			craftableAll = C.CraftableAll(id),
 		}
