@@ -184,6 +184,7 @@ class WatchTests(unittest.TestCase):
                     _api_cfg=dict, _backend_cfg=dict,
                     _install_uuid=lambda: 'test-install',
                     HIST_PATH=str(root / 'history.json'),
+                    API_BOOK_PATH=str(root / 'api_book.json'),
                     SALES_PATH=str(root / 'sales.json'),
                     HIST_DAILY_PATH=str(root / 'daily.json'),
                     API_STATE_PATH=str(root / 'state.json'),

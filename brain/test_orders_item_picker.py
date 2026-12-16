@@ -72,8 +72,20 @@ GM = {
         Row = function(parent) return CreateFrame("Frame", nil, parent) end,
         TextRow = function(parent, opts)
             local row = CreateFrame("Button", nil, parent)
-            for _, col in ipairs(opts.cols) do row[col.key] = widget() end
             row.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+            if opts.icon then row.icon = widget() end
+            local store = row
+            if opts.cells then store = {} row[opts.cells] = store end
+            for _, col in ipairs(opts.cols or {}) do store[col.key] = widget() end
+            for _, key in ipairs({ "lead", "act" }) do
+                local spec = opts[key]
+                if spec then
+                    local b = widget()
+                    b.text = widget()
+                    b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+                    row[spec.key or key] = b
+                end
+            end
             return row
         end,
         Button = function(parent)
