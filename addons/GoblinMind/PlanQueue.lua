@@ -1318,6 +1318,66 @@ local function CheckVendorBuy(buy, expired)
 	PQ.Refresh()
 end
 
+-- an unstackable buy arrives as one aggregate step ("BUY belt ×4") —
+-- no commodity quote exists for it. Scan the item and splice the real
+-- per-lot buys (auctionID'd PlaceBid calls) in its place, cheapest
+-- first up to the needed qty under the emit-time unit ceiling.
+local function ResolveBuyLots(step)
+	if not (GM.AH.open and GM.AH.ScanItem and GM.Ladder) then
+		GM.Print("open the auction house first")
+		return
+	end
+	ui.summary:SetText(GM.CC("textDim") .. "scanning "
+		.. (step.name or "item") .. "…|r")
+	GM.AH.ScanItem(step.itemID, GetInfo and GetInfo(step.itemID),
+		function(asks)
+			-- the armed step may have moved under us mid-scan
+			if not (PQ.plan and PQ.plan.steps[PQ.stepIndex] == step) then
+				return
+			end
+			local lots, qty, cost, _, skipped = GM.Ladder.Select(
+				step.itemID, asks, {
+					maxUnit = (step.unit and step.unit > 0)
+						and step.unit or math.huge,
+					maxQty = step.qty or 1,
+					slots = GM.Reset and GM.Reset.FreeCarry
+						and GM.Reset.FreeCarry() })
+			if qty == 0 then
+				GM.Print(GM.CC("warn") .. tostring(step.name or step.itemID)
+					.. (skipped > 0
+						and " — lots up but none buyable — rescan"
+						or (" — nothing listed at or under "
+							.. GM.Money(step.unit or 0))) .. "|r")
+				PQ.Refresh()
+				return
+			end
+			-- each lot's bagBase rides cumulative — the bags-delta
+			-- check counts units already bought by earlier lots
+			-- against the next one's need
+			local prior = 0
+			local base = step.bagBase or GM.BagCount(step.itemID)
+			local newSteps = {}
+			for i, s in ipairs(PQ.plan.steps) do
+				if i == PQ.stepIndex then
+					for _, lot in ipairs(lots) do
+						tinsert(newSteps, { kind = "buy",
+							itemID = step.itemID, name = step.name,
+							qty = lot.qty, unit = lot.unit,
+							total = lot.total, auctionID = lot.id,
+							btag = step.btag,
+							bagBase = base + prior })
+						prior = prior + lot.qty
+					end
+				else
+					tinsert(newSteps, s)
+				end
+			end
+			PQ.plan.steps = newSteps
+			PQ.Refresh()
+		end)
+	PQ.Refresh()
+end
+
 local function ExternalQuoteText(pc)
 	local name = GM.ItemName(pc.itemID) or ("item " .. pc.itemID)
 	return (pc.sent and "Purchase pending for "
@@ -1503,6 +1563,13 @@ function PQ.ExecuteNext()
 			GM.Print(GM.CC("warn") .. reason .. "|r")
 		end
 	else
+		-- an unstackable buy has no aggregate call — scan it and
+		-- splice per-lot buys; the next click buys the first lot
+		if step.kind == "buy" and not step.commodity
+			and not step.auctionID then
+			ResolveBuyLots(step)
+			return
+		end
 		-- emitted post steps (level-plan segments) were priced at emit,
 		-- possibly hours ago — price the listing off the market now,
 		-- the same decision a post scan makes

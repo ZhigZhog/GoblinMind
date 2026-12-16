@@ -1225,10 +1225,13 @@ local function MatSteps(steps, s)
 			desc = "mail over from an alt" })
 	end
 	if s.buy > 0 then
+		-- unstackables can't ride the quote flow — they buy lot by
+		-- lot; ExecuteNext resolves the scan when the step arms
 		tinsert(steps, { kind = "buy", itemID = s.id, qty = s.buy,
 			name = nm, unit = C.MatPrice(s.id) or 0,
-			commodity = true, btag = "craft",
-			bagBase = GM.BagCount(s.id) })
+			commodity = GM.AH and GM.AH.IsCommodity
+				and GM.AH.IsCommodity(s.id) or nil,
+			btag = "craft", bagBase = GM.BagCount(s.id) })
 	end
 end
 
@@ -1500,7 +1503,9 @@ local function BuildPlanSteps(entries, sharedStock, recipeIndex)
 					btag = "craft" })
 			else
 				tinsert(steps, { kind = "buy", itemID = id, qty = s.buy,
-					name = nm, unit = ahU, commodity = true,
+					name = nm, unit = ahU,
+					commodity = GM.AH and GM.AH.IsCommodity
+						and GM.AH.IsCommodity(id) or nil,
 					bagBase = Baseline(id), btag = "craft" })
 			end
 		end
