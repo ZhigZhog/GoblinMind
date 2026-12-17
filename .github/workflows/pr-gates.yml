@@ -5,8 +5,9 @@ name: factory line — PR gates
 #   boundary  — ship-boundary blast radius (Gate: Validation)
 #   ml-checks — ML-engineer QA, only when ml paths move (Gate: Validation)
 # On failure, `autofix` hands the failing checks to a Devin session on
-# the PR branch (needs a DEVIN_API_KEY repo secret — a service-user
-# token from Devin org settings; skipped silently without it).
+# the PR branch (needs a DEVIN_API_KEY repo secret — a cog_ service-user
+# token from Devin org settings — plus the DEVIN_ORG_ID repo variable;
+# skipped silently without them).
 #
 # Recommended branch protection on main (repo Settings → Branches):
 #   require PR, require status checks battery + boundary + ml-checks,
@@ -139,18 +140,19 @@ jobs:
       pull-requests: write
     env:
       DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+      DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID }}
     steps:
       - name: no DEVIN_API_KEY secret — skip
-        if: env.DEVIN_API_KEY == ''
-        run: echo "autofix disabled (set the DEVIN_API_KEY repo secret to enable)"
+        if: env.DEVIN_API_KEY == '' || vars.DEVIN_ORG_ID == ''
+        run: echo "autofix disabled (set the DEVIN_API_KEY repo secret and DEVIN_ORG_ID repo variable to enable)"
       - uses: actions/checkout@v4
-        if: env.DEVIN_API_KEY != ''
+        if: env.DEVIN_API_KEY != '' && vars.DEVIN_ORG_ID != ''
       - uses: actions/setup-python@v5
-        if: env.DEVIN_API_KEY != ''
+        if: env.DEVIN_API_KEY != '' && vars.DEVIN_ORG_ID != ''
         with:
           python-version: '3.12'
       - uses: actions/github-script@v7
-        if: env.DEVIN_API_KEY != ''
+        if: env.DEVIN_API_KEY != '' && vars.DEVIN_ORG_ID != ''
         with:
           script: |
             const sha = context.payload.pull_request.head.sha.slice(0, 12)
@@ -199,8 +201,10 @@ jobs:
               f"*.bak, SV paths, or secrets to a diff."
           )
           req = urllib.request.Request(
-              'https://api.devin.ai/v1/sessions',
-              data=json.dumps({'prompt': prompt, 'unlisted': True}).encode(),
+              'https://api.devin.ai/v3/organizations/'
+              + os.environ['DEVIN_ORG_ID'] + '/sessions',
+              data=json.dumps({'prompt': prompt, 'repos': [repo],
+                               'tags': ['autofix']}).encode(),
               headers={'Authorization': 'Bearer ' + os.environ['DEVIN_API_KEY'],
                        'Content-Type': 'application/json'})
           resp = json.load(urllib.request.urlopen(req, timeout=30))
@@ -213,4 +217,5 @@ jobs:
             --body "fix session spawned for \`${{ github.event.pull_request.head.sha }}\` — ${URL} <!-- devin-fix:${{ github.event.pull_request.head.sha }} -->"
         env:
           DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+          DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -4,7 +4,8 @@ name: factory line — issue intake
 # it lands labeled `needs-triage` with links to similar open issues
 # so duplicates collect instead of each spawning work. The HUMAN
 # gate is the `devin` label — applying it is the "go" signal that
-# spawns the session (needs the DEVIN_API_KEY repo secret).
+# spawns the session (needs the DEVIN_API_KEY repo secret — a cog_
+# service-user token — plus the DEVIN_ORG_ID repo variable).
 #
 # Optional notification: set a NOTIFY_WEBHOOK repo secret (Discord or
 # Slack incoming-webhook URL) and new issues post to it.
@@ -81,12 +82,13 @@ jobs:
       issues: write
     env:
       DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+      DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID }}
     steps:
       - name: no DEVIN_API_KEY secret — skip
-        if: env.DEVIN_API_KEY == ''
-        run: echo "pickup disabled (set the DEVIN_API_KEY repo secret to enable)"
+        if: env.DEVIN_API_KEY == '' || vars.DEVIN_ORG_ID == ''
+        run: echo "pickup disabled (set the DEVIN_API_KEY repo secret and DEVIN_ORG_ID repo variable to enable)"
       - name: spawn spec+build session
-        if: env.DEVIN_API_KEY != ''
+        if: env.DEVIN_API_KEY != '' && vars.DEVIN_ORG_ID != ''
         run: |
           python - <<'PYEOF'
           import json, os, urllib.request
@@ -108,8 +110,10 @@ jobs:
               "secrets."
           )
           req = urllib.request.Request(
-              'https://api.devin.ai/v1/sessions',
-              data=json.dumps({'prompt': prompt, 'unlisted': True}).encode(),
+              'https://api.devin.ai/v3/organizations/'
+              + os.environ['DEVIN_ORG_ID'] + '/sessions',
+              data=json.dumps({'prompt': prompt, 'repos': [repo],
+                               'tags': ['issue-intake']}).encode(),
               headers={'Authorization': 'Bearer ' + os.environ['DEVIN_API_KEY'],
                        'Content-Type': 'application/json'})
           resp = json.load(urllib.request.urlopen(req, timeout=30))
@@ -121,6 +125,7 @@ jobs:
             --body "picked up — session: $(cat /tmp/devin_url.txt)"
         env:
           DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+          DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TITLE: ${{ github.event.issue.title }}
           BODY: ${{ github.event.issue.body }}
