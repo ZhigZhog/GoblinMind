@@ -62,6 +62,30 @@ local function Chance(b, s)
 end
 T.PlanChance = Chance
 
+local function BandColor(b, s)
+	local y, g, gy = BandEdges(b)
+	if s >= gy then return "gray" end
+	if s >= g then return "green" end
+	if s >= y then return "yellow" end
+	return "orange"
+end
+T.BandColor = BandColor
+
+-- band preference on the RANK score, never the committed math: the
+-- chance model already prices expected casts (green recipes even earn
+-- a volume bonus — 4x casts per level is 4x units to sell), so a raw
+-- argmax actively prefers green profitable recipes. This prices the
+-- preference: orange favored, yellow neutral, green penalized.
+-- Sign-aware scaling — a penalty weight must shrink profit AND
+-- deepen loss; multiplying a negative net by w<1 would make a bad
+-- recipe look better. opts.bandWeight overrides per call.
+local BAND_W = { orange = 1.25, yellow = 1.0, green = 0.5 }
+
+local function WeightedNet(net, w)
+	if net >= 0 then return net * w end
+	return net / w
+end
+
 -- ============ seams (fixture points — never re-derive) ============
 
 local function Recipes()
@@ -179,13 +203,22 @@ end
 -- GM.Trade.LevelPlan(prof, fromLvl, toLvl, opts) -> plan | nil, err
 --   prof: registry id ("blacksmithing") or display name
 --   opts: horizonDays (7), ahCut (0.05), haircut (0.5),
---         minVelEvents (5)
+--         minVelEvents (5), bandWeight ({orange,yellow,green}
+--         rank-score multipliers — see BAND_W)
 function T.LevelPlan(prof, fromLvl, toLvl, opts)
 	opts = opts or {}
 	local horizon = opts.horizonDays or 7
 	local ahCut = opts.ahCut or 0.05
 	local haircut = opts.haircut or 0.5
 	local minVelEvents = opts.minVelEvents or 5
+	local bandW = BAND_W
+	if opts.bandWeight then
+		bandW = {}
+		for k, v in pairs(BAND_W) do bandW[k] = v end
+		for k, v in pairs(opts.bandWeight) do
+			if type(v) == "number" and v > 0 then bandW[k] = v end
+		end
+	end
 	if type(fromLvl) ~= "number" or type(toLvl) ~= "number"
 		or fromLvl >= toLvl then
 		return nil, "bad range"
@@ -335,6 +368,7 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 					end
 					local nup = u.r.nup or 1
 					local eC = 1 / (Chance(u.band, s) * nup)
+					local w = bandW[BandColor(u.band, s)] or 1
 					local units = (u.r.numMade or 1) * eC
 					local costPC = CostPerCraft(u)
 					local val = OutputValue(u.r.itemID, ahCut)
@@ -351,7 +385,7 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 									* (1 - haircut))
 							end
 						end
-						local net = (revPC - costPC) * eC
+						local net = WeightedNet((revPC - costPC) * eC, w)
 						if velCapped then
 							if not excluded
 								and (not bestPCN or net > bestPCN) then
@@ -369,8 +403,10 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 						end
 					else
 						-- unpriced lane: cheapest expected cost per
-						-- level — never ranked on invented revenue
-						local cpl = costPC * eC
+						-- level — never ranked on invented revenue.
+						-- /w tilts the same direction: green's score
+						-- inflates, orange's shrinks
+						local cpl = costPC * eC / w
 						if velCapped then
 							if not excluded
 								and (not bestCUC or cpl < bestCUC) then
