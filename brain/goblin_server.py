@@ -55,10 +55,10 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-DB_PATH = os.path.join(os.path.dirname(
-    os.path.abspath(__file__)), 'goblin_backend.db')
-CFG_PATH = os.path.join(os.path.dirname(
-    os.path.abspath(__file__)), 'goblin_server.json')
+DB_PATH = os.environ.get('GOBLIN_DB_PATH') or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), 'goblin_backend.db')
+CFG_PATH = os.environ.get('GOBLIN_CFG_PATH') or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), 'goblin_server.json')
 SCOPE_RE = re.compile(r'^[\w \'\-()]{1,64}$')
 VARIANT_KEY_RE = re.compile(r'v[0-9]+:-?[0-9]+:[0-9]+')
 MAX_ITEMS = 400000        # sanity cap — a realm AH won't exceed this

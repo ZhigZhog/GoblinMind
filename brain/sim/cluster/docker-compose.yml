@@ -1,0 +1,79 @@
+# The mesh cluster, containerized — same three process types the
+# local orchestrator spawns, as compose services:
+#
+#   realm   — the WoW server (chat channel + race gates)
+#   server  — the real goblin_server backend (sqlite in-container)
+#   client  — x N via --scale, each a full addon+watcher install
+#   sim     — the orchestrator, drives scenarios + invariants
+#
+#   docker compose -f brain/sim/cluster/docker-compose.yml build
+#   docker compose -f brain/sim/cluster/docker-compose.yml up \
+#       --scale client=6 --abort-on-container-exit
+#
+# The repo mounts read-only so runs exercise the working tree.
+
+name: goblinmesh
+
+services:
+  realm:
+    build:
+      context: ../../..
+      dockerfile: brain/sim/cluster/Dockerfile
+    command: brain/sim/cluster/realm_hub.py 8766
+    volumes:
+      - ../../..:/repo:ro
+
+  server:
+    build:
+      context: ../../..
+      dockerfile: brain/sim/cluster/Dockerfile
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "echo '{\"admin_key\":\"sim-key\"}' > /tmp/goblin_server.json
+        && exec python brain/goblin_server.py 8765"
+    environment:
+      GOBLIN_DB_PATH: /tmp/backend.db
+      GOBLIN_CFG_PATH: /tmp/goblin_server.json
+    volumes:
+      - ../../..:/repo:ro
+    depends_on: [realm]
+
+  client:
+    build:
+      context: ../../..
+      dockerfile: brain/sim/cluster/Dockerfile
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      # the container id is already unique — it doubles as the client
+      # name (env values can't shell-expand, so the name resolves in
+      # the entry command); the orchestrator discovers real names via
+      # each control port's /health
+      - "export CLIENT_NAME=client-$$(hostname);
+        exec python brain/sim/cluster/client_driver.py"
+    environment:
+      SERVER_URL: http://server:8765
+      REALM_URL: http://realm:8766
+      CONTROL_PORT: "9200"
+      WORK_DIR: /tmp/goblin
+      REPO_ROOT: /repo
+      BOARDS: main
+      WATCHER_EVERY: "1.5"
+    volumes:
+      - ../../..:/repo:ro
+    depends_on: [realm, server]
+
+  sim:
+    build:
+      context: ../../..
+      dockerfile: brain/sim/cluster/Dockerfile
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "exec python brain/sim/cluster/orchestrate.py
+        --attach --clients \"${CLIENTS:-5}\""
+    environment:
+      REALM_URL: http://realm:8766
+      SERVER_URL: http://server:8765
+      CONTROL_FMT: http://goblinmesh-client-{i}:9200
+    volumes:
+      - ../../..:/repo:ro
+    depends_on: [realm, server]

@@ -486,6 +486,32 @@ Primary data = the in-house book feed below.
   extrapolates. v1 protocol is FATAL ≳100k clients (167ms/frame
   at 1M); v2 as shipped is 2.45ms/frame degraded at 1M; v2 + 8
   cohorts is ok; +1024 cohorts trivial.
+  **`python brain\sim\cluster\orchestrate.py --clients N`** —
+  multi-PROCESS mesh sim (added 2026-12-17): the same unmodified
+  addon files + real `goblin_server.py`, but every client is its
+  own OS process so the sqlite/threading/race surface is real.
+  Three process types: `realm_hub.py` plays the WoW chat server
+  (clients POST wire records; hub broadcasts CHANNEL to joined
+  members incl. self-echo, routes WHISPERs), `client_driver.py`
+  boots one lupa runtime against `sim/wow_stub.lua` and exposes a
+  control HTTP API (actions like `!upload`, join/fail chan,
+  `advance`, `flush_wire`; `/health` returns the client `name`),
+  `orchestrate.py` spawns everything on FREE ports and runs the
+  scenario suite: boot/join, claim-race (K crafters, one pool,
+  one instant — pool never over-allocates), fill-release race,
+  upload-storm, writ lifecycle over real transport, invariant
+  sweep. Docker: `docker compose -f
+  brain/sim/cluster/docker-compose.yml up --scale client=N
+  --abort-on-container-exit` (realm/server/client/sim services,
+  sim exits 0 on GREEN). Gotchas: always bind free ports —
+  orphaned servers from killed runs hold 8765 and silently 403
+  admin calls; `/v1/admin/*` is loopback-only BY DESIGN so
+  container/remote callers must derive install state from public
+  `/v1/health` (`{ok, scopes, installs:[{name,uuid,...}]}`);
+  client names are DISCOVERED via each control port's `/health`,
+  never assumed (compose replicas are `client-$(hostname)`);
+  server db/cfg paths are env-overridable via `GOBLIN_DB_PATH`/
+  `GOBLIN_CFG_PATH` (defaults unchanged).
   **`python brain\test_charkey.py`** — char-key migration sim:
   Core+Ledger+Inventory in lupa, `_REALM` drives GetRealmName
   flakiness. 26 checks over bare→qualified key folds, live-bucket
