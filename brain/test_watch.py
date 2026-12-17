@@ -81,7 +81,8 @@ class WatchLockTests(unittest.TestCase):
         self.script.write_text('print("ready"); input()\n', encoding='ascii')
         child = self.start_python(str(self.script))
         self.lock.write_text(str(child.pid), encoding='ascii')
-        with patch.object(gb.time, 'time', side_effect=[0, 16]), self.assertRaises(SystemExit):
+        with patch.object(gb.time, 'time', side_effect=[0] + [16] * 50), \
+                self.assertRaises(SystemExit):
             gb._watch_single_instance()
         self.assertEqual(self.lock.read_text(encoding='ascii'), str(child.pid))
 
