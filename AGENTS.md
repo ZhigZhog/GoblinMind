@@ -530,6 +530,28 @@ Primary data = the in-house book feed below.
   `fetch-depth: 0` (they `git show origin/main:`); py3.12's LogRecord
   stamps `time.time()` — patch side_effects must be inexhaustible
   (3.13 uses `time.time_ns()`).
+- **Emit eval (`brain/eval/`, added 2026-12-17)**: build-eval-style
+  harness for the book→emit→Data.lua spine —
+  `python brain\eval\run_eval.py` scores every case in
+  `eval/cases/*.json` and diffs against `baseline.json`;
+  `--update-baseline` reseeds, `--require-green` exits nonzero on
+  any failure, `--case <substr>` + `-v` debugs one. Each case is a
+  production-shaped fixture spec (SV `books` per account, `appdata`
+  feed rows, `api_books`, `history`, `sales`) plus rubric checks —
+  `eq`/`eq_str`/`band`/`present`/`absent`/`lt`/`gte`/`le_field`/
+  `age_now` in `eval/graders.py`. Times are relative: `t`/
+  `downloadTime` offsets resolve to now; `t_abs` pins absolute
+  seconds (heal-boundary tests); history/sales record tuples lead
+  with a `t` offset. `accounts` writes multiple SVs (newest-wins
+  merge); `emit_fails: true` expects a refusal (clobber guard).
+  The runner patches HIST/SALES/API/FILED paths + `ML_MODELS_PATH`
+  onto a temp tree — never pass `models_path` (a missing explicit
+  artifact hard-fails); model-free fixtures keep scores
+  deterministic, ML-path cases must use `band` (the p-jitter
+  lesson). Covered: own-post poison, api-book live-vs-release,
+  coverage fill, heal boundary, multi-book newest-wins, scope
+  separation, TSM precedence, spike trim, wall cap, reset bargain,
+  veln merge, corrupt rows, release privacy, clobber guard.
 - **Forever quirk — `GetRealmName()` is intermittently empty**:
   not just early login; it can stay empty mid-session and through
   PLAYER_LOGOUT teardown (found 2026-11-21 — the user's own char

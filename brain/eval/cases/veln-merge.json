@@ -1,0 +1,21 @@
+{
+  "name": "veln-merge",
+  "desc": "Market-delta velocity wins velSource=market and veln rides with it; ledger-only items keep velSource=ledger.",
+  "release": true,
+  "books": {"Test-Alliance": {"t": 0, "items": {
+      "2008": {"mb": 100, "mbx": 110, "sup": 6},
+      "2009": {"mb": 50, "sup": 3}}}},
+  "sales": {"Test-Alliance": {
+      "2008": [[-3600, 4, 110, 0, 0, 0], [-1800, 3, 108, 0, 0, 0],
+               [-900, 2, 112, 0, 0, 0], [-300, 5, 111, 0, 0, 0]]}},
+  "checks": [
+    {"check": "eq_str", "path": "realms.Test-Alliance.items.2008.velSource",
+     "expect": "market", "why": "market-delta vel beats ledger rate"},
+    {"check": "present", "path": "realms.Test-Alliance.items.2008.vel",
+     "why": "sale events produce a velocity"},
+    {"check": "present", "path": "realms.Test-Alliance.items.2008.veln",
+     "why": "event count rides with market vel"},
+    {"check": "absent", "path": "realms.Test-Alliance.items.2009.veln",
+     "why": "no events -> no veln"}
+  ]
+}

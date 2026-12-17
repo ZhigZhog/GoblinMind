@@ -1,0 +1,13 @@
+{
+  "name": "spike-trim",
+  "desc": "A 50x manipulation sample sits outside the med/3..3*med band — the weighted model trims it instead of chasing the spike.",
+  "release": true,
+  "books": {"Test-Alliance": {"t": 0, "items": {"2008": {"mb": 100, "mbx": 100}}}},
+  "history": {"Test-Alliance": {
+      "2008": [[-200, 100, 5, 2], [-100, 100, 4, 2], [-10, 5000, 1, 1]]}},
+  "checks": [
+    {"check": "band", "path": "realms.Test-Alliance.items.2008.p", "expect": 100, "delta": 5,
+     "why": "spike sample trimmed — p stays at the real market"},
+    {"check": "lt", "path": "realms.Test-Alliance.items.2008.p", "value": 200}
+  ]
+}

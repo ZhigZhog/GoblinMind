@@ -1,0 +1,20 @@
+{
+  "name": "tsm-merge-precedence",
+  "desc": "Book rows are the market of record — book-produced fields overlay the feed; feed-only fields (p10/p90 band) ride through.",
+  "release": true,
+  "appdata": {"scope": "Normal-Alliance", "downloadTime": -60,
+              "fields": ["itemString", "marketValue", "historical"],
+              "data": [[2008, "9C", "V8"], [2009, "CG", "J8"]]},
+  "books": {"Test-Alliance": {"t": 0, "items": {"2008": {"mb": 350, "mbx": 360, "sup": 7}}}},
+  "checks": [
+    {"check": "band", "path": "realms.Test-Alliance.items.2008.p", "expect": 360, "delta": 1,
+     "why": "book row wins over the feed's marketValue"},
+    {"check": "present", "path": "realms.Test-Alliance.items.2008.p10",
+     "why": "band survives from the feed — the book can't make it"},
+    {"check": "present", "path": "realms.Test-Alliance.items.2008.p90"},
+    {"check": "eq", "path": "realms.Test-Alliance.items.2008.sup", "expect": 7,
+     "why": "live supply is book data, not feed"},
+    {"check": "band", "path": "realms.Test-Alliance.items.2009.p", "expect": 400, "delta": 1,
+     "why": "feed-only item falls back to TSM values wholesale"}
+  ]
+}

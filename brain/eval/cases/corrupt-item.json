@@ -1,0 +1,16 @@
+{
+  "name": "corrupt-item",
+  "desc": "A non-numeric mb can't crash or poison the emit — the row's usable fields survive.",
+  "release": true,
+  "books": {"Test-Alliance": {"t": 0, "items": {
+      "2008": {"mb": "not a number", "mbx": 360, "sup": 4},
+      "2009": {"mb": 120}}}},
+  "checks": [
+    {"check": "present", "path": "realms.Test-Alliance.items.2008",
+     "why": "corrupt row still emits — one bad field doesn't kill the item"},
+    {"check": "band", "path": "realms.Test-Alliance.items.2008.p", "expect": 360, "delta": 1,
+     "why": "p resolves from the valid mbx, not the corrupt mb"},
+    {"check": "eq", "path": "realms.Test-Alliance.items.2009.mb", "expect": 120,
+     "why": "sibling rows unaffected"}
+  ]
+}

@@ -1325,13 +1325,16 @@ def reset_signal(it):
     src = next((k for k in RESET_ANCHORS if it.get(k)), None)
     if not src:
         return None
-    anchor = int(it[src])
+    try:
+        anchor = int(it[src])
+    except (TypeError, ValueError):
+        return None
     sig = {'a': anchor, 'as': src}
     for k in RESET_FACTS:
         if it.get(k) is not None:
             sig[k] = it[k]
     mb = it.get('mb')
-    if mb and mb <= anchor * RESET_BARGAIN:
+    if mb and isinstance(mb, (int, float)) and mb <= anchor * RESET_BARGAIN:
         # per unit: only the cheapest lot is known to sit at mb —
         # depth-weighted value is the client's ladder math
         sig['below'] = mb
@@ -2605,6 +2608,26 @@ def _heal_book_rows(b):
             lts.pop(fp, None)
 
 
+_BOOK_NUM_FIELDS = ('mb', 'mbx', 'mbx2', 'sup', 'n')
+
+
+def _scrub_book_row(e):
+    """One corrupt field can't poison the emit: non-numeric values in
+    numeric book fields drop to None, non-table rows drop entirely.
+    A hand-edited or half-written SavedVariables row would otherwise
+    crash the emit on comparison or ship a string into Data.lua where
+    the addon reads numbers."""
+    if not isinstance(e, dict):
+        return None
+    out = dict(e)
+    for k in _BOOK_NUM_FIELDS:
+        v = out.get(k)
+        if v is not None and not (
+                type(v) is int or (type(v) is float and math.isfinite(v))):
+            out[k] = None
+    return out
+
+
 def _iid_key(s):
     """book item key: plain ids normalize to int; 'v<id>:<sfx>:<lvl>'
     variant keys stay strings. Both survive the JSON emit unchanged
@@ -3511,6 +3534,11 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         for b in sorted(books, key=lambda x: x.get('t') or 0):
             latest_t = int(b.get('t') or latest_t)
             for iid, e in (b.get('items') or {}).items():
+                e = _scrub_book_row(e)
+                if e is None:
+                    LOG.warning('book row for %r in %s is not a table — dropped',
+                                iid, scope)
+                    continue
                 key = _iid_key(iid)
                 latest[key] = e
                 observed_at[key] = latest_t

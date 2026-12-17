@@ -1,0 +1,21 @@
+{
+  "name": "api-book-release",
+  "desc": "Release emits never ship api-book injections — community scopes and items stay out of the ZIP payload.",
+  "release": true,
+  "appdata": {"scope": "Normal-Alliance", "downloadTime": -60,
+              "fields": ["itemString", "marketValue", "historical"],
+              "data": [[2008, "9C", "V8"]]},
+  "books": {"Test-Alliance": {"t": 0, "items": {"2008": {"mb": 350, "mbx": 360, "sup": 7}}}},
+  "api_books": {
+    "Test-Alliance": {"t": 60, "items": {"2020": {"mb": 900}}},
+    "Unrelated-Horde": {"t": 0, "items": {"2021": {"mb": 910}}}
+  },
+  "checks": [
+    {"check": "absent", "path": "realms.Test-Alliance.items.2020",
+     "why": "api-book items excluded from release emits"},
+    {"check": "absent", "path": "realms.Unrelated-Horde",
+     "why": "api scopes excluded from release emits"},
+    {"check": "present", "path": "realms.Test-Alliance.items.2008",
+     "why": "own book rows still emit"}
+  ]
+}
