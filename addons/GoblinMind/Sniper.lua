@@ -226,14 +226,32 @@ function N.Collect(rows, _, checkpoint)
 		end
 	end
 
-	-- Keep the last occurrence of each key, as in the original
-	-- backwards dedupe, without shifting a potentially large array.
+	-- Keep one row per key at its last array slot, but upgrade the
+	-- kept row to the SOONEST expiry — identical link/stack/buyout
+	-- lots differ only in time-left, and urgency is what the sniper
+	-- surfaces (the old last-wins dedupe kept whichever the buffer
+	-- ordered last; two sellers' identical lots could mask a SOON).
+	-- tlex is absolute GetTime-based, tl is seconds-left — normalize
+	-- to "expires in" before comparing
+	local now_ = GetTime()
+	local function ExpIn(h)
+		return (h.tlex and h.tlex - now_) or (h.tl and h.tl > 0 and h.tl)
+			or math.huge
+	end
 	local seen, nextCandidates = {}, {}
 	for i = #hits, 1, -1 do
 		local h = hits[i]
-		if not seen[h.key] then
-			seen[h.key] = true
-			nextCandidates[#nextCandidates + 1] = h
+		local j = seen[h.key]
+		if not j then
+			seen[h.key] = i
+		elseif ExpIn(h) < ExpIn(hits[j]) then
+			hits[j] = h
+		end
+		if checkpoint then checkpoint() end
+	end
+	for i = #hits, 1, -1 do
+		if seen[hits[i].key] == i then
+			nextCandidates[#nextCandidates + 1] = hits[i]
 		end
 		if checkpoint then checkpoint() end
 	end

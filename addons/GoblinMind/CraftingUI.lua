@@ -23,8 +23,8 @@ local function Footer(msg, err) W.Footer(ui.footer, msg, err) end
 
 -- ============ window ============
 
-local WIN_W, WIN_H = 1010, 560
-local PROF_W, REC_W = 180, 440
+local WIN_W, WIN_H = 1040, 560
+local PROF_W, REC_W = 180, 470
 local PROF_ROWS, LIST_ROWS = 16, 21
 local QUEUE_DETAIL_ROWS = 9
 
@@ -48,6 +48,22 @@ local function ItemGroup(id)
 		t = id and ItemInfo and (select(6, ItemInfo(id)))
 	end
 	return (type(t) == "string" and t ~= "") and t or "Miscellaneous"
+end
+
+-- PROFIT cell: single-output rows show the signed per-unit number;
+-- multi-output recipes price the WHOLE craft — "200×2c +3g 94s" —
+-- so ammo-class rows read as what a craft actually nets, not a
+-- per-unit sliver. craftProfit = median-yield revenue − per-craft
+-- mat bill (computed in Crafting.lua); ranged outputs show the
+-- median multiplier.
+local function ProfitCell(row)
+	local cp = row.craftProfit
+	if not cp then return "—" end
+	cp = floor(cp + 0.5)
+	local est = row.estMade or 1
+	if est <= 1 then return GM.Signed(cp) end
+	return format("%g×%s %s", est, GM.Money(row.price or 0),
+		GM.Signed(cp))
 end
 
 local function ListRow(parent, w)
@@ -316,7 +332,7 @@ local function BuildUI()
 	-- column headers riding under the panel title — the tree's
 	-- group bands share these columns
 	local recHead = {}
-	for i, hx in ipairs({ 26, 198, 270, 332 }) do
+	for i, hx in ipairs({ 26, 198, 290, 352 }) do
 		local fs = GM.MakeFontString(recP, GM.FONT_BOLD, 9, "secondary")
 		fs:SetPoint("TOPLEFT", hx, -22)
 		recHead[i] = fs
@@ -348,16 +364,16 @@ local function BuildUI()
 		r.name:SetWordWrap(false)
 		r.profit = GM.MakeFontString(r, GM.FONT, 9, "textDim")
 		r.profit:SetPoint("LEFT", 190, 0)
-		r.profit:SetWidth(68)
+		r.profit:SetWidth(88) -- "200×2c +3g 94s" fits without clipping
 		r.profit:SetJustifyH("LEFT")
 		r.profit:SetWordWrap(false)
 		r.sale = GM.MakeFontString(r, GM.FONT, 9, "textDim")
-		r.sale:SetPoint("LEFT", 324, 0)
+		r.sale:SetPoint("LEFT", 344, 0)
 		r.sale:SetWidth(52)
 		r.sale:SetJustifyH("LEFT")
 		r.sale:SetWordWrap(false)
 		r.can = GM.MakeFontString(r, GM.FONT_MED, 9, "textDim")
-		r.can:SetPoint("LEFT", 262, 0)
+		r.can:SetPoint("LEFT", 282, 0)
 		r.can:SetWidth(58) -- clipped so "bags 99 +99" can't reach qbtn
 		r.can:SetJustifyH("LEFT")
 		r.can:SetWordWrap(false)
@@ -378,6 +394,12 @@ local function BuildUI()
 				row.cost and GM.Money(row.cost) or "?",
 				row.price and GM.Money(row.price) or "?",
 				row.profit and GM.Signed(row.profit) or "?"))
+			if (row.estMade or 1) > 1 then
+				tinsert(lines, format("per craft ×%g → %s", row.estMade,
+					row.craftProfit
+						and GM.Signed(floor(row.craftProfit + 0.5))
+						or "?"))
+			end
 			if row.effProfit ~= row.profit then
 				tinsert(lines, format("with owned mats: cost %s · profit %s (%d%% covered)",
 					row.effCost and GM.Money(row.effCost) or "?",
@@ -570,8 +592,9 @@ local function BuildUI()
 	ui.detName:SetJustifyH("LEFT")
 	ui.detSub = GM.MakeFontString(det, GM.FONT, 9, "textDim")
 	ui.detSub:SetPoint("TOPLEFT", ui.detName, "BOTTOMLEFT", 0, -4)
-	ui.detSub:SetWidth(320)
+	ui.detSub:SetWidth(qw - 32) -- inside the pane; wraps, never clips
 	ui.detSub:SetJustifyH("LEFT")
+	ui.detSub:SetWordWrap(true)
 	ui.detName:SetWordWrap(false)
 	ui.detMats = {}
 	for i = 1, 6 do
@@ -1242,7 +1265,7 @@ function CU.Refresh(vm)
 					or ("recipe " .. row.recipeID)))
 				r.name:SetTextColor(GM.RGB("textDim"))
 				r.skill:Hide()
-				r.profit:SetText(ep and GM.Signed(ep) or "—")
+				r.profit:SetText(ProfitCell(row))
 				r.profit:SetTextColor(GM.RGB("textDim"))
 				local vel = row.itemID
 					and GM.Price("dbregionsalerate", row.itemID)
@@ -1269,7 +1292,7 @@ function CU.Refresh(vm)
 				r.name:SetTextColor(GM.NameColor(row.itemID, nc))
 				-- GM.Signed: +pos/-err colored, abs — GM.Money(-x) renders
 				-- garbage through the floored-modulo math
-				r.profit:SetText(ep and GM.Signed(ep) or "—")
+				r.profit:SetText(ProfitCell(row))
 				r.profit:SetTextColor(GM.RGB("textDim"))
 				-- sale volume: ledger feed's units/day for the product
 				local vel = row.itemID
@@ -1401,7 +1424,7 @@ function CU.Refresh(vm)
 			r.qty._id, r.qty._q = id, q.qty
 			r.qty:EnableMouse(true)
 			if not r.qty:HasFocus() then r.qty:SetText("×" .. q.qty) end
-			local p = q.profit and q.profit * q.qty
+			local p = q.craftProfit and q.craftProfit * q.qty
 			r.profit:SetText(p and GM.Signed(p) or "—")
 			r.profit:SetTextColor(GM.RGB("textDim"))
 			r.plus:Show() r.minus:Show() r.del:Show() r.craft:Show()
@@ -1461,8 +1484,8 @@ function CU.Refresh(vm)
 	if not plan then
 		local totCost, totProfit = 0, 0
 		for _, q in ipairs(qs) do
-			totCost = totCost + (q.cost or 0) * q.qty
-			totProfit = totProfit + (q.profit or 0) * q.qty
+			totCost = totCost + (q.craftCost or 0) * q.qty
+			totProfit = totProfit + (q.craftProfit or 0) * q.qty
 		end
 		ui.qTotals:SetText((skill and (skill .. "  ·  ") or "") .. (#qs > 0
 			and format("%d recipes · cost %s · est %s · %d mats short",
@@ -1658,7 +1681,10 @@ function CU.Refresh(vm)
 			tracked and "accent" or "textDim"))
 		local profit, price, cost = GM.Crafting.Profit(ui.sel)
 		local sub = {}
-		if (dr.numMade or 1) > 1 then tinsert(sub, "makes ×" .. dr.numMade) end
+		local nm, nx = dr.numMade or 1, dr.numMax or dr.numMade or 1
+		if nx > 1 then
+			tinsert(sub, "makes ×" .. (nx > nm and (nm .. "-" .. nx) or nm))
+		end
 		if dr.diff then
 			tinsert(sub, DIFF_NAMES[(dr.diff or 0) + 1] or tostring(dr.diff))
 		end

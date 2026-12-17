@@ -7,7 +7,7 @@ Run from the installed addon dir — Interface/AddOns/GoblinMind/brain/
   * feeds.json        — `backend` block (crowdsourced feed): the
                         goblin_server URL, this install's name, and
                         your realm+faction scope(s)
-  * Startup entries   — the brain watcher always; goblin_server only
+  * Run-key entries   — the brain watcher always; goblin_server only
                         with --host (one machine per community hosts)
   * Firewall rule     --host only; one UAC prompt if not elevated
 
@@ -32,6 +32,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STARTUP = os.path.expandvars(
     r'%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup')
 FEEDS = os.path.join(HERE, 'feeds.json')
+# autostart rides the per-user Run key — no script file at all: a
+# Startup .ps1 never executes (the extension opens in Notepad), and
+# shipping/writing .bat launchers is the shape CurseForge banned.
+# WATCH_BAT/SERVER_BAT stay declared for legacy cleanup only.
+RUN_KEY = (r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run')
+WATCH_NAME, SERVER_NAME = 'GoblinMind Brain', 'GoblinMind Server'
 WATCH_BAT = os.path.join(STARTUP, 'goblinmind-brain-watch.bat')
 SERVER_BAT = os.path.join(STARTUP, 'goblinmind-server.bat')
 PORT = 8765
@@ -230,20 +236,53 @@ def api_block(scopes, region):
             'realms': {s: 0 for s in scopes}, 'poll_minutes': 30}
 
 
-def write_bat(path, title, cmd, console=True):
+def write_autostart(name, title, cmd, console=True, legacy=None):
+    """Per-user Run-key entry — the whole command line lives in the
+    registry, nothing on disk. console=True keeps the watcher's
+    minimized interactive window; False hides the server behind a
+    redirected cmd (a clicked-on console can freeze it in QuickEdit
+    select mode while the port stays bound)."""
     if console:
-        body = (f'@echo off\r\ncd /d "{HERE}"\r\n'
-                f'start "{title}" /min cmd /k {cmd}\r\n')
+        value = (f'cmd /c start "{title}" /min cmd /k {cmd}')
     else:
-        # server: no interactive console — a clicked-on cmd window can
-        # freeze the process in QuickEdit select mode while the port
-        # stays bound (clients hang on timeouts, not refused).
-        body = (f'@echo off\r\ncd /d "{HERE}"\r\n'
-                f'start "" /min cmd /c "{cmd} >> goblin_server.log '
-                f'2>&1"\r\n')
-    with open(path, 'w') as fh:
-        fh.write(body)
-    print(f'  wrote {path}')
+        value = (f'cmd /c start "" /min cmd /c "{cmd} >> "'
+                 f'{os.path.join(HERE, "goblin_server.log")}" 2>&1"')
+    rc = subprocess.call(
+        ['reg', 'add', RUN_KEY, '/v', name, '/d', value, '/f'])
+    if rc == 0:
+        print(f'  registered {name} (HKCU Run key)')
+        if legacy:
+            try:
+                os.remove(legacy)
+                print(f'  removed legacy {legacy}')
+            except OSError:
+                pass
+    else:
+        print(f'  reg add failed for {name} (exit {rc})')
+
+
+def remove_autostart():
+    for name in (WATCH_NAME, SERVER_NAME):
+        subprocess.call(['reg', 'delete', RUN_KEY, '/v', name,
+                         '/f'], stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL)
+    # legacy installs left .bat launchers in the Startup folder
+    for p in (WATCH_BAT, SERVER_BAT):
+        try:
+            os.remove(p)
+            print(f'removed {p}')
+        except OSError:
+            pass
+
+
+def _watch_cmd():
+    return (f'python "{os.path.join(HERE, "goblin_brain.py")}" '
+            'watch self -v --feed book')
+
+
+def _server_cmd():
+    return (f'python "{os.path.join(HERE, "goblin_server.py")}" '
+            f'{PORT}')
 
 
 def start_server():
@@ -344,15 +383,14 @@ def main():
     ap.add_argument('--remove', action='store_true',
                     help='remove the Startup entries and exit')
     ap.add_argument('--register', action='store_true',
-                    help='write only the watcher Startup entry and '
-                         'exit — called by a bare goblin_brain.py run on '
-                         'first launch so one double-click is ever needed')
+                    help='write only the watcher autostart entry and '
+                         'exit — invoked by `goblin_brain.py register`')
     a = ap.parse_args()
 
     if a.register:
         if addon_root():
-            write_bat(WATCH_BAT, 'GoblinMind Brain',
-                      'python goblin_brain.py watch self -v --feed book')
+            write_autostart(WATCH_NAME, WATCH_NAME, _watch_cmd(),
+                            legacy=WATCH_BAT)
         else:
             print('skipped — not inside Interface/AddOns')
         return
@@ -365,12 +403,7 @@ def main():
             sys.exit('aborted — run this from the installed addon\'s '
                      'brain dir, or pass --dev')
     if a.remove:
-        for p in (WATCH_BAT, SERVER_BAT):
-            try:
-                os.remove(p)
-                print(f'removed {p}')
-            except OSError:
-                pass
+        remove_autostart()
         return
 
     if not a.host:
@@ -381,8 +414,8 @@ def main():
         # watcher so the player's one manual act is "start the
         # program once" (or nothing at all, after next login).
         if addon_root():
-            write_bat(WATCH_BAT, 'GoblinMind Brain',
-                      'python goblin_brain.py watch self -v --feed book')
+            write_autostart(WATCH_NAME, WATCH_NAME, _watch_cmd(),
+                            legacy=WATCH_BAT)
             print('watcher registered — starts at next login (or '
                   'double-click goblin_brain.py to run it now)')
             print('all configuration happens in game — the onboarding '
@@ -438,12 +471,11 @@ def main():
     print('GoblinMind install:')
     write_feeds(url, name, scopes, key, api)
     if addon_root():
-        write_bat(WATCH_BAT, 'GoblinMind Brain',
-                  'python goblin_brain.py watch self -v --feed book')
+        write_autostart(WATCH_NAME, WATCH_NAME, _watch_cmd(),
+                        legacy=WATCH_BAT)
         if a.host:
-            write_bat(SERVER_BAT, 'GoblinMind Server',
-                      f'python goblin_server.py {PORT}',
-                      console=False)
+            write_autostart(SERVER_NAME, SERVER_NAME, _server_cmd(),
+                            console=False, legacy=SERVER_BAT)
             firewall_rule()
             if a.open:
                 if open_server_registration():

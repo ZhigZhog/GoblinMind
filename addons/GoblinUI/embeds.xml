@@ -9,5 +9,4 @@
 	<Script file="Widgets\Panels.lua"/>
 	<Script file="Widgets\Controls.lua"/>
 	<Script file="Widgets\Overlays.lua"/>
-	<Script file="Widgets\Lists.lua"/>
 </Ui>

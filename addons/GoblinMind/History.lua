@@ -32,10 +32,34 @@ local function PruneRemoved(history, items, now)
 	end
 end
 
+-- One-shot heal: the emit's healHist lists iids whose recorded
+-- series must be dropped (data-model bugs can poison mkt — e.g.
+-- lot-total prices read as per-unit, or an ask ceiling folded as
+-- "the market"). Every store is scrubbed (db.items + xitems scopes)
+-- and db.healT stamps the applied emit so the pass is idempotent.
+local function HealFromEmit(db)
+	local hh = GoblinMindDB and GoblinMindDB.healHist
+	if not hh or not hh.t or (db.healT or 0) >= hh.t then return end
+	local n = 0
+	local function scrub(tbl)
+		if not tbl then return end
+		for _, iid in ipairs(hh.iids or {}) do
+			if tbl[iid] then tbl[iid] = nil; n = n + 1 end
+		end
+	end
+	scrub(db.items)
+	for scope, tbl in pairs(db.xitems or {}) do scrub(tbl) end
+	db.healT = hh.t
+	if n > 0 and GM.Print then
+		GM.Print("price history healed: " .. n .. " series dropped")
+	end
+end
+
 function GM.History.Init()
 	snapGen = snapGen + 1
 	GoblinMindHistory = GoblinMindHistory or { items = {}, lastT = 0 }
 	GM.History.db = GoblinMindHistory
+	HealFromEmit(GoblinMindHistory)
 	GM.History.Snapshot()
 	GM.Time.After(3600, GM.History.Tick)
 end
@@ -64,6 +88,7 @@ end
 function GM.History.Snapshot()
 	local db = GM.History.db
 	if not db then return end
+	HealFromEmit(db)
 	local now = time()
 	if now - (db.lastT or 0) < MIN_GAP then return end
 	local items = GM.EmittedItems()
@@ -124,14 +149,22 @@ function GM.History.Snapshot()
 			else
 				-- foreign scope: its own emitted row via the X.A read
 				-- layer; supply tail from ITS stored book, never the
-				-- live one
+				-- live one. A young scope emits wall-only rows —
+				-- mbx/mb carry the market read until p/mkt warm up.
 				local e = GM.ItemEntryFor
 					and GM.ItemEntryFor(set.scope, id)
-				p = e and (e.p or e.mkt)
+				p = e and (e.p or e.mkt or e.mbx or e.mb)
 				local sb = GM.db and GM.db.books
 					and GM.db.books[set.scope]
 				b = sb and sb.items
 					and (sb.items[id] or sb.items[tostring(id)])
+			end
+			-- no model price yet? the observed wall IS the series on
+			-- a young market — the same read NormalRef posts against.
+			-- (-1 is the "no second rung" sentinel, not a price.)
+			if not p and b then
+				p = (b.mbx and b.mbx > 0 and b.mbx)
+					or (b.mb and b.mb > 0 and b.mb)
 			end
 			if p then
 				local tail = b and ("." .. (b.sup or 0) .. "." .. (b.n or 0))

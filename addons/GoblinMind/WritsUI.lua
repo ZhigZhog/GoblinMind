@@ -438,31 +438,17 @@ function WU.Build(f)
 
 	ui.sRows = {}
 	function ui.MakeSRow(i)
-		local r = GM.Widgets.RowButton(sp, { w = 684, h = 21 })
+		local r = GM.Widgets.TextRow(sp, { interactive = true, w = 684, h = 21,
+			icon = { size = 13, x = 22 },
+			cols = {
+				{ key = "name", left = 40, w = 204, align = "LEFT" },
+				{ key = "prof", left = 250, w = 74, align = "LEFT", size = 9, color = "textDim" },
+				{ key = "price", left = 330, w = 84, align = "LEFT" },
+				-- starts right of the price badge; surnames run long so
+				-- the cell claims all the space the REQUEST button leaves
+				{ key = "who", left = 420, w = 148, align = "LEFT", size = 9, color = "textDim" },
+			} })
 		r:SetPoint("TOPLEFT", 8, -62 - (i - 1) * 21)
-		r.icon = r:CreateTexture(nil, "ARTWORK")
-		r.icon:SetSize(13, 13)
-		r.icon:SetPoint("LEFT", 22, 0)
-		r.name = GM.MakeFontString(r, GM.FONT, 10, "text")
-		r.name:SetPoint("LEFT", 40, 0)
-		r.name:SetWidth(204)
-		r.name:SetWordWrap(false)
-		r.name:SetJustifyH("LEFT")
-		r.prof = GM.MakeFontString(r, GM.FONT, 9, "textDim")
-		r.prof:SetPoint("LEFT", 250, 0)
-		r.prof:SetWidth(74)
-		r.prof:SetWordWrap(false)
-		r.prof:SetJustifyH("LEFT")
-		r.price = GM.MakeFontString(r, GM.FONT, 10, "text")
-		r.price:SetPoint("LEFT", 330, 0)
-		r.price:SetWidth(84)
-		r.price:SetJustifyH("LEFT")
-		r.price:SetWordWrap(false)
-		r.who = GM.MakeFontString(r, GM.FONT, 9, "textDim")
-		-- starts right of the price badge; surnames run long so the
-		-- cell claims all the space the REQUEST button leaves
-		r.who:SetPoint("LEFT", 420, 0)
-		r.who:SetWidth(148)
 		r.who:SetWordWrap(false)
 		r.who:SetJustifyH("LEFT")
 		r.act = MkBtn(r, "REQUEST", 62, 13)

@@ -396,37 +396,20 @@ local function Build()
 
 	ui.rows = {}
 	function ui.MakeRow(i)
-		local row = W.RowButton(ui.host, { w = 528, h = ROW_H - 2, stripe = i, highlight = true })
+		local row = W.TextRow(ui.host, { interactive = true,
+			w = 528, h = ROW_H - 2, stripe = i, highlight = true,
+			act = { w = 46, size = 8 },
+			modifiedClick = function(r) return r.tipID end,
+			cols = {
+				{ key = "c1", left = 8, w = 134, align = "LEFT" },
+				{ key = "c2", left = 150, w = 172, align = "LEFT" },
+				{ key = "c3", left = 330, w = 60, align = "LEFT", color = "textDim" },
+				-- "COD Xg Xs Xc" must not reach c5
+				{ key = "c4", left = 395, w = 52, align = "LEFT" },
+				-- keep clear of the row action button
+				{ key = "c5", left = 450, w = 24, size = 9, color = "textDim" },
+			} })
 		row:SetPoint("TOPLEFT", 0, -((i - 1) * ROW_H))
-		row.c1 = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.c1:SetPoint("LEFT", 8, 0)
-		row.c1:SetWidth(134)
-		row.c1:SetJustifyH("LEFT")
-		row.c2 = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.c2:SetPoint("LEFT", 150, 0)
-		row.c2:SetWidth(172)
-		row.c2:SetJustifyH("LEFT")
-		row.c2:SetWordWrap(false)
-		row.c3 = GM.MakeFontString(row, GM.FONT, 10, "textDim")
-		row.c3:SetPoint("LEFT", 330, 0)
-		row.c1:SetWordWrap(false)
-		row.c4 = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.c4:SetPoint("LEFT", 395, 0)
-		row.c4:SetWidth(52) -- "COD Xg Xs Xc" must not reach c5
-		row.c4:SetJustifyH("LEFT")
-		row.c4:SetWordWrap(false)
-		row.c5 = GM.MakeFontString(row, GM.FONT, 9, "textDim")
-		row.c5:SetPoint("LEFT", 450, 0)
-		row.c3:SetWidth(60)
-		row.c3:SetJustifyH("LEFT")
-		row.c3:SetWordWrap(false)
-		row.c5:SetWidth(24) -- keep clear of the row action button
-		row.c5:SetWordWrap(false)
-		local act = W.Button(row, { w = 46, h = 16,
-			size = 8, textColor = "accent", fill = "contHigh" })
-		act:SetPoint("RIGHT", -4, 0)
-		row.act = act
-		W.ModifiedClick(row, function() return row.tipID end)
 		ui.rows[i] = row
 	end
 	for i = 1, VISIBLE do ui.MakeRow(i) end

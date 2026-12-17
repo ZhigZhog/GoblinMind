@@ -80,6 +80,27 @@ GM.Widgets = {
         end
         return b
     end,
+    -- TextRow stub mirroring the real contract: icon → row.icon,
+    -- cols → row[key], act/lead → named row.* button children
+    TextRow = function(parent, opts)
+        opts = opts or {}
+        local row = CreateFrame("Button", nil, parent)
+        row.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+        if opts.icon then row.icon = Widget(row) end
+        local store = row
+        if opts.cells then store = {} row[opts.cells] = store end
+        for _, col in ipairs(opts.cols or {}) do store[col.key] = Widget(row) end
+        for _, key in ipairs({ "lead", "act" }) do
+            local spec = opts[key]
+            if spec then
+                local b = Widget(row)
+                b.text = Widget(b)
+                b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+                row[spec.key or key] = b
+            end
+        end
+        return row
+    end,
     Window = function() return Widget() end,
     Btn = function(parent) return Widget(parent) end,
     Tip = function(frame, tip)

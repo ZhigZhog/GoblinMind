@@ -532,6 +532,67 @@ local function BindAskRow(row, a, idx)
 	row.a = a
 end
 
+local PaintAskRows
+
+local function AskWheel(_, d)
+	local items = mp.askItems or {}
+	local h = mp.askHost:GetHeight() or 0
+	local want = h > 0 and math.ceil(h / ASK_ROW_H) + 1 or 6
+	local maxOff = math.max(0, #items - want)
+	mp.askOff = math.max(0, math.min(maxOff,
+		(mp.askOff or 0) - d * 3))
+	PaintAskRows()
+end
+
+PaintAskRows = function()
+	if not mp or not mp.askHost then return end
+	local items = mp.askItems or {}
+	local h = mp.askHost:GetHeight() or 0
+	local want = h > 0 and math.ceil(h / ASK_ROW_H) + 1 or 6
+	while #mp.askRows < want do
+		local i = #mp.askRows + 1
+		local row = W.TextRow(mp.askHost, { interactive = true,
+			h = ASK_ROW_H, clicks = { "LeftButtonUp" },
+			wheel = AskWheel,
+			act = { w = 44, h = 14, size = 8, x = -2,
+				onEnter = function(self)
+					GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+					GameTooltip:SetText(GM.L("Buy this lot"))
+					GameTooltip:AddLine(GM.L("Shift-click: buy out every lot up to this price"), 1, 1, 1)
+					GameTooltip:Show()
+				end,
+				onLeave = function() GameTooltip:Hide() end },
+			cols = {
+				{ key = "c1", left = 6, w = 62, align = "LEFT" },
+				{ key = "c2", left = 72, w = 34, align = "LEFT", color = "accent" },
+				{ key = "c3", left = 108, w = 190, align = "LEFT" },
+				{ key = "c4", left = 300, w = 46, align = "LEFT", size = 9, color = "textDim" },
+			} })
+		row:SetPoint("TOPLEFT", 0, -(i - 1) * ASK_ROW_H)
+		row:SetPoint("TOPRIGHT", 0, -(i - 1) * ASK_ROW_H)
+		GM.ui:HoverTint(row, { a = 0.07 })
+		mp.askRows[i] = row
+	end
+	local maxOff = math.max(0, #items - want)
+	mp.askOff = math.max(0, math.min(mp.askOff or 0, maxOff))
+	for i, row in ipairs(mp.askRows) do
+		local a = items[mp.askOff + i]
+		if a and i <= want then
+			row:Show()
+			BindAskRow(row, a, mp.askOff + i)
+		else
+			row.a = nil
+			row:Hide()
+		end
+	end
+end
+
+local function SetAskItems(asks)
+	if not mp then return end
+	mp.askItems = asks or {}
+	PaintAskRows()
+end
+
 local function RefreshAskBook(vm)
 	local asks = M.asks or {}
 	local pc = M.quote
@@ -563,7 +624,7 @@ local function RefreshAskBook(vm)
 		or (not M.asks and "scanning…") or "no asks")
 		or "")
 	mp.abEmpty:SetShown(#asks == 0)
-	mp.askList:SetItems(asks)
+	SetAskItems(asks)
 end
 
 local NUM_FIELDS = {
@@ -973,43 +1034,14 @@ function MU.Build(f, ahui)
 	})
 	mp.quoteBar:Add(mp.quoteConfirm, { width = "auto", align = "center" })
 	mp.quoteBar:SetVisible(false)
-	mp.askList = u:List(mp.askPanel, {
-		rowHeight = ASK_ROW_H,
-		makeRow = function(row)
-			local rf = row.frame
-			-- bindRow reads row.* off the wrapper table, not the
-			-- frame — keep cell handles on `row` itself
-			row.bg = rf:CreateTexture(nil, "BACKGROUND")
-			row.bg:SetAllPoints()
-			row.c1 = GM.MakeFontString(rf, GM.FONT, 10, "text")
-			row.c1:SetPoint("LEFT", 6, 0) row.c1:SetWidth(62)
-			row.c1:SetJustifyH("LEFT") row.c1:SetWordWrap(false)
-			row.c2 = GM.MakeFontString(rf, GM.FONT, 10, "accent")
-			row.c2:SetPoint("LEFT", 72, 0) row.c2:SetWidth(34)
-			row.c2:SetJustifyH("LEFT") row.c2:SetWordWrap(false)
-			row.c3 = GM.MakeFontString(rf, GM.FONT, 10, "text")
-			row.c3:SetPoint("LEFT", 108, 0) row.c3:SetWidth(190)
-			row.c3:SetJustifyH("LEFT") row.c3:SetWordWrap(false)
-			row.c4 = GM.MakeFontString(rf, GM.FONT, 9, "textDim")
-			row.c4:SetPoint("LEFT", 300, 0) row.c4:SetWidth(46)
-			row.c4:SetJustifyH("LEFT") row.c4:SetWordWrap(false)
-			local act = W.Button(rf, { w = 44, h = 14,
-				size = 8, textColor = "accent", fill = "contHigh",
-				onEnter = function(self)
-					GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-					GameTooltip:SetText(GM.L("Buy this lot"))
-					GameTooltip:AddLine(GM.L("Shift-click: buy out every lot up to this price"), 1, 1, 1)
-					GameTooltip:Show()
-				end,
-				onLeave = function() GameTooltip:Hide() end })
-			act:SetPoint("RIGHT", -2, 0)
-			row.act = act
-			GM.ui:HoverTint(rf, { a = 0.07 })
-		end,
-		bindRow = function(row, a, idx) BindAskRow(row, a, idx) end,
-		keyFn = function(a) return a.id or (a.unit * 1000 + a.qty) end,
+	mp.askRows, mp.askItems, mp.askOff = {}, {}, 0
+	local askList = u:Canvas(mp.askPanel, {
+		onResize = function() PaintAskRows() end,
 	})
-	mp.askPanel.body:Add(mp.askList, { width = "fill", height = "fill" })
+	mp.askPanel.body:Add(askList, { width = "fill", height = "fill" })
+	mp.askHost = askList.content
+	mp.askHost:EnableMouseWheel(true)
+	mp.askHost:SetScript("OnMouseWheel", AskWheel)
 	mp.abEmpty = GM.MakeFontString(mp.askPanel.frame, GM.FONT, 10, "textDim")
 	mp.abEmpty:SetPoint("CENTER", 0, -8)
 

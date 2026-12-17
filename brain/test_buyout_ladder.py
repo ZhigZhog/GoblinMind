@@ -199,7 +199,7 @@ page:Show()
 market.M.asks = { { qty = 5, unit = 1500 }, { qty = 7, unit = 1600 }, { qty = 9, unit = 1700 } }
 market.Refresh()
 SHIFT = true
-page.askList.rows[2].act._scripts.OnClick()
+page.askRows[2].act._scripts.OnClick()
 SHIFT = false
 CHECK("shift-click BUY emits a ladder through that row's price",
 	queued and (queued.mode .. " " .. queued.steps[1].qty .. " " .. queued.steps[1].total), "ladder 12 18700")

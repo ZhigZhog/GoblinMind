@@ -327,8 +327,11 @@ function DB.MountHome(host)
 		local spent, earned = 0, 0
 		if GM.Ledger.db then
 			for _, r in ipairs(GM.Ledger.db.transactions) do
-				if r.ty == "buy" then spent = spent + (r.u or 0) * (r.q or 0)
-				elseif r.ty == "sell" then earned = earned + (r.u or 0) * (r.q or 0) end
+				if not r.void and r.ty == "buy" then
+					spent = spent + (r.u or 0) * (r.q or 0)
+				elseif not r.void and r.ty == "sell" then
+					earned = earned + (r.u or 0) * (r.q or 0)
+				end
 			end
 		end
 		acctSub2:SetText(format("ledger: %s in · %s out",

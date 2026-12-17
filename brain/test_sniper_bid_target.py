@@ -86,8 +86,10 @@ local function replicate()
 	C_AuctionHouse.GetReplicateItemLink = function() return link end
 	C_AuctionHouse.GetReplicateItemTimeLeft = function() return 0 end
 	C_AuctionHouse.GetReplicateItemInfo = function()
+		-- replicate returns LOT totals: buyout/bidAmount scale by count
 		return "Test item", 0, selected.quantity, 0, 0, 0, 0, 0, 0, 0,
-			selected.buyoutAmount, 30, 0, 0, "Seller", 0, 0, id
+			selected.buyoutAmount * selected.quantity,
+			30 * selected.quantity, 0, 0, "Seller", 0, 0, id
 	end
 	GM.AH.CollectBook()
 	run_due()

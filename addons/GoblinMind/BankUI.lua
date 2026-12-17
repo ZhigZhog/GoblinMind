@@ -70,33 +70,18 @@ local function StackRows(slots)
 end
 
 local function MakeRow(parent, i, arrow)
-	local row = W.RowButton(parent, { w = 304, h = ROW_H - 2,
-		stripe = i, highlight = true, itemField = "tipID" })
+	local row = W.TextRow(parent, { interactive = true, w = 304, h = ROW_H - 2,
+		stripe = i, highlight = true, itemField = "tipID",
+		icon = true,
+		modifiedClick = function(r) return r.tipID end,
+		act = { text = arrow },
+		cols = {
+			{ key = "name", left = 26, w = 148, align = "LEFT" },
+			-- 4-digit counts must not touch wh
+			{ key = "qty", left = 178, w = 32, align = "LEFT" },
+			{ key = "wh", left = 212, w = 48, size = 9, color = "textDim", align = "LEFT" },
+		} })
 	row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
-	W.ModifiedClick(row, function() return row.tipID end)
-	row.icon = row:CreateTexture(nil, "ARTWORK")
-	row.icon:SetSize(16, 16)
-	row.icon:SetPoint("LEFT", 4, 0)
-	row.name = GM.MakeFontString(row, GM.FONT, 10, "text")
-	row.name:SetPoint("LEFT", 26, 0)
-	row.name:SetWidth(148)
-	row.name:SetJustifyH("LEFT")
-	row.qty = GM.MakeFontString(row, GM.FONT, 10, "text")
-	row.qty:SetPoint("LEFT", 178, 0)
-	row.qty:SetWidth(32) -- 4-digit counts must not touch wh
-	row.qty:SetJustifyH("LEFT")
-	row.qty:SetWordWrap(false)
-	row.wh = GM.MakeFontString(row, GM.FONT, 9, "textDim")
-	row.wh:SetPoint("LEFT", 212, 0)
-	row.wh:SetWidth(48)
-	row.wh:SetJustifyH("LEFT")
-	row.wh:SetWordWrap(false)
-	row.name:SetWordWrap(false)
-	local act = W.Button(row, { w = 36, h = 16,
-		size = 10, textColor = "accent", fill = "contHigh" })
-	act:SetPoint("RIGHT", -4, 0)
-	act.text:SetText(arrow)
-	row.act = act
 	return row
 end
 

@@ -354,6 +354,53 @@ class HistorySnapshotTests(unittest.TestCase):
                 self.assertTrue(sentinel_untouched)
                 self.assertGreater(extra_slices, 0)
 
+    def test_young_market_wall_seeds_series(self):
+        # A young scope emits wall-only rows (mb/mbx, no p/mkt). The
+        # series must still sample — otherwise a fresh market's chart
+        # can never bootstrap. (-1 mbx is the no-rung sentinel.)
+        script = """
+        local now = time()
+        GoblinMindDB = { realms = {
+            ["Normal-Alliance"] = { items = {
+                [2] = { n = 1 },   -- model-less: wall falls to book
+                [3] = { n = 1 },   -- mb-only book row
+                [4] = { n = 1 },   -- -1 mbx sentinel -> mb
+            } },
+            ["Normal-Neutral"] = { items = {
+                [7] = { mbx = 250, mb = 240, n = 3 },  -- wall-only emit row
+                [8] = { n = 2 },                       -- no read at all
+            } },
+        } }
+        GoblinMindHistory = { items = {}, lastT = now - 4 * 3600 }
+        GM.History.db = GoblinMindHistory
+        GM.AH = { book = {
+            [2] = { mbx = 88 },
+            [3] = { mb = 77 },
+            [4] = { mbx = -1, mb = 66 },
+        }, BookLive = function() return false end }
+        GM.db = GM.db or {}
+        GM.db.books = { ["Normal-Neutral"] = { items = {} } }
+
+        GM.History.Snapshot()
+        DrainQueue()
+        local own2 = GM.History.Points(2)[1]
+        local own3 = GM.History.Points(3)[1]
+        local own4 = GM.History.Points(4)[1]
+        local n7 = GM.History.PointsFor("Normal-Neutral", 7)[1]
+        local n8 = GM.History.PointsFor("Normal-Neutral", 8)
+        return own2 and own2.p, own3 and own3.p, own4 and own4.p,
+            n7 and n7.p, #n8
+        """
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                lua = make_session(runtime, history_ref=TARGET_REF)
+                own2, own3, own4, n7, n8 = lua.execute(script)
+                self.assertEqual(own2, 88)
+                self.assertEqual(own3, 77)
+                self.assertEqual(own4, 66)
+                self.assertEqual(n7, 250)
+                self.assertEqual(n8, 0)
+
     def test_small_snapshot_finishes_synchronously_and_respects_min_gap(self):
         script = """
         local now = time()

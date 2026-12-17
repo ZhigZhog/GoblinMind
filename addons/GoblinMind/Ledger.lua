@@ -636,7 +636,7 @@ function GM.Ledger.Stats(itemID)
 	local cancelSinceSell, expireSinceSell = 0, 0
 	local lastSell = s.lastSell or 0
 	for _, tx in ipairs(GM.Ledger.db.transactions) do
-		if tx.i == itemID and tx.t > lastSell then
+		if tx.i == itemID and not tx.void and tx.t > lastSell then
 			if tx.ty == "cancel" then cancelSinceSell = cancelSinceSell + 1
 			elseif tx.ty == "expire" then expireSinceSell = expireSinceSell + 1 end
 		end
@@ -937,7 +937,7 @@ end
 function GM.Ledger.Flow(charKey, tMin, tMax)
 	local agg = {}
 	for _, e in ipairs(GM.Ledger.TxFor(charKey)) do
-		if e.i and (not tMin or (e.t or 0) >= tMin)
+		if e.i and not e.void and (not tMin or (e.t or 0) >= tMin)
 			and (not tMax or (e.t or 0) <= tMax) then
 			local a = agg[e.i]
 			if not a then a = {} agg[e.i] = a end
@@ -969,7 +969,8 @@ function GM.Ledger.Cashflow(tMin, tMax)
 	local sell, buy = 0, 0
 	for _, e in ipairs(GM.Ledger.db and GM.Ledger.db.transactions
 		or {}) do
-		if e.t >= (tMin or 0) and e.t <= (tMax or math.huge) then
+		if not e.void
+			and e.t >= (tMin or 0) and e.t <= (tMax or math.huge) then
 			local tot = (e.u or 0) * (e.q or 0)
 			if e.ty == "sell" then sell = sell + tot
 			elseif e.ty == "buy" then buy = buy + tot end
@@ -1036,4 +1037,62 @@ function GM.Ledger.Recent(n)
 	local out = {}
 	for i = #tx - n + 1, #tx do out[#out + 1] = tx[i] end
 	return out
+end
+
+-- Void a journaled transaction: marks it so every sum/flow surface
+-- skips it, and unwinds the effects that don't self-heal —
+--   pnl        reversed via a balancing gold entry (ext parks the
+--              offset; pnl is never reconcile-truthed, so the fake
+--              profit would ride forever otherwise)
+--   envelope   the proceeds credited to an account's income
+--   itemStats  sellQ/sellT/lastSell/sellMin/sellMax + the paid basis
+--              Consume drew down
+-- Reconcile-owned legs (cash/stock/posted/dep/rcbl) are left in the
+-- audit trail untouched — their accounts re-truth continuously, so a
+-- reversing leg would double-correct what reconcile already proved.
+function GM.Ledger.Void(idx)
+	local txs = GM.Ledger.db and GM.Ledger.db.transactions
+	local tx = txs and txs[idx]
+	if not tx or tx.void then return nil end
+	tx.void = true
+	if tx.je and tx.je.pnl and tx.je.pnl ~= 0 then
+		local g = GM.Ledger.db.gold
+		g[#g + 1] = { t = time(), d = -tx.je.pnl, src = "void",
+			je = { pnl = -tx.je.pnl, ext = tx.je.pnl } }
+		if #g > GOLD_CAP then table.remove(g, 1) end
+	end
+	local s = tx.i and GM.Ledger.db.itemStats[tx.i]
+	if s and tx.ty == "sell" then
+		local q, u = tx.q or 0, tx.u or 0
+		s.sellQ = math.max(0, (s.sellQ or 0) - q)
+		s.sellT = math.max(0, (s.sellT or 0) - q * u)
+		-- hand the paid basis back: Consume drew qty at the running
+		-- average — restore at the current (or buy) average
+		local avg = (s.paidQ and s.paidQ > 0) and s.paidT / s.paidQ
+			or (s.buyQ and s.buyQ > 0) and s.buyT / s.buyQ or 0
+		s.paidQ = (s.paidQ or 0) + q
+		s.paidT = (s.paidT or 0) + q * avg
+		-- lastSell/sellMin/sellMax re-prove from the surviving stream
+		s.lastSell, s.sellMin, s.sellMax = nil, nil, nil
+		for _, e in ipairs(txs) do
+			if e.i == tx.i and e.ty == "sell" and not e.void then
+				s.lastSell = math.max(s.lastSell or 0, e.t or 0)
+				if e.u then
+					s.sellMin = math.min(s.sellMin or math.huge, e.u)
+					s.sellMax = math.max(s.sellMax or 0, e.u)
+				end
+			end
+		end
+		if s.sellMin == math.huge then s.sellMin = nil end
+	end
+	-- the journal's sole envelope writer is Add; void mirrors the
+	-- same proceeds routing backward so 'in' columns recompute clean
+	if GM.Budget and GM.Budget.Discredit then
+		local tot = (tx.x and tx.x.cost) or (tx.q or 0) * (tx.u or 0)
+		if tx.ty == "sell" or tx.ty == "vendor" then
+			GM.Budget.Discredit(tx.i, tot,
+				tx.ty == "vendor" and "vendor" or "ah")
+		end
+	end
+	return tx
 end
