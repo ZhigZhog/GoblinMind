@@ -103,7 +103,11 @@ function GM.Groups.Init()
 	end
 	-- shipped protected groups — versioned seed, add-only
 	GM.Groups.SeedShipped()
-	GM.Groups.HealMembership()
+	GM.Groups.healedDupes = GM.Groups.HealMembership()
+	if GM.Groups.healedDupes > 0 then
+		GM.Print("healed " .. GM.Groups.healedDupes
+			.. " duplicate group membership(s) — deepest group kept")
+	end
 	GM.Groups.HealOps()
 end
 
@@ -181,16 +185,22 @@ end
 -- heal multi-membership: Assign strips an id from every other
 -- group, but SVs written before the strip can carry one id under
 -- several groups — ItemIndex resolves those nondeterministically.
--- First group wins in sorted-path order, Base Group always last
--- (its slot is the least intentional); the rebuild also folds
--- "123"/123 key dupes into the canonical numeric key.
+-- Deepest path wins — a subgroup's membership is more intentional
+-- than its ancestor's (op cascade resolves specific-over-general,
+-- so the surviving slot must be the specific one); alphabetical
+-- breaks sibling ties, Base Group always last (its slot is the
+-- least intentional). The rebuild also folds "123"/123 key dupes
+-- into the canonical numeric key.
 function GM.Groups.HealMembership()
-	local seen, paths = {}, {}
+	local seen, paths, duped = {}, {}, 0
 	for p in pairs(GM.Groups.db.groups) do paths[#paths + 1] = p end
 	table.sort(paths, function(a, b)
 		if (a == "Base Group") ~= (b == "Base Group") then
 			return a ~= "Base Group"
 		end
+		local da, db = select(2, a:gsub("/", "")),
+			select(2, b:gsub("/", ""))
+		if da ~= db then return da > db end
 		return a < b
 	end)
 	for _, p in ipairs(paths) do
@@ -200,12 +210,19 @@ function GM.Groups.HealMembership()
 			if not (seen[k] or seen[tostring(k)]) then
 				keep[k] = true
 				seen[k], seen[tostring(k)] = true, true
+			else
+				duped = duped + 1
 			end
 		end
 		GM.Groups.db.groups[p].items = keep
 	end
 	bumpIdx()
+	return duped
 end
+
+-- how many duplicate memberships the last heal dropped — the groups
+-- UI canary: nonzero means the SV carried a state Assign can't make
+function GM.Groups.HealedDupes() return GM.Groups.healedDupes or 0 end
 
 -- heal redundant op assignments: the old Ensure pin and TSM imports
 -- stamp every leaf's opNames identically, so an op shared by a whole
@@ -563,6 +580,17 @@ function GM.Groups.OpForPath(path, opType)
 	return name
 end
 
+-- resolved op name + the group it's pinned on — the provenance the
+-- badge/tooltip show: "Forever via WoW Forever" is the whole story
+function GM.Groups.OpSource(path, opType)
+	local name, at
+	for _, seg in ipairs(ancestors(path or "Base Group")) do
+		local n = GM.Groups.OpAssigned(seg, opType)
+		if n then name, at = n, seg end
+	end
+	return name, at
+end
+
 -- how many local overrides a group's own ops[opType] table holds
 function GM.Groups.OpLocalCount(path, opType)
 	local g = GM.Groups.db.groups[path]
@@ -626,6 +654,36 @@ function GM.Groups.IterateItems(path)
 	end end
 	local i = 0
 	return function() i = i + 1 return ids[i] end
+end
+
+-- explicit members of `path` plus every descendant — the SUBTREE
+-- toggle's universe. Rows carry the owning path so the UI can tag
+-- where each item actually lives; Base Group's subtree is the whole
+-- universe (every explicit member + the implicit ungrouped set)
+function GM.Groups.SubtreeItems(path)
+	local out = {}
+	if path == "Base Group" then
+		for p, g in pairs(GM.Groups.db.groups) do
+			for id in pairs(g.items or {}) do
+				out[#out + 1] = { id = GM.ItemKey(id), path = p }
+			end
+		end
+		if GM.EmittedItems then
+			for _, id in ipairs(GM.Groups.UngroupedIds()) do
+				out[#out + 1] = { id = id, path = "Base Group" }
+			end
+		end
+		return out
+	end
+	local prefix = path .. "/"
+	for p, g in pairs(GM.Groups.db.groups) do
+		if p == path or p:sub(1, #prefix) == prefix then
+			for id in pairs(g.items or {}) do
+				out[#out + 1] = { id = GM.ItemKey(id), path = p }
+			end
+		end
+	end
+	return out
 end
 
 -- ============ nesting (drag-drop reparent) ============
