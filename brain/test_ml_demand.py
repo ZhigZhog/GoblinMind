@@ -12,7 +12,7 @@ from demand_model import FEATURES, MAX_MODEL_AGE, Predictor
 from ml import export
 
 SCOPE = 'Test-Alliance'
-NOW = 1796500000
+NOW = 1798000000
 ITEM = 2008
 
 
@@ -47,6 +47,10 @@ class DemandEmitTests(unittest.TestCase):
                       gb, ML_MODELS_PATH=self.artifact,
                       HIST_PATH=str(self.root / 'missing-history.json'),
                       SALES_PATH=str(self.root / 'missing-sales.json'),
+                      HIST_DAILY_PATH=str(self.root / 'missing-daily.json'),
+                      API_BOOK_PATH=str(self.root / 'missing-apibook.json'),
+                      API_STATE_PATH=str(self.root / 'missing-state.json'),
+                      backend_upload_books=lambda *a, **k: None,
                       load_vendor_inf=lambda: {1: 1},
                       load_drop_sources=lambda: {1: []},
                       load_vendor_buy=lambda _p: {},

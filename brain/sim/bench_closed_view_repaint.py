@@ -126,7 +126,12 @@ GM.Widgets = {
 function GM.Widgets.RowButton(parent, opts) return GM.Widgets.Button(parent, opts) end
 function GM.Widgets.TextRow(parent, opts)
     local row = GM.Widgets.RowButton(parent, opts)
+    if opts.icon then row.icon = row:CreateTexture() end
     for _, col in ipairs(opts.cols) do row[col.key] = row:CreateFontString() end
+    if opts.act then
+        row[opts.act.key or "act"] =
+            GM.Widgets.Button(row, { label = opts.act.text })
+    end
     return row
 end
 GM.ui = { AttachRoot = CreateFrame, Row = CreateFrame, Text = CreateFrame,

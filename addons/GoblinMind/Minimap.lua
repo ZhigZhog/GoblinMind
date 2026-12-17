@@ -61,6 +61,9 @@ function GM.MinimapInit()
 		end
 	end)
 	b:SetScript("OnDragStart", function(self)
+		-- the hint follows the button around the ring while the cursor
+		-- is "over" it; LibDBIcon kills the tooltip at drag start
+		if GM.Widgets then GM.Widgets.HintHide() end
 		self:SetScript("OnUpdate", UpdatePositionFromCursor)
 	end)
 	b:SetScript("OnDragStop", function(self)

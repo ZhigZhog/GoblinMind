@@ -46,6 +46,27 @@ GM.Widgets = {
 		row.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
 		return row
 	end,
+	-- TextRow stub mirroring the real contract: icon → row.icon,
+	-- cols → row[key], act/lead → named row.* button children
+	TextRow = function(parent, opts)
+		opts = opts or {}
+		local row = CreateFrame("Button", nil, parent)
+		row.bg = row:CreateTexture()
+		row.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+		if opts.icon then row.icon = row:CreateTexture() end
+		local store = row
+		if opts.cells then store = {} row[opts.cells] = store end
+		for _, col in ipairs(opts.cols or {}) do
+			store[col.key] = row:CreateTexture()
+		end
+		for _, key in ipairs({ "lead", "act" }) do
+			local spec = opts[key]
+			if spec then
+				row[spec.key or key] = GM.Widgets.Button(row)
+			end
+		end
+		return row
+	end,
 	Button = function(parent)
 		local b = CreateFrame("Button", nil, parent)
 		b.text = CreateFrame()

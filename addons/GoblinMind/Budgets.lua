@@ -653,6 +653,23 @@ function B.CreditTo(itemID, amount, kind)
 	end
 end
 
+-- reversal twin of CreditTo — a voided record hands its phantom
+-- proceeds back through the SAME routing so in/out columns stop
+-- counting what never arrived
+function B.Discredit(itemID, amount, kind)
+	if not amount or amount <= 0 then return end
+	local target = BoundAccount(itemID, kind)
+	if not target then
+		for _, a in ipairs(DB()) do
+			if a.kind == kind and IsSelf(a) then target = a break end
+		end
+	end
+	if target then
+		target.income = math.max(0, (target.income or 0) - amount)
+		B.Sample()
+	end
+end
+
 -- spends draw an envelope down: a bound account is the designated
 -- purse for this item's spends — the hole lands there even when it
 -- can't cover (save accounts never pay spends). Unbound flows

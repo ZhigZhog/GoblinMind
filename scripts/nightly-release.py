@@ -25,16 +25,18 @@ Usage:
   python scripts/nightly-release.py --dry-run  # build only, no upload
 """
 import argparse
+import glob
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import date
+from datetime import date, datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TAG = "nightly"
 ASSET = "GoblinMind-nightly.zip"
+LOG_PATH = os.path.join(ROOT, "nightly.log")
 # runtime files the release emit reads — feeds.json comes from the
 # dev tree (the forever feed's WoW paths); the rest from the
 # installed watcher brain, which is the freshest canonical state
@@ -45,10 +47,46 @@ INSTALLED_BRAIN = (r"E:\Battle.net\World of Warcraft\_forever_\Interface"
                    r"\AddOns\GoblinMind\brain")
 
 
+class _Tee:
+    """File-like duplicator — console gets live output AND the log
+    gets a complete record (replaces the bat's `>> log 2>&1`, which
+    hid everything behind a blank window)."""
+
+    def __init__(self, stream, fh):
+        self._stream = stream
+        self._fh = fh
+
+    def write(self, s):
+        self._stream.write(s)
+        self._fh.write(s)
+        return len(s)
+
+    def flush(self):
+        self._stream.flush()
+        self._fh.flush()
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+def _install_log():
+    fh = open(LOG_PATH, 'a', encoding='utf-8')
+    sys.stdout = _Tee(sys.stdout, fh)
+    sys.stderr = _Tee(sys.stderr, fh)
+    return fh
+
+
 def run(args):
     print("+", " ".join(args), flush=True)
-    return subprocess.run(args, check=True, text=True,
-                          capture_output=True)
+    r = subprocess.run(args, text=True, capture_output=True)
+    # echo captured output to the tee — the log should show the same
+    # detail the console does, including WHY a step died
+    if r.stdout:
+        print(r.stdout, end='', flush=True)
+    if r.stderr:
+        print(r.stderr, end='', file=sys.stderr, flush=True)
+    r.check_returncode()
+    return r
 
 
 def out(args):
@@ -122,9 +160,18 @@ def main():
         run([sys.executable,
              os.path.join(wt, "scripts", "package-release.py"), TAG])
         zdir = os.path.join(wt, "dist")
-        zpath = os.path.join(zdir, ASSET)
-        if not os.path.isfile(zpath):
+        # package-release stamps -<Codename>V<model_v> onto the name
+        # when a real model ships (GoblinMind-nightly-GallywixV5.zip)
+        zips = glob.glob(os.path.join(zdir, f"GoblinMind-{TAG}*.zip"))
+        if not zips:
             sys.exit("package-release produced no zip")
+        zpath = zips[0]
+        if os.path.basename(zpath) != ASSET:
+            # the GitHub asset keeps the stable name so consumers
+            # pull one fixed URL regardless of the shipped codename
+            stable = os.path.join(zdir, ASSET)
+            os.replace(zpath, stable)
+            zpath = stable
 
         if args.dry_run:
             keep = os.path.join(ROOT, "dist")
@@ -160,4 +207,21 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    _log_fh = _install_log()
+    print("=" * 60)
+    print(f"{datetime.now():%a %m/%d/%Y %H:%M:%S} — nightly-release start")
+    _code = 0
+    try:
+        main()
+    except SystemExit as e:
+        _code = e.code if isinstance(e.code, int) else (
+            0 if e.code is None else 1)
+        raise
+    except Exception:
+        _code = 1
+        raise
+    finally:
+        print(f"{datetime.now():%a %m/%d/%Y %H:%M:%S} — exit {_code}")
+        # don't close _log_fh — interpreter teardown flushes the tee'd
+        # stdout again and hits a closed file (exit 120)
+    sys.exit(_code)

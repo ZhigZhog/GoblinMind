@@ -65,6 +65,26 @@ GM.Widgets = {
 		b.SetControlEnabled = b.SetEnabled
 		return b
 	end,
+	-- TextRow stub mirroring the real contract: icon → row.icon,
+	-- cols → row[key], act/lead → named row.* button children
+	TextRow = function(parent, opts)
+		opts = opts or {}
+		local row = CreateFrame("Button", nil, parent)
+		row.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
+		if opts.icon then row.icon = row:CreateTexture() end
+		local store = row
+		if opts.cells then store = {} row[opts.cells] = store end
+		for _, col in ipairs(opts.cols or {}) do
+			store[col.key] = row:CreateFontString()
+		end
+		for _, key in ipairs({ "lead", "act" }) do
+			local spec = opts[key]
+			if spec then
+				row[spec.key or key] = GM.Widgets.Button(row)
+			end
+		end
+		return row
+	end,
 	Zebra = noop,
 	ItemSlot = function() return CreateFrame("Frame") end,
 	ChartLabel = function(parent, art, _, _, text)
@@ -144,7 +164,7 @@ page:Show()
 local ask = { qty = 5, unit = 1500 }
 market.M.asks = { ask, { qty = 7, unit = 1600 } }
 market.Refresh()
-local button = page.askList.rows[1].act
+local button = page.askRows[1].act
 assert(button.enabled)
 button._scripts.OnClick()
 local quote = ah.pendingConfirm
@@ -153,7 +173,7 @@ assert(calls[1][1] == "start" and calls[1][2] == 123
 	and calls[1][3] == 5 and calls[1][4] == 1500)
 assert(page.quoteBar.visible and page.quoteCancel.visible and not page.quoteConfirm.visible)
 assert(page.quoteText.text == "Requesting quote… ×5")
-assert(not button.enabled and not page.askList.rows[2].act.enabled)
+assert(not button.enabled and not page.askRows[2].act.enabled)
 assert(not ah.Execute({ kind = "confirm", quote = quote }))
 assert(not GM.Ops.Buy(123, { commodity = true, qty = 7, unit = 1600 }))
 assert(outstanding == 1 and #calls == 1)

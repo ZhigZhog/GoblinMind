@@ -361,7 +361,11 @@ function lib:NewWidgetBackend(host)
 		end)
 		frame:HookScript("OnHide", function(self)
 			local tip = bindings[layer]
-			if tip.hideOnHide and tip.hide then tip.hide(self) end
+			-- a hint anchored to a hidden frame is orphaned — the
+			-- OnLeave that would dismiss it can't fire while hidden,
+			-- so it pins on screen forever. Hide on parent-hide unless
+			-- the caller explicitly opted out.
+			if tip.hideOnHide ~= false and tip.hide then tip.hide(self) end
 		end)
 	end
 
@@ -409,6 +413,27 @@ function lib:NewWidgetBackend(host)
 		return f
 	end
 
+	-- Enter/leave delivery is cursor-driven: when the TARGET moves
+	-- under a still cursor (drag, layout shift, scroll) OnLeave can be
+	-- lost and the owned hint orphans on screen. Poll the rect while
+	-- the hint is shown — throttled, and OnUpdate never fires hidden.
+	local function WatchHint(tip, target)
+		tip._watch = target
+		if tip._watchOn then return end
+		tip._watchOn = true
+		local acc = 0
+		tip:SetScript("OnUpdate", function(self, dt)
+			acc = acc + (dt or 0)
+			if acc < 0.1 then return end
+			acc = 0
+			local t = self._watch
+			if not t or not t:IsVisible() then self:Hide() return end
+			-- no reliable probe → keep the pre-watchdog behavior
+			-- (hint lives on OnLeave) rather than instantly hide
+			if t.IsMouseOver and not t:IsMouseOver() then self:Hide() end
+		end)
+	end
+
 	-- Owned hover hint in lines mode (pooled single-line rows above target)
 	function W.HintShow(target, lines, opts)
 		if not lines or not lines[1] then return end
@@ -453,6 +478,7 @@ function lib:NewWidgetBackend(host)
 			tip:SetPoint("BOTTOMLEFT", target, "TOPLEFT", 0, 4)
 		end
 		tip:Show()
+		WatchHint(tip, target)
 		return tip
 	end
 
@@ -492,6 +518,7 @@ function lib:NewWidgetBackend(host)
 		f:ClearAllPoints()
 		f:SetPoint("TOPLEFT", target, "BOTTOMLEFT", 0, -4)
 		f:Show()
+		WatchHint(f, target)
 		return f
 	end
 

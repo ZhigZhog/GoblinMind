@@ -38,9 +38,11 @@ Primary data = the in-house book feed below.
   needed — the release never ships one). A bare `goblin_brain.py`
   run is dual-mode — the launcher role `goblin-watch.bat` played
   before CurseForge moderation banned .bat files in uploads
-  (2026-11): inside `...\Interface\AddOns\` it first-run-registers
-  autostart then `watch self`; anywhere else (dev tree) it falls
-  back to `watch forever`. `watch forever` remains the dev feed —
+  (2026-11): inside `...\Interface\AddOns\` it runs `watch self`;
+  anywhere else (dev tree) it falls back to `watch forever`.
+  Autostart is opt-in — `goblin_brain.py register` calls
+  `install.py --register` (the bare run used to self-register;
+  silent Startup writes are a moderation flag, removed 2026-12). `watch forever` remains the dev feed —
   the in-house feed. It re-emits `GoblinMindDB` on
   BOTH triggers: SavedVariables flush (/reload, logout → newest book
   wins per item, ledger sums across chars) AND settled AppData
@@ -336,8 +338,10 @@ Primary data = the in-house book feed below.
   carry `feed="<name>"`. **Porting to another client/realm = one
   feeds.json entry + one bat line — no code change.** Each feed's
   watcher writes only its own outputs, so multiple watchers can run
-  in parallel (one per install). **Auto-starts at login** via
-  `Startup\goblinmind-brain-watch.bat` — launches the INSTALLED
+  in parallel (one per install). **Auto-starts at login** via an HKCU
+  `...\CurrentVersion\Run` value (`GoblinMind Brain` — Run-key,
+  no script file; `goblin_brain.py register` writes it,
+  `install.py --remove` deletes it) — launches the INSTALLED
   copy (`AddOns\GoblinMind\brain\`, `watch self`) in a titled
   minimized console; `pythonw` + `&`/`disown` also works for a
   session-local watcher. The watcher **self-restarts when
@@ -372,8 +376,8 @@ Primary data = the in-house book feed below.
   **`/v1/book` serves a serialized per-scope cache**
   (`book_json`, invalidated on upload/GC, capped at 64 scopes
   — it's an unauthenticated endpoint so don't drop the cap);
-  merge order is `ORDER BY t, id` = deterministic output. Auto-starts via `Startup\goblinmind-server.bat`
-  from the installed brain dir; **self-restarts on file change**
+  merge order is `ORDER BY t, id` = deterministic output. Auto-starts via the `GoblinMind Server`
+  Run-key entry from the installed brain dir; **self-restarts on file change**
   like the watcher. **Watcher auto-spawns it too**: when the
   configured `backend.url` is loopback (`127.0.0.1`/`localhost`/
   `::1`) and a request hits ConnectionRefused, the watcher spawns
@@ -508,6 +512,24 @@ Primary data = the in-house book feed below.
   new contract or cull the dead probe — never add code to satisfy
   a stale expectation. Format-bearing `L("x %s")` keys DO register
   — `extract-lkeys.py` keeps %fmt for direct `L(`/`title=` args.
+- **CI (`.github/workflows/`, added 2026-12-17)**: `pr-gates.yml`
+  runs on every PR — `battery` (full `brain/test_*.py` suite under
+  `ubuntu-latest` + py3.12 + `pip install lupa numpy`;
+  `test_writ_flood` runs `--uses 2000` smoke, its 1M-use default is
+  a soak), `boundary` (diff may not carry feeds.json/brain.log/
+  *_history/api_state/SVs/.env/Second-Brain paths or secret-shaped
+  content), `ml-checks` (ml suite only when brain/ml/, value_model,
+  demand_model, solver.py, or nn_predict move), `autofix` (spawns a
+  Devin session on the PR branch when a gate fails, deduped per SHA
+  — needs the `DEVIN_API_KEY` repo secret). `issue-intake.yml`:
+  `issues.opened` → `needs-triage` label + similar-issue links;
+  applying the `devin` label spawns a spec+build session.
+  CI gotchas learned: `secrets` can't sit in workflow-level `env`
+  (move to job/step env + guard steps on `env.X != ''`); runner bash
+  runs `-e` so `python` calls need `if !` guards; parity tests need
+  `fetch-depth: 0` (they `git show origin/main:`); py3.12's LogRecord
+  stamps `time.time()` — patch side_effects must be inexhaustible
+  (3.13 uses `time.time_ns()`).
 - **Forever quirk — `GetRealmName()` is intermittently empty**:
   not just early login; it can stay empty mid-session and through
   PLAYER_LOGOUT teardown (found 2026-11-21 — the user's own char
@@ -1052,10 +1074,10 @@ Primary data = the in-house book feed below.
   clears pending flags. `install.py` non-host path is register-only
   (no prompts — config is in-game); `--host` keeps the interactive
   server path + writes `backend-invite.txt` (durable URL+key share
-  card beside the bat). **bare `goblin_brain.py` self-registers**: on
-  first run inside a WoW install it calls `install.py --register`
-  (writes the per-user Startup bat only) — one double-click is ever
-  needed. `GM.EmitAge()` (secs since
+  card beside the bat). **autostart is opt-in**: a bare `goblin_brain.py` run inside a WoW
+  install just starts `watch self` and prints a one-line hint;
+  `goblin_brain.py register` calls `install.py --register` (writes
+  the per-user Startup bat only). `GM.EmitAge()` (secs since
   `GoblinMindDB.generated`) drives companion-app hints — >900s =
   silent. `GM.db.hideUnlearned` = spoiler-free crafting (RecipeRows
   skips unlearned rows); toggled on the OPTIONS page.

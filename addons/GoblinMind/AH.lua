@@ -46,6 +46,9 @@ end
 -- key, and per fingerprint cap at the cached listing count (identical
 -- stacks share one fp — twins may each record, ghosts may not)
 local cancelLedger = {} -- [key] = {count, cap, t}
+-- scope-health nudge dedup: the emit's coverage verdict prints once
+-- per scope per session, at the house whose book is thin
+local healthWarned = {}
 
 local function RefreshUIs()
 	GM.View.Refresh("planner")
@@ -164,6 +167,7 @@ local NEUTRAL_SUBZONES = {
 	["Gadgetzan"] = true,
 	["Booty Bay"] = true,
 	["Everlook"] = true,
+	["Riverlands"] = true,    -- Forever custom zone's goblin house
 }
 local HOUSE_UNITS = { "npc", "target", "mouseover" }
 local function HouseProbe()
@@ -183,6 +187,15 @@ end
 function GM.AH.IsNeutralHouse()
 	local probe = HouseProbe()
 	if GM.db then GM.db.ahHouseProbe = probe end
+	-- a taught verdict outranks every heuristic: custom-server
+	-- houses (the Riverlands' auctioneer) can't be enumerated ahead
+	-- of time — /goblin ahfaction neutral|faction teaches the map
+	local learned = GM.db and GM.db.ahHouses
+		and probe.sub and GM.db.ahHouses[probe.sub]
+	if learned ~= nil then
+		probe.hit = "learned"
+		return learned
+	end
 	-- faction group on the interact unit: anything that isn't
 	-- Alliance/Horde is a neutral house
 	local npc = probe.npc
@@ -215,8 +228,35 @@ f:SetScript("OnEvent", function(_, event, ...)
 		-- a neutral house loads "-Neutral" data, faction stays clean
 		GM.AH.neutralHouse = GM.AH.IsNeutralHouse()
 		GM.AH.RestoreBook()
+		-- scope-health nudge: the emit flags thinning coverage — say
+		-- it once per scope per session so "no data" reads as "thin
+		-- book, rescan" instead of a broken pipeline
+		local health = GM.ScopeHealth and GM.ScopeHealth()
+		local scope = GM.Scope()
+		if health and health.w and health.w > 0
+			and scope and not healthWarned[scope] then
+			healthWarned[scope] = true
+			local house = (scope:match("%-([A-Za-z]+)$") or "?"):lower()
+			if health.w % 2 == 1 then
+				GM.Print(GM.CC("warn") .. format(
+					"%s book thin — %d observed of %d known; FULL SCAN advised|r",
+					house, health.o or 0, health.k or 0))
+			else
+				GM.Print(GM.CC("warn") .. format(
+					"%s emit shrank to %d%% of last (%d items) — feed or scan trouble|r",
+					house, (health.s or 0) * 100, health.i or 0))
+			end
+		end
 		-- follow the Blizzard AH window like a normal panel
 		GM.PlanQueue.Show()
+		-- an armed plan's buy legs price off the last emit — scan them
+		-- live so a moved market doesn't dead-end at stale ceilings.
+		-- Delayed off the open path; the dispatcher serializes anyway
+		GM.Time.After(1.5, function()
+			if GM.AH.open and GM.PlanQueue.ScanPlan then
+				GM.PlanQueue.ScanPlan()
+			end
+		end)
 		-- auto-scan only when no book exists or it's a day old — full
 		-- scans are expensive (they stall window open); manual FULL SCAN
 		-- covers everything in between. Delayed so it doesn't stack on
@@ -1291,6 +1331,50 @@ function GM.AH.SaveBook(items)
 	GM.db.book = nil
 end
 
+-- Stored-book heal for the lot-total reader bug: pre-fix scans
+-- recorded whole-lot prices as per-unit, so every stacked lot wrote
+-- an inflated mb/mbx into items and an inflated unit into lots
+-- fingerprints. A book predating the fix (s.t < BOOK_HEAL_T) proves
+-- its own poisoned rows — any iid whose lots map carries a qty>1
+-- fingerprint was stacked, so its price fields are lot totals, not
+-- unit prices. Those rows + fps drop; qty-1-only rows (recorded
+-- correctly) and post-fix books stay. Idempotent: the dropped rows
+-- can only return via a new scan, which also rewrites s.t.
+local BOOK_HEAL_T = 1797303600 -- 2026-12-14 ~21:40 — the fix's ship time
+
+local function healBookRows(s)
+	if not (s and s.items) or (s.t or 0) >= BOOK_HEAL_T then return end
+	local lots = s.lots
+	if not lots then return end
+	local kill = {}
+	for fp in pairs(lots) do
+		local a, b, c, d = strsplit(":", fp)
+		local qty, key
+		if fp:sub(1, 1) == "v" then
+			qty, key = tonumber(d), a .. ":" .. b .. ":" .. c
+		else
+			qty, key = tonumber(b), a
+		end
+		if qty and qty > 1 then kill[key] = true end
+	end
+	if not next(kill) then return end
+	local n = 0
+	for key in pairs(kill) do
+		local nk = tonumber(key)
+		if s.items[key] then s.items[key] = nil; n = n + 1
+		elseif nk and s.items[nk] then s.items[nk] = nil; n = n + 1 end
+	end
+	for fp in pairs(lots) do
+		local a, b, c = strsplit(":", fp)
+		local key = (fp:sub(1, 1) == "v") and (a .. ":" .. b .. ":" .. c) or a
+		if kill[key] then lots[fp] = nil end
+	end
+	if n > 0 and GM.Print then
+		GM.Print("book healed: " .. n .. " stacked-lot rows dropped"
+			.. (s.scope and (" in " .. s.scope) or ""))
+	end
+end
+
 function GM.AH.RestoreBook()
 	if GM.db and GM.db.books then
 		-- anonymous-realm orphans (the dark-API window wrote
@@ -1299,7 +1383,9 @@ function GM.AH.RestoreBook()
 		GM.CanonicalizeScopes(GM.db.books, function(a, b)
 			return ((a and a.t or 0) >= (b and b.t or 0)) and a or b
 		end)
+		for _, s in pairs(GM.db.books) do healBookRows(s) end
 	end
+	if GM.db and GM.db.book then healBookRows(GM.db.book) end
 	local s = GM.db and (
 		(GM.db.books and GM.db.books[GM.Scope()])
 		or GM.db.book) -- legacy flat book: no scope = accept once
@@ -1371,6 +1457,7 @@ function GM.AH.FullScan()
 	GM.PlanQueue.ScanStatus(msg)
 	if GM.Shopping and GM.Shopping.Status then GM.Shopping.Status(msg) end
 	local prevT = GM.AH.bookT
+	GM.AH.repRetry = 0 -- fresh retry budget per scan
 	GM.AH.wantBook = true
 	-- this client fires no completion event for replicate scans (neither
 	-- REPLICATE_ITEM_LIST_UPDATE nor the legacy name) — poll the buffer
@@ -1759,18 +1846,54 @@ function GM.AH.CollectBook()
 	for _, a in pairs(GM.Inventory.auctions or {}) do
 		if a.itemID and a.qty and a.buyout then
 			-- variant-keyed like the book: an own listing only
-			-- excludes from its own variant's mb/mbx
+			-- excludes from its own variant's mb/mbx. The replicate
+			-- key carries the LOT total — the owned enum's buyout is
+			-- per-item, so multiply through qty to land in the same
+			-- keyspace (was per-item, never matched for stackSize>1)
 			ownSet[GM.AH.BookKey(a.itemID, a.itemKey) .. ":"
-				.. a.qty .. ":" .. a.buyout] = true
+				.. a.qty .. ":" .. (a.buyout * a.qty)] = true
 		end
 	end
 	local rows, book, lots = {}, {}, {}
-	local i = 0
+	local i = 1 -- replicate indices are 1..n; 0-based iteration
+	-- pcall-swallows row 0 and silently drops the LAST row
 	local lastReport = 0
 	local buyIdx -- field position of buyoutPrice; detected once below
 	local function Finish()
 		GM.AH.collecting = nil
 		GM.AH.wantBook = nil
+		-- a collect that comes back materially SMALLER than the book it
+		-- replaces is a dropped-stream signature, not the market
+		-- shrinking — the server trickles the buffer and the stable
+		-- window can fire inside a pause. Give the buffer one beat:
+		-- if rows kept landing, re-collect the fuller snapshot; if
+		-- flat, publish the partial anyway (the emit's coverage fill
+		-- regresses the holes from history — a stale estimate beats a
+		-- blank market)
+		local prevN = 0
+		for _ in pairs(GM.AH.book or {}) do prevN = prevN + 1 end
+		local newN = 0
+		for _ in pairs(book) do newN = newN + 1 end
+		if newN < prevN * 0.6 and prevN >= 100
+			and (GM.AH.repRetry or 0) < 1 then
+			GM.AH.repRetry = 1
+			GM.AH.collecting = true -- keep FullScan's "already running" guard
+			GM.PlanQueue.ScanStatus(GM.CC("warn") .. format(
+				"scan looks partial — %d items vs %d, re-checking…|r",
+				newN, prevN))
+			GM.Time.After(8, function()
+				GM.AH.collecting = nil
+				local nOk, nNow = pcall(C_AuctionHouse.GetNumReplicateItems)
+				nNow = (nOk and nNow) or 0
+				if GM.AH.open and nNow > n then
+					GM.AH.CollectBook()
+				elseif GM.AH.open then
+					Finish() -- stream really ended — publish the partial
+				end
+			end)
+			return
+		end
+		GM.AH.repRetry = 0
 		local scanT = time()
 		local prevBook, prevLots, prevT, items
 		local keys = GM.Mesh and GM.Mesh.OnBook and {}
@@ -1826,11 +1949,13 @@ function GM.AH.CollectBook()
 		local buyout = buyIdx and t[buyIdx] or nil
 		if link and stackSize and stackSize > 0 and buyout and buyout > 0 then
 			local id = GM.LinkID(link)
-			-- Forever convention is per-item buyout everywhere
-			-- (verified in item-search: qty=147 buyout=200 = 2s/bag);
-			-- replicate follows the same server store — do NOT
-			-- divide by stackSize or multi-stack items underprice
-			local unit = buyout
+			-- replicate's buyout is the LOT total, not per-item like
+			-- item-search's buyoutAmount (different field, same name —
+			-- the old comment extrapolated the wrong convention).
+			-- The lot fingerprints prove it: "10512:10000:70000" =
+			-- 10k slugs for 700s = 7c/unit. Divide or every
+			-- multi-stack item prices ×stackSize.
+			local unit = math.floor(buyout / stackSize + 0.5)
 			-- suffixed links aggregate under their variant key —
 			-- the base item's book row never sees them
 			local bk = id and GM.AH.BookKey(id,
@@ -1856,8 +1981,10 @@ function GM.AH.CollectBook()
 			-- bid sits right after buyout in the replicate tuple
 			-- (retail map: buyoutPrice=10, bidAmount=11 — Forever's
 			-- shift moves both). Number-typed only; a wrong index is
-			-- a string/flag and fails the check.
+			-- a string/flag and fails the check. Same lot-total
+			-- convention as buyout — consumers treat it per-unit.
 			local bid = type(t[buyIdx + 1]) == "number" and t[buyIdx + 1] or nil
+			if bid then bid = math.floor(bid / stackSize + 0.5) end
 			local rawTl
 			if type(C_AuctionHouse.GetReplicateItemTimeLeft) == "function" then
 				local ok, s = pcall(C_AuctionHouse.GetReplicateItemTimeLeft, idx)
@@ -1943,14 +2070,14 @@ function GM.AH.CollectBook()
 		-- slices back-to-back and held ~half of every frame for tens
 		-- of seconds under AUTO.
 		local t0 = Now()
-		while i < n and Now() - t0 < 5 do
+		while i <= n and Now() - t0 < 5 do
 			-- a throwing row (bad index, transient buffer state) must
 			-- not kill the chain — the next chunk only schedules at
 			-- the bottom of this function
 			pcall(ProcessRow, i)
 			i = i + 1
 		end
-		if i < n then
+		if i <= n then
 			-- status text is font work — ~2 updates/sec, not per chunk
 			if Now() - lastReport > 400 then
 				lastReport = Now()

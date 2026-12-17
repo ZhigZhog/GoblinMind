@@ -55,15 +55,14 @@ local function ItemRef(id) return "i:" .. GM.ItemKey(id) end
 -- size); click behavior differs per ui.view at paint time
 local function MkBrowseRow(i)
 	local r = GM.Widgets.TextRow(ui.listP, { interactive = true, w = 684, h = 15,
-		itemField = "itemID", cols = {
+		itemField = "itemID",
+		icon = { size = 13, x = 0 },
+		cols = {
 			{ key = "name", left = 18, w = 330, align = "LEFT" },
 			{ key = "price", left = 356, w = 110, align = "LEFT", color = "textDim", wrap = true },
 			{ key = "idfs", right = -4, size = 9, color = "textDim", wrap = true },
 		} })
 	r:SetPoint("TOPLEFT", 8, -40 - (i - 1) * 15)
-	r.icon = r:CreateTexture(nil, "ARTWORK")
-	r.icon:SetSize(13, 13)
-	r.icon:SetPoint("LEFT", 0, 0)
 	r:SetAction(function(s)
 		if not s.itemID then return end
 		if IsModifiedClick() then

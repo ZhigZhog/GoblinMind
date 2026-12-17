@@ -216,8 +216,14 @@ end
 
 local function BuyAsk(a)
 	if a.own then return end
-	-- a.id is the lot's auctionID — Ops normalizes commodity vs item
-	local r = GM.Ops.Buy(ui.sel.ctx or ui.sel.id, a)
+	-- a.id is the lot's auctionID; commodity asks never carry one —
+	-- flag the lot so Ops reaches the quote path (MarketUI's split),
+	-- but only for real commodities: an id-less book row on an item
+	-- auction still wants the rescan nudge, not a bogus quote
+	local isComm = not a.id and GM.AH.IsCommodity
+		and GM.AH.IsCommodity(ui.sel.id)
+	local r = GM.Ops.Buy(ui.sel.ctx or ui.sel.id,
+		isComm and { commodity = true, qty = a.qty, unit = a.unit } or a)
 	if r == "confirm" and not a.id then ui.confirmAsk = a end
 	AU.Refresh()
 end
@@ -229,108 +235,50 @@ end
 -- paints rows past a shrunken bottom edge (the panes don't clip).
 
 local function MakeShopRow(i)
-	local row = W.RowButton(ui.lp, { w = 396, h = ROW_H - 2,
-		stripe = i, highlight = true, itemField = "tipID" })
+	local row = W.TextRow(ui.lp, { interactive = true, w = 396, h = ROW_H - 2,
+		stripe = i, highlight = true, itemField = "tipID",
+		icon = true,
+		act = { w = 50, size = 8, textColor = "warn" },
+		cols = {
+			{ key = "name", left = 26, w = 140, align = "LEFT" },
+			{ key = "c1", left = 170, w = 58, align = "LEFT" },
+			{ key = "c2", left = 234, w = 104, align = "LEFT", color = "textDim" },
+		} })
 	row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
-	row.icon = row:CreateTexture(nil, "ARTWORK")
-	row.icon:SetSize(16, 16)
-	row.icon:SetPoint("LEFT", 4, 0)
-	row.name = GM.MakeFontString(row, GM.FONT, 10, "text")
-	row.name:SetPoint("LEFT", 26, 0)
-	row.name:SetWidth(140)
-	row.name:SetJustifyH("LEFT")
-	row.c1 = GM.MakeFontString(row, GM.FONT, 10, "text")
-	row.c1:SetPoint("LEFT", 170, 0)
-	row.c1:SetWidth(58)
-	row.c1:SetJustifyH("LEFT")
-	row.c1:SetWordWrap(false)
-	row.c2 = GM.MakeFontString(row, GM.FONT, 10, "textDim")
-	row.c2:SetPoint("LEFT", 234, 0)
-	row.c2:SetWidth(104)
-	row.c2:SetJustifyH("LEFT")
-	row.c2:SetWordWrap(false)
-	row.name:SetWordWrap(false)
-	local act = W.Button(row, { w = 50, h = 16,
-		size = 8, textColor = "warn", fill = "contHigh" })
-	act:SetPoint("RIGHT", -4, 0)
-	row.act = act
 	ui.rows[i] = row
 end
 
 local function MakeAskRow(i)
-	local row = W.RowButton(ui.rp, { h = ROW_H - 2, stripe = i,
-		highlight = true })
+	local row = W.TextRow(ui.rp, { interactive = true, h = ROW_H - 2,
+		stripe = i, highlight = true,
+		act = { w = 52, size = 8 },
+		cols = {
+			{ key = "c1", left = 8, w = 58, align = "LEFT" },
+			{ key = "c2", left = 72, w = 84, align = "LEFT", color = "accent" },
+			{ key = "c3", left = 162, w = 104, align = "LEFT", size = 9, color = "textDim" },
+		} })
 	-- dual-anchored so rows always span pane-width minus the 8px
 	-- inset each side, whatever the fill slot resolves to
 	row:SetPoint("TOPLEFT", 8, -34 - ((i - 1) * ROW_H))
 	row:SetPoint("TOPRIGHT", -8, -34 - ((i - 1) * ROW_H))
-	row.c1 = GM.MakeFontString(row, GM.FONT, 10, "text")
-	row.c1:SetPoint("LEFT", 8, 0)
-	row.c1:SetWidth(58)
-	row.c1:SetJustifyH("LEFT")
-	row.c1:SetWordWrap(false)
-	row.c2 = GM.MakeFontString(row, GM.FONT, 10, "accent")
-	row.c2:SetPoint("LEFT", 72, 0)
-	row.c2:SetWidth(84)
-	row.c2:SetJustifyH("LEFT")
-	row.c2:SetWordWrap(false)
-	row.c3 = GM.MakeFontString(row, GM.FONT, 9, "textDim")
-	row.c3:SetPoint("LEFT", 162, 0)
-	row.c3:SetWidth(104)
-	row.c3:SetJustifyH("LEFT")
-	row.c3:SetWordWrap(false)
-	local act = W.Button(row, { w = 52, h = 16,
-		size = 8, textColor = "accent", fill = "contHigh" })
-	act:SetPoint("RIGHT", -4, 0)
-	row.act = act
 	ui.askRows[i] = row
 end
 
 local function MakeBidRow(i)
-	local row = W.RowButton(ui.bp, { h = ROW_H - 2, stripe = i,
-		highlight = true, itemField = "tipID" })
+	local row = W.TextRow(ui.bp, { interactive = true, h = ROW_H - 2,
+		stripe = i, highlight = true, itemField = "tipID",
+		icon = true,
+		act = { w = 56, size = 8, text = "REBID" },
+		cols = {
+			{ key = "name", left = 26, w = 184, align = "LEFT" },
+			{ key = "our", left = 218, w = 78, align = "LEFT" },
+			{ key = "cur", left = 300, w = 86, align = "LEFT" },
+			{ key = "bo", left = 390, w = 86, align = "LEFT", size = 9, color = "textDim" },
+			{ key = "time", left = 480, w = 76, align = "LEFT", size = 9, color = "textDim" },
+			{ key = "stat", left = 560, w = 40, align = "LEFT", font = GM.FONT_BOLD, size = 9, color = "textDim" },
+		} })
 	row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
 	row:SetPoint("TOPRIGHT", -8, -22 - ((i - 1) * ROW_H))
-	row.icon = row:CreateTexture(nil, "ARTWORK")
-	row.icon:SetSize(16, 16)
-	row.icon:SetPoint("LEFT", 4, 0)
-	row.name = GM.MakeFontString(row, GM.FONT, 10, "text")
-	row.name:SetPoint("LEFT", 26, 0)
-	row.name:SetWidth(184)
-	row.name:SetJustifyH("LEFT")
-	row.our = GM.MakeFontString(row, GM.FONT, 10, "text")
-	row.our:SetPoint("LEFT", 218, 0)
-	row.our:SetWidth(78)
-	row.our:SetJustifyH("LEFT")
-	row.our:SetWordWrap(false)
-	row.cur = GM.MakeFontString(row, GM.FONT, 10, "text")
-	row.cur:SetPoint("LEFT", 300, 0)
-	row.cur:SetWidth(86)
-	row.cur:SetJustifyH("LEFT")
-	row.cur:SetWordWrap(false)
-	row.bo = GM.MakeFontString(row, GM.FONT, 9, "textDim")
-	row.bo:SetPoint("LEFT", 390, 0)
-	row.bo:SetWidth(86)
-	row.bo:SetJustifyH("LEFT")
-	row.bo:SetWordWrap(false)
-	row.name:SetWordWrap(false)
-	row.time = GM.MakeFontString(row, GM.FONT, 9, "textDim")
-	row.time:SetPoint("LEFT", 480, 0)
-	row.time:SetWidth(76)
-	row.time:SetJustifyH("LEFT")
-	row.time:SetWordWrap(false)
-	row.stat = GM.MakeFontString(row, GM.FONT_BOLD, 9, "textDim")
-	row.stat:SetPoint("LEFT", 560, 0)
-	row.stat:SetWidth(130)
-	row.stat:SetJustifyH("LEFT")
-	row.stat:SetWidth(40)
-	row.stat:SetJustifyH("LEFT")
-	row.stat:SetWordWrap(false)
-	local act = W.Button(row, { w = 56, h = 16,
-		size = 8, textColor = "accent", fill = "contHigh" })
-	act:SetPoint("RIGHT", -4, 0)
-	act.text:SetText("REBID")
-	row.act = act
 	ui.bRows[i] = row
 end
 
@@ -595,54 +543,21 @@ local function Build()
 	ui.mCount:SetPoint("TOPRIGHT", -8, -7)
 	ui.mRows = {}
 	for i = 1, MINE_VISIBLE do
-		local row = W.RowButton(fp, { h = ROW_H - 2, stripe = i, highlight = true, itemField = "tipID" })
+		local row = W.TextRow(fp, { interactive = true, h = ROW_H - 2,
+			stripe = i, highlight = true, itemField = "tipID",
+			icon = true,
+			act = { w = 56, size = 8, textColor = "warn", text = "CANCEL" },
+			cols = {
+				{ key = "name", left = 26, w = 184, align = "LEFT" },
+				{ key = "qty", left = 218, w = 36, align = "LEFT" },
+				{ key = "unit", left = 260, w = 64, align = "LEFT" },
+				{ key = "lot", left = 330, w = 86, align = "LEFT" },
+				{ key = "mkt", left = 420, w = 74, align = "LEFT", size = 9, color = "textDim" },
+				{ key = "stat", left = 500, w = 134, align = "LEFT", font = GM.FONT_BOLD, size = 9, color = "textDim" },
+				{ key = "time", left = 640, w = 64, align = "LEFT", size = 9, color = "textDim" },
+			} })
 		row:SetPoint("TOPLEFT", 8, -22 - ((i - 1) * ROW_H))
 		row:SetPoint("TOPRIGHT", -8, -22 - ((i - 1) * ROW_H))
-		row.icon = row:CreateTexture(nil, "ARTWORK")
-		row.icon:SetSize(16, 16)
-		row.icon:SetPoint("LEFT", 4, 0)
-		row.name = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.name:SetPoint("LEFT", 26, 0)
-		row.name:SetWidth(184)
-		row.name:SetJustifyH("LEFT")
-		row.qty = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.qty:SetPoint("LEFT", 218, 0)
-		row.qty:SetWidth(36)
-		row.qty:SetJustifyH("LEFT")
-		row.qty:SetWordWrap(false)
-		row.unit = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.unit:SetPoint("LEFT", 260, 0)
-		row.unit:SetWidth(64)
-		row.unit:SetJustifyH("LEFT")
-		row.unit:SetWordWrap(false)
-		row.lot = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.lot:SetPoint("LEFT", 330, 0)
-		row.lot:SetWidth(86)
-		row.lot:SetJustifyH("LEFT")
-		row.lot:SetWordWrap(false)
-		row.name:SetWordWrap(false)
-		row.mkt = GM.MakeFontString(row, GM.FONT, 9, "textDim")
-		row.mkt:SetPoint("LEFT", 420, 0)
-		row.mkt:SetWidth(74)
-		row.mkt:SetJustifyH("LEFT")
-		row.mkt:SetWordWrap(false)
-		row.stat = GM.MakeFontString(row, GM.FONT_BOLD, 9, "textDim")
-		row.stat:SetPoint("LEFT", 500, 0)
-		row.stat:SetWidth(136)
-		row.stat:SetJustifyH("LEFT")
-		row.stat:SetWidth(134)
-		row.stat:SetJustifyH("LEFT")
-		row.stat:SetWordWrap(false)
-		row.time = GM.MakeFontString(row, GM.FONT, 9, "textDim")
-		row.time:SetPoint("LEFT", 640, 0)
-		row.time:SetWidth(64)
-		row.time:SetJustifyH("LEFT")
-		row.time:SetWordWrap(false)
-		local act = W.Button(row, { w = 56, h = 16,
-			size = 8, textColor = "warn", fill = "contHigh" })
-		act:SetPoint("RIGHT", -4, 0)
-		act.text:SetText("CANCEL")
-		row.act = act
 		ui.mRows[i] = row
 	end
 	ui.fEmpty = GM.MakeFontString(fp, GM.FONT, 10, "textDim")

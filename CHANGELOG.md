@@ -1,5 +1,31 @@
 # GoblinMind changelog
 
+## Unreleased
+
+### Price-history repair — expect briefly sparse charts
+
+- **Stacked-lot prices were recorded ~stackSize× too high.**
+  Replicate `buyout`/`bidAmount` are whole-lot totals, not per-item —
+  a 200-stack listed at 16s was learned as "16s each". Every stacked
+  item's book prices, lot fingerprints, sniper reads, and derived
+  history were inflated by roughly the stack size. The scan now
+  divides by stack size, and an off-by-one that silently dropped
+  the last row of every replicate page is fixed. (#258)
+- **API polls recorded the ask ceiling as the market price** for
+  ~6,000 items, independently of stacking. API-sourced rows now
+  carry the ask floor (the ceiling feeds the overprice bound
+  instead). (#258)
+- **One-time data heal on load**: price-history series and stored
+  book rows poisoned by either bug are scrubbed once
+  (`price history healed` / `book healed` chat lines). **Price
+  charts and the market depth ladder will look EMPTY for a day or
+  two** — this is the heal, not data loss: snapshots rebuild the
+  series hourly and each scan rebuilds depth. The poisoned samples
+  were also purged brain-side and from retained backend uploads so
+  stale merges can't re-inject them. (#258)
+- Sniper: two sellers' identical lots no longer hide an urgent
+  listing behind a slow one — dedupe keeps the soonest expiry. (#258)
+
 ## 1.1.0 — Gallywix — 2026-12-14
 
 ### Gallywix — model_v 5

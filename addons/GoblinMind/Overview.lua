@@ -96,22 +96,18 @@ local function MakeTable(parent, cols, onClick)
 		t.paint()
 	end)
 	local function MakeRow(i)
-		local row = W.RowButton(body, { h = 22, highlight = true })
+		local cellCols = {}
+		for j, c in ipairs(cols) do
+			cellCols[j] = { key = j, left = c[2], w = c[3], align = "LEFT",
+				font = j == 1 and GM.FONT or GM.FONT_MED,
+				size = j == 1 and 10 or 9,
+				color = j == 1 and "text" or "textDim" }
+		end
+		local row = W.TextRow(body, { interactive = true, h = 22,
+			highlight = true, icon = { x = 2 },
+			cells = "cells", cols = cellCols })
 		row:SetPoint("TOPLEFT", 0, -(i - 1) * 23)
 		row:SetPoint("TOPRIGHT", 0, -(i - 1) * 23)
-		row.icon = row:CreateTexture(nil, "ARTWORK")
-		row.icon:SetSize(16, 16)
-		row.icon:SetPoint("LEFT", 2, 0)
-		row.cells = {}
-		for j, c in ipairs(cols) do
-			local fs = GM.MakeFontString(row, j == 1 and GM.FONT or GM.FONT_MED,
-				j == 1 and 10 or 9, j == 1 and "text" or "textDim")
-			fs:SetPoint("LEFT", c[2], 0)
-			if c[3] then fs:SetWidth(c[3]) end
-			fs:SetJustifyH("LEFT")
-			fs:SetWordWrap(false)
-			row.cells[j] = fs
-		end
 		GM.Widgets.Tooltip(row, {
 			show = function()
 				if row.id then
@@ -331,7 +327,7 @@ function OV.RefreshLog(vm)
 						or (e.ty == "cancel" or e.ty == "expire")
 							and " lost" or ""))
 				or ""
-			fs:SetText(format("%s  %s %s · %s%s%s%s",
+			fs:SetText(format("%s  %s %s · %s%s%s%s%s",
 				date("%H:%M", e.t),
 				e.ty == "sell" and GM.CC("pos") or
 					e.ty == "buy" and GM.CC("warn") or GM.CC("textDim"),
@@ -339,7 +335,8 @@ function OV.RefreshLog(vm)
 				TxName(e),
 				e.ty == "transfer" and (" " .. GM.Money(e.q))
 					or (" ×" .. e.q),
-				money and (" · " .. GM.Money(money)) or "", depTxt))
+				money and (" · " .. GM.Money(money)) or "", depTxt,
+				e.void and (GM.CC("textDim") .. " ·VOID|r") or ""))
 		end
 	end
 end
@@ -824,7 +821,8 @@ local function PaintJournalRow(r, e)
 	r[1]:SetText(date("%H:%M", e.t))
 	r[2]:SetText((e.ty == "sell" and GM.CC("pos") or
 		e.ty == "buy" and GM.CC("warn") or GM.CC("textDim"))
-		.. (TX_LABEL[e.ty] or e.ty) .. "|r")
+		.. (TX_LABEL[e.ty] or e.ty) .. "|r"
+		.. (e.void and (GM.CC("textDim") .. " ·VOID|r") or ""))
 	if e.ty == "transfer" then
 		r[3]:SetText(format("%s · %s", TxName(e), GM.Money(e.q)))
 	else
@@ -1432,12 +1430,13 @@ local function RefreshItem()
 		if e.i == id then
 			n = n + 1
 			if n <= #itP.txRows then
-				itP.txRows[n]:SetText(format("%s  %s%s ×%d%s",
+				itP.txRows[n]:SetText(format("%s  %s%s ×%d%s%s",
 					date("%b %d %H:%M", e.t),
 					e.ty == "sell" and GM.CC("pos") or
 						e.ty == "buy" and GM.CC("warn") or GM.CC("textDim"),
 					TX_LABEL[e.ty] or e.ty, e.q,
-					e.u and (" @ " .. GM.Money(e.u)) or ""))
+					e.u and (" @ " .. GM.Money(e.u)) or "",
+					e.void and (GM.CC("textDim") .. " ·VOID|r") or ""))
 			end
 		end
 	end
