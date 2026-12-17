@@ -122,6 +122,7 @@ jobs:
               fh.write(resp.get('url') or resp.get('session_id') or '')
           PYEOF
           gh issue comment ${{ github.event.issue.number }} \
+            --repo "$GITHUB_REPOSITORY" \
             --body "picked up — session: $(cat /tmp/devin_url.txt)"
         env:
           DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}

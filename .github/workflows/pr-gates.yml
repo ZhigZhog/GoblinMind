@@ -214,6 +214,7 @@ jobs:
           PYEOF
           URL=$(cat /tmp/devin_url.txt)
           gh pr comment ${{ github.event.pull_request.number }} \
+            --repo "$GITHUB_REPOSITORY" \
             --body "fix session spawned for \`${{ github.event.pull_request.head.sha }}\` — ${URL} <!-- devin-fix:${{ github.event.pull_request.head.sha }} -->"
         env:
           DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
