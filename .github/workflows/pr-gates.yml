@@ -26,10 +26,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # parity tests diff source against origin/main
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install lupa
+      - run: pip install lupa numpy
       - name: run brain test suite
         working-directory: .
         run: |
