@@ -1,0 +1,11 @@
+{
+  "name": "empty-market",
+  "desc": "Watcher emit with no books, no feed — a first-run install still produces a valid version-3 database.",
+  "release": false,
+  "checks": [
+    {"check": "eq", "path": "version", "expect": 3},
+    {"check": "eq_str", "path": "source", "expect": "bookfeed"},
+    {"check": "absent", "path": "realms.Test-Alliance.items"},
+    {"check": "age_now", "path": "generated", "max_age": 120}
+  ]
+}

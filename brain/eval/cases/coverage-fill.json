@@ -1,0 +1,21 @@
+{
+  "name": "coverage-fill",
+  "desc": "Items dropped from every current book still emit est=1 regression rows from history; dead-stale items stay out.",
+  "release": true,
+  "books": {"Test-Alliance": {"t": 0, "items": {"2008": {"mb": 100}}}},
+  "history": {"Test-Alliance": {
+      "99999": [[-86400, 4200, 5, 2], [-7200, 4300, 4, 2]],
+      "88888": [[-17280000, 500, 1, 1]]}},
+  "checks": [
+    {"check": "eq", "path": "realms.Test-Alliance.items.99999.est", "expect": 1,
+     "why": "history-covered ghost regresses a row"},
+    {"check": "band", "path": "realms.Test-Alliance.items.99999.p", "expect": 4250, "delta": 100},
+    {"check": "absent", "path": "realms.Test-Alliance.items.99999.mb",
+     "why": "regression rows carry no listing fields"},
+    {"check": "absent", "path": "realms.Test-Alliance.items.99999.sup"},
+    {"check": "absent", "path": "realms.Test-Alliance.items.88888",
+     "why": "series older than HIST_KEEP never emits"},
+    {"check": "eq", "path": "realms.Test-Alliance.items.2008.mb", "expect": 100,
+     "why": "live book row untouched by the fill"}
+  ]
+}

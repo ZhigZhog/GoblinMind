@@ -1,0 +1,24 @@
+{
+  "name": "own-post-poison",
+  "desc": "Ex-own ask (mbx) is the market of record — own mb must not poison p/mkt/reset anchor.",
+  "release": true,
+  "appdata": {"scope": "Normal-Alliance", "downloadTime": -60,
+              "fields": ["itemString", "marketValue", "historical"],
+              "data": [[2008, "9C", "V8"], [2009, "CG", "J8"]]},
+  "books": {"Test-Alliance": {"t": 0, "items": {
+      "2008": {"mb": 350, "mbx": 360, "sup": 7, "n": 2},
+      "2010": {"mb": 500}}}},
+  "checks": [
+    {"check": "eq", "path": "version", "expect": 3},
+    {"check": "eq", "path": "realms.Test-Alliance.items.2008.mbx", "expect": 360,
+     "why": "ex-own ask preserved"},
+    {"check": "band", "path": "realms.Test-Alliance.items.2008.p", "expect": 360, "delta": 1,
+     "why": "p resolves to mbx, not mb=350"},
+    {"check": "eq", "path": "realms.Test-Alliance.items.2008.reset.a", "expect": 360,
+     "why": "anchor rides the ex-own wall"},
+    {"check": "band", "path": "realms.Test-Alliance.items.2009.p", "expect": 400, "delta": 1,
+     "why": "feed-only item emits from TSM marketValue"},
+    {"check": "band", "path": "realms.Test-Alliance.items.2010.p", "expect": 500, "delta": 1},
+    {"check": "absent", "path": "realms.Unrelated-Horde.items"}
+  ]
+}

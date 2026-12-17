@@ -1,0 +1,17 @@
+{
+  "name": "multi-book-newest-wins",
+  "desc": "Two account SVs carry the same scope — the newest book wins per item, older books still feed history.",
+  "release": true,
+  "accounts": {
+    "1": {"Test-Alliance": {"t": -3600, "items": {"2008": {"mb": 100, "sup": 3},
+                                                  "2009": {"mb": 77}}}},
+    "2": {"Test-Alliance": {"t": 0, "items": {"2008": {"mb": 200, "sup": 9}}}}
+  },
+  "checks": [
+    {"check": "eq", "path": "realms.Test-Alliance.items.2008.mb", "expect": 200,
+     "why": "newest book wins for items in both"},
+    {"check": "eq", "path": "realms.Test-Alliance.items.2008.sup", "expect": 9},
+    {"check": "eq", "path": "realms.Test-Alliance.items.2009.mb", "expect": 77,
+     "why": "items only in the older book still emit"}
+  ]
+}

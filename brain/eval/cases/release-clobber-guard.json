@@ -1,0 +1,7 @@
+{
+  "name": "release-clobber-guard",
+  "desc": "A release emit with zero auction items refuses — it must never overwrite a good Data.lua with an empty one.",
+  "release": true,
+  "emit_fails": true,
+  "checks": []
+}

@@ -1,0 +1,21 @@
+{
+  "name": "scope-separation",
+  "desc": "TSM feed folds only into same-faction book scopes; Horde scopes are never contaminated by the Alliance feed.",
+  "release": true,
+  "appdata": {"scope": "Normal-Alliance", "downloadTime": -60,
+              "fields": ["itemString", "marketValue", "historical"],
+              "data": [[2008, "9C", "V8"], [2009, "CG", "J8"]]},
+  "books": {
+    "PvE-Alliance": {"t": 0, "items": {"2008": {"mb": 350, "mbx": 360}}},
+    "PvP-Horde": {"t": 0, "items": {"3001": {"mb": 111}}}
+  },
+  "checks": [
+    {"check": "present", "path": "realms.PvP-Horde.items.3001"},
+    {"check": "eq", "path": "realms.PvP-Horde.items.3001.mb", "expect": 111,
+     "why": "Horde row is untouched by the Alliance feed"},
+    {"check": "absent", "path": "realms.PvP-Horde.items.2009",
+     "why": "feed items fold by faction suffix — Horde scope gets none"},
+    {"check": "band", "path": "realms.PvE-Alliance.items.2009.p", "expect": 400, "delta": 1,
+     "why": "feed item emits inside the same-faction book scope"}
+  ]
+}

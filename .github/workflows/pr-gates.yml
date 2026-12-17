@@ -55,6 +55,9 @@ jobs:
           echo "-----"
           [ "$fails" -eq 0 ] && echo "battery green" || echo "$fails test file(s) failed"
           exit "$fails"
+      - name: emit pipeline eval
+        working-directory: .
+        run: python brain/eval/run_eval.py --require-green
 
   boundary:
     name: ship-boundary audit

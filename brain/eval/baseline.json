@@ -1,0 +1,66 @@
+{
+  "api-book-live": {
+    "passed": 4,
+    "total": 4
+  },
+  "api-book-release": {
+    "passed": 3,
+    "total": 3
+  },
+  "corrupt-item": {
+    "passed": 3,
+    "total": 3
+  },
+  "coverage-fill": {
+    "passed": 6,
+    "total": 6
+  },
+  "empty-market": {
+    "passed": 4,
+    "total": 4
+  },
+  "heal-boundary": {
+    "passed": 3,
+    "total": 3
+  },
+  "multi-book-newest-wins": {
+    "passed": 3,
+    "total": 3
+  },
+  "own-post-poison": {
+    "passed": 7,
+    "total": 7
+  },
+  "release-clobber-guard": {
+    "passed": 1,
+    "total": 1
+  },
+  "release-privacy": {
+    "passed": 7,
+    "total": 7
+  },
+  "reset-bargain": {
+    "passed": 3,
+    "total": 3
+  },
+  "scope-separation": {
+    "passed": 4,
+    "total": 4
+  },
+  "spike-trim": {
+    "passed": 2,
+    "total": 2
+  },
+  "tsm-merge-precedence": {
+    "passed": 5,
+    "total": 5
+  },
+  "veln-merge": {
+    "passed": 4,
+    "total": 4
+  },
+  "wall-cap": {
+    "passed": 3,
+    "total": 3
+  }
+}

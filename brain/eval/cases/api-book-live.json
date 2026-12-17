@@ -1,0 +1,21 @@
+{
+  "name": "api-book-live",
+  "desc": "Backend api_book.json injects community snapshots into LIVE emits.",
+  "release": false,
+  "appdata": {"scope": "Normal-Alliance", "downloadTime": -60,
+              "fields": ["itemString", "marketValue", "historical"],
+              "data": [[2008, "9C", "V8"]]},
+  "books": {"Test-Alliance": {"t": 0, "items": {"2008": {"mb": 350, "mbx": 360, "sup": 7}}}},
+  "api_books": {
+    "Test-Alliance": {"t": 60, "items": {"2020": {"mb": 900}}},
+    "Unrelated-Horde": {"t": 0, "items": {"2021": {"mb": 910}}}
+  },
+  "checks": [
+    {"check": "present", "path": "realms.Test-Alliance.items.2020",
+     "why": "api-book item folds into the live emit"},
+    {"check": "eq", "path": "realms.Test-Alliance.items.2020.mb", "expect": 900},
+    {"check": "present", "path": "realms.Unrelated-Horde.items.2021",
+     "why": "non-release emits keep every api scope"},
+    {"check": "band", "path": "realms.Test-Alliance.items.2008.p", "expect": 360, "delta": 1}
+  ]
+}

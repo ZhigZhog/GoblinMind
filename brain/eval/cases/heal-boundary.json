@@ -1,0 +1,16 @@
+{
+  "name": "heal-boundary",
+  "desc": "Pre-fix books (t < _BOOK_HEAL_T) with stacked-lot fingerprints get healed — lot-total prices never leak as unit prices; qty-1 rows survive.",
+  "release": true,
+  "books": {"Test-Alliance": {"t_abs": 1796500000,
+      "items": {"2008": {"mb": 50, "sup": 5, "n": 1},
+                "2009": {"mb": 30, "sup": 2}},
+      "lots": {"2008:5:50": 4, "2009:1:30": 2}}},
+  "checks": [
+    {"check": "absent", "path": "realms.Test-Alliance.items.2008",
+     "why": "stacked-lot fingerprint row is stripped as a pre-fix lot-total artifact"},
+    {"check": "present", "path": "realms.Test-Alliance.items.2009",
+     "why": "qty-1 fingerprints keep their row — unit prices were honest"},
+    {"check": "eq", "path": "realms.Test-Alliance.items.2009.mb", "expect": 30}
+  ]
+}

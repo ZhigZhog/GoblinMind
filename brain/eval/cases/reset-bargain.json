@@ -1,0 +1,16 @@
+{
+  "name": "reset-bargain",
+  "desc": "mb below 85% of the series anchor flags below + gap — the reset signal's bargain tier.",
+  "release": true,
+  "books": {"Test-Alliance": {"t": 0, "items": {"2008": {"mb": 300, "sup": 7}}}},
+  "history": {"Test-Alliance": {
+      "2008": [[-86400, 400, 5, 2], [-3600, 400, 4, 2]]}},
+  "checks": [
+    {"check": "eq", "path": "realms.Test-Alliance.items.2008.reset.a", "expect": 400,
+     "why": "anchor is the history series, not the live ask"},
+    {"check": "present", "path": "realms.Test-Alliance.items.2008.reset.below",
+     "why": "300 <= 400*0.85 — bargain tier flagged"},
+    {"check": "band", "path": "realms.Test-Alliance.items.2008.reset.gap", "expect": 80, "delta": 1,
+     "why": "gap = a*0.95 - mb = 380 - 300"}
+  ]
+}

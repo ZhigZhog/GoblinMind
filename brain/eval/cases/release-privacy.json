@@ -1,0 +1,15 @@
+{
+  "name": "release-privacy",
+  "desc": "Release emits strip install-private top-level keys — filedBugs/backend/api/brain/writs/relayResults never ship in the ZIP payload.",
+  "release": true,
+  "books": {"Test-Alliance": {"t": 0, "items": {"2008": {"mb": 100}}}},
+  "checks": [
+    {"check": "absent", "path": "filedBugs"},
+    {"check": "absent", "path": "backend"},
+    {"check": "absent", "path": "api"},
+    {"check": "absent", "path": "brain"},
+    {"check": "absent", "path": "writs"},
+    {"check": "absent", "path": "relayResults"},
+    {"check": "eq", "path": "version", "expect": 3}
+  ]
+}
