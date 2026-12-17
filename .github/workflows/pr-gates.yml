@@ -38,12 +38,11 @@ jobs:
             # writ_flood is a soak driver (1M uses default) — run it
             # smoke-sized so the mesh pipeline still gets exercised
             if [ "$t" = "brain/test_writ_flood.py" ]; then
-              python "$t" --uses 2000 --out /tmp/flood_report.json \
-                > /tmp/t.out 2>&1
+              args="--uses 2000 --out /tmp/flood_report.json"
             else
-              python "$t" > /tmp/t.out 2>&1
+              args=""
             fi
-            if [ $? -ne 0 ]; then
+            if ! python "$t" $args > /tmp/t.out 2>&1; then
               echo "FAIL $t"
               tail -25 /tmp/t.out
               fails=$((fails+1))
