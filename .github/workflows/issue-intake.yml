@@ -14,8 +14,7 @@ on:
     types: [opened, labeled]
 
 env:
-  HAS_NOTIFY: ${{ secrets.NOTIFY_WEBHOOK != '' }}
-  HAS_DEVIN_KEY: ${{ secrets.DEVIN_API_KEY != '' }}
+  PYTHONIOENCODING: utf-8
 
 jobs:
   collect:
@@ -64,7 +63,7 @@ jobs:
               })
             }
       - name: notify
-        if: env.HAS_NOTIFY == 'true'
+        if: env.NOTIFY_WEBHOOK != ''
         run: |
           curl -fsS -X POST -H 'Content-Type: application/json' \
             -d "{\"content\": \"new issue #${{ github.event.issue.number }}: ${{ github.event.issue.title }} — ${{ github.event.issue.html_url }}\"}" \
@@ -76,13 +75,18 @@ jobs:
     name: devin pickup
     if: >
       github.event.action == 'labeled' &&
-      github.event.label.name == 'devin' &&
-      env.HAS_DEVIN_KEY == 'true'
+      github.event.label.name == 'devin'
     runs-on: ubuntu-latest
     permissions:
       issues: write
+    env:
+      DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
     steps:
+      - name: no DEVIN_API_KEY secret — skip
+        if: env.DEVIN_API_KEY == ''
+        run: echo "pickup disabled (set the DEVIN_API_KEY repo secret to enable)"
       - name: spawn spec+build session
+        if: env.DEVIN_API_KEY != ''
         run: |
           python - <<'PYEOF'
           import json, os, urllib.request

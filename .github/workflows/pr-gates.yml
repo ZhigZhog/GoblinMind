@@ -19,7 +19,6 @@ on:
 
 env:
   PYTHONIOENCODING: utf-8
-  HAS_DEVIN_KEY: ${{ secrets.DEVIN_API_KEY != '' }}
 
 jobs:
   battery:
@@ -132,17 +131,24 @@ jobs:
       (needs.battery.result == 'failure' ||
        needs.boundary.result == 'failure' ||
        needs.ml-checks.result == 'failure') &&
-      env.HAS_DEVIN_KEY == 'true' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
+    env:
+      DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
     steps:
+      - name: no DEVIN_API_KEY secret — skip
+        if: env.DEVIN_API_KEY == ''
+        run: echo "autofix disabled (set the DEVIN_API_KEY repo secret to enable)"
       - uses: actions/checkout@v4
+        if: env.DEVIN_API_KEY != ''
       - uses: actions/setup-python@v5
+        if: env.DEVIN_API_KEY != ''
         with:
           python-version: '3.12'
       - uses: actions/github-script@v7
+        if: env.DEVIN_API_KEY != ''
         with:
           script: |
             const sha = context.payload.pull_request.head.sha.slice(0, 12)
