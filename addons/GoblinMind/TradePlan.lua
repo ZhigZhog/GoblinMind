@@ -259,6 +259,15 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 		return min(want, pool[id])
 	end
 
+	-- stock already owned competes for the same sell-through — it
+	-- counts against each item's vel cap before the plan produces
+	-- one more unit (same rule the craft queue's suggest runs)
+	local outOwned = {}
+	local function outBase(id)
+		if outOwned[id] == nil then outOwned[id] = Owned(id) end
+		return outOwned[id]
+	end
+
 	-- per-craft mat cost with coverage peeked — ranking sees the
 	-- pool as it stands at this level but only commits consume
 	local function CostPerCraft(u)
@@ -287,6 +296,8 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 		local bestP, bestPN, bestPU -- priced: row, net/level, rec
 		local bestX, bestXN         -- unlearned-priced mirror (suggestions)
 		local bestU, bestUC        -- unpriced: row, cost/level
+		local bestPC, bestPCN, bestPCU -- vel-capped priced fallback
+		local bestCU, bestCUC      -- vel-capped unpriced fallback
 		-- learned-first: unlearned recipes are gap-fill, never
 		-- primary picks. A plan routing through the trainer while a
 		-- known recipe skill-ups reads as broken even when the margin
@@ -309,6 +320,19 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 				local cdCapped = u.r.cd and u.r.cd > 0
 					and (usedCrafts[u.id] or 0) >= horizon
 				if not cdCapped then
+					-- sell-through bound: once the plan (plus stock
+					-- already owned) reaches vel*horizon units the
+					-- market can't absorb more — a 40-unit plan on a
+					-- 4/day item is fantasy revenue. Capped recipes
+					-- defer to anything uncapped; they only serve
+					-- when no other path exists at this level.
+					local vel = Vel(u.r.itemID)
+					local velCapped, cap = false
+					if vel then
+						cap = max(1, floor(vel * horizon))
+						velCapped = outBase(u.r.itemID)
+							+ (usedUnits[u.r.itemID] or 0) >= cap
+					end
 					local nup = u.r.nup or 1
 					local eC = 1 / (Chance(u.band, s) * nup)
 					local units = (u.r.numMade or 1) * eC
@@ -317,10 +341,9 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 					if val then
 						-- velocity haircut on the marginal units
 						local revPC = val * (u.r.numMade or 1)
-						local vel = Vel(u.r.itemID)
 						if vel then
-							local cap = max(1, floor(vel * horizon))
-							local used = usedUnits[u.id] or 0
+							local used = outBase(u.r.itemID)
+								+ (usedUnits[u.r.itemID] or 0)
 							local over = max(0,
 								min(units, used + units - cap))
 							if over > 0 and units > 0 then
@@ -329,19 +352,31 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 							end
 						end
 						local net = (revPC - costPC) * eC
-						if not excluded
+						if velCapped then
+							if not excluded
+								and (not bestPCN or net > bestPCN) then
+								bestPC, bestPCN = u, net
+								bestPCU = { eC = eC }
+							end
+						elseif not excluded
 							and (not bestPN or net > bestPN) then
 							bestP, bestPN = u, net
 							bestPU = { eC = eC }
 						end
-						if u.r.unlearned and (not bestXN or net > bestXN) then
+						if u.r.unlearned and not velCapped
+							and (not bestXN or net > bestXN) then
 							bestX, bestXN = u, net
 						end
 					else
 						-- unpriced lane: cheapest expected cost per
 						-- level — never ranked on invented revenue
 						local cpl = costPC * eC
-						if not excluded
+						if velCapped then
+							if not excluded
+								and (not bestCUC or cpl < bestCUC) then
+								bestCU, bestCUC = u, cpl
+							end
+						elseif not excluded
 							and (not bestUC or cpl < bestUC) then
 							bestU, bestUC = u, cpl
 						end
@@ -350,12 +385,20 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 			end
 		end
 
+		-- vel-capped priced beats unpriced-uncapped — marginal haircut
+		-- revenue is still honest revenue; the unpriced lane is a
+		-- guaranteed write-off and stays last resort
 		local pick, eC
 		if bestP then
 			pick, eC = bestP, bestPU.eC
+		elseif bestPC then
+			pick, eC = bestPC, bestPCU.eC
 		elseif bestU then
 			pick, eC = bestU, 1 / (Chance(bestU.band, s)
 				* (bestU.r.nup or 1))
+		elseif bestCU then
+			pick, eC = bestCU, 1 / (Chance(bestCU.band, s)
+				* (bestCU.r.nup or 1))
 		end
 		if not pick then gap = s break end
 
@@ -382,7 +425,9 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 		local r = pick.r
 		local crafts = ceil(eC)
 		local units = (r.numMade or 1) * crafts
-		usedUnits[pick.id] = (usedUnits[pick.id] or 0) + units
+		-- units are keyed by ITEM, not recipe — two recipes producing
+		-- the same output compete for the same sell-through
+		usedUnits[r.itemID] = (usedUnits[r.itemID] or 0) + units
 		usedCrafts[pick.id] = (usedCrafts[pick.id] or 0) + crafts
 
 		local stepCost = 0
@@ -400,7 +445,8 @@ function T.LevelPlan(prof, fromLvl, toLvl, opts)
 			local vel, thin = Vel(r.itemID)
 			if vel then
 				local cap = max(1, floor(vel * horizon))
-				local usedAfter = usedUnits[pick.id]
+				local usedAfter = outBase(r.itemID)
+					+ usedUnits[r.itemID]
 				local over = min(units, max(0, usedAfter - cap))
 				stepRev = val * ((units - over) + over * haircut)
 				if over > 0 then

@@ -269,7 +269,7 @@ local function BuildBar()
 	bar._brand = brand
 	brand:RegisterForDrag("LeftButton")
 	brand:SetScript("OnDragStart", function()
-		if Store().locked then return end
+		if Store().locked and not IsShiftKeyDown() then return end
 		-- collapse the edge-docked two-point anchor to one so the
 		-- bar can move freely without a width fight
 		local w, l, t = bar:GetWidth(), bar:GetLeft(), bar:GetTop()
@@ -292,7 +292,7 @@ local function BuildBar()
 			GM.CC("accent") .. "market tape|r",
 			"drop items to add · right-click removes",
 			"left-click targets · hover pauses the scroll",
-			"drag this tag to move · /goblin ticker lock",
+			"drag this tag to move · shift+drag when locked",
 			"dim <idle> [hover] · mouse = click-through",
 		}
 	end)

@@ -1,0 +1,131 @@
+name: factory line — issue intake
+
+# Intake + spec gate. An opened issue is triaged, not actioned:
+# it lands labeled `needs-triage` with links to similar open issues
+# so duplicates collect instead of each spawning work. The HUMAN
+# gate is the `devin` label — applying it is the "go" signal that
+# spawns the session (needs the DEVIN_API_KEY repo secret — a cog_
+# service-user token — plus the DEVIN_ORG_ID repo variable).
+#
+# Optional notification: set a NOTIFY_WEBHOOK repo secret (Discord or
+# Slack incoming-webhook URL) and new issues post to it.
+
+on:
+  issues:
+    types: [opened, labeled]
+
+env:
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  collect:
+    name: triage + collect
+    if: github.event.action == 'opened'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.addLabels({
+              ...context.repo,
+              issue_number: context.payload.issue.number,
+              labels: ['needs-triage'],
+            })
+            // collect similar open issues — token-overlap on titles
+            // so a burst of the same bug reads as one work item
+            const { data: open } = await github.rest.issues.listForRepo({
+              ...context.repo, state: 'open', per_page: 100,
+            })
+            const words = t => new Set((t || '').toLowerCase()
+              .replace(/[^a-z0-9 ]/g, ' ').split(/\s+/)
+              .filter(w => w.length > 2))
+            const mine = words(context.payload.issue.title)
+            const similar = open
+              .filter(i => i.number !== context.payload.issue.number
+                && !i.pull_request)
+              .map(i => {
+                const w = words(i.title)
+                const inter = [...mine].filter(x => w.has(x)).length
+                const score = inter / Math.max(1, Math.min(mine.size, w.size))
+                return { i, score }
+              })
+              .filter(s => s.score >= 0.5)
+              .sort((a, b) => b.score - a.score)
+              .slice(0, 5)
+            if (similar.length) {
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: context.payload.issue.number,
+                body: 'possibly related open issues:\n' + similar
+                  .map(s => `- #${s.i.number} ${s.i.title}`)
+                  .join('\n'),
+              })
+            }
+      - name: notify
+        if: env.NOTIFY_WEBHOOK != ''
+        run: |
+          curl -fsS -X POST -H 'Content-Type: application/json' \
+            -d "{\"content\": \"new issue #${{ github.event.issue.number }}: ${{ github.event.issue.title }} — ${{ github.event.issue.html_url }}\"}" \
+            "$NOTIFY_WEBHOOK"
+        env:
+          NOTIFY_WEBHOOK: ${{ secrets.NOTIFY_WEBHOOK }}
+
+  spawn:
+    name: devin pickup
+    if: >
+      github.event.action == 'labeled' &&
+      github.event.label.name == 'devin'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+      DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID }}
+    steps:
+      - name: no DEVIN_API_KEY secret — skip
+        if: env.DEVIN_API_KEY == '' || vars.DEVIN_ORG_ID == ''
+        run: echo "pickup disabled (set the DEVIN_API_KEY repo secret and DEVIN_ORG_ID repo variable to enable)"
+      - name: spawn spec+build session
+        if: env.DEVIN_API_KEY != '' && vars.DEVIN_ORG_ID != ''
+        run: |
+          python - <<'PYEOF'
+          import json, os, urllib.request
+          num = ${{ github.event.issue.number }}
+          repo = "${{ github.repository }}"
+          title = os.environ['TITLE']
+          body = os.environ['BODY']
+          url = "${{ github.event.issue.html_url }}"
+          prompt = (
+              f"GitHub issue #{num} in {repo}: {title}\n\n{body}\n\n"
+              f"Issue URL: {url}\n\n"
+              "Spec first: read the issue and the relevant code, and if "
+              "the approach has real forks or touches shared seams, post "
+              "your plan and wait for confirmation before implementing. "
+              "Otherwise implement directly and open a PR that closes "
+              "this issue (link it in the description). Keep the diff "
+              "inside the ship boundary — never add brain/feeds.json, "
+              "brain/brain.log, *_history.json, *.bak, SV paths, or "
+              "secrets."
+          )
+          req = urllib.request.Request(
+              'https://api.devin.ai/v3/organizations/'
+              + os.environ['DEVIN_ORG_ID'] + '/sessions',
+              data=json.dumps({'prompt': prompt, 'repos': [repo],
+                               'tags': ['issue-intake']}).encode(),
+              headers={'Authorization': 'Bearer ' + os.environ['DEVIN_API_KEY'],
+                       'Content-Type': 'application/json'})
+          resp = json.load(urllib.request.urlopen(req, timeout=30))
+          print(resp.get('url'))
+          with open('/tmp/devin_url.txt', 'w') as fh:
+              fh.write(resp.get('url') or resp.get('session_id') or '')
+          PYEOF
+          gh issue comment ${{ github.event.issue.number }} \
+            --body "picked up — session: $(cat /tmp/devin_url.txt)"
+        env:
+          DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+          DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TITLE: ${{ github.event.issue.title }}
+          BODY: ${{ github.event.issue.body }}

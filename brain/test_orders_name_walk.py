@@ -67,6 +67,7 @@ GM.Widgets = {
     Row = function(parent) return CreateFrame("Frame", nil, parent) end,
     TextRow = function(parent, opts)
         local row = CreateFrame("Button", nil, parent)
+        if opts.icon then row.icon = CreateFrame("Texture", nil, row) end
         for _, col in ipairs(opts.cols) do row[col.key] = GM.MakeFontString() end
         row.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
         return row

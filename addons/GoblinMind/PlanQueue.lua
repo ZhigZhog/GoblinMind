@@ -1318,6 +1318,137 @@ local function CheckVendorBuy(buy, expired)
 	PQ.Refresh()
 end
 
+-- plan scan: when the AH opens, targeted-scan every buy leg's item
+-- so the itinerary prices off live asks, not the last emit — a moved
+-- market otherwise dead-ends steps at emit-time ceilings. The
+-- cheapest honest unit refreshes the step's displayed price.
+function PQ.ScanPlan()
+	local plan = PQ.plan
+	if not (plan and plan.steps and GM.AH and GM.AH.open
+		and GM.AH.ScanItem) then return end
+	local ids, seen = {}, {}
+	for _, s in ipairs(plan.steps) do
+		if s.kind == "buy" and s.itemID and not seen[s.itemID] then
+			seen[s.itemID] = true
+			ids[#ids + 1] = s.itemID
+		end
+	end
+	if #ids == 0 then return end
+	plan.scanCache = plan.scanCache or {}
+	for _, id in ipairs(ids) do
+		GM.AH.ScanItem(id, GetInfo and GetInfo(id), function(asks)
+			if PQ.plan ~= plan then return end
+			plan.scanCache[id] = { asks = asks, t = GetTime() }
+			local cheapest
+			for _, a in ipairs(asks or {}) do
+				if a.unit and (not cheapest or a.unit < cheapest) then
+					cheapest = a.unit
+				end
+			end
+			if not cheapest then return end
+			for _, s in ipairs(plan.steps) do
+				if s.kind == "buy" and s.itemID == id
+					and not s.auctionID then
+					s.unit = cheapest
+				end
+			end
+			PQ.Refresh()
+		end)
+	end
+end
+
+-- an unstackable buy arrives as one aggregate step ("BUY belt ×4") —
+-- no commodity quote exists for it. Scan the item and splice the real
+-- per-lot buys (auctionID'd PlaceBid calls) in its place, cheapest
+-- first up to the needed qty. The emit-time unit price is the
+-- preferred ceiling — when the market moved past it the ceiling
+-- steps upward through the ask ladder until lots resolve.
+local function ResolveBuyLots(step)
+	if not (GM.AH.open and GM.AH.ScanItem and GM.Ladder) then
+		GM.Print("open the auction house first")
+		return
+	end
+	local function haveAsks(asks)
+		local cap0 = (step.unit and step.unit > 0) and step.unit
+			or math.huge
+		local function select(cap)
+			return GM.Ladder.Select(step.itemID, asks, {
+				maxUnit = cap, maxQty = step.qty or 1,
+				slots = GM.Reset and GM.Reset.FreeCarry
+					and GM.Reset.FreeCarry() })
+		end
+		local lots, qty, cost, comm, skipped = select(cap0)
+		local drift
+		if qty == 0 and cap0 ~= math.huge then
+			-- nothing at or under the emit price — walk the ceiling
+			-- up the honest ladder, cheapest ask first
+			local honest = GM.Reset.Honest(asks or {})
+			table.sort(honest, function(a, b) return a.unit < b.unit end)
+			for _, a in ipairs(honest) do
+				lots, qty, cost, comm, skipped = select(a.unit)
+				if qty > 0 then drift = a.unit break end
+			end
+		end
+		if qty == 0 then
+			GM.Print(GM.CC("warn") .. tostring(step.name or step.itemID)
+				.. (skipped and skipped > 0
+					and " — lots up but none buyable — rescan"
+					or " — nothing buyable listed") .. "|r")
+			PQ.Refresh()
+			return
+		end
+		if drift then
+			GM.Print(GM.CC("warn") .. tostring(step.name or step.itemID)
+				.. " moved — cheapest " .. GM.Money(drift) .. "/ea"
+				.. " (plan price " .. GM.Money(cap0) .. ")|r")
+		end
+		-- each lot's bagBase rides cumulative — the bags-delta
+		-- check counts units already bought by earlier lots
+		-- against the next one's need
+		local prior = 0
+		local base = step.bagBase or GM.BagCount(step.itemID)
+		local newSteps = {}
+		for i, s in ipairs(PQ.plan.steps) do
+			if i == PQ.stepIndex then
+				for _, lot in ipairs(lots) do
+					tinsert(newSteps, { kind = "buy",
+						itemID = step.itemID, name = step.name,
+						qty = lot.qty, unit = lot.unit,
+						total = lot.total, auctionID = lot.id,
+						btag = step.btag,
+						bagBase = base + prior })
+					prior = prior + lot.qty
+				end
+			else
+				tinsert(newSteps, s)
+			end
+		end
+		PQ.plan.steps = newSteps
+		PQ.Refresh()
+	end
+	-- a fresh scan from the AH-open pass is good enough to buy from
+	local cached = PQ.plan and PQ.plan.scanCache
+		and PQ.plan.scanCache[step.itemID]
+	if cached and GetTime() - cached.t < 120 then
+		haveAsks(cached.asks)
+		return
+	end
+	ui.summary:SetText(GM.CC("textDim") .. "scanning "
+		.. (step.name or "item") .. "…|r")
+	GM.AH.ScanItem(step.itemID, GetInfo and GetInfo(step.itemID),
+		function(asks)
+			-- the armed step may have moved under us mid-scan
+			if not (PQ.plan and PQ.plan.steps[PQ.stepIndex] == step) then
+				return
+			end
+			PQ.plan.scanCache = PQ.plan.scanCache or {}
+			PQ.plan.scanCache[step.itemID] =
+				{ asks = asks, t = GetTime() }
+			haveAsks(asks)
+		end)
+	PQ.Refresh()
+end
+
 local function ExternalQuoteText(pc)
 	local name = GM.ItemName(pc.itemID) or ("item " .. pc.itemID)
 	return (pc.sent and "Purchase pending for "
@@ -1503,6 +1634,13 @@ function PQ.ExecuteNext()
 			GM.Print(GM.CC("warn") .. reason .. "|r")
 		end
 	else
+		-- an unstackable buy has no aggregate call — scan it and
+		-- splice per-lot buys; the next click buys the first lot
+		if step.kind == "buy" and not step.commodity
+			and not step.auctionID then
+			ResolveBuyLots(step)
+			return
+		end
 		-- emitted post steps (level-plan segments) were priced at emit,
 		-- possibly hours ago — price the listing off the market now,
 		-- the same decision a post scan makes
@@ -1985,6 +2123,7 @@ local function Data()
 		stepIndex = PQ.stepIndex,
 		pendingConfirm = GM.AH.pendingConfirm,
 		lossConfirm = PQ.lossConfirm,
+		health = GM.ScopeHealth and GM.ScopeHealth(),
 	}
 	-- home mode paints different panels — skip the plan vm
 	if ui and ui.home and PQ.homeMode then return vm end
@@ -2150,6 +2289,18 @@ function PQ.Refresh(vm)
 		if sync then tinsert(parts, "sync " .. sync) end
 	end
 	if region then tinsert(parts, "rgn " .. region) end
+	-- scope-health chip: the emit's own coverage verdict. A thin or
+	-- shrinking book is silent data decay — the chip names it and
+	-- FULL SCAN is the fix
+	local h = vm.health
+	if h and h.w and h.w > 0 then
+		-- bit 1 = coverage thin (more actionable: rescan) — it wins
+		-- over bit 2 (emit shrank) when both fire
+		local chip = (h.w % 2 == 1)
+			and format("book thin %d%%", h.k > 0 and (h.o / h.k * 100) or 0)
+			or "emit shrank"
+		tinsert(parts, GM.CC("warn") .. chip .. "|r")
+	end
 	local dbTxt = table.concat(parts, " ")
 	local bAge = vm.bookAge
 	local bookTxt = ""

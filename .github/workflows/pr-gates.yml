@@ -1,0 +1,221 @@
+name: factory line — PR gates
+
+# The deterministic half of the factory line. Every PR runs:
+#   battery   — the full brain test suite (Gate: Quality)
+#   boundary  — ship-boundary blast radius (Gate: Validation)
+#   ml-checks — ML-engineer QA, only when ml paths move (Gate: Validation)
+# On failure, `autofix` hands the failing checks to a Devin session on
+# the PR branch (needs a DEVIN_API_KEY repo secret — a cog_ service-user
+# token from Devin org settings — plus the DEVIN_ORG_ID repo variable;
+# skipped silently without them).
+#
+# Recommended branch protection on main (repo Settings → Branches):
+#   require PR, require status checks battery + boundary + ml-checks,
+#   dismiss stale approvals on new commits. That makes these jobs real
+#   gates instead of advisory runs.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+env:
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  battery:
+    name: test battery
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # parity tests diff source against origin/main
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install lupa numpy
+      - name: run brain test suite
+        working-directory: .
+        run: |
+          fails=0
+          for t in brain/test_*.py; do
+            # writ_flood is a soak driver (1M uses default) — run it
+            # smoke-sized so the mesh pipeline still gets exercised
+            if [ "$t" = "brain/test_writ_flood.py" ]; then
+              args="--uses 2000 --out /tmp/flood_report.json"
+            else
+              args=""
+            fi
+            if ! python "$t" $args > /tmp/t.out 2>&1; then
+              echo "FAIL $t"
+              tail -25 /tmp/t.out
+              fails=$((fails+1))
+            fi
+          done
+          echo "-----"
+          [ "$fails" -eq 0 ] && echo "battery green" || echo "$fails test file(s) failed"
+          exit "$fails"
+
+  boundary:
+    name: ship-boundary audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: scan diff for forbidden paths + secrets
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # local-only brain data, SVs, logs, secrets, vault paths —
+          # nothing on this list may ever ride a PR
+          PATH_RX='brain/feeds\.json|brain/brain\.log|filed_bugs\.json|book_history|book_daily|sale_events|api_state|api_book|\.env(\.|$)|WTF[\\/]SavedVariables|Second Brain|WoWVault'
+          SECRET_RX='sk-[A-Za-z0-9_-]{20,}|BEGIN [A-Z ]*PRIVATE KEY|client_secret["'"'"' ]*[:=]'
+          bad=0
+          git diff --name-only "$BASE...$HEAD" | grep -E "$PATH_RX" \
+            && { echo "forbidden path in diff"; bad=1; } || true
+          git diff -U0 "$BASE...$HEAD" | grep -nE "^\+" \
+            | grep -E "$SECRET_RX" \
+            && { echo "secret-shaped content added"; bad=1; } || true
+          [ "$bad" -eq 0 ] && echo "boundary clean"
+          exit "$bad"
+
+  changed-files:
+    runs-on: ubuntu-latest
+    outputs:
+      ml: ${{ steps.cf.outputs.ml }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: cf
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if git diff --name-only "$BASE...$HEAD" \
+             | grep -qE '^brain/ml/|ml_models|value_model|demand_model|solver\.py|nn_predict'; then
+            echo "ml=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ml=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  ml-checks:
+    name: ML-engineer QA
+    needs: changed-files
+    if: needs.changed-files.outputs.ml == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install lupa numpy
+      - name: ml suite
+        run: |
+          fails=0
+          for t in brain/test_ml_*.py brain/test_order_edit_model.py; do
+            [ -f "$t" ] || continue
+            if ! python "$t" > /tmp/t.out 2>&1; then
+              echo "FAIL $t"
+              tail -25 /tmp/t.out
+              fails=$((fails+1))
+            fi
+          done
+          [ "$fails" -eq 0 ] && echo "ml suite green"
+          exit "$([ "$fails" -eq 0 ] && echo 0 || echo 1)"
+
+  autofix:
+    name: spawn fix session
+    needs: [battery, boundary, ml-checks, changed-files]
+    if: >
+      always() && needs.changed-files.result == 'success' &&
+      (needs.battery.result == 'failure' ||
+       needs.boundary.result == 'failure' ||
+       needs.ml-checks.result == 'failure') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    env:
+      DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+      DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID }}
+    steps:
+      - name: no DEVIN_API_KEY secret — skip
+        if: env.DEVIN_API_KEY == '' || vars.DEVIN_ORG_ID == ''
+        run: echo "autofix disabled (set the DEVIN_API_KEY repo secret and DEVIN_ORG_ID repo variable to enable)"
+      - uses: actions/checkout@v4
+        if: env.DEVIN_API_KEY != '' && vars.DEVIN_ORG_ID != ''
+      - uses: actions/setup-python@v5
+        if: env.DEVIN_API_KEY != '' && vars.DEVIN_ORG_ID != ''
+        with:
+          python-version: '3.12'
+      - uses: actions/github-script@v7
+        if: env.DEVIN_API_KEY != '' && vars.DEVIN_ORG_ID != ''
+        with:
+          script: |
+            const sha = context.payload.pull_request.head.sha.slice(0, 12)
+            const marker = `devin-fix:${sha}`
+            const { data: comments } = await github.rest.issues.listComments({
+              ...context.repo,
+              issue_number: context.payload.pull_request.number,
+            })
+            if (comments.some(c => (c.body || '').includes(marker))) {
+              core.info(`fix session already spawned for ${sha}`)
+              return
+            }
+            core.setOutput('spawn', sha)
+          id: dedupe
+      - name: collect failing job logs
+        if: steps.dedupe.outputs.spawn
+        id: logs
+        run: |
+          RUN_ID=${{ github.run_id }}
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs" \
+            --jq '[.jobs[] | select(.conclusion=="failure") | {name: .name}]' \
+            > /tmp/failed.json
+          cat /tmp/failed.json
+          FAILS=$(python -c "import json;print(', '.join(j['name'] for j in json.load(open('/tmp/failed.json'))))")
+          echo "fails=$FAILS" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: spawn Devin fix session
+        if: steps.dedupe.outputs.spawn
+        run: |
+          python - <<'PYEOF'
+          import json, os, urllib.request
+          pr = ${{ github.event.pull_request.number }}
+          head = "${{ github.event.pull_request.head.ref }}"
+          repo = "${{ github.repository }}"
+          fails = "${{ steps.logs.outputs.fails }}"
+          prompt = (
+              f"CI gates failed on PR #{pr} (branch `{head}`) in {repo}. "
+              f"Failing jobs: {fails}. Check out that branch, run the "
+              f"brain test battery (`python brain/test_*.py` — needs "
+              f"`pip install lupa`), find what the PR broke, fix it, and "
+              f"push to the same branch. If a failure reproduces on main "
+              f"without the PR's changes, report it on the PR instead of "
+              f"fixing unrelated code. Ship-boundary rule: never add "
+              f"brain/feeds.json, brain/brain.log, *_history.json, "
+              f"*.bak, SV paths, or secrets to a diff."
+          )
+          req = urllib.request.Request(
+              'https://api.devin.ai/v3/organizations/'
+              + os.environ['DEVIN_ORG_ID'] + '/sessions',
+              data=json.dumps({'prompt': prompt, 'repos': [repo],
+                               'tags': ['autofix']}).encode(),
+              headers={'Authorization': 'Bearer ' + os.environ['DEVIN_API_KEY'],
+                       'Content-Type': 'application/json'})
+          resp = json.load(urllib.request.urlopen(req, timeout=30))
+          print(resp.get('url'))
+          with open('/tmp/devin_url.txt', 'w') as fh:
+              fh.write(resp.get('url') or resp.get('session_id') or '')
+          PYEOF
+          URL=$(cat /tmp/devin_url.txt)
+          gh pr comment ${{ github.event.pull_request.number }} \
+            --body "fix session spawned for \`${{ github.event.pull_request.head.sha }}\` — ${URL} <!-- devin-fix:${{ github.event.pull_request.head.sha }} -->"
+        env:
+          DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+          DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

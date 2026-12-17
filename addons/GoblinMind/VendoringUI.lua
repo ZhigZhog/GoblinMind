@@ -324,32 +324,18 @@ local function Build()
 
 	ui.rows = {}
 	function ui.MakeRow(i)
-		local row = W.RowButton(ui.host, { w = 528, h = ROW_H - 2, stripe = i, highlight = true })
-		row:RegisterForClicks("AnyUp")
+		local row = W.TextRow(ui.host, { interactive = true,
+			w = 528, h = ROW_H - 2, stripe = i, highlight = true,
+			clicks = { "AnyUp" },
+			icon = { size = 18 },
+			act = { w = 46, size = 8 },
+			cols = {
+				{ key = "name", left = 28, w = 206, align = "LEFT" },
+				{ key = "c1", left = 240, w = 54, align = "LEFT" },
+				{ key = "c2", left = 300, w = 76, align = "LEFT" },
+				{ key = "c3", left = 380, w = 96, align = "LEFT", color = "textDim" },
+			} })
 		row:SetPoint("TOPLEFT", 0, -((i - 1) * ROW_H))
-		row.icon = row:CreateTexture(nil, "ARTWORK")
-		row.icon:SetSize(18, 18)
-		row.icon:SetPoint("LEFT", 4, 0)
-		row.name = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.name:SetPoint("LEFT", 28, 0)
-		row.name:SetWidth(206)
-		row.name:SetJustifyH("LEFT")
-		row.c1 = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.c1:SetPoint("LEFT", 240, 0)
-		row.c1:SetWidth(54)
-		row.c1:SetJustifyH("LEFT")
-		row.c1:SetWordWrap(false)
-		row.c2 = GM.MakeFontString(row, GM.FONT, 10, "text")
-		row.c2:SetPoint("LEFT", 300, 0)
-		row.c2:SetWidth(76)
-		row.c2:SetJustifyH("LEFT")
-		row.c2:SetWordWrap(false)
-		row.c3 = GM.MakeFontString(row, GM.FONT, 10, "textDim")
-		row.c3:SetPoint("LEFT", 380, 0)
-		row.name:SetWordWrap(false)
-		row.c3:SetWidth(96)
-		row.c3:SetJustifyH("LEFT")
-		row.c3:SetWordWrap(false)
 		-- alt-cost icons: currency/token texture + quantity, pooled
 		-- per row (2 fit in the cost cell; overflow gets a "+N" note)
 		row.alt = {}
@@ -365,10 +351,6 @@ local function Build()
 			row.alt[k] = { tex = t, fs = fs }
 		end
 		-- per-row action (BUY/SELL/BUYBACK) — one call per click
-		local act = W.Button(row, { w = 46, h = 16,
-			size = 8, textColor = "accent", fill = "contHigh" })
-		act:SetPoint("RIGHT", -4, 0)
-		row.act = act
 		-- shift-click swaps the action button for a qty prompt:
 		-- Enter buys N items, Escape / click-away restores the button
 		local qb = EditBox(row, 46)

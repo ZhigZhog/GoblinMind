@@ -201,7 +201,7 @@ PANE_CHECKS = {
         local r = ui.recRows[1]
         local function left(fs) return fs.points[1].x end
         return left(r.skill) + r.skill:GetWidth() <= left(r.name)
-            and left(r.can) == 262 and r.can:GetWidth() == 58
+            and left(r.can) == 282 and r.can:GetWidth() == 58
             and left(r.sale) > left(r.can) + r.can:GetWidth()
             and left(r.sale) + r.sale:GetWidth() < r:GetWidth() - 42
             and r.profit.wrap == false and r.sale.wrap == false

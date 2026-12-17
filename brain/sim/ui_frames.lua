@@ -95,6 +95,21 @@ end
 UIParent = CreateFrame("Frame")
 UIParent:SetSize(1920, 1080)
 UISpecialFrames = {}
+
+-- GameTooltip — real client always has it; the sim needs the frame
+-- surface (Show/Hide/SetOwner/…) or any code path that touches it
+-- errors. Content methods record so tests can assert on the last tip.
+GameTooltip = CreateFrame("Frame")
+GameTooltip.lines = {}
+function GameTooltip:SetOwner() end
+function GameTooltip:SetText(t) self.lines = { t } end
+function GameTooltip:AddLine(t) self.lines[#self.lines + 1] = t end
+function GameTooltip:NumLines() return #self.lines end
+function GameTooltip:GetItem() return self.itemID end
+function GameTooltip:SetItemByID(id) self.itemID = id end
+function GameTooltip:SetHyperlink(l) self.link = l end
+function GameTooltip:SetMerchantItem() end
+function GameTooltip:SetBuybackItem() end
 SlashCmdList = {}
 C_Timer = { After = function(delay, fn)
 	table.insert(_TASKS, { due = GetTime() + delay, fn = fn })

@@ -1464,8 +1464,10 @@ def _market_value(samples, now):
             if p and med / 3 <= p <= med * 3]
     if not kept:
         kept = [(t, p) for t, p in samples if p and p > 0]
+    # a future-stamped sample (clock skew, corrupt SV) would overflow
+    # the exponent and kill the emit — clamp age to 0 (freshest)
     w = sorted(
-        ((2.0 ** (-(now - t) / (4.0 * 86400)), p) for t, p in kept),
+        ((2.0 ** (-max(0.0, now - t) / (4.0 * 86400)), p) for t, p in kept),
         key=lambda x: x[1])
     total = sum(x[0] for x in w)
     if total <= 0:
@@ -3495,6 +3497,14 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         vendor_buy_tbl = {}
     realms = {}
     lots_by_scope, uc_pool_by_scope = {}, {}
+    # scope-health: silent thinning reads downstream as "no data" —
+    # ship per-scope coverage counts + a warn flag so the client can
+    # say "book thin, rescan" instead of looking empty. Prior-emit
+    # counts persist in api_state for the shrink signal.
+    emit_health = market_snapshot is None and not for_release
+    prev_scope_items = (_load_api_state().get('scope_items') or {}
+                        if emit_health else {})
+    scope_item_counts = {}
     for scope, books in books_by_scope.items():
         # newest book per item defines the current listing picture
         latest, observed_at, latest_t = {}, {}, 0
@@ -3566,7 +3576,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         same_faction = tsm_faction and \
             scope.rsplit('-', 1)[-1] == tsm_faction
         tsm_scope_items = (latest if market_snapshot is not None
-                           else tsm_main if same_faction else {})
+                           else (tsm_main or {}) if same_faction else {})
         if tsm_scope_items and market_snapshot is None:
             tsm_consumed.add(realm)
         tsm_asof = (latest_t if market_snapshot is not None
@@ -3589,6 +3599,39 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 uc_pool[1] += _n
         lots_by_scope[scope] = scope_lots
         uc_pool_by_scope[scope] = uc_pool
+        # Coverage fill ("regress with the AI"): a dropped replicate
+        # collect leaves traded items out of every current book — they
+        # would emit no row at all, which reads downstream as "no
+        # market". Items with a recorded series regress a row from it:
+        # p/mkt/hist/recent only — listing fields stay absent (nothing
+        # was OBSERVED this scan) and est tags the row as regression
+        # output, not data. observed_at stamps the newest SAMPLE, so
+        # the value-model's MAX_BOOK_AGE gate still kills predictions
+        # on a stale series honestly.
+        live_known = 0
+        if market_snapshot is None:
+            for _iid, _recs in model_history.items():
+                samples = [(r[0], r[1]) for r in _recs
+                           if len(r) > 1 and r[0] and r[1]
+                           and now - r[0] < HIST_KEEP]
+                if not samples:
+                    continue
+                live_known += 1
+                iid = _iid_key(_iid)
+                if iid in items:
+                    continue
+                p = _market_value(samples, now)
+                if not p:
+                    continue
+                items[iid] = {
+                    'p': p, 'mkt': p,
+                    'hist': _median([pr for _, pr in samples if pr]),
+                    'recent': _market_value(
+                        [(t, pr) for t, pr in samples
+                         if now - t <= 3 * 86400], now),
+                    'est': 1,
+                }
+                observed_at[iid] = max(r[0] for r in samples)
         calibration = (predictor.refresh(now, model_history, vendor_inf or None,
                                          drop_sources or None, tsm_scope_items, tsm_asof)
                        if predictor and predictor.scope == model_scope else None)
@@ -3606,7 +3649,11 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                 records = [r for r in records if r and 0 < r[0] <= observed]
                 if records:
                     observed = max(r[0] for r in records)
-            expected = (observed, _history_price(latest[iid]), e.get('sup'))
+            # coverage-filled rows have no live observation to match —
+            # expected=None lets the model regress the newest HISTORY
+            # sample instead of asserting it equals a live row
+            expected = ((observed, _history_price(latest[iid]),
+                         e.get('sup')) if iid in latest else None)
             m = dict(prior)
             # feed demoted to coverage-filler: a book row is the market
             # of record for every field it produces — the old freshness
@@ -3617,7 +3664,7 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             # check on the value-model prediction
             anchor = m.get('mkt') or m.get('hist')
             for k in ('mbx', 'mbx2', 'n', 'mb', 'sup', 'p', 'mkt', 'vel', 'velSource',
-                      'hist', 'recent', 'rsale', 'rsalep'):
+                      'hist', 'recent', 'rsale', 'rsalep', 'est'):
                 if e.get(k) is not None:
                     m[k] = e[k]
             # the merged row rides under the same observed-wall bound —
@@ -3686,6 +3733,36 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
             or None,
             'generated': int(now),
         }
+        if emit_health:
+            n_items = len(merged)
+            n_obs = len(latest)          # observed in a current book
+            n_est = sum(1 for _e in merged.values() if _e.get('est'))
+            prev = prev_scope_items.get(scope) or {}
+            prev_o = prev.get('o')
+            # observed shrink — not emitted-row shrink: the coverage
+            # fill est-fills dropped items, which masks a collapsed
+            # book in `i` while `o` still tells the truth
+            shrink = (n_obs / prev_o if prev_o else None)
+            warn = 0
+            # thin: under half of what history knows is on the wall now
+            if live_known >= 30 and n_obs < live_known * 0.5:
+                warn |= 1
+            # shrank: live coverage <60% of the last emit's
+            if prev_o and prev_o >= 50 and shrink < 0.6:
+                warn |= 2
+            realms[scope]['health'] = {
+                'i': n_items, 'o': n_obs, 'e': n_est, 'k': live_known,
+                's': shrink, 'w': warn,
+            }
+            scope_item_counts[scope] = {'i': n_items, 'o': n_obs}
+            if warn:
+                LOG.warning('scope %s thin — %d observed / %d known '
+                            '(%d est-filled), emit %s%s — rescan advised',
+                            scope, n_obs, live_known, n_est,
+                            f'{n_items} items'
+                            + (f' ({shrink:.0%} of last)' if shrink
+                               else ''),
+                            '!' if warn & 2 else '')
         # crowd drop stats ride the scope's remote books — newest
         # drops-carrying book wins
         for b in sorted(books, key=lambda x: x.get('t') or 0):
@@ -3772,6 +3849,9 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
                         {'i': c['iid'], 'q': c['qty'], 'c': c['cost'],
                          'e': c['ev'], 'u': c['uc'], 'r': c['rank']}
                         for c in solver.solve(plan, budget)]}
+
+    if scope_item_counts:
+        _api_put({'scope_items': scope_item_counts}, 'scope_items')
 
     # flat top-level mirror of the primary scope — keeps pre-realm
     # consumers working (largest scope wins)
@@ -5172,28 +5252,58 @@ def cmd_watch(appdata, outs, interval=5, settle=APPDATA_SETTLE_SECONDS, feed='ts
         time.sleep(interval)
 
 
+def _install_register():
+    """Explicit opt-in autostart — `goblin_brain.py register` runs the
+    installer. Was implicit on the first bare run: silent Startup-
+    folder persistence is exactly the kind of thing addon moderation
+    squints at, so registration is now a verb, not a side effect."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    install = os.path.join(here, 'install.py')
+    if os.name != 'nt':
+        print('autostart registration is Windows-only — run the '
+              'watcher by hand here')
+        return
+    if not os.path.exists(install):
+        print('install.py not found next to goblin_brain.py')
+        return
+    rc = subprocess.call([sys.executable, install, '--register'])
+    if rc:
+        print('registration failed — the watcher still runs, it '
+              'just will not start with Windows')
+
+
+def _autostart_registered():
+    """Run-key value present, or a legacy Startup .bat still riding —
+    either one means the watcher already starts with Windows."""
+    if os.name != 'nt':
+        return False
+    rc = subprocess.call(
+        ['reg', 'query',
+         r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run',
+         '/v', 'GoblinMind Brain'],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if rc == 0:
+        return True
+    startup = os.path.join(
+        os.environ.get('APPDATA', ''), 'Microsoft', 'Windows',
+        'Start Menu', 'Programs', 'Startup',
+        'goblinmind-brain-watch.bat')
+    return os.path.exists(startup)
+
+
 def _bare_watch_args():
     """Bare `goblin_brain.py` run = the launcher role the deleted
     goblin-watch.bat played (CurseForge moderation bans .bat files in
-    uploads, 2026-11): same dual-mode — inside a WoW install it
-    first-run-registers the watcher to start with Windows, then
-    `watch self`; in the dev tree `watch forever` (self needs the
-    AddOns layout)."""
+    uploads, 2026-11): dual-mode — inside a WoW install `watch self`,
+    in the dev tree `watch forever` (self needs the AddOns layout).
+    Autostart is opt-in (`register` command) — a first run never
+    registers anything."""
     here = os.path.dirname(os.path.abspath(__file__))
     if re.search(r'[\\/]Interface[\\/]AddOns[\\/]', here, re.I):
-        startup = os.path.join(
-            os.environ.get('APPDATA', ''), 'Microsoft', 'Windows',
-            'Start Menu', 'Programs', 'Startup',
-            'goblinmind-brain-watch.bat')
-        # one double-click is ever needed — register autostart once
-        if os.name == 'nt' and not os.path.exists(startup):
-            try:
-                subprocess.call([sys.executable,
-                                 os.path.join(here, 'install.py'),
-                                 '--register'])
-            except Exception as e:
-                print(f'autostart registration failed ({e}) — '
-                      'continuing anyway')
+        if not _autostart_registered():
+            print('watcher is not registered to autostart — run '
+                  '`goblin_brain.py register` once to start it with '
+                  'Windows (nothing else changes)')
         print('starting watcher — watch self (leave running; close '
               'window to stop)')
         return ['watch', 'self', '-v', '--feed', 'book']
@@ -5347,8 +5457,11 @@ def main():
         return _run_ml_train(argv[1:])
     if argv[0] == 'ml-sweep':
         return _run_ml_sweep(argv[1:])
+    if argv[0] == 'register':
+        return _install_register()
     ap = argparse.ArgumentParser(
-        epilog='Additional commands: ml-train, ml-sweep (see --help).')
+        epilog='Additional commands: ml-train, ml-sweep (see --help), '
+               'register (install the autostart entry).')
     ap.add_argument('cmd', choices=sorted(COMMANDS))
     ap.add_argument('appdata', nargs='?',
                     help='feed name from feeds.json, an AppData.lua '

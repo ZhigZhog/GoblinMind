@@ -8,8 +8,8 @@ local _, GM = ...
 -- ranked by realizable total profit like the reset planner.
 -- Read-only by design — it flags routes; it does not emit plan steps.
 --
--- Rows ride the shared u:List — pooled, rebind-only, scroll offset
--- owned by the widget (no manual scroll math to race the layout).
+-- Rows use the shared TextRow/pooled-list convention — visible rows
+-- rebind, never churn; scroll state lives beside the view model.
 -- Row click = target the item in the plan window.
 
 GM.XScanUI = {}
@@ -32,6 +32,98 @@ local COLS = {
 	{ "vel", "VEL", 524, 32 },
 	{ "conf", "CONF", 560, 30 },
 }
+
+local ROW_COLS = {
+	{ key = "name", left = 28, w = 160, align = "LEFT" },
+}
+for _, c in ipairs(COLS) do
+	ROW_COLS[#ROW_COLS + 1] = { key = c[1], left = c[3], w = c[4],
+		align = "LEFT", size = c[1] == "conf" and 9 or 10 }
+end
+
+local PaintRows
+
+local function ListWheel(_, d)
+	local items = ui.items or {}
+	local h = ui.listHost:GetHeight() or 0
+	local want = h > 0 and math.ceil(h / ROW_H) + 1 or 6
+	local maxOff = math.max(0, #items - want)
+	ui.off = math.max(0, math.min(maxOff, (ui.off or 0) - d * 3))
+	PaintRows()
+end
+
+local function BindRow(row, r, idx)
+	row.id = r.id
+	row.route = r
+	row.icon:SetTexture(GM.ItemIcon and GM.ItemIcon(r.id)
+		or "Interface\\Icons\\INV_Misc_QuestionMark")
+	row.name:SetText(GM.ItemNameOr(r.id) or "")
+	row.name:SetTextColor(GM.NameColor(r.id))
+	W.Zebra(row, idx)
+	row.buy:SetText(GM.Money(r.buy))
+	row.sell:SetTextColor(GM.RGB("accent"))
+	row.sell:SetText(format("%s %s%s", r.dir, GM.Money(r.sell),
+		r.mailTo and " ·alt" or ""))
+	row.qty:SetTextColor(GM.RGB("textDim"))
+	row.qty:SetText("×" .. r.qty)
+	row.gain:SetTextColor(GM.RGB("textDim"))
+	row.gain:SetText(format("+%s · %d%%", GM.Money(r.gain),
+		math.floor(r.pct * 100 + 0.5)))
+	row.tot:SetTextColor(GM.RGB("pos"))
+	row.tot:SetText(GM.Money(r.tot))
+	row.vel:SetTextColor(GM.RGB("textDim"))
+	row.vel:SetText(r.vel > 0
+		and format("%.1f", r.vel) or "—")
+	row.conf:SetText(r.conf)
+	row.conf:SetTextColor(GM.RGB(r.conf == "high"
+		and "pos" or "warn"))
+end
+
+PaintRows = function()
+	if not ui or not ui.listHost then return end
+	local items = ui.items or {}
+	local h = ui.listHost:GetHeight() or 0
+	local want = h > 0 and math.ceil(h / ROW_H) + 1 or 6
+	while #ui.rows < want do
+		local i = #ui.rows + 1
+		local row = W.TextRow(ui.listHost, { interactive = true,
+			h = ROW_H, clicks = { "LeftButtonUp" }, wheel = ListWheel,
+			icon = { size = 18 }, cols = ROW_COLS })
+		row:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
+		row:SetPoint("TOPRIGHT", 0, -(i - 1) * ROW_H)
+		row:SetAction(function(self)
+			if IsModifiedClick() or not self.route then return end
+			-- the route is a plan: buy at the cheaper house, post the
+			-- advertised price at the other — house tags ride the steps
+			GM.TargetItem(self.route.id, nil, nil, {
+				buyHouse = self.route.buyHouse,
+				house = self.route.sellHouse,
+				postUnit = self.route.postUnit,
+				mailTo = self.route.mailTo,
+			})
+		end)
+		W.ItemTooltip(row, function(self) return self.id end)
+		GM.ui:HoverTint(row, { a = 0.07 })
+		ui.rows[i] = row
+	end
+	local maxOff = math.max(0, #items - want)
+	ui.off = math.max(0, math.min(ui.off or 0, maxOff))
+	for i, row in ipairs(ui.rows) do
+		local r = items[ui.off + i]
+		if r and i <= want then
+			row:Show()
+			BindRow(row, r, ui.off + i)
+		else
+			row.id, row.route = nil, nil
+			row:Hide()
+		end
+	end
+end
+
+local function SetItems(rows)
+	ui.items = rows or {}
+	PaintRows()
+end
 
 -- ============ window ============
 
@@ -67,72 +159,17 @@ local function Build()
 		fs:SetText(c[2])
 	end
 
-	-- the list owns the scroll contract: offset, clamp, wheel steps,
-	-- row pooling — repaints rebind visible rows, never create
-	ui.list = u:List(root, {
-		rowHeight = ROW_H,
-		keyFn = function(r) return r.id end,
-		onRowClick = function(r)
-			if IsModifiedClick() then return end
-			-- the route is a plan: buy at the cheaper house, post the
-			-- advertised price at the other — house tags ride the steps
-			GM.TargetItem(r.id, nil, nil, {
-				buyHouse = r.buyHouse,
-				house = r.sellHouse,
-				postUnit = r.postUnit,
-				mailTo = r.mailTo,
-			})
-		end,
-		makeRow = function(row)
-			local rf = row.frame
-			row.icon = rf:CreateTexture(nil, "ARTWORK")
-			row.icon:SetSize(18, 18)
-			row.icon:SetPoint("LEFT", 4, 0)
-			row.name = GM.MakeFontString(rf, GM.FONT, 10, "text")
-			row.name:SetPoint("LEFT", 28, 0)
-			row.name:SetWidth(160)
-			row.name:SetJustifyH("LEFT")
-			row.name:SetWordWrap(false)
-			for _, c in ipairs(COLS) do
-				local fs = GM.MakeFontString(rf, GM.FONT,
-					c[1] == "conf" and 9 or 10, "text")
-				fs:SetPoint("LEFT", c[3], 0)
-				fs:SetWidth(c[4])
-				fs:SetJustifyH("LEFT")
-				fs:SetWordWrap(false)
-				row[c[1]] = fs
-			end
-			W.ItemTooltip(rf, function() return row.id end)
-			GM.ui:HoverTint(rf, { a = 0.07 })
-		end,
-		bindRow = function(row, r, idx)
-			row.id = r.id
-			row.icon:SetTexture(GM.ItemIcon and GM.ItemIcon(r.id)
-				or "Interface\\Icons\\INV_Misc_QuestionMark")
-			row.name:SetText(GM.ItemNameOr(r.id) or "")
-			row.name:SetTextColor(GM.NameColor(r.id))
-			W.Zebra(row.frame, idx)
-			row.buy:SetText(GM.Money(r.buy))
-			row.sell:SetTextColor(GM.RGB("accent"))
-			row.sell:SetText(format("%s %s%s", r.dir, GM.Money(r.sell),
-				r.mailTo and " ·alt" or ""))
-			row.qty:SetTextColor(GM.RGB("textDim"))
-			row.qty:SetText("×" .. r.qty)
-			row.gain:SetTextColor(GM.RGB("textDim"))
-			row.gain:SetText(format("+%s · %d%%", GM.Money(r.gain),
-				math.floor(r.pct * 100 + 0.5)))
-			row.tot:SetTextColor(GM.RGB("pos"))
-			row.tot:SetText(GM.Money(r.tot))
-			row.vel:SetTextColor(GM.RGB("textDim"))
-			row.vel:SetText(r.vel > 0
-				and format("%.1f", r.vel) or "—")
-			row.conf:SetText(r.conf)
-			row.conf:SetTextColor(GM.RGB(r.conf == "high"
-				and "pos" or "warn"))
-		end,
+	-- same pooled-row architecture as the other fixed-height lists;
+	-- Canvas supplies the clipped/layout-managed viewport only
+	ui.rows, ui.items, ui.off = {}, {}, 0
+	ui.listNode = u:Canvas(root, {
+		onResize = function() PaintRows() end,
 	})
+	ui.listHost = ui.listNode.content
+	ui.listHost:EnableMouseWheel(true)
+	ui.listHost:SetScript("OnMouseWheel", ListWheel)
 
-	ui.empty = GM.MakeFontString(ui.list.frame, GM.FONT, 10, "textDim")
+	ui.empty = GM.MakeFontString(ui.listHost, GM.FONT, 10, "textDim")
 	ui.empty:SetPoint("CENTER")
 
 	ui.foot = GM.MakeFontString(f, GM.FONT, 9, "textDim")
@@ -149,7 +186,7 @@ local function Build()
 	bar:Add(u:Adopt(ui.summary, { width = 340, height = 14 }),
 		{ width = "fill", height = 14, align = "center" })
 	root:Add(u:Adopt(hdr, { width = 596, height = 16 }), { height = 16 })
-	root:Add(ui.list, { width = "fill", height = "fill" })
+	root:Add(ui.listNode, { width = "fill", height = "fill" })
 	root:Add(u:Adopt(ui.foot, { width = 596, height = 12 }),
 		{ height = 12 })
 end
@@ -201,7 +238,7 @@ function XU.Refresh(vm)
 					.. "the markets agree"
 			or "no second-market data yet — scan or poll the other AH")
 		or "")
-	ui.list:SetItems(rows)
+	SetItems(rows)
 end
 
 function XU.Show()
