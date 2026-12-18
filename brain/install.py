@@ -236,17 +236,20 @@ def api_block(scopes, region):
             'realms': {s: 0 for s in scopes}, 'poll_minutes': 30}
 
 
-def write_autostart(name, title, cmd, console=True, legacy=None):
+def write_autostart(name, title, cmd, console=True, legacy=None,
+                    log='goblin_server.log'):
     """Per-user Run-key entry — the whole command line lives in the
-    registry, nothing on disk. console=True keeps the watcher's
-    minimized interactive window; False hides the server behind a
-    redirected cmd (a clicked-on console can freeze it in QuickEdit
-    select mode while the port stays bound)."""
+    registry, nothing on disk. console=True keeps a minimized
+    interactive window; False hides the process behind a redirected
+    cmd (a clicked-on console freezes it in QuickEdit select mode —
+    killed the watcher once while brain.log went 40h stale). Never
+    redirect into brain.log: RotatingFileHandler renames it and an
+    open >> handle makes the rename fail on Windows."""
     if console:
         value = (f'cmd /c start "{title}" /min cmd /k {cmd}')
     else:
         value = (f'cmd /c start "" /min cmd /c "{cmd} >> "'
-                 f'{os.path.join(HERE, "goblin_server.log")}" 2>&1"')
+                 f'{os.path.join(HERE, log)}" 2>&1"')
     rc = subprocess.call(
         ['reg', 'add', RUN_KEY, '/v', name, '/d', value, '/f'])
     if rc == 0:
@@ -390,6 +393,7 @@ def main():
     if a.register:
         if addon_root():
             write_autostart(WATCH_NAME, WATCH_NAME, _watch_cmd(),
+                            console=False, log='watcher_console.log',
                             legacy=WATCH_BAT)
         else:
             print('skipped — not inside Interface/AddOns')
@@ -415,6 +419,7 @@ def main():
         # program once" (or nothing at all, after next login).
         if addon_root():
             write_autostart(WATCH_NAME, WATCH_NAME, _watch_cmd(),
+                            console=False, log='watcher_console.log',
                             legacy=WATCH_BAT)
             print('watcher registered — starts at next login (or '
                   'double-click goblin_brain.py to run it now)')
@@ -472,6 +477,7 @@ def main():
     write_feeds(url, name, scopes, key, api)
     if addon_root():
         write_autostart(WATCH_NAME, WATCH_NAME, _watch_cmd(),
+                        console=False, log='watcher_console.log',
                         legacy=WATCH_BAT)
         if a.host:
             write_autostart(SERVER_NAME, SERVER_NAME, _server_cmd(),
