@@ -1,6 +1,6 @@
 # GoblinMind changelog
 
-## Unreleased
+## 1.1.1 — 2026-12-18
 
 ### Price-history repair — expect briefly sparse charts
 
@@ -25,6 +25,74 @@
   stale merges can't re-inject them. (#258)
 - Sniper: two sellers' identical lots no longer hide an urgent
   listing behind a slow one — dedupe keeps the soonest expiry. (#258)
+
+### Auctions and prices
+
+- Commodity ask rows buy through the quote path again — they were
+  taking the wrong purchase route and failing to buy.
+- When the model has no read on an item, posting and history now
+  anchor to the observed ask wall: thin items get a first-try price
+  and a seed series instead of nothing.
+- A shrunken scan collect is retried instead of accepted as a
+  partial ladder, and the emit regresses coverage holes from
+  history — a quiet scope shows its last real prices rather than
+  looking empty. Per-scope coverage health names a thinning feed
+  out loud.
+- Future-dated history samples are clamped in market value — a
+  clock-skewed upload can no longer poison an item's series.
+- Custom auction houses and the Riverlands subzone are learned on
+  sight; Everlook was already covered.
+
+### Plans, crafting, and the level planner
+
+- Plan buy ceilings step upward through a ladder instead of pinning
+  one max price, and plan items re-scan on auction-house open so
+  stale steps don't execute blind.
+- Unstackable buys go per-lot rather than per-item, and production
+  respects the item's velocity bounds.
+- Multi-output recipes get per-craft profit math — a batch that
+  yields three pots no longer prices as one. Craft batch settle
+  converts bag deltas to casts via per-craft yield. (#255)
+- The level planner ranks crafts by band-preference weights —
+  higher skill-up odds outrank thin margins. (#256)
+
+### Groups
+
+- Stale multi-membership heals to the deepest matching path instead
+  of the alphabetically first — a mis-grouped item lands where its
+  operations actually live. (#257)
+- The members panel surfaces effective operations with provenance,
+  supports browsing subtrees, and warns on real duplicates; the
+  tree column is wider and op badges size to their text. (#257)
+
+### Ledger and inventory
+
+- Auctions that vanish uncorroborated now **expire** — the honest
+  verdict instead of a forever-open receivable. `/goblin void`
+  forces the verdict by hand when you know the sale is gone.
+- Flagged owned-enum rows corroborate against the enum before
+  minting receivables — a glitch row can't create phantom income.
+- Terminal bid rows are reaped, and bid hints hide when their
+  anchor hides.
+
+### Interface polish
+
+- Shift+drag moves a locked ticker bar.
+- A watchdog polls the cursor rect — a stuck hint can no longer
+  ride a lost OnLeave and haunt the screen.
+- Row rendering converged on one list architecture (the old
+  ctx:List path retired; row factories share `W.TextRow`) — an
+  internal sweep that killed a class of row-fit and repaint bugs.
+
+### Watcher and install (Windows)
+
+- **Autostart is opt-in**: a first run of `goblin_brain.py` no
+  longer silently registers itself — `goblin_brain.py register`
+  installs the HKCU Run-key entry explicitly.
+- The watcher and a hosted backend now autostart with **no console
+  window** — a clicked-on console could freeze the process in
+  QuickEdit select mode while looking perfectly healthy. Verbose
+  logging is unchanged; `brain.log` still gets everything.
 
 ## 1.1.0 — Gallywix — 2026-12-14
 
