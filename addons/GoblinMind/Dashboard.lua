@@ -10,49 +10,52 @@ GM.Dashboard = {}
 local DB = GM.Dashboard
 local W = GM.Widgets
 
-local TABS = {
-	{ key = "dash", label = "HOME", short = "HOME", hint = "Tasks and an account snapshot." },
-	{ key = "plan", label = "PLAN", short = "PLAN", hint = "Target an item and execute queued steps." },
-
-	{ key = "groups", label = "GROUPS", short = "GRPS", hint = "Organize items and assign operations." },
-	{ key = "ops", label = "OPS", short = "OPS", hint = "Configure shopping, auctioning and other operations." },
-	{ key = "crafting", label = "CRAFT", short = "CRFT", hint = "Browse recipes, check materials and queue crafts." },
-	{ key = "overview", label = "LEDGER", short = "LDGR", hint = "Review wealth, accounts and transactions." },
-	{ key = "orders", label = "WRITS", short = "WRIT", hint = "Post and fill buy orders or browse crafting services." },
-	{ key = "gather", label = "GATHER", short = "GTHR", hint = "Browse resources and build gathering routes." },
-	{ key = "auctions", label = "AUCTIONS", short = "AUCT", hint = "Review listings, bids and bag posting decisions." },
-	{ key = "destroy", label = "DESTROY", short = "DSTR", hint = "Compare the value of materials from destroying items." },
-	{ key = "settings", label = "SETTINGS", short = "SET", hint = "Adjust GoblinMind preferences." },
-}
-
--- window classes live on each view's GM.View registration now
+-- window classes live on each module's GM.Module registration now
 -- (exclusive/peer/contextual/mode — see ViewMgr.lua). DB.Switch is
 -- kept as the tab-strip call shape; the registry decides who a
--- switch disturbs. The planner itself never registers a window
--- def, so nothing can hide it — tabbing never closes it.
+-- switch disturbs. The planner itself is class="pinned", so nothing
+-- can hide it — tabbing never closes it.
 function DB.Switch(key)
 	GM.View.Switch(key)
 end
 
 -- the planner's two tab keys are modes on one window, registered
 -- here where the tab strip lives
-GM.View.Register("dash", { class = "mode", Show = function()
-	GM.PlanQueue.SetHome(true)
-	GM.PlanQueue.Show()
-end })
-GM.View.Register("plan", { class = "mode", Show = function()
-	GM.PlanQueue.SetHome(false)
-	GM.PlanQueue.Show()
-end })
+GM.Module.Register({
+	id = "dash", label = "HOME", short = "HOME", order = 10,
+	hint = "Tasks and an account snapshot.",
+	class = "mode",
+	view = { Show = function()
+		GM.PlanQueue.SetHome(true)
+		GM.PlanQueue.Show()
+	end },
+	commands = {
+		{ { "dash", "home", "budget" }, function()
+			GM.PlanQueue.SetHome(true)
+			GM.PlanQueue.Show()
+		end, true },
+	},
+})
+GM.Module.Register({
+	id = "plan", label = "PLAN", short = "PLAN", order = 20,
+	hint = "Target an item and execute queued steps.",
+	class = "mode",
+	view = { Show = function()
+		GM.PlanQueue.SetHome(false)
+		GM.PlanQueue.Show()
+	end },
+})
 
 -- shared tab strip: small text tabs anchored after the window's
--- title fontstring. The current window's tab renders selected
--- (accent + underline). Rebuilding
--- is supported (call again when the current key changes — e.g. the
--- main window's dash↔plan mode) — prior tabs are released first.
+-- title fontstring, built dynamically from GM.Module.Tabs(). The
+-- current window's tab renders selected (accent + underline).
+-- Rebuilding is supported (call again when the current key changes
+-- or a new tab-bearing module registers) — prior tabs are released.
 function DB.AddTabs(frame, titleFs, currentKey)
-	if frame._gmTabKey == currentKey then return end
+	local rev = GM.Module and GM.Module.TabRev and GM.Module.TabRev() or 0
+	if frame._gmTabKey == currentKey and frame._gmTabRev == rev then return end
 	frame._gmTabKey = currentKey
+	frame._gmTabRev = rev
 	if frame._gmTabs then
 		for _, b in ipairs(frame._gmTabs) do
 			b:Hide()
@@ -60,6 +63,7 @@ function DB.AddTabs(frame, titleFs, currentKey)
 		end
 	end
 	frame._gmTabs = {}
+	local tabs = GM.Module and GM.Module.Tabs and GM.Module.Tabs() or {}
 	-- the strip must fit the window: measure real string widths and
 	-- step down through label/spacing modes when it would overrun
 	local meas = frame._gmTabMeas
@@ -86,7 +90,7 @@ function DB.AddTabs(frame, titleFs, currentKey)
 		and ((bound - frameL) - titleW - 24)
 		or ((frame:GetWidth() or 640) - titleW - 48)
 	local total = 0
-	for _, t in ipairs(TABS) do
+	for _, t in ipairs(tabs) do
 		meas:SetText(t.label)
 		total = total + (meas:GetStringWidth() or 40) + 15
 	end
@@ -100,7 +104,7 @@ function DB.AddTabs(frame, titleFs, currentKey)
 		local gap = mode >= 2 and 2 or 5
 		local pad = mode >= 2 and 6 or 10
 		local anchor = titleFs
-		for _, t in ipairs(TABS) do
+		for _, t in ipairs(tabs) do
 			local cur = t.key == currentKey
 			local b = W.Button(frame, { size = 9, textColor = "textDim",
 				hoverColor = "text", selectedColor = "accent", raw = true,
@@ -127,7 +131,7 @@ function DB.AddTabs(frame, titleFs, currentKey)
 			end
 			local key = t.key
 			b:SetAction(function() DB.Switch(key) end)
-			W.Tip(b, { t.label, t.hint })
+			W.Tip(b, t.hint and { t.label, t.hint } or { t.label })
 			anchor = b
 			frame._gmTabs[#frame._gmTabs + 1] = b
 		end

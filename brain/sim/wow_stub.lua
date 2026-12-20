@@ -160,6 +160,21 @@ GM = {
 	PlanQueue = { SetItem = function() end },
 	-- Writs.LiveEvent repaints the orders view on every 'V' hint
 	View = { Refresh = function() end },
+	-- Module registry stub: forwards view specs to GM.View.Register so
+	-- tests overriding GM.View.Register continue intercepting views
+	Module = {
+		Register = function(spec)
+			if spec and spec.view and GM.View and GM.View.Register then
+				local vdef = {}
+				for k, v in pairs(spec.view) do vdef[k] = v end
+				if spec.class then vdef.class = spec.class end
+				GM.View.Register(spec.id, vdef)
+			end
+		end,
+		AttachHost = function() end,
+		Tabs = function() return {} end,
+		TabRev = function() return 0 end,
+	},
 }
 -- MVC refactor moved the scheduler to GM.Time — same queue, same impl
 GM.Time = { After = GM.After }

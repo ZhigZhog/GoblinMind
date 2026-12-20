@@ -1733,8 +1733,16 @@ if GM.OnItemInfoLoaded then
 	end)
 end
 
-GM.View.Register("orders", {
-	Show = OU.Show, Hide = OU.Hide, Toggle = OU.Toggle,
-	Data = Data,
-	Refresh = OU.Refresh,
-	IsShown = function() return ui and ui.frame and ui.frame:IsShown() end })
+GM.Module.Register({
+	id = "orders", label = "WRITS", short = "WRIT", order = 70,
+	hint = "Post and fill buy orders or browse crafting services.",
+	view = {
+		Show = OU.Show, Hide = OU.Hide, Toggle = OU.Toggle,
+		Data = Data,
+		Refresh = OU.Refresh,
+		IsShown = function() return ui and ui.frame and ui.frame:IsShown() end,
+	},
+	commands = {
+		{ { "orders", "writs", "writ" }, function() GM.View.Toggle("orders") end },
+	},
+})

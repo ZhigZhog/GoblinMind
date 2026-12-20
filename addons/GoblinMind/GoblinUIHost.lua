@@ -12,6 +12,20 @@ if not ok or not lib then
 	GM.ui = nil
 	-- printed lazily from Core init where GM.Print exists
 	GM._uiMissing = true
+	local fallbackLocale = {}
+	function GM.RegisterLocale(strings, locale)
+		if type(strings) ~= "table" then return end
+		locale = locale or "enUS"
+		local t = fallbackLocale[locale]
+		if not t then t = {} fallbackLocale[locale] = t end
+		for k, v in pairs(strings) do t[k] = v end
+	end
+	if not GM.L then
+		GM.L = function(k)
+			local t = fallbackLocale.enUS
+			return (t and t[k]) or k
+		end
+	end
 	return
 end
 
@@ -656,6 +670,18 @@ lib:RegisterLocale("GoblinMind", "enUS", {
 -- the English-keyed localizer: L('Post Scan') — enUS source of
 -- truth, missing keys degrade to the literal English key
 GM.L = GM.ui:GetLocalizer()
+
+-- Host locale registry: packages merge their own key tables into
+-- GoblinMind's locale without touching GoblinUIHost.lua directly.
+function GM.RegisterLocale(strings, locale)
+	if type(strings) ~= "table" then return end
+	lib:RegisterLocale("GoblinMind", locale or "enUS", strings)
+end
+if GM.Module and GM.Module.AttachHost then
+	GM.Module.AttachHost("locale", function(l)
+		GM.RegisterLocale(l.strings, l.locale)
+	end)
+end
 
 -- GoblinUI Text nodes get the same deferred font heal the
 -- MakeFontString path has — Refont re-applies dead styles once the

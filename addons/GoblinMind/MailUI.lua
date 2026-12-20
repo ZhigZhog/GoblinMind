@@ -1267,11 +1267,18 @@ function MU.CodProbe()
 	GM.Print("captured — /reload flushes to SavedVariables (dbgDump)")
 end
 
-GM.View.Register("mail", { class = "contextual",
-	events = { "MAIL_INBOX_UPDATE",
-		"MAIL_SEND_INFO_UPDATE", "MAIL_SEND_SUCCESS",
-		"MAIL_FAILED", "BAG_UPDATE" },
-	Show = MU.Show, Hide = MU.Hide, Toggle = MU.Toggle,
-	Data = Data,
-	Refresh = MU.Refresh,
-	IsShown = function() return ui and ui.frame and ui.frame:IsShown() end })
+GM.Module.Register({
+	id = "mail", class = "contextual",
+	view = {
+		events = { "MAIL_INBOX_UPDATE",
+			"MAIL_SEND_INFO_UPDATE", "MAIL_SEND_SUCCESS",
+			"MAIL_FAILED", "BAG_UPDATE" },
+		Show = MU.Show, Hide = MU.Hide, Toggle = MU.Toggle,
+		Data = Data,
+		Refresh = MU.Refresh,
+		IsShown = function() return ui and ui.frame and ui.frame:IsShown() end,
+	},
+	commands = {
+		{ "mail", function() GM.View.Toggle("mail") end, true },
+	},
+})

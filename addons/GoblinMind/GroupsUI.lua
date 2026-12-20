@@ -937,8 +937,16 @@ function GU.Toggle()
 end
 
 
-GM.View.Register("groups", {
-	Show = GU.Show, Hide = GU.Hide, Toggle = GU.Toggle,
-	Data = Data,
-	Refresh = GU.Refresh,
-	IsShown = function() return ui and ui.frame and ui.frame:IsShown() end })
+GM.Module.Register({
+	id = "groups", label = "GROUPS", short = "GRPS", order = 30,
+	hint = "Organize items and assign operations.",
+	view = {
+		Show = GU.Show, Hide = GU.Hide, Toggle = GU.Toggle,
+		Data = Data,
+		Refresh = GU.Refresh,
+		IsShown = function() return ui and ui.frame and ui.frame:IsShown() end,
+	},
+	commands = {
+		{ "groups", function() GM.View.Toggle("groups") end, true },
+	},
+})

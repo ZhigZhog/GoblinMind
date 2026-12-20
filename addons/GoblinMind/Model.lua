@@ -212,3 +212,8 @@ end
 function GM.Options.For(page)
 	return GM.Options.pages[page] or {}
 end
+if GM.Module and GM.Module.AttachHost then
+	GM.Module.AttachHost("options", function(o)
+		GM.Options.Register(o.page, o.def)
+	end)
+end

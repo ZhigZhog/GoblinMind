@@ -129,7 +129,7 @@ GM = {
     },
     db = {}, Groups = {db = {groups = {}}},
     Writs = {ShopDirty = function() return false end},
-    View = {Register = noop}, MakeFontString = widget, CC = function() return "" end,
+    View = {Register = noop}, Module = {Register = noop}, MakeFontString = widget, CC = function() return "" end,
     RGB = noop, NameColor = noop, ItemIcon = function() return 123 end,
     ItemName = function(id) return names[id] end,
     ItemNameOr = function(id) return names[id] or "item " .. id end,

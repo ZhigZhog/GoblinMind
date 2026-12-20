@@ -31,11 +31,13 @@ class TabNavigationTest(unittest.TestCase):
         GM.MakeFontString = CreateFrame
         GM.RGB = function(key) return key end
         GM.Widgets.Tip = function(button, lines) button.tip = lines end
-        GM.View = { Register = function() end,
-            Switch = function(key) selected = key end,
-            Toggle = function(key) selected = key end }
         """
         scenario = r"""
+        GM.View.Switch = function(key) selected = key end
+        GM.Module.Register({
+            id = "groups", label = "GROUPS", short = "GRPS", order = 30,
+            hint = "Organize items and assign operations.",
+        })
         local width = 1000
         local host, title = CreateFrame(), CreateFrame()
         host.GetWidth = function() return width end
@@ -46,7 +48,7 @@ class TabNavigationTest(unittest.TestCase):
         groups._scripts.OnClick()
         assert(selected == "groups")
 
-        width = 620
+        width = 220
         GM.Dashboard.AddTabs(host, title, "plan")
         groups = host._gmTabs[3]
         assert(groups.text:GetText() == "GRPS")
@@ -54,12 +56,13 @@ class TabNavigationTest(unittest.TestCase):
         """
         for runtime in (lua51, luajit21):
             with self.subTest(runtime=runtime.__name__):
-                run(runtime, ("Core", "Dashboard"), setup, scenario)
+                run(runtime, ("Time", "Core", "ViewMgr", "Dashboard"), setup, scenario)
 
     def test_search_returns_to_shop_from_other_pages(self):
         setup = r"""
         GM.Inventory = {}
         GM.View = { Register = function() end }
+        GM.Module = { Register = function() end }
         C_AuctionHouse = { SendBrowseQuery = function() end, GetBrowseResults = function() end }
         """
         scenario = r"""
@@ -116,6 +119,7 @@ class TabNavigationTest(unittest.TestCase):
             return button
         end
         GM.View = { Register = noop }
+        GM.Module = { Register = noop }
         GM.Inventory = { QueryOwned = noop, QueryBids = noop,
             MineRows = function() return {} end, BidRows = function() return {} end }
         GM.AH = { open = true, shopSubs = {}, shop = {},

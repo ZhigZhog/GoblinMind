@@ -42,6 +42,9 @@ GM.frame:SetScript("OnEvent", function(_, event, arg1, arg2)
 		if GM.History then GM.History.Init() end
 		if GM.Crafting then GM.Crafting.Init() end
 		if GM.Budget then GM.Budget.Init() end
+		if GM.Module and GM.Module.AttachHost then
+			GM.Module.AttachHost("init", function(m) m.fn() end)
+		end
 		GM.frame:UnregisterEvent("ADDON_LOADED")
 	elseif event == "PLAYER_LOGIN" then
 		GM.MigrateCharKeys()
@@ -160,6 +163,9 @@ function GM.Cmd(names, fn, opts)
 	end
 end
 local Cmd = GM.Cmd
+if GM.Module and GM.Module.AttachHost then
+	GM.Module.AttachHost("cmd", function(c) GM.Cmd(c.names, c.fn, c.opts) end)
+end
 
 local function CmdMatch(c, low)
 	if low == c.n then return true end
@@ -574,9 +580,6 @@ Cmd("minimap", function()
 	if GM.minimapBtn then GM.minimapBtn:SetShown(not GM.db.minimapHide) end
 	GM.Print("minimap button " .. (GM.db.minimapHide and "hidden" or "shown"))
 end)
-Cmd("groups", function() GM.View.Toggle("groups") end, true)
-Cmd({ "ops", "operations" }, function() GM.View.Toggle("ops") end, true)
-Cmd("crafts", function() GM.View.Toggle("crafting") end, true)
 Cmd("craftdebug", function(arg)
 	GM.Crafting.Debug(arg)
 end, true)
@@ -593,9 +596,6 @@ Cmd("codprobe", function() GM.MailUI.CodProbe() end, true)
 Cmd({ "help", "?" }, function()
 	GM.Print(table.concat(GM.CmdList(), "  ·  "))
 end, { prefix = true, help = "command list" })
-Cmd({ "orders", "writs", "writ" }, function()
-	GM.View.Toggle("orders")
-end)
 Cmd("board ", function(arg)
 	local name = arg
 	if name ~= "" and GM.Orders then
@@ -711,8 +711,6 @@ Cmd("bankdebug", function()
 	GM.Banking.debug = not GM.Banking.debug
 	GM.Print("bank debug " .. (GM.Banking.debug and "ON" or "off"))
 end, true)
-Cmd("destroy", function() GM.View.Toggle("destroy") end, true)
-Cmd({ "xscan", "arb" }, function() GM.View.Toggle("xscan") end, true)
 Cmd("destroydemo", function()
 	if GM.Destroying.demo then
 		GM.Destroying.demo = nil
@@ -724,14 +722,6 @@ Cmd("destroydemo", function()
 		GM.View.Show("destroy")
 	end
 end)
-Cmd({ "sett", "options" }, function() GM.View.Toggle("settings") end, true)
-Cmd({ "ledger", "overview" }, function() GM.View.Toggle("overview") end, true)
-Cmd("ah", function() GM.View.Toggle("ah") end)
-Cmd({ "auctions", "myauctions" }, function() GM.View.Toggle("auctions") end, true)
-Cmd({ "dash", "home", "budget" }, function()
-	GM.PlanQueue.SetHome(true)
-	GM.PlanQueue.Show()
-end, true)
 Cmd("vendor", function(arg)
 	local sub = arg
 	if sub:sub(1, 9) == "blacklist" then
@@ -753,12 +743,7 @@ Cmd("vendor", function(arg)
 	end
 	GM.View.Toggle("vendor")
 end, true)
-Cmd("bank", function() GM.View.Toggle("bank") end, true)
-Cmd("gbank", function() GM.View.Toggle("gbank") end, true)
-Cmd("mail", function() GM.View.Toggle("mail") end, true)
-Cmd("snip", function() GM.View.Toggle("sniper") end, true)
 Cmd("intel", function() GM.Intel.Dump() end, true)
-Cmd("tasks", function() GM.View.Toggle("tasks") end, true)
 Cmd("uidump", CmdUiDump, true)
 Cmd("ahdump", function(arg)
 	local pid = tonumber(arg) or ParseItemRef(arg)

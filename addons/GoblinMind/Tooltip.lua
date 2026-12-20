@@ -990,6 +990,22 @@ end
 
 local OptionEntries, MatchesPreset
 
+-- Module tooltip providers: registered via GM.Tooltip.RegisterProvider
+-- (directly or through GM.Module.Register({ tooltips = fn })).
+local providers = {}
+function TT.RegisterProvider(id, fn)
+	assert(type(fn) == "function", "GM.Tooltip.RegisterProvider needs fn")
+	if id then
+		for i, p in ipairs(providers) do
+			if p.id == id then
+				p.fn = fn
+				return
+			end
+		end
+	end
+	providers[#providers + 1] = { id = id, fn = fn }
+end
+
 local function Fill(itemID, tooltip)
 	local o = Opts()
 	if not o.enabled then return end
@@ -1012,6 +1028,9 @@ local function Fill(itemID, tooltip)
 				right = sec.right and sec.right(itemID),
 			})
 		end
+	end
+	for _, p in ipairs(providers) do
+		p.fn(b, itemID, stack)
 	end
 	if b:Empty() then if sideTip then sideTip:Hide() end return end
 	-- Simple-mode teach moment: the shift-total rows exist but nothing
@@ -1436,3 +1455,9 @@ GM.Options.Register("general", {
 	domain = { "text", "icon" },
 	display = { text = "text", icon = "coin icons" },
 })
+
+if GM.Module and GM.Module.AttachHost then
+	GM.Module.AttachHost("tooltips", function(t)
+		TT.RegisterProvider(t.id, t.fn)
+	end)
+end

@@ -1752,7 +1752,14 @@ end
 
 -- view registry: contextual takeover window — bound to the native
 -- AH session, never touched by tab switches
-GM.View.Register("ah", { class = "contextual",
-	Show = ShowSession, Hide = AU.Hide, Toggle = AU.Toggle,
-	Prepare = Prepare, Data = Data,
-	Refresh = AU.Refresh, IsShown = AU.IsOpen })
+GM.Module.Register({
+	id = "ah", class = "contextual",
+	view = {
+		Show = ShowSession, Hide = AU.Hide, Toggle = AU.Toggle,
+		Prepare = Prepare, Data = Data,
+		Refresh = AU.Refresh, IsShown = AU.IsOpen,
+	},
+	commands = {
+		{ "ah", function() GM.View.Toggle("ah") end },
+	},
+})
