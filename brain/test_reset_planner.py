@@ -554,6 +554,23 @@ def run(label, runtime, ref):
     lua.globals().check = check
     lua.execute(SCENARIO)
     lua.execute(PAYLOAD_SCENARIO)
+    if not ref:
+        lua.execute(r"""
+        local function asks(seller)
+            return { { unit = 60, qty = 1, seller = seller },
+                     { unit = 100, qty = 1, seller = "Other" } }
+        end
+        local I = GM.Intel
+        local id = 73999
+        local original = asks("TuningBait")
+        I.AnalyzeItem(id, original, _NOW.t)
+        check("default classifies 60% bait", original[1].bait, true)
+        GM.Model.SetPref("tuning.ah.intel.baitDrop", 0.55)
+        local changed = asks("TuningBait")
+        I.AnalyzeItem(id, changed, _NOW.t)
+        check("changed bait ceiling applies on the next scan", changed[1].bait, nil)
+        GM.Model.SetPref("tuning.ah.intel.baitDrop", nil)
+        """)
     lua.execute("""GM.Widgets = {
 	-- W.FitCount mirror (real impls live in Widgets.lua)
 	FitCount = function(panel, top, rowH, fallback, bottom)

@@ -3,6 +3,66 @@
 -- sim clock — the Python driver advances it. _WIRE captures every
 -- outgoing addon comm so the driver can route it like a server.
 
+local tuningDefaults = {
+	["ah.model.cut"] = 0.05,
+	["ah.model.velocityEvents"] = 5,
+	["ah.model.wallMultiple"] = 3,
+	["ah.pricing.vendorReject"] = 1000000,
+	["ah.pricing.farmVendorCap"] = 50000,
+	["ah.pricing.farmAskCap"] = 500000,
+	["ah.venue.deadband"] = 0.02,
+	["ah.venue.minSpread"] = 0.1,
+	["ah.venue.minTotal"] = 50000,
+	["ah.venue.launderMarket"] = 20,
+	["ah.venue.launderVendor"] = 50,
+	["ah.venue.buyWarning"] = 0.05,
+	["ah.intel.stepGap"] = 1,
+	["ah.intel.stepPct"] = 0.02,
+	["ah.intel.stepMin"] = 3,
+	["ah.intel.stepSellerShare"] = 0.5,
+	["ah.intel.baitDrop"] = 0.6,
+	["ah.intel.baitMedian"] = 0.45,
+	["ah.intel.wallMin"] = 4,
+	["ah.intel.wallShare"] = 0.35,
+	["ah.intel.wallTop"] = 6,
+	["ah.intel.wallTopMin"] = 3,
+	["ah.intel.wallTopShare"] = 0.5,
+	["ah.intel.wallHeldShare"] = 0.5,
+	["ah.intel.suspectAt"] = 4,
+	["ah.intel.suspectHalfLife"] = 259200,
+	["ah.intel.obsMin"] = 2,
+	["ah.intel.obsBucket"] = 900,
+	["ah.intel.baitPoints"] = 2,
+	["ah.intel.stepPoints"] = 1,
+	["ah.intel.wallPoints"] = 2,
+	["craft.plan.horizonDays"] = 7,
+	["craft.plan.haircut"] = 0.5,
+	["craft.bandWeight.orange"] = 1.25,
+	["craft.bandWeight.yellow"] = 1,
+	["craft.bandWeight.green"] = 0.5,
+	["gather.merge.node"] = 14,
+	["gather.merge.zone"] = 150,
+	["gather.merge.family"] = 300,
+	["gather.merge.mob"] = 500,
+	["gather.merge.spawnTouch"] = 400,
+	["gather.merge.pocket"] = 30,
+	["gather.merge.import"] = 8,
+	["gather.merge.pin"] = 25,
+	["gather.merge.retype"] = 15,
+	["gather.merge.retypeStreak"] = 3,
+	["gather.route.linkYards"] = 250,
+	["gather.route.harvestSeconds"] = 2.5,
+	["gather.route.respawn"] = 900,
+	["gather.farm.respawn"] = 180,
+	["gather.farm.killRate"] = 3,
+	["gather.farm.activeGap"] = 90,
+	["gather.farm.sessionGap"] = 600,
+	["gather.farm.respawnObserved"] = 45,
+	["gather.farm.emptyKills"] = 10,
+	["gather.drops.displayFloor"] = 20,
+	["gather.drops.approxFloor"] = 50,
+}
+
 _NOW = _NOW or { t = 1795280000 }
 _WIRE = {}       -- {msg, ctype, to} — outgoing addon comms
 _TASKS = {}      -- GM.After queue: {due, fn}
@@ -156,11 +216,9 @@ GM = {
 		RegisterTab = function() end,
 		Tabs = function() return {} end,
 		TuningValue = function(key)
-			return ({
-				["craft.bandWeight.orange"] = 1.25,
-				["craft.bandWeight.yellow"] = 1,
-				["craft.bandWeight.green"] = 0.5,
-			})[key]
+			local value = GM.Model.Pref("tuning." .. key)
+			if type(value) == "number" then return value end
+			return assert(tuningDefaults[key], "unknown tuning key: " .. key)
 		end,
 	},
 	-- Model pref/accessor surface — tests override per-suite

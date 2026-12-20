@@ -708,6 +708,12 @@ if r:
     check('gpm positive', r.gpm > 0)
     check('lapSec modeled', r.lapSec and r.lapSec > 0)
     check('stops are node refs', r.stops[1].kind == 'mine')
+    if not args.ref:
+        g.GM.Model.SetPref('tuning.gather.route.harvestSeconds', 3.5)
+        slower = G.SolveRoute(1420, 'mine')
+        check('changing harvest time refreshes a warm route immediately',
+              slower is not None and slower.gpm < r.gpm and slower.lapSec > r.lapSec)
+        g.GM.Model.SetPref('tuning.gather.route.harvestSeconds', None)
 
 print('== solver: slow respawn -> bigger loop wins ==')
 # the model's other branch: when respawn >> lap, re-hitting the same

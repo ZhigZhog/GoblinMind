@@ -789,7 +789,7 @@ class ModuleRegistryTest(unittest.TestCase):
                     else:
                         for mod in ("Core/ViewMgr", "Craft/module"):
                             load_file(lua, mod)
-                        assert lua.eval('GM.Module.PendingCount("options")') == 4
+                        assert lua.eval('GM.Module.PendingCount("options")') == 6
                         load_file(lua, "Core/Model")
                     for mod in ("System/Settings", "System/module"):
                         load_file(lua, mod)
@@ -798,7 +798,7 @@ class ModuleRegistryTest(unittest.TestCase):
                     local O = GM.Options
                     local defs = O.For("tuning")
                     local orange, yellow, green = defs[1].key, defs[2].key, defs[3].key
-                    assert(#defs == 3 and orange == "craft.bandWeight.orange")
+                    assert(#defs == 5 and orange == "craft.bandWeight.orange")
                     assert(yellow == "craft.bandWeight.yellow" and green == "craft.bandWeight.green")
                     assert(O.TuningValue(orange) == 1.25 and O.TuningValue(yellow) == 1
                         and O.TuningValue(green) == 0.5 and next(GM.db) == nil)
@@ -808,7 +808,7 @@ class ModuleRegistryTest(unittest.TestCase):
                         min = 0, max = 1, default = math.huge,
                     }))
                     O.RegisterTuning("pkg:craft", defs[1])
-                    assert(#defs == 3 and defs[1].key == orange)
+                    assert(#defs == 5 and defs[1].key == orange)
                     GM.Model.SetPref("tuning." .. orange, "bad")
                     assert(O.TuningValue(orange) == 1.25)
                     O.SetTuningValue(orange, math.huge)
@@ -843,7 +843,7 @@ class ModuleRegistryTest(unittest.TestCase):
                     end
                     assert(tab and tab.label == "TUNING")
                     local rows = tab.build(widget(), { StackPanel = function() end })
-                    assert(#rows == 3 and #fields == 4 and labels[1] == "Orange rank weight")
+                    assert(#rows == 5 and #fields == 6 and labels[1] == "Orange rank weight")
                     assert(rows[1].edit:GetText() == "1.25")
                     rows[1].edit:SetText("99")
                     rows[1].edit:commit()
@@ -855,9 +855,43 @@ class ModuleRegistryTest(unittest.TestCase):
                     tab.refresh(rows, { tuning = {
                         [orange] = O.TuningValue(orange), [yellow] = O.TuningValue(yellow),
                         [green] = O.TuningValue(green),
+                        [defs[4].key] = O.TuningValue(defs[4].key),
+                        [defs[5].key] = O.TuningValue(defs[5].key),
                     } })
                     assert(rows[3].edit:GetText() == "1.5")
                     """)
+
+    def test_tuning_sweep_options_are_localized_and_drive_pricing(self):
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                lua = runtime.LuaRuntime()
+                lua.execute(STUB)
+                lua.execute("""
+                    GetItemInfo = function()
+                        return nil, nil, 0, nil, nil, nil, nil, nil, nil, nil, 1500
+                    end
+                """)
+                for mod in ("Core/Model", "Core/GoblinUIHost", "Core/ViewMgr", "AH/module",
+                            "Craft/module", "Gather/module", "Model/Pricing"):
+                    load_file(lua, mod)
+                lua.execute(r"""
+                GM.db = {}
+                local O = GM.Options
+                local defs = O.For("tuning")
+                local groups = {}
+                for _, def in ipairs(defs) do
+                    assert(O.TuningValue(def.key) == def.default, def.key)
+                    groups[def.group] = true
+                end
+                local n = 0
+                for _ in pairs(groups) do n = n + 1 end
+                assert(#defs == 57 and n == 7)
+                assert(GM.VendorSellPrice(99) == 1500)
+                O.SetTuningValue("ah.pricing.vendorReject", 1500)
+                assert(GM.VendorSellPrice(99) == nil)
+                O.SetTuningValue("ah.pricing.vendorReject", 1501)
+                assert(GM.VendorSellPrice(99) == 1500)
+                """)
 
     def test_options_tab_registry_ordering(self):
         """P2: GM.Options.RegisterTab orders package-contributed Settings tabs."""
