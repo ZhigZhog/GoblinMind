@@ -79,8 +79,6 @@ T.BandColor = BandColor
 -- Sign-aware scaling — a penalty weight must shrink profit AND
 -- deepen loss; multiplying a negative net by w<1 would make a bad
 -- recipe look better. opts.bandWeight overrides per call.
-local BAND_W = { orange = 1.25, yellow = 1.0, green = 0.5 }
-
 local function WeightedNet(net, w)
 	if net >= 0 then return net * w end
 	return net / w
@@ -204,17 +202,20 @@ end
 --   prof: registry id ("blacksmithing") or display name
 --   opts: horizonDays (7), ahCut (0.05), haircut (0.5),
 --         minVelEvents (5), bandWeight ({orange,yellow,green}
---         rank-score multipliers — see BAND_W)
+--         rank-score multipliers overriding Craft's Tuning weights)
 function T.LevelPlan(prof, fromLvl, toLvl, opts)
 	opts = opts or {}
 	local horizon = opts.horizonDays or 7
 	local ahCut = opts.ahCut or 0.05
 	local haircut = opts.haircut or 0.5
 	local minVelEvents = opts.minVelEvents or 5
-	local bandW = BAND_W
+	local tuningValue = GM.Options.TuningValue
+	local bandW = {
+		orange = tuningValue("craft.bandWeight.orange"),
+		yellow = tuningValue("craft.bandWeight.yellow"),
+		green = tuningValue("craft.bandWeight.green"),
+	}
 	if opts.bandWeight then
-		bandW = {}
-		for k, v in pairs(BAND_W) do bandW[k] = v end
 		for k, v in pairs(opts.bandWeight) do
 			if type(v) == "number" and v > 0 then bandW[k] = v end
 		end

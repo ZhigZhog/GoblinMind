@@ -155,6 +155,13 @@ GM = {
 		Register = function() end,
 		RegisterTab = function() end,
 		Tabs = function() return {} end,
+		TuningValue = function(key)
+			return ({
+				["craft.bandWeight.orange"] = 1.25,
+				["craft.bandWeight.yellow"] = 1,
+				["craft.bandWeight.green"] = 0.5,
+			})[key]
+		end,
 	},
 	-- Model pref/accessor surface — tests override per-suite
 	Model = { Pref = function(k) return GoblinMindSettings[k] end,

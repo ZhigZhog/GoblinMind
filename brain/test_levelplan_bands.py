@@ -62,6 +62,21 @@ plan = assert(GM.Trade.LevelPlan("blacksmithing", 20, 21,
 check("neutral weights restore raw argmax (green's volume wins)",
 	plan.steps[1].recipeID == 2)
 
+local key = "craft.bandWeight.green"
+GM.Options.SetTuningValue(key, 1)
+plan = assert(GM.Trade.LevelPlan("blacksmithing", 20, 21))
+check("new green weight immediately changes the next solve",
+	plan.steps[1].recipeID == 2)
+plan = assert(GM.Trade.LevelPlan("blacksmithing", 20, 21,
+	{ bandWeight = { green = 0.5 } }))
+check("explicit green override wins over the saved weight",
+	plan.steps[1].recipeID == 1 and GM.Options.TuningValue(key) == 1)
+plan = assert(GM.Trade.LevelPlan("blacksmithing", 20, 21,
+	{ bandWeight = { orange = 0.75 } }))
+check("partial override still uses the saved green weight",
+	plan.steps[1].recipeID == 2)
+GM.Model.SetPref("tuning." .. key, nil)
+
 -- a green recipe good ENOUGH still wins — penalized, not banned
 GM.Price = function(src, id)
 	if src ~= "dbmarket" then return nil end
@@ -77,9 +92,11 @@ check("decisively better green still picked (margin 2890 x 4 x 0.5 = 5780)",
 def run(runtime):
     lua = runtime.LuaRuntime()
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
-    lua.execute(
-        (ROOT / "addons/GoblinMind/Model/TradePlan.lua").read_text(encoding="utf-8"),
-        "GoblinMind", lua.globals().GM)
+    lua.globals().GM.db = lua.table()
+    for mod in ("Core/Model", "Core/ViewMgr", "Model/TradePlan", "Craft/module"):
+        lua.execute(
+            (ROOT / f"addons/GoblinMind/{mod}.lua").read_text(encoding="utf-8"),
+            "GoblinMind", lua.globals().GM)
     lua.execute(FIXTURE)
     results = []
     lua.globals().check = lambda label, ok: results.append((label, bool(ok)))

@@ -59,6 +59,9 @@ function methods:SetHeight(h) self:SetSize(self.w, h) end
 function methods:GetSize() return self:GetWidth(), self:GetHeight() end
 function methods:GetWidth() return self.all and self.all:GetWidth() or self.w or 0 end
 function methods:GetHeight() return self.all and self.all:GetHeight() or self.h or 0 end
+function methods:SetScrollChild(child) self.scrollChild = child end
+function methods:SetVerticalScroll(offset) self.scrollOffset = offset end
+function methods:GetVerticalScroll() return self.scrollOffset or 0 end
 function methods:ClearAllPoints() self.points, self.all = {}, nil end
 function methods:SetAllPoints(peer) self.all = peer or self.parent end
 function methods:SetPoint(point, peer, rel, x, y)
