@@ -995,6 +995,25 @@ lua.execute(r'''
 ''')
 
 print('== loot-burst folding: one kill, several windows ==')
+if not args.ref:
+    lua.execute(r'''
+        GM.Model.SetPref("tuning.gather.farm.respawnObserved", 1)
+        _POS.n, _POS.w, _POS.x, _POS.y = 7200, 7200, nil, nil
+        _NAME = "Respawn Test Mob"
+        _NOW.t = _NOW.t + 60
+        SetLoot({ { name = "Eye", qty = 1, link = "|Hitem:730::::::::|h[Murloc Eye]|h" } })
+    ''')
+    ev('LOOT_OPENED')
+    lua.execute(r'''
+        _NOW.t = _NOW.t + 2
+        SetLoot({ { name = "Eye", qty = 2, link = "|Hitem:730::::::::|h[Murloc Eye]|h" } })
+    ''')
+    ev('LOOT_OPENED')
+    camp = next(z for z in g.GoblinMindGather.zones[1419].values()
+                if z.n == 7200 and z.kind == 'hunt')
+    check('a folded loot window does not teach a respawn', camp.kills == 1 and camp.resp is None)
+    g.GM.Model.SetPref('tuning.gather.farm.respawnObserved', None)
+
 # a corpse fires multiple windows (items, money tail, re-opens
 # while the dead mob stays targeted). Windows inside COALESCE_S
 # with the same/unresolvable mob fold into the kill's event — a

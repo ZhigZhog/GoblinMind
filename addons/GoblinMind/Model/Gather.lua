@@ -921,7 +921,7 @@ local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 -- count caps a camp's sustainable kill rate (can't kill more mobs
 -- than exist), and re-killing a pocket after a gap bounds respawn:
 -- the mob was back, so respawn <= the observed gap.
-local function MergePocket(zn, p)
+local function MergePocket(zn, p, folded)
 	local POCKET_YD = Tuning("merge.pocket")
 	local RESPAWN_OBS_MIN = Tuning("farm.respawnObserved")
 	if not (p.x or p.n) then return end
@@ -941,7 +941,7 @@ local function MergePocket(zn, p)
 		tinsert(zn.pockets, best)
 	end
 	local now = GetTime()
-	if best.last then
+	if best.last and not folded then
 		local gap = now - best.last
 		if gap >= RESPAWN_OBS_MIN then
 			zn.resp = min(zn.resp or 9e9, gap)
@@ -1291,7 +1291,7 @@ local function MergeZone(p, kind, items, mob, mobMoney, fam)
 			and (not mob or not zn.lastMob or mob == zn.lastMob) then
 			UpdateYield(zn, items, true)
 			ZoneEventFold(zn, now, items, mobMoney)
-			MergePocket(zn, p)
+			MergePocket(zn, p, true)
 			return zn, true
 		end
 		-- kills < ACTIVE_GAP apart = one farming session —
