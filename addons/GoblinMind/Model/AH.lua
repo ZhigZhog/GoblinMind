@@ -2578,27 +2578,3 @@ end
 function GM.AH.AutoScanOn()
 	return GM.db and GM.db.autoscan and true or false
 end
-
-GM.Cmd({ "autoscan", "autosc" }, function(arg)
-	local sub = (arg or ""):match("^%s*(%S*)") or ""
-	if sub == "on" then GM.AH.SetAutoScan(true)
-	elseif sub == "off" then GM.AH.SetAutoScan(false)
-	else GM.AH.SetAutoScan(not GM.AH.AutoScanOn()) end
-	GM.Print(format("auto-scan %s%s — book refreshes while the AH is open",
-		GM.AH.AutoScanOn() and GM.CC("pos") .. "on" or GM.CC("textDim") .. "off",
-		"|r"))
-end, true)
-
--- ============ options ============
-GM.Options.Register("general", {
-	label = "Data stale after (sec)", kind = "num", order = 4,
-	get = function() return GM.Model.Pref("dataMaxAge") or "" end,
-	set = function(v)
-		GM.Model.SetPref("dataMaxAge", max(60, floor(v)))
-	end,
-})
-GM.Options.Register("general", {
-	label = "Auto-scan while AH open", kind = "bool", order = 6,
-	get = function() return GM.AH.AutoScanOn() end,
-	set = function(v) GM.AH.SetAutoScan(v) end,
-})

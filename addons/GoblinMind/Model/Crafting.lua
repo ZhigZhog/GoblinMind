@@ -2369,14 +2369,3 @@ function C.QueueEmit()
 		source = "craft:queue" })
 	return true
 end
-
--- ============ options ============
-GM.Options.Register("general", {
-	label = "Craft queue horizon (days)", kind = "num", order = 9,
-	get = function()
-		return GM.Model.Pref("craftQueueDays") or 2
-	end,
-	set = function(v)
-		GM.Model.SetPref("craftQueueDays", max(1, floor(v)))
-	end,
-})

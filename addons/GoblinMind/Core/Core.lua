@@ -54,6 +54,7 @@ GM.frame:SetScript("OnEvent", function(_, event, arg1, arg2)
 		GM.frame:UnregisterEvent("ADDON_LOADED")
 	elseif event == "PLAYER_LOGIN" then
 		GM.MigrateCharKeys()
+		if GM.ClearFiledBugs then pcall(GM.ClearFiledBugs) end
 		if GM.MinimapInit then pcall(GM.MinimapInit) end
 		if GM.TickerInit then pcall(GM.TickerInit) end
 		-- pre-build the plan window: its ~100 widgets cost real time,
@@ -142,6 +143,98 @@ local function ParseItemRef(sub)
 		end
 	end
 	return pid, strtrim(xpr or "")
+end
+GM.ParseItemRef = ParseItemRef
+
+-- ============ diagnostic + SV staging host ============
+-- Ring-buffer the last Lua errors for the diagnostic bundle — wrap
+-- once and chain to the previous handler so error addons still work.
+if seterrorhandler and geterrorhandler then
+	local prev = geterrorhandler()
+	seterrorhandler(function(msg, ...)
+		if GM.db and GM.Model and GM.Model.Pref then
+			local log = GM.Model.Pref("errLog", {})
+			log[#log + 1] = date("%H:%M:%S") .. " " .. tostring(msg)
+			while #log > 20 do tremove(log, 1) end
+		end
+		if prev then return prev(msg, ...) end
+	end)
+end
+
+function GM.ClearFiledBugs()
+	local filed = GoblinMindDB and GoblinMindDB.filedBugs
+	if not filed or not (GM.Model and GM.Model.Pref and GM.Model.Pref("bugReports")) then return end
+	local urls = {}
+	for _, f in ipairs(filed) do urls[f.id] = f.url end
+	local announced = GM.Model.Pref("bugsAnnounced") or {}
+	local reps = GM.Model.Pref("bugReports") or {}
+	for i = #reps, 1, -1 do
+		local rid = reps[i]:match("^(gm%-%d+%-%d+)|")
+		if rid and urls[rid] then
+			if not announced[rid] then
+				announced[rid] = true
+				GM.Print("bug report filed — " .. urls[rid])
+			end
+			tremove(reps, i)
+		end
+	end
+	GM.Model.SetPref("bugsAnnounced", announced)
+end
+
+-- Stage a bug report body (description + diagnostics), hex it with
+-- GM.Codec.Hex, and store "id|hex" in SavedVariables for the watcher.
+function GM.StageReport(desc, title)
+	local id = format("gm-%d-%d", time(), math.random(100, 999))
+	local _, _, _, build = GetBuildInfo()
+	local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata)
+		or GetAddOnMetadata
+	local ver = getMeta
+		and getMeta("GoblinMind", "Version") or "?"
+	local body = {
+		desc, "", "---", "### diagnostics",
+		"- addon: GoblinMind " .. tostring(ver),
+		"- client build: " .. tostring(build or "?"),
+		"- interface: 16001 (Forever)",
+		"- AH book: " .. (GM.AH and GM.AH.BookAge
+			and (GM.AH.BookAge() .. "s old") or "none"),
+		"- sniper hits: " .. #(GM.Sniper and GM.Sniper.hits or {}),
+		"", "recent lua errors:",
+	}
+	for _, e in ipairs(GM.Model.Pref("errLog") or {}) do
+		body[#body + 1] = "- " .. e
+	end
+	local payload = table.concat(body, "\n")
+	title = title and strtrim(title) or strtrim(desc:gsub("\n.*", ""))
+	if title == "" then title = "In-game bug report" end
+	if #title > 80 then title = title:sub(1, 77) .. "..." end
+	local br = GM.Model.Pref("bugReports", {})
+	br[#br + 1] = id .. "|" .. GM.Codec.Hex(title .. "\n" .. payload)
+	return id
+end
+
+-- Stage a backend-onboarding request into SavedVariables for the watcher.
+function GM.StageBackendReq(url, name, scope, key)
+	local id = format("bm-%d-%d", time(), math.random(100, 999))
+	local breq = GM.Model.Pref("backendReqs", {})
+	breq[#breq + 1] = id .. "|"
+		.. GM.Codec.Hex(url .. "\n" .. name .. "\n" .. scope .. "\n" .. (key or ""))
+	return id
+end
+
+-- Stage a Blizzard API onboarding request into SavedVariables.
+function GM.StageApiReq(clientId, secret, region, scope)
+	local id = format("api-%d-%d", time(), math.random(100, 999))
+	local areq = GM.Model.Pref("apiReqs", {})
+	areq[#areq + 1] = id .. "|"
+		.. GM.Codec.Hex((clientId or "") .. "\n" .. (secret or "")
+			.. "\n" .. (region or "") .. "\n" .. (scope or ""))
+	return id
+end
+
+-- Seconds since the watcher's last emit (nil = never seen).
+function GM.EmitAge()
+	local gen = GoblinMindDB and GoblinMindDB.generated
+	return gen and (time() - gen) or nil
 end
 
 SLASH_GOBLINMIND1 = "/goblinmind"
@@ -249,52 +342,6 @@ function GM.CmdList()
 		t[i] = c.n .. (c.h and (" — " .. c.h) or "")
 	end
 	return t
-end
-
--- dump the raw GetItemInfo fields DisenchantDrops gates on, plus its
--- result — isolates client return-shape quirks vs table bugs
-local function PrintDeprobeInfo(id, ...)
-	local n, _, q, il, _, _, _, _, eq, _, _, cid = ...
-	GM.Print(format("deprobe %d: name=%s q=%s ilvl=%s equipLoc=%s classID=%s (ret=%d)",
-		id, tostring(n), tostring(q), tostring(il), tostring(eq), tostring(cid), select("#", ...)))
-end
-
-local function CmdDeprobe(arg)
-	local id = tonumber(arg:match("(%d+)"))
-	if not id then
-		if GameTooltip then
-			local _, link = GameTooltip:GetItem()
-			id = GM.LinkID(link)
-		end
-		id = id or GM.lastTooltipItemID
-	end
-	if not id then GM.Print("usage: /goblin deprobe [itemID] (or hover an item)") return end
-	local info = C_Item and C_Item.GetItemInfo or GetItemInfo
-	if info then PrintDeprobeInfo(id, info(id)) else PrintDeprobeInfo(id) end
-	local qfn = C_Item and C_Item.GetItemQualityByID
-	local lfn = C_Item and C_Item.GetDetailedItemLevelInfo
-	local tfn = C_Item and C_Item.GetItemInventoryTypeByID
-	local efn = _G.IsEquippableItem
-	GM.Print(format("  alt: qByID=%s dlv=%s invType=%s equippable=%s",
-		tostring(qfn and qfn(id)), tostring(lfn and lfn(id)),
-		tostring(tfn and tfn(id)), tostring(efn and efn(id))))
-	for i = 2, min(6, GameTooltip:NumLines() or 0) do
-		local fs = _G["GameTooltipTextLeft" .. i]
-		local s = fs and fs:GetText()
-		if s and s ~= "" and not s:find("Soldier") then
-			GM.Print(format("  tipL%d: %s", i, s:sub(1, 40)))
-		end
-	end
-	local d = GM.Destroying and GM.Destroying.DisenchantDrops
-	local drops = d and d(id)
-	if drops then
-		for _, r in ipairs(drops) do
-			GM.Print(format("  %s x%d-%d ~%d%%", GM.ItemNameOr(r.id),
-				r.lo, r.hi, r.pct))
-		end
-	else
-		GM.Print("  DisenchantDrops = nil")
-	end
 end
 
 -- 8s activity sample — every suspect path counters at ~0 means the
@@ -535,17 +582,6 @@ local function CmdBags()
 	end
 end
 
-Cmd("plan", function()
-	if not GM.lastTooltipItemID then
-		GM.Print("hover an item first, then /goblin plan")
-		return
-	end
-	GM.PlanQueue.SetItem(GM.lastTooltipItemID, GM.lastTooltipLink)
-	GM.PlanQueue.Show()
-end)
-Cmd("bug", function()
-	if GM.BugReport then GM.BugReport.Show() end
-end)
 Cmd("status", function()
 	if GM.Mesh and GM.Mesh.Status then GM.Mesh.Status() end
 end)
@@ -574,27 +610,6 @@ Cmd("meshprobe", function(arg)
 	end
 	GM.Mesh.Probe()
 end, { prefix = true, help = L("mesh traffic counters (reset)") })
--- onboarding popup doubles as the reconfigure path — a newer staged
--- request overwrites feeds.json (newest wins)
-Cmd("backend", function()
-	if GM.Onboard then GM.Onboard.Show() end
-end)
--- replay first-run: wipe only the wizard's display flags so the next
--- login hits the pristine `not onboarded` branch — book/ledger/
--- groups/backend state all untouched
-Cmd("onboard", function()
-	if GM.db then
-		GM.db.onboarded = nil
-		GM.db.obDone = nil
-		GM.db.obDismissed = nil
-		GM.db.obDbg = nil
-	end
-	if GM.Onboard then GM.Onboard.Show() end
-	GM.Print("onboarding reset — pops at every login until DONE")
-end)
-Cmd("import", function()
-	if GM.Import then GM.Import.Show() end
-end)
 -- /goblin fontdump — which font each creation path actually resolves
 -- to. Text nodes (theme ApplyStyle) vs MakeFontString (ApplyFont
 -- probe) should both report a Montserrat path; STANDARD_TEXT_FONT or
@@ -615,126 +630,11 @@ Cmd("fontdump", function()
 		probe("ui:Text(value)", fs)
 	end
 end)
-Cmd("api", function()
-	if GM.Onboard then GM.Onboard.Show("api") end
-end)
-Cmd("options", function()
-	if GM.Onboard then GM.Onboard.Show("options") end
-end)
-Cmd("minimap", function()
-	GM.db.minimapHide = not GM.db.minimapHide
-	if GM.minimapBtn then GM.minimapBtn:SetShown(not GM.db.minimapHide) end
-	GM.Print("minimap button " .. (GM.db.minimapHide and "hidden" or "shown"))
-end)
-Cmd("craftdebug", function(arg)
-	GM.Crafting.Debug(arg)
-end, true)
-Cmd("craftpurge", function(arg)
-	local n = GM.Crafting.PurgeProf(arg)
-	GM.Print(n > 0 and ("purged " .. n .. " recipes")
-		or "nothing purged — no recipes with that profession")
-	GM.View.Refresh("crafting")
-end, true)
-Cmd("craftprobe", function(arg)
-	GM.Crafting.CraftProbe(arg)
-end, true)
-Cmd("codprobe", function() GM.MailUI.CodProbe() end, true)
 Cmd({ "help", "?" }, function()
 	GM.Print(table.concat(GM.CmdList(), "  ·  "))
 end, { prefix = true, help = "command list" })
-Cmd("board ", function(arg)
-	local name = arg
-	if name ~= "" and GM.Orders then
-		local rid = GM.Orders.JoinBoard(name, true)
-		GM.Print("joining board '" .. name ..
-			"' (" .. rid .. ") — applies after next flush")
-	else
-		GM.Print("usage: /goblin board <name>")
-	end
-end, true)
-Cmd("deprobe", CmdDeprobe, true)
 Cmd("perf", CmdPerf)
--- perf probe: force-close the held-open tradeskill session (Crafting
--- keeps the line alive for queue crafting). If fps recovers
--- immediately after this, the engine is burning frames on the open
--- line — not our Lua.
-Cmd("tsclose", function()
-	if C_TradeSkillUI and C_TradeSkillUI.CloseTradeSkill then
-		local ok, err = pcall(C_TradeSkillUI.CloseTradeSkill)
-		GM.Print("tsclose: " .. tostring(ok and "closed" or err))
-	else
-		GM.Print("tsclose: C_TradeSkillUI.CloseTradeSkill missing")
-	end
-	GM.Print("watch fps now — /goblin perf to re-sample")
-end)
-Cmd("crafttrace", function()
-	GM.Crafting.trace = not GM.Crafting.trace
-	GM.Print("craft trace " .. (GM.Crafting.trace and "ON" or "OFF"))
-end, true)
 Cmd("owndump", function() GM.Inventory.DumpOwned() end, true)
--- teach the house detector about a custom AH: /goblin ahfaction
--- neutral|faction at the open window stamps this subzone's verdict —
--- learned entries outrank the fac/name/subzone heuristics
-Cmd("ahfaction", function(arg)
-	local sub = GetSubZoneText and GetSubZoneText()
-	if not (GM.AH.open and sub and sub ~= "") then
-		GM.Print("open the auction house first")
-		return
-	end
-	local want = arg and arg:lower()
-	if want ~= "neutral" and want ~= "faction" then
-		GM.Print("usage: /goblin ahfaction neutral|faction"
-			.. " — teaching the " .. sub .. " house")
-		return
-	end
-	GM.db.ahHouses = GM.db.ahHouses or {}
-	GM.db.ahHouses[sub] = want == "neutral"
-	GM.AH.neutralHouse = GM.AH.IsNeutralHouse()
-	GM.AH.RestoreBook()
-	GM.Print(format("%s house learned as %s", sub,
-		GM.AH.neutralHouse and "NEUTRAL" or "faction"))
-end, true)
--- ledger repair: /goblin void lists the tail of the transaction
--- stream with indices; /goblin void N voids record N — the row
--- stays in the audit trail marked ·VOID but every sum, stat,
--- envelope, and P&L surface recomputes without it
-Cmd("void", function(arg)
-	local txs = GM.Ledger.db and GM.Ledger.db.transactions or {}
-	local n = tonumber(arg)
-	if n then
-		local e = GM.Ledger.Void(n)
-		if e then
-			GM.Print(format("voided #%d: %s %s ×%s%s", n, e.ty or "?",
-				e.i and (GM.ItemName(e.i) or e.i) or "-",
-				tostring(e.q or "-"),
-				e.u and e.q and (" · " .. GM.Money(e.u * e.q)) or ""))
-		else
-			GM.Print("void: no record at #" .. tostring(n)
-				.. " (or already void)")
-		end
-		return
-	end
-	GM.Print("largest sells — /goblin void N voids a record:")
-	-- suspects surface by size: phantom sells read absurdly large
-	-- against real volume (the vanished-lot verdict's whole-ask book)
-	local idx = {}
-	for i, e in ipairs(txs) do
-		if e.ty == "sell" then idx[#idx + 1] = i end
-	end
-	table.sort(idx, function(a, b)
-		return (txs[a].u or 0) * (txs[a].q or 0)
-			> (txs[b].u or 0) * (txs[b].q or 0)
-	end)
-	for k = 1, math.min(12, #idx) do
-		local i, e = idx[k], txs[idx[k]]
-		GM.Print(format("#%d %s %-9s %s ×%s%s%s", i,
-			date("%m-%d %H:%M", e.t or 0), e.ty or "?",
-			e.i and (GM.ItemName(e.i) or e.i) or "-",
-			tostring(e.q or "-"),
-			e.u and e.q and (" · " .. GM.Money(e.u * e.q)) or "",
-			e.void and " ·VOID" or ""))
-	end
-end, true)
 Cmd("cancelprobe", function() GM.Inventory.CancelProbe() end, true)
 -- font health probe: a dead file reports zero glyph width — catches
 -- the first-run stall that blanked FONT_MED labels
@@ -751,50 +651,7 @@ Cmd("fontcheck", function()
 			pair[1], tostring(ok), tostring(w)))
 	end
 end, true)
-Cmd("warehouse", function() GM.Banking.WarehousingScan() end, true)
-Cmd("warehouse", function() GM.Banking.WarehousingScan() end, true)
-Cmd("bankdebug", function()
-	GM.Banking.debug = not GM.Banking.debug
-	GM.Print("bank debug " .. (GM.Banking.debug and "ON" or "off"))
-end, true)
-Cmd("destroydemo", function()
-	if GM.Destroying.demo then
-		GM.Destroying.demo = nil
-		GM.Print("destroy demo data cleared")
-		GM.View.Refresh("destroy")
-	else
-		GM.Destroying.SeedDemo()
-		GM.Print("destroy demo data seeded — /goblin destroydemo to clear")
-		GM.View.Show("destroy")
-	end
-end)
-Cmd("vendor", function(arg)
-	local sub = arg
-	if sub:sub(1, 9) == "blacklist" then
-		local arg = strtrim(sub:sub(10))
-		if arg == "" then
-			local n = 0
-			for id in pairs(GoblinMindSettings
-				and GoblinMindSettings.vendorBlacklist or {}) do
-				n = n + 1
-				GM.Print("  " .. GM.ItemName(id))
-			end
-			if n == 0 then GM.Print("vendor blacklist is empty") end
-		else
-			local pid = ParseItemRef(arg)
-			if pid then GM.Vendoring.BlacklistToggle(pid)
-			else GM.Print("usage: /goblin vendor blacklist [item|i:id|link]") end
-		end
-		return
-	end
-	GM.View.Toggle("vendor")
-end, true)
-Cmd("intel", function() GM.Intel.Dump() end, true)
 Cmd("uidump", CmdUiDump, true)
-Cmd("ahdump", function(arg)
-	local pid = tonumber(arg) or ParseItemRef(arg)
-	GM.AH.DumpRows(pid ~= "" and pid or nil)
-end, true)
 Cmd("bags", CmdBags, true)
 Cmd("inv", function(arg)
 	local pid = ParseItemRef(arg)
@@ -806,25 +663,6 @@ Cmd("inv", function(arg)
 	local c = GM.Inventory.Count(pid)
 	GM.Print(format("inv %d — bags %d · bank %d · mail %d · gbank %d · posted %d · total %d",
 		pid, c.bags, c.bank, c.mail, c.guild, c.auction, c.total))
-end, true)
--- trailing space makes this "ledger <n>" — bare "ledger" opens the
--- Overview window above (the old flat-prefix version was dead code)
-Cmd("ledger ", function(arg)
-	local n = tonumber(arg) or 8
-	if not GM.Ledger.db then
-		GM.Print("ledger not initialized")
-		return
-	end
-	local rows = GM.Ledger.Recent(n)
-	if #rows == 0 then
-		GM.Print("ledger empty — buy/post/cancel actions get recorded")
-		return
-	end
-	for _, r in ipairs(rows) do
-		GM.Print(format("%s %s id=%s q=%d u=%s",
-			date("%H:%M", r.t), r.ty, tostring(r.i or "—"), r.q or 0,
-			r.u and GM.Money(r.u) or "—"))
-	end
 end, true)
 Cmd("price", function(arg)
 	local sub = arg

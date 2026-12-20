@@ -124,8 +124,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ref", help="load addon Lua files at this git ref")
     args = parser.parse_args()
-    sources = {name: addon_source(name, args.ref)
-               for name in ("Core/Core.lua", "Model/Pricing.lua", "Model/Destroying.lua")}
+    files = ("Core/Core.lua", "Model/Pricing.lua", "Model/Destroying.lua")
+    if not args.ref:
+        files = ("Core/Core.lua", "Core/ViewMgr.lua", "Model/Pricing.lua",
+                 "Model/Destroying.lua", "Vendor/module.lua")
+    sources = {name: addon_source(name, args.ref) for name in files}
     passed = []
     for label, runtime in (("Lua 5.1", lua51), ("LuaJIT 2.1", luajit21)):
         print(f"== {label} ({args.ref or 'working tree'}) ==")

@@ -14,55 +14,6 @@ local ui
 -- "reload required" prompt rather than pretending they're live
 local RELOAD_KEYS = { embeddedTooltip = true, minimapAngle = true }
 
--- ============ bug reports ============
--- In-game addons can't reach the network, so reports stage into the
--- GoblinMindSettings SavedVariable as "id|hex" strings; the brain
--- watcher reads the SV file after the next /reload and files each
--- one to GitHub, then echoes filed ids back through GoblinMindDB.
-
--- ring-buffer the last Lua errors for the diagnostic bundle — wrap
--- once and chain to the previous handler so error addons still work
-if seterrorhandler and geterrorhandler then
-	local prev = geterrorhandler()
-	seterrorhandler(function(msg, ...)
-		if GM.db then
-			local log = GM.Model.Pref("errLog", {})
-			log[#log + 1] = date("%H:%M:%S") .. " " .. tostring(msg)
-			while #log > 20 do tremove(log, 1) end
-		end
-		if prev then return prev(msg, ...) end
-	end)
-end
-
-local function ClearFiledBugs()
-	local filed = GoblinMindDB and GoblinMindDB.filedBugs
-	if not filed or not GM.Model.Pref("bugReports") then return end
-	local urls = {}
-	for _, f in ipairs(filed) do urls[f.id] = f.url end
-	local announced = GM.Model.Pref("bugsAnnounced") or {}
-	local reps = GM.Model.Pref("bugReports") or {}
-	for i = #reps, 1, -1 do
-		local rid = reps[i]:match("^(gm%-%d+%-%d+)|")
-		if rid and urls[rid] then
-			if not announced[rid] then
-				announced[rid] = true
-				GM.Print("bug report filed — " .. urls[rid])
-			end
-			tremove(reps, i)
-		end
-	end
-	GM.Model.SetPref("bugsAnnounced", announced)
-end
-
-local bugEv = CreateFrame("Frame")
-pcall(bugEv.RegisterEvent, bugEv, "PLAYER_LOGIN")
-bugEv:SetScript("OnEvent", ClearFiledBugs)
-
--- the report dialog lives in BugReport.lua (one bug window for
--- /goblin bug AND the settings button). StageReport below hex-stages
--- into SavedVariables; it's exported as GM.StageReport and
--- forward-declared here only because its body sits past HexEnc.
-local StageReport
 local ShowProfDialog
 
 function S.FlagReload()
@@ -122,77 +73,6 @@ local PROFILE_KEYS = {
 	"minimapAngle", "minimapHide", "tooltip",
 	"resetStaleDays", "resetDefendPct",
 }
-
--- stage: build the report body (description + diagnostics), hex it
--- with the profile codec, store "id|hex" so the brain can regex it
--- straight out of the SavedVariables file
-function StageReport(desc, title)
-	local id = format("gm-%d-%d", time(), math.random(100, 999))
-	local _, _, _, build = GetBuildInfo()
-	local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata)
-		or GetAddOnMetadata
-	local ver = getMeta
-		and getMeta("GoblinMind", "Version") or "?"
-	local body = {
-		desc, "", "---", "### diagnostics",
-		"- addon: GoblinMind " .. tostring(ver),
-		"- client build: " .. tostring(build or "?"),
-		"- interface: 16001 (Forever)",
-		"- AH book: " .. (GM.AH and GM.AH.BookAge
-			and (GM.AH.BookAge() .. "s old") or "none"),
-		"- sniper hits: " .. #(GM.Sniper and GM.Sniper.hits or {}),
-		"", "recent lua errors:",
-	}
-	for _, e in ipairs(GM.Model.Pref("errLog") or {}) do
-		body[#body + 1] = "- " .. e
-	end
-	local payload = table.concat(body, "\n")
-	title = title and strtrim(title) or strtrim(desc:gsub("\n.*", ""))
-	if title == "" then title = "In-game bug report" end
-	if #title > 80 then title = title:sub(1, 77) .. "..." end
-	local br = GM.Model.Pref("bugReports", {})
-	br[#br + 1] =
-		id .. "|" .. HexEnc(title .. "\n" .. payload)
-	return id
-end
-GM.StageReport = StageReport
-
--- stage a backend-onboarding request the same way reports ride the
--- SV — "bm-<ts>-<n>|<hex(url\nname\nscope\nkey)>" — the watcher
--- regexes it out of the file and writes the feeds.json backend
--- block; GoblinMindDB.backend.url + .ack confirm it landed
-local function StageBackendReq(url, name, scope, key)
-	local id = format("bm-%d-%d", time(), math.random(100, 999))
-	local breq = GM.Model.Pref("backendReqs", {})
-	breq[#breq + 1] = id .. "|"
-		.. HexEnc(url .. "\n" .. name .. "\n" .. scope .. "\n" .. (key or ""))
-	return id
-end
-GM.StageBackendReq = StageBackendReq
-
--- same staging pattern for the Blizzard API onboarding page —
--- "api-<ts>-<n>|<hex(clientId\nsecret\nregion\nscope)>" → feeds.json
--- 'api' block; GoblinMindDB.api.ack confirms it landed
-local function StageApiReq(clientId, secret, region, scope)
-	local id = format("api-%d-%d", time(), math.random(100, 999))
-	local areq = GM.Model.Pref("apiReqs", {})
-	areq[#areq + 1] = id .. "|"
-		.. HexEnc((clientId or "") .. "\n" .. (secret or "")
-			.. "\n" .. (region or "") .. "\n" .. (scope or ""))
-	return id
-end
-GM.StageApiReq = StageApiReq
-
--- seconds since the watcher's last emit (nil = never seen). This
--- measures the LOADED snapshot — it grows all session even with a
--- live watcher. "Is the app running" gates use GM.emitAgeAtLogin
--- (captured at ADDON_LOADED in Core.lua); "is my data stale" gates
--- keep this. Callers pick their own threshold.
-function GM.EmitAge()
-	local gen = GoblinMindDB and GoblinMindDB.generated
-	return gen and (time() - gen) or nil
-end
-
 
 local function ExportProfile()
 	local t = {}
@@ -424,6 +304,7 @@ local function Build()
 	host:SetPoint("BOTTOMRIGHT", -10, 10)
 
 	ui.tabLeaves = {}
+	ui.tabStates = {}
 	function ui.SetTab(key)
 		for _, l in ipairs(ui.tabLeaves) do
 			local on = l.key == key
@@ -432,15 +313,26 @@ local function Build()
 		end
 		ui.tabs.set(key)
 	end
-	ui.tabs = W.VTabs(rail, {
-		{ "general", "GENERAL" },
-		{ "tooltips", "TOOLTIPS" },
-		{ "profile", "PROFILE" },
-		{ "gather", "GATHERING" },
-		{ "ticker", "TICKER" },
-		{ "chars", "CHARS" },
-		{ "import", "IMPORT" },
-	}, ui.SetTab)
+	local regTabs = GM.Options and GM.Options.Tabs and GM.Options.Tabs() or {}
+	local tabSpec = {
+		{ "general", "GENERAL", 10 },
+		{ "tooltips", "TOOLTIPS", 20 },
+		{ "profile", "PROFILE", 30 },
+		{ "ticker", "TICKER", 50 },
+		{ "import", "IMPORT", 70 },
+	}
+	local seenTab = {}
+	for _, t in ipairs(tabSpec) do seenTab[t[1]] = true end
+	for _, t in ipairs(regTabs) do
+		if not seenTab[t.key] then
+			seenTab[t.key] = true
+			tabSpec[#tabSpec + 1] = { t.key, t.label or strupper(t.key), t.order or 99 }
+		end
+	end
+	sort(tabSpec, function(a, b) return a[3] < b[3] end)
+	local railTabs = {}
+	for i, t in ipairs(tabSpec) do railTabs[i] = { t[1], t[2] } end
+	ui.tabs = W.VTabs(rail, railTabs, ui.SetTab)
 
 	-- reload-required banner: appears when a flagged option changes
 	local bar = W.Panel(f, { fill = "contHigh" })
@@ -681,185 +573,6 @@ local function Build()
 	hint:SetText("usable in any op price field · builtins can't be "
 		.. "shadowed · >5 manage via /goblin price set")
 
-	-- ===== GATHERING =====
-	-- the same layer toggles the gather window's MINIMAP: dropdown
-	-- owns; both write GoblinMindGather.mm through
-	-- GatherMinimap.Set so they can't disagree
-	local gt = W.Panel(f, { w = 600, h = 96, title = "GATHERING · MINIMAP LAYERS" })
-	ui.mmLayers = {}
-	if GM.GatherMinimap then
-		for i, k in ipairs(GM.GatherMinimap.Layers()) do
-			local col, r = (i - 1) % 4, floor((i - 1) / 4)
-			W.FieldLabel(gt, GM.GatherMinimap.LABEL[k] or k,
-				12 + col * 148, 26 + r * 24, 170)
-			local seg = W.BoolSegments(gt, Refresh,
-				function() return GM.GatherMinimap.Enabled(k) end,
-				function(v) GM.GatherMinimap.Set(k, v) end)
-			seg:SetPoint("TOPLEFT", 12 + col * 148 + 64, -24 - r * 24)
-			ui.mmLayers[i] = seg
-		end
-	end
-
-	-- floating node HUD: on/off, yard range, its own opacity
-	-- channel — GatherHUD owns the keys (same mm surface as the
-	-- overlay alpha* channels)
-	local hp = W.Panel(f, { w = 600, h = 100, title = "GATHERING · NODE HUD" })
-	if GM.GatherHUD then
-		local H = GM.GatherHUD
-		W.FieldLabel(hp, "SHOW", 12, 26, 170)
-		ui.hudOn = W.BoolSegments(hp, Refresh, H.Enabled, H.SetEnabled)
-		ui.hudOn:SetPoint("TOPLEFT", 116, -24)
-		local function hudSegs(label, y, steps, fmt, get, set)
-			W.FieldLabel(hp, label, 12, y, 170)
-			local segs = {}
-			local function paint()
-				local cur = get()
-				for i, v in ipairs(steps) do
-					W.PaintSeg(segs[i], math.abs(cur - v) < 0.01)
-				end
-			end
-			for i, v in ipairs(steps) do
-				local seg = W.Segment(hp, fmt(v), 52, 18, true)
-				seg:SetPoint("TOPLEFT", 116 + (i - 1) * 56, -(y - 2))
-				seg:SetAction(function() set(v) paint() end)
-				segs[i] = seg
-			end
-			paint()
-			segs.paint = paint
-			return segs
-		end
-		ui.hudRange = hudSegs("RANGE", 50, H.RANGES,
-			function(v) return format("%d yd", v) end,
-			H.Range, H.SetRange)
-		ui.hudAlpha = hudSegs("OPACITY", 74, { 0.25, 0.5, 0.75, 1 },
-			function(v) return format("%d%%", v * 100) end,
-			H.Alpha, H.SetAlpha)
-		local hint = GM.MakeFontString(hp, GM.FONT, 9, "secondary")
-		hint:SetPoint("TOPLEFT", 360, -28)
-		hint:SetWidth(228)
-		hint:SetJustifyH("LEFT")
-		hint:SetText("nearest known nodes · click = waypoint, "
-			.. "again = clear · right-click = share · /goblin hud")
-	end
-
-	-- world-map overlay: master opacity + per-farm-type fill
-	-- colors. Same mm table the layer toggles write — colors flow
-	-- through G.KindCol so rows, labels, discs, and blobs all
-	-- honor a pick
-	local ov = W.Panel(f, { w = 600, h = 142, title = "GATHERING · MAP OVERLAY" })
-	if GM.GatherMinimap and GM.Gather then
-		-- three opacity channels: zone blobs/borders, farm icons
-		-- + labels, node spawn clusters — settings persist
-		-- separately
-		local steps = { 0.25, 0.5, 0.75, 1 }
-		local function segRow(label, y, get, set)
-			W.FieldLabel(ov, label, 12, y, 170)
-			local segs = {}
-			local function paint()
-				local cur = get()
-				for i, s in ipairs(steps) do
-					W.PaintSeg(segs[i],
-						math.abs(cur - s) < 0.01)
-				end
-			end
-			for i, s in ipairs(steps) do
-				local seg = W.Segment(ov,
-					format("%d%%", s * 100), 52, 18, true)
-				seg:SetPoint("TOPLEFT",
-					116 + (i - 1) * 56, -(y - 2))
-				seg:SetAction(function()
-					set(s) paint()
-				end)
-				segs[i] = seg
-			end
-			paint()
-			return segs
-		end
-		ui.ovSegsZ = segRow("ZONES", 26,
-			GM.GatherMinimap.AlphaZone,
-			GM.GatherMinimap.SetAlphaZone)
-		ui.ovSegsN = segRow("NODES", 50,
-			GM.GatherMinimap.AlphaNode,
-			GM.GatherMinimap.SetAlphaNode)
-		ui.ovSegsI = segRow("ICONS", 74,
-			GM.GatherMinimap.AlphaIcon,
-			GM.GatherMinimap.SetAlphaIcon)
-
-		W.FieldLabel(ov, "FILL COLORS", 12, 104, 170)
-		ui.ovSwatch = {}
-		-- click = pick; right-click = back to the builtin color.
-		-- Swatch list = the kind registry — new kinds appear
-		-- automatically (spacing tightens past 6 so they fit)
-		local kinds = GM.Gather.KINDS
-		local function paintSwatch(k)
-			local c = GM.Gather.KindCol(k)
-			ui.ovSwatch[k]._gmBg:SetColorTexture(
-				c[1], c[2], c[3])
-		end
-		local function pick(k)
-			local cur = GM.Gather.KindCol(k)
-			local function apply(r, g, b)
-				GM.GatherMinimap.SetColor(k, r, g, b)
-				paintSwatch(k)
-			end
-			local CPF = ColorPickerFrame
-			if not CPF then return end
-			if CPF.SetupColorPickerAndShow then
-				CPF:SetupColorPickerAndShow({
-					r = cur[1], g = cur[2], b = cur[3],
-					swatchFunc = function()
-						apply(CPF:GetColorRGB())
-					end,
-					cancelFunc = function(prev)
-						apply(prev.r, prev.g, prev.b)
-					end,
-				})
-			else
-				CPF.func = function()
-					apply(CPF:GetColorRGB())
-				end
-				CPF.cancelFunc = function(prev)
-					apply(prev.r, prev.g, prev.b)
-				end
-				CPF.previousValues = {
-					r = cur[1], g = cur[2], b = cur[3],
-				}
-				CPF:SetColorRGB(cur[1], cur[2], cur[3])
-				CPF:Show()
-			end
-		end
-		local pitch = #kinds > 6 and floor(470 / #kinds) or 82
-		for i, k in ipairs(kinds) do
-			local x = 116 + (i - 1) * pitch
-			local sw = W.RowButton(ov, { w = 16, h = 16, fill = "contHigh",
-				clicks = { "LeftButtonUp", "RightButtonUp" } })
-			sw:SetPoint("TOPLEFT", x, -102)
-			sw:SetAction(function(_, btn)
-				if btn == "RightButton" then
-					GM.GatherMinimap.SetColor(k)
-					paintSwatch(k)
-				else pick(k) end
-			end)
-			W.Tip(sw, function()
-				return {
-					(GM.Gather.KindLabel(k)) .. " fill",
-					"click = pick a color",
-					"right-click = default",
-				}
-			end)
-			local lbl = GM.MakeFontString(ov, GM.FONT, 9,
-				"textDim")
-			lbl:SetPoint("TOPLEFT", x + 20, -106)
-			lbl:SetText(GM.Gather.KindLabel(k))
-			ui.ovSwatch[k] = sw
-			paintSwatch(k)
-		end
-	end
-
-	-- ===== IMPORT FROM OTHER ADDONS =====
-	-- entry point to the shared importer (GM.Import.Mount — the same
-	-- row list the onboarding wizard shows). Panel itself only
-	-- reports what detection sees; the window does the work
 	-- ===== TICKER =====
 	local tk = W.Panel(f, { w = 600, h = 680, title = "TICKER TAPE" })
 	local function tkStore() return GM.Ticker.Opts() end
@@ -960,108 +673,7 @@ local function Build()
 		ui.tkItemRows[i] = r
 	end
 
-	-- ===== CHARACTERS · LEDGER =====
-	-- one row per char the budget registry knows: crest + name in
-	-- the char's ledger color, a swatch to pick a custom color,
-	-- right-click returns to class color. The ledger's account
-	-- rows and gold strip read B.CharCC, so a pick repaints both.
-	ui.charRows = {}
-	local cks = GM.Budget and GM.Budget.CharsOrdered
-		and GM.Budget.CharsOrdered() or {}
-	local cpH = 30 + math.max(1, #cks) * 22
-	local cp = W.Panel(f, { w = 600, h = cpH, title = "CHARACTERS · LEDGER" })
-	local function paintCharRow(r)
-		r.name:SetText(GM.Budget.Crest(r.ck)
-			.. GM.Budget.CharCC(r.ck)
-			.. (GM.Budget.CharDisp and GM.Budget.CharDisp(r.ck)
-				or GM.Budget.CharName(r.ck))
-			.. "|r")
-		local cr, cg, cb = GM.Budget.CharRGB(r.ck)
-		r.sw._gmBg:SetColorTexture(cr, cg, cb)
-		local cls = GM.Budget.CharColorMode(r.ck) ~= "custom"
-		r.chk:SetChecked(cls)
-		r.sw:SetAlpha(cls and 0.45 or 1)
-	end
-	local function pickCharColor(r)
-		local cr, cg, cb = GM.Budget.CharRGB(r.ck)
-		local function apply(rr, gg, bb)
-			GM.Budget.SetCharColor(r.ck, format("%02x%02x%02x",
-				floor(rr * 255 + 0.5), floor(gg * 255 + 0.5),
-				floor(bb * 255 + 0.5)))
-			paintCharRow(r)
-			GM.View.Refresh("overview")
-		end
-		local CPF = ColorPickerFrame
-		if not CPF then return end
-		if CPF.SetupColorPickerAndShow then
-			CPF:SetupColorPickerAndShow({
-				r = cr, g = cg, b = cb,
-				swatchFunc = function() apply(CPF:GetColorRGB()) end,
-				cancelFunc = function(prev)
-					apply(prev.r, prev.g, prev.b)
-				end,
-			})
-		else
-			CPF.func = function() apply(CPF:GetColorRGB()) end
-			CPF.cancelFunc = function(prev)
-				apply(prev.r, prev.g, prev.b)
-			end
-			CPF.previousValues = { r = cr, g = cg, b = cb }
-			CPF:SetColorRGB(cr, cg, cb)
-			CPF:Show()
-		end
-	end
-	for i, ck in ipairs(cks) do
-		local r = { ck = ck }
-		r.name = GM.MakeFontString(cp, GM.FONT, 10, "text")
-		r.name:SetPoint("TOPLEFT", 14, -20 - (i - 1) * 22)
-		r.name:SetWidth(220)
-		r.name:SetJustifyH("LEFT")
-		r.name:SetWordWrap(false)
-		r.sw = W.RowButton(cp, { w = 16, h = 16, fill = "contHigh",
-			clicks = { "LeftButtonUp", "RightButtonUp" } })
-		r.sw:SetPoint("TOPLEFT", 244, -22 - (i - 1) * 22)
-		r.sw:SetAction(function(_, btn)
-			if btn == "RightButton" then
-				GM.Budget.SetCharColor(r.ck)
-				paintCharRow(r)
-				GM.View.Refresh("overview")
-			else
-				pickCharColor(r)
-			end
-		end)
-		W.Tip(r.sw, function() return {
-			"Ledger color for " .. (GM.Budget.CharDisp
-				and GM.Budget.CharDisp(ck)
-				or GM.Budget.CharName(ck)),
-			"click = pick a custom color",
-			"class default box = Blizzard class color" } end)
-		-- class-default checkbox: checked = Blizzard class color
-		-- wins over the box; unchecking pins the current color as
-		-- custom so the box becomes editable in place
-		r.chk = W.TickButton(cp, 12)
-		r.chk:SetPoint("LEFT", r.sw, "RIGHT", 8, 0)
-		r.chkLab = GM.MakeFontString(cp, GM.FONT, 9, "textDim")
-		r.chkLab:SetPoint("LEFT", r.chk, "RIGHT", 5, 0)
-		r.chkLab:SetJustifyH("LEFT")
-		r.chkLab:SetText("class default")
-		r.chk:SetAction(function()
-			if GM.Budget.CharColorMode(r.ck) == "custom" then
-				GM.Budget.SetCharColor(r.ck)
-			else
-				local cr, cg, cb = GM.Budget.CharRGB(r.ck)
-				GM.Budget.SetCharColor(r.ck,
-					format("%02x%02x%02x", floor(cr * 255 + 0.5),
-						floor(cg * 255 + 0.5), floor(cb * 255 + 0.5)))
-			end
-			paintCharRow(r)
-			GM.View.Refresh("overview")
-		end)
-		ui.charRows[i] = r
-		paintCharRow(r)
-	end
-	ui.paintCharRow = paintCharRow
-
+	-- ===== IMPORT FROM OTHER ADDONS =====
 	local imp = W.Panel(f, { w = 600, h = 60, title = "IMPORT FROM OTHER ADDONS" })
 	ui.impScan = W.Button(imp, { w = 110, h = 22, size = 10, fill = "accent",
 		textColor = "contLowest", label = "OPEN IMPORTER", raw = true,
@@ -1101,12 +713,19 @@ local function Build()
 			{ height = "fill", minHeight = 256 }), frame = tt })
 	StackPanel(prof, 118, "profile")
 	StackPanel(src, 148, "profile", true)
-	StackPanel(gt, 96, "gather")
-	StackPanel(hp, 100, "gather")
-	StackPanel(ov, 142, "gather", true)
 	StackPanel(tk, 680, "ticker", true)
-	StackPanel(cp, cpH, "chars", true)
 	StackPanel(imp, 60, "import", true)
+	for _, t in ipairs(regTabs) do
+		if type(t.build) == "function" then
+			local key = t.key
+			ui.tabStates[key] = t.build(f, {
+				Refresh = Refresh,
+				StackPanel = function(p, h, fill)
+					StackPanel(p, h, key, fill)
+				end,
+			})
+		end
+	end
 	ui.SetTab("general")
 	-- the tooltip panel's height is layout-owned now — keep the clip
 	-- viewport tracking it (Relayout used to resize it by hand)
@@ -1203,14 +822,6 @@ function S.Refresh(vm)
 			r.ctl.paint()
 		end
 	end
-	if ui.mmLayers then
-		for _, seg in ipairs(ui.mmLayers) do seg.paint() end
-	end
-	if ui.hudOn then
-		ui.hudOn.paint()
-		ui.hudRange.paint()
-		ui.hudAlpha.paint()
-	end
 	if ui.detail then ui.detail.paint() end
 	if ui.tkW then
 		local st = vm.tk
@@ -1240,8 +851,10 @@ function S.Refresh(vm)
 	for _, r in ipairs(ui.ttRows or {}) do
 		if r.ctl.paint then r.ctl.paint() end
 	end
-	if ui.charRows and ui.paintCharRow then
-		for _, r in ipairs(ui.charRows) do ui.paintCharRow(r) end
+	for _, t in ipairs(GM.Options and GM.Options.Tabs and GM.Options.Tabs() or {}) do
+		if type(t.refresh) == "function" then
+			t.refresh(ui.tabStates and ui.tabStates[t.key], vm)
+		end
 	end
 	-- custom price source rows
 	if ui.srcRows then

@@ -126,13 +126,39 @@ def plausible(s, direct=False):
     )
 
 
-def collect():
-    keys = set()
-    direct = set()
+def package_dirs():
+    """Return sorted package names (top-level addon folders with module.lua)."""
+    return sorted(
+        p.parent.name for p in ADDON.glob("*/module.lua")
+    )
+
+
+LOCALE_BLOCK_RE = re.compile(
+    r'(\tlocale\s*=\s*\{\n)(.*?)(\n\t\},?)', re.S
+)
+CORE_ENUS_RE = re.compile(
+    r'(local CORE_ENUS = \{\n)(.*?)(\n\})', re.S
+)
+
+
+def strip_locale_tables(src):
+    """Remove generated locale tables before scanning so runs are idempotent."""
+    src = CORE_ENUS_RE.sub("", src)
+    src = LOCALE_BLOCK_RE.sub("", src)
+    return src
+
+
+def collect_by_bucket():
+    pkgs = set(package_dirs())
+    by_key = {}  # key -> set of buckets ("Core" or package name)
     for path in sorted(ADDON.rglob("*.lua")):
-        if "Libs" in path.relative_to(ADDON).parts:
+        rel = path.relative_to(ADDON)
+        if "Libs" in rel.parts:
             continue
-        src = path.read_text(encoding="utf-8")
+        bucket = rel.parts[0] if len(rel.parts) > 1 and rel.parts[0] in pkgs else "Core"
+        src = strip_locale_tables(path.read_text(encoding="utf-8"))
+        keys = set()
+        direct = set()
         for rx in (DIRECT_L, OR_LIT, KV_OPT):
             direct.update(m.group(1) for m in rx.finditer(src))
         for m in PAIR.finditer(src):
@@ -143,30 +169,75 @@ def collect():
                 keys.add(a)
         for args in helper_args(src):
             keys.update(x.group(1) for x in ANY_LIT.finditer(args))
-    return ({k for k in keys if plausible(k)}
-            | {k for k in direct if plausible(k, direct=True)})
+        found = ({k for k in keys if plausible(k)}
+                 | {k for k in direct if plausible(k, direct=True)})
+        for k in found:
+            by_key.setdefault(k, set()).add(bucket)
+
+    buckets = {"Core": []}
+    for p in sorted(pkgs):
+        buckets[p] = []
+    for k, owners in by_key.items():
+        if len(owners) == 1:
+            owner = next(iter(owners))
+            buckets[owner].append(k)
+        else:
+            buckets["Core"].append(k)
+    for b in buckets:
+        buckets[b].sort(key=str.lower)
+    return buckets
+
+
+def format_entries(keys, indent):
+    esc = lambda k: k.replace('\\', '\\\\').replace('"', '\\"')
+    return ''.join(f'{indent}["{esc(k)}"] = "{esc(k)}",\n' for k in keys)
+
+
+def write_package_locale(pkg, keys):
+    mod = ADDON / pkg / "module.lua"
+    src = mod.read_text(encoding="utf-8")
+    m = LOCALE_BLOCK_RE.search(src)
+    if keys:
+        body = format_entries(keys, "\t\t")
+        block = f"\tlocale = {{\n{body}\t}},"
+        if m:
+            new_src = src[:m.start()] + block + src[m.end():]
+        else:
+            idx = src.rfind("\n})")
+            if idx == -1:
+                sys.exit(f"GM.Module.Register closing '}})' not found in {mod}")
+            new_src = src[:idx] + "\n" + block + src[idx:]
+    else:
+        if m:
+            new_src = src[:m.start()] + src[m.end():].lstrip("\n")
+        else:
+            new_src = src
+    if new_src != src:
+        mod.write_text(new_src, encoding="utf-8")
 
 
 def main():
-    keys = sorted(collect(), key=str.lower)
+    buckets = collect_by_bucket()
+    core_keys = buckets["Core"]
     src = HOST.read_text(encoding="utf-8")
-    m = re.search(
-        r'(lib:RegisterLocale\("GoblinMind", "enUS", \{\n)(.*?)(\n\}\))',
-        src, re.S)
+    m = CORE_ENUS_RE.search(src)
     if not m:
-        sys.exit("RegisterLocale block not found in GoblinUIHost.lua")
+        sys.exit("CORE_ENUS block not found in GoblinUIHost.lua")
     old = set(re.findall(r'\t\["([^"]+)"\]', m.group(2)))
-    new = set(keys)
-    esc = lambda k: k.replace('\\', '\\\\').replace('"', '\\"')
-    body = ''.join(f'\t["{esc(k)}"] = "{esc(k)}",\n' for k in keys)
-    HOST.write_text(src[:m.start(2)] + body + src[m.end(2):],
-                    encoding="utf-8")
-    print(f"{len(keys)} keys — "
-          f"{len(new - old)} added, {len(old - new)} dropped")
-    for k in sorted(new - old, key=str.lower):
-        print("  + " + k.encode("ascii", "replace").decode())
-    for k in sorted(old - new, key=str.lower):
-        print("  - " + k.encode("ascii", "replace").decode())
+    body = format_entries(core_keys, "\t")
+    HOST.write_text(src[:m.start(2)] + body + src[m.end(2):], encoding="utf-8")
+
+    total = len(core_keys)
+    for pkg in package_dirs():
+        pkeys = buckets[pkg]
+        total += len(pkeys)
+        write_package_locale(pkg, pkeys)
+
+    all_new = {k for ks in buckets.values() for k in ks}
+    print(f"{total} keys total — Core: {len(core_keys)}, "
+          + ", ".join(f"{p}: {len(buckets[p])}" for p in package_dirs()))
+    if len(all_new - old) or len(old - all_new):
+        print(f"  vs previous Core table: +{len(all_new - old)} / -{len(old - all_new)}")
 
 
 if __name__ == "__main__":
