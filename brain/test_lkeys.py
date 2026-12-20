@@ -1,9 +1,12 @@
 """Check GoblinUI localization for literal calls and live widget lookups."""
 
 import argparse
+import os
 import re
 import subprocess
+import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from lupa import lua51, luajit21
 
@@ -118,10 +121,41 @@ def run(runtime, label, sources):
     return True
 
 
+def test_regeneration():
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        script = root / "scripts/extract-lkeys.py"
+        script.parent.mkdir()
+        script.write_bytes((ROOT / "scripts/extract-lkeys.py").read_bytes())
+        host = root / MIND / "Core/GoblinUIHost.lua"
+        module = root / MIND / "Sample/module.lua"
+        host.parent.mkdir(parents=True)
+        module.parent.mkdir()
+        host.write_text('local CORE_ENUS = {\n\n}\nL("alpha")\nL("ALPHA")\nL("Beta")\n', encoding="utf-8")
+        module.write_text('L("sort")\nL("SORT")\nL("Tag")\nGM.Module.Register({\n})\n', encoding="utf-8")
+
+        outputs = []
+        for seed in ("0", "1"):
+            subprocess.run(
+                [sys.executable, "-X", "utf8", str(script)], check=True,
+                env={**os.environ, "PYTHONHASHSEED": seed}, stdout=subprocess.DEVNULL,
+            )
+            outputs.append((host.read_bytes(), module.read_bytes()))
+        assert outputs[0] == outputs[1], "locale regeneration changed between hash seeds"
+
+        for data, keys in zip(outputs[0], (("ALPHA", "alpha", "Beta"), ("SORT", "sort", "Tag"))):
+            entries = [line.strip() for line in data.decode("utf-8").splitlines()
+                       if line.lstrip().startswith('["')]
+            assert entries == [f'["{key}"] = "{key}",' for key in keys], entries
+    print("PASS locale regeneration: byte-identical across hash seeds with all case variants")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ref", help="read addon sources from this git ref")
     ref = parser.parse_args().ref
+    if not ref:
+        test_regeneration()
     ui_files = re.findall(r'<Script file="([^"]+)"', read(UI + "embeds.xml", ref))
     mind_files = [line for line in read(MIND + "GoblinMind.toc", ref).splitlines()
                   if line.endswith(".lua")]

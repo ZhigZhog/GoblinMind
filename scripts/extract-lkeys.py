@@ -188,7 +188,7 @@ def collect_by_bucket():
         else:
             buckets["Core"].append(k)
     for b in buckets:
-        buckets[b].sort(key=str.lower)
+        buckets[b].sort(key=lambda k: (k.lower(), k))
     return buckets
 
 
