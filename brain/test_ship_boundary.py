@@ -140,6 +140,14 @@ class ShipBoundaryTests(unittest.TestCase):
         self.commit()
         self.assert_audit(1, "Second Brain absolute path added")
 
+    def test_absolute_vault_paths_in_square_brackets(self):
+        for line in (f"See [D:/{VAULT}/report.md]", f"[D:\\{VAULT}]",
+                     f"[/mnt/{VAULT}/x.md]"):
+            with self.subTest(line=line):
+                self.write("notes.md", line + "\n")
+                self.commit()
+                self.assert_audit(1, "Second Brain absolute path added")
+
     def test_relative_and_interpolated_vault_paths(self):
         lines = (
             f"~/{VAULT}/x",
@@ -149,6 +157,8 @@ class ShipBoundaryTests(unittest.TestCase):
             f"$/{VAULT}/x",
             f"$(home)/{VAULT}/x",
             f'os.path.join(root, "{VAULT}", "x")',
+            f"[~/{VAULT}/x]",
+            f"[{{root}}/{VAULT}/x]",
         )
         self.write("notes.md", "\n".join(lines) + "\n")
         self.commit()
