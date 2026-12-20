@@ -286,9 +286,20 @@ end
 -- expected copper per loot window on a source — Σ over every item
 -- it has yielded of (qty/window × ItemVal). Local observations
 -- only: crowd and static rows carry no per-source item map, so a
--- remote source can't price a window. Cached per window-write —
--- Record clears the table on every observation.
+-- remote source can't price a window. Cache until a window write
+-- or a change to the pricing inputs used by Gather.ItemVal.
 evCache = evCache or {}
+local evRules
+local function RefreshEVCache()
+	local tuning = GM.Options.TuningValue
+	local rules = table.concat({
+		tuning("ah.pricing.vendorReject"),
+		tuning("ah.pricing.farmVendorCap"),
+		tuning("ah.pricing.farmAskCap"),
+	}, "|")
+	if evRules ~= rules then evCache, evRules = {}, rules end
+end
+
 local function SrcEV(src)
 	if evCache[src] then return evCache[src] end
 	local n = GM.db and GM.db.dropsN and GM.db.dropsN[src]
@@ -315,13 +326,19 @@ function D.FarmCost(itemID)
 	local nL = GM.db and GM.db.dropsN or {}
 	if not m then return end
 	local displayFloor = GM.Options.TuningValue("gather.drops.displayFloor")
-	local best
+	local best, ready
 	for src, st in pairs(m) do
 		local n, q = nL[src] or 0, st.q or 0
-		local sev = n >= displayFloor and q > 0 and SrcEV(src)
-		if sev then
-			local c = (n / q) * sev
-			if not best or c < best then best = c end
+		if n >= displayFloor and q > 0 then
+			if not ready then
+				RefreshEVCache()
+				ready = true
+			end
+			local sev = SrcEV(src)
+			if sev then
+				local c = (n / q) * sev
+				if not best or c < best then best = c end
+			end
 		end
 	end
 	return best
