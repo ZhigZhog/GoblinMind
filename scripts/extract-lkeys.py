@@ -93,6 +93,7 @@ def helper_args(src):
 DIRECT_L = re.compile(r'(?:\bL|\bLT|GM\.L)\s*\(\s*"((?:[^"\\]|\\.)*)"')
 OR_LIT = re.compile(r'\bend\)\s*\(\s*"((?:[^"\\]|\\.)*)"')
 KV_OPT = re.compile(r'(?:title|hint|label)\s*=\s*"((?:[^"\\]|\\.)*)"')
+TUNING_GROUP = re.compile(r'\bgroup\s*=\s*"((?:[^"\\]|\\.)*)"')
 PAIR = re.compile(r'\{\s*"((?:[^"\\]|\\.)*)",\s*"((?:[^"\\]|\\.)*)"')
 TAB_SPEC = re.compile(r'\{\s*"([a-z]+)",\s*"[A-Z][^"]*",\s*\d+\s*\}')
 OPT_TAB = re.compile(r'\btab\s*=\s*\{\s*key\s*=\s*"([a-z]+)"')
@@ -163,6 +164,8 @@ def collect_by_bucket():
         direct = set()
         for rx in (DIRECT_L, OR_LIT, KV_OPT):
             direct.update(m.group(1) for m in rx.finditer(src))
+        if path.name == "module.lua":
+            direct.update(m.group(1) for m in TUNING_GROUP.finditer(src))
         for m in PAIR.finditer(src):
             a, b = m.groups()
             if LOWKEY.match(a) and re.search(r'[A-Z]', b):

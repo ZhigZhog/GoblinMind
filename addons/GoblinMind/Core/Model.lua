@@ -201,8 +201,45 @@ end
 --   text/run — action: button label + click handler
 --   w        — control width override
 -- }
-GM.Options = { pages = {}, tabs = {}, tabOrder = {} }
-function GM.Options.Register(page, def)
+local O = { pages = {}, tabs = {}, tabOrder = {} }
+GM.Options = O
+local tuning = {}
+
+local function Finite(n)
+	return type(n) == "number" and n > -math.huge and n < math.huge
+end
+
+function O.RegisterTuning(ownerId, def)
+	assert(type(def.key) == "string" and def.key ~= ""
+		and type(def.label) == "string" and def.label ~= ""
+		and type(def.group) == "string" and def.group ~= ""
+		and Finite(def.min) and Finite(def.default) and Finite(def.max)
+		and def.min <= def.default and def.default <= def.max,
+		"invalid tuning option")
+	local prev = tuning[def.key]
+	assert(not prev or prev.ownerId == ownerId, "duplicate tuning key: " .. def.key)
+	local page = O.pages.tuning
+	if not page then page = {} O.pages.tuning = page end
+	local index = prev and prev.index or #page + 1
+	page[index] = def
+	tuning[def.key] = { ownerId = ownerId, index = index, def = def }
+end
+
+function O.TuningValue(key)
+	local def = assert(tuning[key], "unknown tuning key: " .. key).def
+	local value = M.Pref("tuning." .. key)
+	if Finite(value) and value >= def.min and value <= def.max then return value end
+	return def.default
+end
+
+function O.SetTuningValue(key, value)
+	local def = assert(tuning[key], "unknown tuning key: " .. key).def
+	if Finite(value) then
+		M.SetPref("tuning." .. key, math.max(def.min, math.min(def.max, value)))
+	end
+end
+
+function O.Register(page, def)
 	assert(def and def.label and def.kind,
 		"GM.Options.Register needs { label, kind }")
 	local p = GM.Options.pages[page]
@@ -238,12 +275,15 @@ function GM.Options.Tabs()
 	end)
 	return out
 end
+function O.RegisterModuleOption(o)
+	if o.kind == "tab" then
+		O.RegisterTab(o.key, o.def)
+	elseif o.kind == "tuning" then
+		O.RegisterTuning(o.id, o.def)
+	else
+		O.Register(o.page, o.def)
+	end
+end
 if GM.Module and GM.Module.AttachHost then
-	GM.Module.AttachHost("options", function(o)
-		if o.kind == "tab" then
-			GM.Options.RegisterTab(o.key, o.def)
-		else
-			GM.Options.Register(o.page, o.def)
-		end
-	end)
+	GM.Module.AttachHost("options", O.RegisterModuleOption)
 end

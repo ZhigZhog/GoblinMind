@@ -25,6 +25,14 @@ GM.Module.Register({
 	views = { "crafting" },
 	options = {
 		page = "general",
+		tuning = {
+			{ key = "craft.bandWeight.orange", label = "Orange rank weight",
+				default = 1.25, min = 0.01, max = 5, group = "Crafting — Profession leveling" },
+			{ key = "craft.bandWeight.yellow", label = "Yellow rank weight",
+				default = 1, min = 0.01, max = 5, group = "Crafting — Profession leveling" },
+			{ key = "craft.bandWeight.green", label = "Green rank weight",
+				default = 0.5, min = 0.01, max = 5, group = "Crafting — Profession leveling" },
+		},
 		fields = {
 			{
 				label = "Craft queue horizon (days)", kind = "num", order = 9,
@@ -101,8 +109,10 @@ GM.Module.Register({
 		["Craft queue horizon (days)"] = "Craft queue horizon (days)",
 		["CRAFTABLE ONLY"] = "CRAFTABLE ONLY",
 		["CRAFTING"] = "CRAFTING",
+		["Crafting — Profession leveling"] = "Crafting — Profession leveling",
 		["Estimated profit: %s"] = "Estimated profit: %s",
 		["filter recipes…"] = "filter recipes…",
+		["Green rank weight"] = "Green rank weight",
 		["HAS SKILL UP"] = "HAS SKILL UP",
 		["Hide unlearned recipes"] = "Hide unlearned recipes",
 		["LEVEL PLAN PREVIEW"] = "LEVEL PLAN PREVIEW",
@@ -110,6 +120,7 @@ GM.Module.Register({
 		["No matching recipes"] = "No matching recipes",
 		["No recipes captured"] = "No recipes captured",
 		["Open a profession window to capture its recipes."] = "Open a profession window to capture its recipes.",
+		["Orange rank weight"] = "Orange rank weight",
 		["Preview leveling plan"] = "Preview leveling plan",
 		["PROFESSIONS"] = "PROFESSIONS",
 		["PROFITABLE"] = "PROFITABLE",
@@ -121,6 +132,7 @@ GM.Module.Register({
 		["Steps skipped (unlearned): %d"] = "Steps skipped (unlearned): %d",
 		["TRACK"] = "TRACK",
 		["Value as material"] = "Value as material",
+		["Yellow rank weight"] = "Yellow rank weight",
 		["×%d %s (farm)"] = "×%d %s (farm)",
 	},
 })

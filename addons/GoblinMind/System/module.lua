@@ -8,6 +8,11 @@ GM.Module.Register({
 	views = { "settings", "tasks" },
 	options = {
 		page = "general",
+		tab = {
+			key = "tuning", label = "TUNING", order = 25,
+			build = function(...) return GM.Settings.BuildTuningTab(...) end,
+			refresh = function(...) GM.Settings.RefreshTuningTab(...) end,
+		},
 		fields = {
 			{
 				label = "Minimap button", kind = "bool", col = 2, order = 1,
@@ -97,6 +102,7 @@ GM.Module.Register({
 		end },
 	},
 	locale = {
+		["%g–%g (default %g)"] = "%g–%g (default %g)",
 		["/reload to send now"] = "/reload to send now",
 		["< BACK"] = "< BACK",
 		["Adjust GoblinMind preferences."] = "Adjust GoblinMind preferences.",
@@ -147,5 +153,7 @@ GM.Module.Register({
 		["TOOLTIP LINES"] = "TOOLTIP LINES",
 		["TOOLTIPS"] = "TOOLTIPS",
 		["tooltips"] = "tooltips",
+		["TUNING"] = "TUNING",
+		["tuning"] = "tuning",
 	},
 })

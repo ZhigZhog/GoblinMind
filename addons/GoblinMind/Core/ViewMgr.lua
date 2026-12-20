@@ -334,6 +334,11 @@ function M.Register(spec)
 				})
 			end
 		end
+		if type(spec.options.tuning) == "table" then
+			for _, def in ipairs(spec.options.tuning) do
+				DispatchHost("options", { id = id, kind = "tuning", def = def })
+			end
+		end
 		if type(spec.options.tab) == "table" and spec.options.tab.key then
 			DispatchHost("options", {
 				id = id,
@@ -445,14 +450,8 @@ end
 if GM.Cmd then
 	M.AttachHost("cmd", function(c) GM.Cmd(c.names, c.fn, c.opts) end)
 end
-if GM.Options and GM.Options.Register then
-	M.AttachHost("options", function(o)
-		if o.kind == "tab" and GM.Options.RegisterTab then
-			GM.Options.RegisterTab(o.key, o.def)
-		else
-			GM.Options.Register(o.page, o.def)
-		end
-	end)
+if GM.Options and GM.Options.RegisterModuleOption then
+	M.AttachHost("options", GM.Options.RegisterModuleOption)
 end
 if GM.RegisterLocale then
 	M.AttachHost("locale", function(l) GM.RegisterLocale(l.strings, l.locale, l.id) end)

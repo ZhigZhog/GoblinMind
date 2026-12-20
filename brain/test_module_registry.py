@@ -659,12 +659,13 @@ class ModuleRegistryTest(unittest.TestCase):
                     real_opts.append((lbl.group(1), int(col.group(1)) if col else 1, int(ord_.group(1)) if ord_ else 99))
             for m in re.finditer(r'options\s*=\s*\{(.*?)\n\t\},', src, re.S):
                 block = m.group(1)
-                if 'fields' not in block:
+                fields = re.search(r'\bfields\s*=\s*\{(.*?)\n\t\t\},', block, re.S)
+                if not fields:
                     continue
                 pm = re.search(r'page\s*=\s*"([^"]+)"', block)
                 if pm and pm.group(1) != "general":
                     continue
-                for fm in re.finditer(r'label\s*=\s*"([^"]+)"(.*?)(?=label\s*=|\Z)', block, re.S):
+                for fm in re.finditer(r'label\s*=\s*"([^"]+)"(.*?)(?=label\s*=|\Z)', fields.group(1), re.S):
                     rest = fm.group(2)
                     col = re.search(r"col\s*=\s*(\d+)", rest)
                     ord_ = re.search(r"order\s*=\s*(\d+)", rest)
@@ -775,6 +776,89 @@ class ModuleRegistryTest(unittest.TestCase):
                 assert(#warnings >= 1, "expected collision warning via GM.Print")
                 """)
 
+    def test_tuning_registry_and_settings_commit(self):
+        for runtime in (lua51, luajit21):
+            for model_first in (True, False):
+                with self.subTest(runtime=runtime.__name__, model_first=model_first):
+                    lua = runtime.LuaRuntime()
+                    lua.execute(STUB)
+                    lua.execute(WIDGETS)
+                    if model_first:
+                        for mod in ("Core/Model", "Core/ViewMgr", "Craft/module"):
+                            load_file(lua, mod)
+                    else:
+                        for mod in ("Core/ViewMgr", "Craft/module"):
+                            load_file(lua, mod)
+                        assert lua.eval('GM.Module.PendingCount("options")') == 4
+                        load_file(lua, "Core/Model")
+                    for mod in ("System/Settings", "System/module"):
+                        load_file(lua, mod)
+                    lua.execute(r"""
+                    GM.db = {}
+                    local O = GM.Options
+                    local defs = O.For("tuning")
+                    local orange, yellow, green = defs[1].key, defs[2].key, defs[3].key
+                    assert(#defs == 3 and orange == "craft.bandWeight.orange")
+                    assert(yellow == "craft.bandWeight.yellow" and green == "craft.bandWeight.green")
+                    assert(O.TuningValue(orange) == 1.25 and O.TuningValue(yellow) == 1
+                        and O.TuningValue(green) == 0.5 and next(GM.db) == nil)
+                    assert(not pcall(O.RegisterTuning, "pkg:other", defs[1]))
+                    assert(not pcall(O.RegisterTuning, "pkg:other", {
+                        key = "other.invalid", label = "invalid", group = "Other",
+                        min = 0, max = 1, default = math.huge,
+                    }))
+                    O.RegisterTuning("pkg:craft", defs[1])
+                    assert(#defs == 3 and defs[1].key == orange)
+                    GM.Model.SetPref("tuning." .. orange, "bad")
+                    assert(O.TuningValue(orange) == 1.25)
+                    O.SetTuningValue(orange, math.huge)
+                    assert(GM.Model.Pref("tuning." .. orange) == "bad")
+
+                    local labels, fields = {}, {}
+                    local function widget()
+                        return {
+                            SetPoint = function() end,
+                            ClearFocus = function() end,
+                            SetText = function(self, text) self.text = text end,
+                            GetText = function(self) return self.text end,
+                        }
+                    end
+                    GM.L = function(key) return key end
+                    GM.MakeFontString = widget
+                    GM.Widgets.Panel = widget
+                    GM.Widgets.FieldLabel = function(_, label) labels[#labels + 1] = label end
+                    GM.Widgets.BindCommit = function(edit, commit) edit.commit = commit end
+                    GM.ui = {
+                        Adopt = function(_, frame) return frame end,
+                        Scroll = function()
+                            return { frame = widget(), content = {
+                                frame = widget(),
+                                Add = function(_, frame) fields[#fields + 1] = frame end,
+                            } }
+                        end,
+                    }
+                    local tab
+                    for _, t in ipairs(O.Tabs()) do
+                        if t.key == "tuning" then tab = t end
+                    end
+                    assert(tab and tab.label == "TUNING")
+                    local rows = tab.build(widget(), { StackPanel = function() end })
+                    assert(#rows == 3 and #fields == 4 and labels[1] == "Orange rank weight")
+                    assert(rows[1].edit:GetText() == "1.25")
+                    rows[1].edit:SetText("99")
+                    rows[1].edit:commit()
+                    assert(O.TuningValue(orange) == 5 and rows[1].edit:GetText() == "5")
+                    rows[1].edit:SetText("not a number")
+                    rows[1].edit:commit()
+                    assert(O.TuningValue(orange) == 5 and rows[1].edit:GetText() == "5")
+                    O.SetTuningValue(green, 1.5)
+                    tab.refresh(rows, { tuning = {
+                        [orange] = O.TuningValue(orange), [yellow] = O.TuningValue(yellow),
+                        [green] = O.TuningValue(green),
+                    } })
+                    assert(rows[3].edit:GetText() == "1.5")
+                    """)
+
     def test_options_tab_registry_ordering(self):
         """P2: GM.Options.RegisterTab orders package-contributed Settings tabs."""
         for runtime in (lua51, luajit21):
@@ -841,7 +925,9 @@ class ModuleRegistryTest(unittest.TestCase):
                 assert(_registeredEnUS["SETTINGS"] == "SETTINGS")
                 assert(_registeredEnUS["SUBTREE"] == "SUBTREE")
                 -- Restored Settings tab-ID keys must stay explicitly registered in enUS
-                for _, k in ipairs({ "chars", "gather", "general", "profile", "ticker", "tooltips" }) do
+                for _, k in ipairs({ "chars", "gather", "general", "profile", "ticker", "tooltips",
+                        "tuning", "TUNING", "%g–%g (default %g)", "Crafting — Profession leveling",
+                        "Orange rank weight", "Yellow rank weight", "Green rank weight" }) do
                     assert(_registeredEnUS[k] == k,
                         "expected enUS locale key to be registered: " .. k)
                 end

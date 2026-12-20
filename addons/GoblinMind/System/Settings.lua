@@ -38,6 +38,64 @@ local function Refresh()
 	S.Refresh()
 end
 
+function S.RefreshTuningTab(rows, vm)
+	for _, row in ipairs(rows or {}) do
+		row.edit:SetText(tostring(vm.tuning[row.key]))
+	end
+end
+
+function S.BuildTuningTab(parent, host)
+	local panel = W.Panel(parent, { w = 600, h = 150, title = "TUNING" })
+	local u = GM.ui
+	local scroll = u:Scroll({ frame = panel }, { gap = "none" })
+	scroll.frame:SetPoint("TOPLEFT", 8, -24)
+	scroll.frame:SetPoint("BOTTOMRIGHT", -8, 8)
+	host.StackPanel(panel, 150, true)
+
+	local groups, order = {}, {}
+	for _, def in ipairs(GM.Options.For("tuning")) do
+		local group = groups[def.group]
+		if not group then
+			group = {}
+			groups[def.group] = group
+			order[#order + 1] = def.group
+		end
+		group[#group + 1] = def
+	end
+
+	local function AddRow(height)
+		local frame = CreateFrame("Frame", nil, scroll.content.frame)
+		scroll.content:Add(u:Adopt(frame, { height = height }),
+			{ width = "fill", height = height })
+		return frame
+	end
+
+	local rows = {}
+	for _, name in ipairs(order) do
+		local heading = GM.MakeFontString(AddRow(28), GM.FONT_MED, 11, "accent")
+		heading:SetPoint("BOTTOMLEFT", 4, 5)
+		heading:SetText(GM.L(name))
+		for _, def in ipairs(groups[name]) do
+			local key = def.key
+			local frame = AddRow(26)
+			W.FieldLabel(frame, GM.L(def.label), 4, 7, 260)
+			local edit = EditBox(frame, 80)
+			edit:SetPoint("TOPRIGHT", -208, -4)
+			local bounds = GM.MakeFontString(frame, GM.FONT, 9, "textDim")
+			bounds:SetPoint("LEFT", edit, "RIGHT", 9, 0)
+			bounds:SetText(format(GM.L("%g–%g (default %g)"), def.min, def.max, def.default))
+			W.BindCommit(edit, function(self)
+				GM.Options.SetTuningValue(key, tonumber(self:GetText()))
+				self:ClearFocus()
+				self:SetText(tostring(GM.Options.TuningValue(key)))
+			end)
+			edit:SetText(tostring(GM.Options.TuningValue(key)))
+			rows[#rows + 1] = { key = key, edit = edit }
+		end
+	end
+	return rows
+end
+
 -- ============ profile codec ============
 
 local function Ser(v, buf)
@@ -803,10 +861,15 @@ local function Data()
 			if not it.done then impPending = impPending + 1 end
 		end
 	end
+	local tuning = {}
+	for _, def in ipairs(GM.Options.For("tuning")) do
+		tuning[def.key] = GM.Options.TuningValue(def.key)
+	end
 	return {
 		tk = ui.tkW and GM.Ticker.Opts(),
 		srcNames = names, srcCs = cs,
 		impItems = impItems, impPending = impPending,
+		tuning = tuning,
 	}
 end
 
