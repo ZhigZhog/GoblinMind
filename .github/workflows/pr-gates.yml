@@ -176,10 +176,10 @@ jobs:
         run: |
           python - <<'PYEOF'
           import json, os, urllib.request
-          pr = ${{ github.event.pull_request.number }}
-          head = "${{ github.event.pull_request.head.ref }}"
-          repo = "${{ github.repository }}"
-          fails = "${{ steps.logs.outputs.fails }}"
+          pr = os.environ['PR_NUMBER']
+          head = os.environ['PR_HEAD_REF']
+          repo = os.environ['GITHUB_REPOSITORY']
+          fails = os.environ['FAILED_JOBS']
           prompt = (
               f"CI gates failed on PR #{pr} (branch `{head}`) in {repo}. "
               f"Failing jobs: {fails}. First read AGENTS.md — the "
@@ -206,10 +206,14 @@ jobs:
               fh.write(resp.get('url') or resp.get('session_id') or '')
           PYEOF
           URL=$(cat /tmp/devin_url.txt)
-          gh pr comment ${{ github.event.pull_request.number }} \
+          gh pr comment "$PR_NUMBER" \
             --repo "$GITHUB_REPOSITORY" \
-            --body "fix session spawned for \`${{ github.event.pull_request.head.sha }}\` — ${URL} <!-- devin-fix:${{ github.event.pull_request.head.sha }} -->"
+            --body "fix session spawned for \`${PR_HEAD_SHA}\` — ${URL} <!-- devin-fix:${PR_HEAD_SHA} -->"
         env:
           DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
           DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FAILED_JOBS: ${{ steps.logs.outputs.fails }}
