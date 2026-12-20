@@ -149,6 +149,17 @@ class ShipBoundaryTests(unittest.TestCase):
         self.commit()
         self.assert_audit(0, "boundary clean")
 
+    def test_absolute_vault_paths_before_punctuation(self):
+        for punctuation in ".,;:!?":
+            for ending in ("", " See the notes"):
+                with self.subTest(punctuation=punctuation, ending=ending):
+                    self.write("notes.md", f"Notes live in D:\\{VAULT}{punctuation}{ending}\n")
+                    self.commit()
+                    self.assert_audit(1, "Second Brain absolute path added")
+        self.write("notes.md", f"See /home/test/{VAULT}.md for details.\n")
+        self.commit()
+        self.assert_audit(0, "boundary clean")
+
     def test_secret_scan(self):
         for value in ("sk-" + "x" * 20, "BEGIN " + "RSA PRIVATE KEY",
                       "client_" + 'secret": "example"'):
