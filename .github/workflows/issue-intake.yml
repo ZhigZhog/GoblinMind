@@ -62,8 +62,13 @@ jobs:
       - name: notify
         if: env.NOTIFY_WEBHOOK != ''
         run: |
+          message="new issue #$ISSUE_NUMBER: $ISSUE_TITLE — $ISSUE_URL"
+          payload=$(jq -n --arg content "$message" '{content: $content}')
           curl -fsS -X POST -H 'Content-Type: application/json' \
-            -d "{\"content\": \"new issue #${{ github.event.issue.number }}: ${{ github.event.issue.title }} — ${{ github.event.issue.html_url }}\"}" \
+            -d "$payload" \
             "$NOTIFY_WEBHOOK"
         env:
           NOTIFY_WEBHOOK: ${{ secrets.NOTIFY_WEBHOOK }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_URL: ${{ github.event.issue.html_url }}
