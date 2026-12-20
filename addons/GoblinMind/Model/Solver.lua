@@ -27,7 +27,7 @@ function GM.Solver.Plan(asks, p50, p90, gold, vel, opts)
 	asks = filtered
 	local riskBudget   = opts.riskBudget or 0.40
 	local minMargin    = opts.minProfitMargin or 0.10
-	local ahCut        = opts.ahCut or 0.05
+	local ahCut        = opts.ahCut or GM.Options.TuningValue("ah.model.cut")
 	local owned        = opts.owned or 0     -- units already in bags join the relist
 	local postCap      = opts.postCap and opts.postCap > 0 and opts.postCap or math.huge
 	-- group op override: auctioning.normal replaces the model post target,
@@ -58,7 +58,8 @@ function GM.Solver.Plan(asks, p50, p90, gold, vel, opts)
 		-- >3x the wall is poison; a wall >3x the model is a moon):
 		-- the disqualified wall leaves the target itself as the
 		-- reference — post at the market you actually believe in.
-		if wall and postTarget and wall > postTarget * 3 then
+		if wall and postTarget
+			and wall > postTarget * GM.Options.TuningValue("ah.model.wallMultiple") then
 			ref = postTarget
 		end
 		if guard < ref then

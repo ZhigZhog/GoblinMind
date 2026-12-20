@@ -29,9 +29,7 @@ local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 V.FACTION_CUT = 0.05
 V.NEUTRAL_CUT = 0.15
 
-local MIN_VEL_EVENTS = 5 -- TradePlan's veln floor (same contract)
-local DEADBAND = 0.02    -- net must beat the incumbent by 2% — the
-                         -- model shouldn't flip venues on noise
+local function Tuning(key) return GM.Options.TuningValue(key) end
 
 function V.Cut(house)
 	return house == "neutral" and V.NEUTRAL_CUT or V.FACTION_CUT
@@ -78,8 +76,8 @@ local function MailCost(itemID, qty)
 	return MAIL_SLOT_COPPER * math.ceil(qty / math.max(stack, 1))
 end
 
-local function confident(e)
-	return (e and e.veln or 0) >= MIN_VEL_EVENTS
+local function confident(e, minEvents)
+	return (e and e.veln or 0) >= (minEvents or Tuning("ah.model.velocityEvents"))
 end
 
 -- the ACHIEVABLE sell unit: model price capped by the observed ask
@@ -176,7 +174,7 @@ function V.Best(itemID, qty)
 					xHouse, floor(pct + 0.5))
 				or format("%s velocity unproven", xHouse) }
 	end
-	if xNet and ownNet and xNet > ownNet * (1 + DEADBAND) then
+	if xNet and ownNet and xNet > ownNet * (1 + Tuning("ah.venue.deadband")) then
 		return { house = xHouse, net = xNet, vel = xRate,
 			conf = "high", hasX = true,
 			mailTo = mailLeg and mailTo or nil,
@@ -195,8 +193,6 @@ end
 -- buy price to make the list — below that, posting risk + deposit +
 -- the second trip eat the margin. MIN_TOT: the trip floor — realizable
 -- profit under ~5g isn't worth the flight to the other house.
-local MIN_SPREAD = 0.10
-local MIN_TOT = 50000
 
 -- Laundering detection: a "spread" whose sell side is >20× the
 -- buy-side market AND >50× vendor isn't demand — it's a gold
@@ -204,8 +200,6 @@ local MIN_TOT = 50000
 -- list trash at 5g on Blackwater, the accomplice buys it). Bait is
 -- always vendor-floor stock — real goods hold value across houses,
 -- so the double-anchor check can't flag a legitimately dear item.
-local LAUNDER_MULT = 20
-local LAUNDER_VENDOR = 50
 
 -- Is this sell price manufactured? EVERY present anchor (buy-side
 -- market, vendor floor) must fail to clear its multiple. Crucially,
@@ -228,7 +222,19 @@ local function infoResolved(id)
 	local ok, r = pcall(GetInfo, id)
 	return ok and r ~= nil
 end
-function V.SuspectSell(itemID, sellPrice, anchorMkt)
+local memoMarket, memoVendor, memoReject
+local function LaunderingRules()
+	local market = Tuning("ah.venue.launderMarket")
+	local vendor = Tuning("ah.venue.launderVendor")
+	local reject = Tuning("ah.pricing.vendorReject")
+	if market ~= memoMarket or vendor ~= memoVendor or reject ~= memoReject then
+		suspectMemo = {}
+		memoMarket, memoVendor, memoReject = market, vendor, reject
+	end
+	return market, vendor, reject
+end
+
+local function SuspectSell(itemID, sellPrice, anchorMkt, marketMultiple, vendorMultiple)
 	if not (sellPrice and sellPrice > 0) then
 		return suspectMemo[itemID] or false
 	end
@@ -239,12 +245,12 @@ function V.SuspectSell(itemID, sellPrice, anchorMkt)
 		vendor = ok and v or nil
 	end
 	if vendor and vendor > 0
-		and sellPrice <= vendor * LAUNDER_VENDOR then
+		and sellPrice <= vendor * vendorMultiple then
 		suspectMemo[itemID] = false
 		return false
 	end
 	if anchorMkt and anchorMkt > 0
-		and sellPrice <= anchorMkt * LAUNDER_MULT then
+		and sellPrice <= anchorMkt * marketMultiple then
 		suspectMemo[itemID] = false
 		return false
 	end
@@ -254,6 +260,11 @@ function V.SuspectSell(itemID, sellPrice, anchorMkt)
 		return true
 	end
 	return suspectMemo[itemID] or false
+end
+
+function V.SuspectSell(itemID, sellPrice, anchorMkt)
+	local market, vendor = LaunderingRules()
+	return SuspectSell(itemID, sellPrice, anchorMkt, market, vendor)
 end
 
 -- The planner's venue warning — the armed-step gate. Returns
@@ -313,7 +324,7 @@ function V.Warn(step, key)
 		local there = other and GM.ItemEntryFor
 			and GM.ItemEntryFor(other, step.itemID, key)
 		local ha, ta = here and here.mb, there and there.mb
-		if ha and ta and ha > 0 and ta < ha * 0.95 then
+		if ha and ta and ha > 0 and ta < ha * (1 - Tuning("ah.venue.buyWarning")) then
 			return "BUY AT " .. (atNeutral and "FACTION" or "BLACKWATER"),
 				format("asks −%d%% on the other market",
 					floor((1 - ta / ha) * 100 + 0.5))
@@ -336,7 +347,7 @@ end
 --   {id, dir, buy, sell, qty, gain, tot, pct, vel, conf}
 -- conf = "high" only when BOTH legs clear the veln floor.
 -- Read-only: surfaces flags, never plans.
-local function scanSpreads()
+local function scanSpreads(minSpread, minTotal, minEvents, marketMultiple, vendorMultiple)
 	-- the whole side can be off (toggle) or unreachable (under 40,
 	-- no registered 40+ alt) — either way no routes to show
 	if not V.Enabled() then return { {}, 0 } end
@@ -390,10 +401,10 @@ local function scanSpreads()
 					bH, sH, pU = xH, ownH, fp
 				end
 				if gain and buy and buy > 0
-					and gain / buy >= MIN_SPREAD then
+					and gain / buy >= minSpread then
 					-- a sell side that only exists to move gold isn't
 					-- a route — count it, don't list it
-					if V.SuspectSell(id, sell, bMkt) then
+					if SuspectSell(id, sell, bMkt, marketMultiple, vendorMultiple) then
 						nSuspect = nSuspect + 1
 					else
 						local qty = math.min(floor(gold / buy),
@@ -403,7 +414,7 @@ local function scanSpreads()
 						-- route total, never the per-unit margin
 						local tot = gain * qty
 							- (access == "mail" and MailCost(id, qty) or 0)
-						if qty >= 1 and tot >= MIN_TOT then
+						if qty >= 1 and tot >= minTotal then
 							out[#out + 1] = {
 								id = id, dir = dir, buy = buy,
 								sell = sell, qty = qty, gain = gain,
@@ -413,7 +424,7 @@ local function scanSpreads()
 								mailTo = access == "mail"
 									and mailTo or nil,
 								vel = math.min(e.vel or 0, x.vel or 0),
-								conf = (confident(e) and confident(x))
+								conf = (confident(e, minEvents) and confident(x, minEvents))
 									and "high" or "low",
 							}
 						end
@@ -439,6 +450,10 @@ function V.Spreads()
 	local scope = GM.Scope()
 	local xs = GM.XScope()
 	local gold = (GetMoney and GetMoney()) or 0
+	local minSpread = Tuning("ah.venue.minSpread")
+	local minTotal = Tuning("ah.venue.minTotal")
+	local minEvents = Tuning("ah.model.velocityEvents")
+	local marketMultiple, vendorMultiple, reject = LaunderingRules()
 	-- enabled/access ride the signature — a pref flip or a level-up
 	-- can't serve yesterday's routes
 	local key = format("%s|%s|%d|%d|%d|%s",
@@ -446,9 +461,10 @@ function V.Spreads()
 		floor((GM.DataAgeFor and GM.DataAgeFor(scope) or 0) / 60),
 		floor((xs and GM.DataAgeFor and GM.DataAgeFor(xs) or 0) / 60),
 		tostring(V.Enabled() and V.Access() or "off"))
+		.. "|" .. table.concat({ minSpread, minTotal, minEvents, marketMultiple, vendorMultiple, reject }, "|")
 	if key ~= lastKey then
 		lastKey = key
-		lastRes = scanSpreads()
+		lastRes = scanSpreads(minSpread, minTotal, minEvents, marketMultiple, vendorMultiple)
 	end
 	return lastRes[1], lastRes[2]
 end

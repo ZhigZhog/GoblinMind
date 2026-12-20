@@ -43,16 +43,14 @@ function GM.Price(key, itemID)
 	return v
 end
 
--- Forever can return appearance or spell IDs in the millions in field 11.
-local VENDOR_PRICE_REJECT_AT = 1000000 -- copper (100g)
-
 -- THE one vendor-sell-price read — GetItemInfo field 11, copper or
 -- nil when unreadable/unsellable. Every "what a merchant pays for
 -- this item" lookup routes here (tooltip lines, vendor floors,
 -- ledger sell provisionals); never open-code select(11, GetInfo).
 function GM.VendorSellPrice(id)
 	local v = GetInfo and select(11, GetInfo(id))
-	return type(v) == "number" and v > 0 and v < VENDOR_PRICE_REJECT_AT and v or nil
+	return type(v) == "number" and v > 0
+		and v < GM.Options.TuningValue("ah.pricing.vendorReject") and v or nil
 end
 
 -- what one unit is worth to a farmer, the GoldScout way: grays are
@@ -68,7 +66,7 @@ function GM.FarmValue(id)
 	-- land in the millions). Nothing a farm mob drops legitimately
 	-- vendors above 5g, so the floor caps there — a garbage field
 	-- can never price a drop again
-	if sell and sell > 50000 then sell = nil end
+	if sell and sell > GM.Options.TuningValue("ah.pricing.farmVendorCap") then sell = nil end
 	if quality == 0 then return sell end
 	local a = GM.Price("dbminbuyout", id)
 	local b = GM.Price("dbmarket", id)
@@ -78,7 +76,7 @@ function GM.FarmValue(id)
 	-- unvalidated mb caps at 50g
 	local best
 	if a and b then best = min(a, b)
-	elseif a then best = min(a, 500000)
+	elseif a then best = min(a, GM.Options.TuningValue("ah.pricing.farmAskCap"))
 	else best = b end
 	if sell and sell > (best or 0) then return sell end
 	return best or sell
