@@ -11,8 +11,9 @@ Primary data = the in-house book feed below.
 
 ## Session contract — automated contributors, read first
 
-A `devin`-labeled issue spawns a spec-first session; a failing PR
-gate spawns an autofix session on that branch. `main` is protected:
+The `devin` label routes issues to Chief of Staff via its GitHub label
+trigger; a failing PR gate spawns an autofix session on that branch.
+`main` is protected:
 PRs only (no direct pushes, no force-push), `test battery` +
 `ship-boundary audit` required with strict (up-to-date) checks.
 
@@ -588,7 +589,8 @@ PRs only (no direct pushes, no force-push), `test battery` +
   Devin session on the PR branch when a gate fails, deduped per SHA
   — needs the `DEVIN_API_KEY` repo secret). `issue-intake.yml`:
   `issues.opened` → `needs-triage` label + similar-issue links;
-  applying the `devin` label spawns a spec+build session.
+  Chief of Staff handles the `devin` label via its own GitHub label
+  trigger, not through `issue-intake.yml`.
   CI gotchas learned: `secrets` can't sit in workflow-level `env`
   (move to job/step env + guard steps on `env.X != ''`); runner bash
   runs `-e` so `python` calls need `if !` guards; parity tests need
