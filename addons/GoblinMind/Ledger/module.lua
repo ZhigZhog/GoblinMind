@@ -322,6 +322,7 @@ GM.Module.Register({
 		["BUDGETS"] = "BUDGETS",
 		["Cancelled (since sale)"] = "Cancelled (since sale)",
 		["CHARACTERS · LEDGER"] = "CHARACTERS · LEDGER",
+		["chars"] = "chars",
 		["CHARS"] = "CHARS",
 		["CR"] = "CR",
 		["DR"] = "DR",

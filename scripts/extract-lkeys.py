@@ -94,6 +94,8 @@ DIRECT_L = re.compile(r'(?:\bL|\bLT|GM\.L)\s*\(\s*"((?:[^"\\]|\\.)*)"')
 OR_LIT = re.compile(r'\bend\)\s*\(\s*"((?:[^"\\]|\\.)*)"')
 KV_OPT = re.compile(r'(?:title|hint|label)\s*=\s*"((?:[^"\\]|\\.)*)"')
 PAIR = re.compile(r'\{\s*"((?:[^"\\]|\\.)*)",\s*"((?:[^"\\]|\\.)*)"')
+TAB_SPEC = re.compile(r'\{\s*"([a-z]+)",\s*"[A-Z][^"]*",\s*\d+\s*\}')
+OPT_TAB = re.compile(r'\btab\s*=\s*\{\s*key\s*=\s*"([a-z]+)"')
 ANY_LIT = re.compile(r'"((?:[^"\\]|\\.)*)"')
 LOWKEY = re.compile(r'^[a-z]+$')
 
@@ -167,6 +169,8 @@ def collect_by_bucket():
                 keys.add(b)
             elif LOWKEY.match(b) and re.search(r'[A-Z]', a):
                 keys.add(a)
+        for rx in (TAB_SPEC, OPT_TAB):
+            keys.update(m.group(1) for m in rx.finditer(src))
         for args in helper_args(src):
             keys.update(x.group(1) for x in ANY_LIT.finditer(args))
         found = ({k for k in keys if plausible(k)}
