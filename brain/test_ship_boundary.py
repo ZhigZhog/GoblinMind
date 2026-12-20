@@ -135,6 +135,20 @@ class ShipBoundaryTests(unittest.TestCase):
         self.commit()
         self.assert_audit(0, "boundary clean")
 
+    def test_relative_and_interpolated_vault_paths(self):
+        lines = (
+            f"~/{VAULT}/x",
+            f'f"{{root}}/{VAULT}/x"',
+            f"${{HOME}}/{VAULT}",
+            f"$HOME/{VAULT}/x",
+            f"$/{VAULT}/x",
+            f"$(home)/{VAULT}/x",
+            f'os.path.join(root, "{VAULT}", "x")',
+        )
+        self.write("notes.md", "\n".join(lines) + "\n")
+        self.commit()
+        self.assert_audit(0, "boundary clean")
+
     def test_secret_scan(self):
         for value in ("sk-" + "x" * 20, "BEGIN " + "RSA PRIVATE KEY",
                       "client_" + 'secret": "example"'):
