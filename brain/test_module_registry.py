@@ -571,6 +571,9 @@ class ModuleRegistryTest(unittest.TestCase):
                     { "crafting", { { "crafts", noop, true } } },
                     { "ops", { { { "ops", "operations" }, noop, true } } },
                     { "groups", { { "groups", noop, true } } },
+                    { "late_tape", { { "tape", noop } } },
+                    { "late_mm", { { "mmdebug", noop } } },
+                    { "late_map", { { "mapdebug", noop } } },
                     { "custom_mod", { { "zcustom", noop } } },
                 }
                 for _, m in ipairs(migrated) do
@@ -591,7 +594,8 @@ class ModuleRegistryTest(unittest.TestCase):
                     "sett", "options", "ledger", "overview", "ah", "auctions",
                     "myauctions", "dash", "home", "budget", "vendor", "bank",
                     "gbank", "mail", "snip", "intel", "tasks", "uidump",
-                    "ahdump", "bags", "inv", "ledger ", "price", "zcustom",
+                    "ahdump", "bags", "inv", "ledger ", "price",
+                    "mapdebug", "mmdebug", "tape", "zcustom",
                 }
                 assert(#list == #expected_core_prefix,
                     "length mismatch: got " .. #list .. " expected " .. #expected_core_prefix)

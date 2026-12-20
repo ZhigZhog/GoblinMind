@@ -217,10 +217,10 @@ local CMD_ORDER_LIST = {
 	"myauctions", "dash", "home", "budget", "vendor", "bank", "gbank",
 	"mail", "snip", "intel", "tasks", "uidump", "ahdump", "bags", "inv",
 	"ledger ", "price", "autoscan", "autosc", "reset", "ladder",
-	"reset dump", "mmdebug", "hud", "gatherhud", "gatherreset",
-	"farmreset", "gatherimport", "glimport", "gatherlog", "farmlog",
-	"gatherdebug", "navdebug", "gather", "farm", "audit", "ticker",
-	"tape",
+	"reset dump", "mapdebug", "mmdebug", "hud", "gatherhud",
+	"gatherreset", "farmreset", "gatherimport", "glimport", "gatherlog",
+	"farmlog", "gatherdebug", "navdebug", "gather", "farm", "audit",
+	"ticker", "tape",
 }
 local CMD_RANKS = {}
 for i, name in ipairs(CMD_ORDER_LIST) do
