@@ -334,6 +334,26 @@ function M.Register(spec)
 				})
 			end
 		end
+		if type(spec.options.tab) == "table" and spec.options.tab.key then
+			DispatchHost("options", {
+				id = id,
+				kind = "tab",
+				key = spec.options.tab.key,
+				def = spec.options.tab,
+			})
+		end
+		if type(spec.options.tabs) == "table" then
+			for _, t in ipairs(spec.options.tabs) do
+				if type(t) == "table" and t.key then
+					DispatchHost("options", {
+						id = id,
+						kind = "tab",
+						key = t.key,
+						def = t,
+					})
+				end
+			end
+		end
 	end
 
 	if type(spec.tooltips) == "function" then
@@ -342,6 +362,27 @@ function M.Register(spec)
 		for i, fn in ipairs(spec.tooltips) do
 			if type(fn) == "function" then
 				DispatchHost("tooltips", { id = id, slot = i, fn = fn })
+			end
+		end
+		if type(spec.tooltips.sections) == "table" then
+			for _, sec in ipairs(spec.tooltips.sections) do
+				if type(sec) == "table" then
+					DispatchHost("tooltips", { id = id, kind = "section", def = sec })
+				end
+			end
+		end
+		if type(spec.tooltips.entries) == "table" then
+			for _, ent in ipairs(spec.tooltips.entries) do
+				if type(ent) == "table" then
+					DispatchHost("tooltips", { id = id, kind = "entry", def = ent })
+				end
+			end
+		end
+		if type(spec.tooltips.providers) == "table" then
+			for i, fn in ipairs(spec.tooltips.providers) do
+				if type(fn) == "function" then
+					DispatchHost("tooltips", { id = id, slot = i, fn = fn })
+				end
 			end
 		end
 	end
@@ -405,11 +446,25 @@ if GM.Cmd then
 	M.AttachHost("cmd", function(c) GM.Cmd(c.names, c.fn, c.opts) end)
 end
 if GM.Options and GM.Options.Register then
-	M.AttachHost("options", function(o) GM.Options.Register(o.page, o.def) end)
+	M.AttachHost("options", function(o)
+		if o.kind == "tab" and GM.Options.RegisterTab then
+			GM.Options.RegisterTab(o.key, o.def)
+		else
+			GM.Options.Register(o.page, o.def)
+		end
+	end)
 end
 if GM.RegisterLocale then
-	M.AttachHost("locale", function(l) GM.RegisterLocale(l.strings, l.locale) end)
+	M.AttachHost("locale", function(l) GM.RegisterLocale(l.strings, l.locale, l.id) end)
 end
 if GM.Tooltip and GM.Tooltip.RegisterProvider then
-	M.AttachHost("tooltips", function(t) GM.Tooltip.RegisterProvider(t.id, t.fn, t.slot) end)
+	M.AttachHost("tooltips", function(t)
+		if t.kind == "section" and GM.Tooltip.RegisterSection then
+			GM.Tooltip.RegisterSection(t.def)
+		elseif t.kind == "entry" and GM.Tooltip.RegisterEntry then
+			GM.Tooltip.RegisterEntry(t.def)
+		elseif t.fn then
+			GM.Tooltip.RegisterProvider(t.id, t.fn, t.slot)
+		end
+	end)
 end

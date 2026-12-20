@@ -6,4 +6,71 @@ GM.Module.Register({
 	package = "Commerce",
 	tab = false,
 	views = { "orders" },
+	options = {
+		page = "general",
+		fields = {
+			{
+				label = "Yell memory (min)", kind = "num", order = 5,
+				get = function()
+					return GM.Model.Pref("yellTTL")
+						or (GM.Writs and GM.Writs.YellTTL and GM.Writs.YellTTL())
+						or 10
+				end,
+				set = function(v) GM.Model.SetPref("yellTTL", max(1, floor(v))) end,
+			},
+			{
+				label = "Trade-yell listener", kind = "bool", col = 2, order = 5,
+				get = function() return GM.Model.Pref("yellListen") ~= false end,
+				set = function(v)
+					if v then GM.Model.SetPref("yellListen", nil)
+					else GM.Model.SetPref("yellListen", false) end
+				end,
+			},
+		},
+	},
+	commands = {
+		{ "board ", function(arg)
+			local name = arg
+			if name ~= "" and GM.Orders then
+				local rid = GM.Orders.JoinBoard(name, true)
+				GM.Print("joining board '" .. name ..
+					"' (" .. rid .. ") — applies after next flush")
+			else
+				GM.Print("usage: /goblin board <name>")
+			end
+		end, true },
+	},
+	locale = {
+		["ACC"] = "ACC",
+		["BATCH"] = "BATCH",
+		["CLAIM"] = "CLAIM",
+		["CRAFTERS"] = "CRAFTERS",
+		["DENY"] = "DENY",
+		["drop an item — or FIND ITEM below to browse"] = "drop an item — or FIND ITEM below to browse",
+		["filter by name or item id"] = "filter by name or item id",
+		["FIND ITEM"] = "FIND ITEM",
+		["FORCE"] = "FORCE",
+		["hrs"] = "hrs",
+		["MATS"] = "MATS",
+		["mats:buyer"] = "mats:buyer",
+		["MY WRITS"] = "MY WRITS",
+		["name, crafter or prof…"] = "name, crafter or prof…",
+		["orders"] = "orders",
+		["ORDERS"] = "ORDERS",
+		["OTHER"] = "OTHER",
+		["Post and fill buy orders or browse crafting services."] = "Post and fill buy orders or browse crafting services.",
+		["POST BUY ORDER"] = "POST BUY ORDER",
+		["REQUEST"] = "REQUEST",
+		["SERVICES"] = "SERVICES",
+		["shops"] = "shops",
+		["SHOPS"] = "SHOPS",
+		["SUGGEST"] = "SUGGEST",
+		["TRADE"] = "TRADE",
+		["Trade-yell listener"] = "Trade-yell listener",
+		["units"] = "units",
+		["writs"] = "writs",
+		["Yell memory (min)"] = "Yell memory (min)",
+		["« CRAFTERS"] = "« CRAFTERS",
+		["« ITEMS"] = "« ITEMS",
+	},
 })

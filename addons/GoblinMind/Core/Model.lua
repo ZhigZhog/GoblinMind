@@ -201,7 +201,7 @@ end
 --   text/run — action: button label + click handler
 --   w        — control width override
 -- }
-GM.Options = { pages = {} }
+GM.Options = { pages = {}, tabs = {}, tabOrder = {} }
 function GM.Options.Register(page, def)
 	assert(def and def.label and def.kind,
 		"GM.Options.Register needs { label, kind }")
@@ -213,8 +213,37 @@ end
 function GM.Options.For(page)
 	return GM.Options.pages[page] or {}
 end
+function GM.Options.RegisterTab(key, def)
+	assert(type(key) == "string" and key ~= "" and type(def) == "table",
+		"GM.Options.RegisterTab needs (key, def)")
+	local prev = GM.Options.tabs[key]
+	if not prev then
+		GM.Options.tabOrder[#GM.Options.tabOrder + 1] = key
+		def._seq = #GM.Options.tabOrder
+	else
+		def._seq = prev._seq
+	end
+	def.key = key
+	GM.Options.tabs[key] = def
+end
+function GM.Options.Tabs()
+	local out = {}
+	for _, key in ipairs(GM.Options.tabOrder) do
+		out[#out + 1] = GM.Options.tabs[key]
+	end
+	sort(out, function(a, b)
+		local oa, ob = a.order or 99, b.order or 99
+		if oa ~= ob then return oa < ob end
+		return (a._seq or 0) < (b._seq or 0)
+	end)
+	return out
+end
 if GM.Module and GM.Module.AttachHost then
 	GM.Module.AttachHost("options", function(o)
-		GM.Options.Register(o.page, o.def)
+		if o.kind == "tab" then
+			GM.Options.RegisterTab(o.key, o.def)
+		else
+			GM.Options.Register(o.page, o.def)
+		end
 	end)
 end

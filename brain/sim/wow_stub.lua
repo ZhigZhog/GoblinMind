@@ -151,7 +151,11 @@ GM = {
 	-- models standalone so the real body isn't reachable)
 	ItemKey = function(id) return tonumber(id) or id end,
 	-- Options registry — model files call Register at file scope
-	Options = { Register = function() end },
+	Options = {
+		Register = function() end,
+		RegisterTab = function() end,
+		Tabs = function() return {} end,
+	},
 	-- Model pref/accessor surface — tests override per-suite
 	Model = { Pref = function(k) return GoblinMindSettings[k] end,
 		SetPref = function(k, v) GoblinMindSettings[k] = v end,

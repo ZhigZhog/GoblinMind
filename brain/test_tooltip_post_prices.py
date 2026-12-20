@@ -66,8 +66,13 @@ def load(runtime, ref=None):
     lua = runtime.LuaRuntime()
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute(FIXTURE)
-    for name in ("Core/Theme.lua", "Model/Pricing.lua", "Model/Groups.lua", "System/Tooltip.lua"):
+    for name in (
+        "Core/Theme.lua", "Core/ViewMgr.lua", "Model/Pricing.lua",
+        "Model/Groups.lua", "AH/module.lua", "System/Tooltip.lua", "System/module.lua",
+    ):
         path = ADDON / name
+        if ref and name in ("Core/ViewMgr.lua", "AH/module.lua", "System/module.lua"):
+            continue
         source = (
             subprocess.check_output(["git", "show", f"{ref}:{path.as_posix()}"], cwd=ROOT).decode("utf-8")
             if ref else (ROOT / path).read_text(encoding="utf-8")

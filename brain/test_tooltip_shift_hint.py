@@ -73,8 +73,17 @@ def render(runtime, source, preset="simple", item=1, shift=False):
     lua = runtime.LuaRuntime()
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute(STUB)
-    lua.execute((ADDON / "Core/Theme.lua").read_text(encoding="utf-8"), "GoblinMind", lua.globals().GM)
-    lua.execute(source, "GoblinMind", lua.globals().GM)
+    gm = lua.globals().GM
+    lua.execute((ADDON / "Core/Theme.lua").read_text(encoding="utf-8"), "GoblinMind", gm)
+    if "TT.RegisterSection" in source:
+        lua.execute((ADDON / "Core/ViewMgr.lua").read_text(encoding="utf-8"), "GoblinMind", gm)
+        for mod in ("Ledger/module.lua", "AH/module.lua", "Craft/module.lua",
+                    "Ops/module.lua", "Vendor/module.lua", "Gather/module.lua"):
+            lua.execute((ADDON / mod).read_text(encoding="utf-8"), "GoblinMind", gm)
+        lua.execute(source, "GoblinMind", gm)
+        lua.execute((ADDON / "System/module.lua").read_text(encoding="utf-8"), "GoblinMind", gm)
+    else:
+        lua.execute(source, "GoblinMind", gm)
     return [(row[1], row[2]) for row in lua.globals().Render(preset, item, shift).values()]
 
 

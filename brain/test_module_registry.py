@@ -570,7 +570,10 @@ class ModuleRegistryTest(unittest.TestCase):
                 lua = runtime.LuaRuntime()
                 lua.execute(STUB)
                 lua.execute(r"""SlashCmdList = {}""")
-                for mod in ("Core/Time", "Core/Core", "Core/Model", "Core/ViewMgr"):
+                for mod in ("Core/Time", "Core/Core", "Core/Model", "Core/ViewMgr",
+                            "Ledger/module", "AH/module", "Craft/module", "Ops/module",
+                            "Vendor/module", "Gather/module", "Bank/module",
+                            "Commerce/module", "Plan/module", "System/module"):
                     load_file(lua, mod)
                 lua.execute(r"""
                 -- Register migrated module commands in arbitrary UI-package order
@@ -611,13 +614,18 @@ class ModuleRegistryTest(unittest.TestCase):
                     "help — command list", "? — command list",
                     "orders", "writs", "writ", "board ", "deprobe", "perf",
                     "tsclose", "crafttrace", "owndump", "ahfaction", "void",
-                    "cancelprobe", "fontcheck", "warehouse", "warehouse",
+                    "cancelprobe", "fontcheck", "warehouse",
                     "bankdebug", "destroy", "xscan", "arb", "destroydemo",
                     "sett", "options", "ledger", "overview", "ah", "auctions",
                     "myauctions", "dash", "home", "budget", "vendor", "bank",
                     "gbank", "mail", "snip", "intel", "tasks", "uidump",
                     "ahdump", "bags", "inv", "ledger ", "price",
-                    "mapdebug", "mmdebug", "tape", "zcustom",
+                    "autoscan", "autosc",
+                    "mapdebug", "mmdebug",
+                    "gatherreset", "farmreset", "gatherimport", "glimport",
+                    "gatherlog", "farmlog", "gatherdebug", "navdebug",
+                    "gather", "farm",
+                    "tape", "zcustom",
                 }
                 assert(#list == #expected_core_prefix,
                     "length mismatch: got " .. #list .. " expected " .. #expected_core_prefix)
@@ -734,6 +742,77 @@ class ModuleRegistryTest(unittest.TestCase):
                     return (a._seq or 0) < (b._seq or 0)
                 end)
                 assert(ties[1].label == "First" and ties[2].label == "Second" and ties[3].label == "Third")
+                """)
+
+    def test_locale_collision_first_wins_and_warns(self):
+        """P2: GM.RegisterLocale enforces first-wins + warning on conflicting values."""
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                lua = runtime.LuaRuntime()
+                lua.execute(STUB)
+                lua.execute(r"""
+                local warnings = {}
+                GM.Print = function(msg) warnings[#warnings + 1] = msg end
+                _G.warnings = warnings
+                """)
+                load_file(lua, "Core/Theme")
+                load_file(lua, "Core/GoblinUIHost")
+                load_file(lua, "Core/ViewMgr")
+                lua.execute(r"""
+                GM._localeCollisions = {}
+                GM.Module.Register({ id = "pkg:a", locale = { ["P2_KEY"] = "First Value" } })
+                -- Same value again: idempotent, no warning
+                GM.Module.Register({ id = "pkg:b", locale = { ["P2_KEY"] = "First Value" } })
+                assert(#GM._localeCollisions == 0, "identical value should not warn")
+                -- Conflicting value: first wins, warning emitted, collision recorded
+                GM.Module.Register({ id = "pkg:c", locale = { ["P2_KEY"] = "Second Value" } })
+                assert(GM.L("P2_KEY") == "First Value",
+                    "first-wins violated: got " .. tostring(GM.L("P2_KEY")))
+                assert(#GM._localeCollisions == 1, "expected 1 collision record")
+                assert(GM._localeCollisions[1].key == "P2_KEY")
+                assert(GM._localeCollisions[1].first == "pkg:a")
+                assert(GM._localeCollisions[1].second == "pkg:c")
+                assert(#warnings >= 1, "expected collision warning via GM.Print")
+                """)
+
+    def test_options_tab_registry_ordering(self):
+        """P2: GM.Options.RegisterTab orders package-contributed Settings tabs."""
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                lua = runtime.LuaRuntime()
+                lua.execute(STUB)
+                for mod in ("Core/Model", "Core/ViewMgr", "Ledger/module", "Gather/module"):
+                    load_file(lua, mod)
+                lua.execute(r"""
+                GM.Module.Register({
+                    id = "pkg:extra",
+                    options = { tab = { key = "zextra", label = "EXTRA", order = 55 } },
+                })
+                local tabs = GM.Options.Tabs()
+                assert(#tabs == 3, "expected 3 tabs, got " .. #tabs)
+                assert(tabs[1].key == "gather" and tabs[1].order == 40)
+                assert(tabs[2].key == "zextra" and tabs[2].order == 55)
+                assert(tabs[3].key == "chars" and tabs[3].order == 60)
+                """)
+
+    def test_packages_self_register_locale_without_collisions(self):
+        """P2: all 10 package manifests merge into locale with zero collisions."""
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                lua = runtime.LuaRuntime()
+                lua.execute(STUB)
+                for mod in ("Core/Theme", "Core/GoblinUIHost", "Core/Model", "Core/ViewMgr",
+                            "Ledger/module", "AH/module", "Craft/module", "Ops/module",
+                            "Vendor/module", "Gather/module", "Bank/module",
+                            "Commerce/module", "Plan/module", "System/module"):
+                    load_file(lua, mod)
+                lua.execute(r"""
+                assert(#GM._localeCollisions == 0,
+                    "unexpected locale collisions: " .. #GM._localeCollisions)
+                -- Spot-check Core + package-exclusive keys
+                assert(GM.L("AUCTIONS") == "AUCTIONS")
+                assert(GM.L("GATHERING") == "GATHERING")
+                assert(GM.L("SETTINGS") == "SETTINGS")
                 """)
 
 

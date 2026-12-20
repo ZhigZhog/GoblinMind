@@ -1145,14 +1145,3 @@ if GM.OnItemInfoLoaded then
 		if mp and mp:IsShown() then MU.Refresh() end
 	end)
 end
-
--- ============ options ============
-GM.Options.Register("general", {
-	label = "Market item autoscan", kind = "bool", order = 7,
-	get = function()
-		return GM.Model.Pref("mktAutoscan") and true or false
-	end,
-	set = function(v)
-		GM.Model.SetPref("mktAutoscan", v and true or nil)
-	end,
-})

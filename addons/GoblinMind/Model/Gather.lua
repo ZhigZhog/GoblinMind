@@ -4187,29 +4187,8 @@ evf:SetScript("OnEvent", function(_, e, ...)
 end)
 
 -- ======================== commands ========================
--- self-registered through the shared API (Core.lua loads first).
--- Longest-name match owns ordering now — declaration order can't
--- shadow, so these can live in any order.
-GM.Cmd({ "gatherreset", "farmreset" }, function()
-	local g = GoblinMindGather
-	g.zones, g.yields, g.resp, g.nodes = {}, {}, {}, {}
-	g.target = nil
-	if GM.GatherMap then GM.GatherMap.Refresh() end
-	GM.Print("gather data wiped — IMPORT to reload GatherLite nodes")
-end, { prefix = true, help = "wipe gather data" })
-GM.Cmd({ "gatherimport", "glimport" }, function()
-	local st, err = GM.Gather.ImportGatherLite()
-	if st then
-		GM.Print("gather import: " .. st.new .. " new, "
-			.. st.merged .. " merged" .. (st.skipped > 0
-				and (", " .. st.skipped .. " skipped") or ""))
-	else
-		GM.Print(err or "no GatherLite data found")
-	end
-end, { prefix = true, help = "import GatherLite nodes" })
--- the forensic dump: every loot window, what we did with it, and
--- the value we attributed — full cycle for phantom-number hunts
-GM.Cmd({ "gatherlog", "farmlog" }, function(arg)
+-- Forensic dump: every loot window, what we did with it, and the value attributed.
+function G.DumpLog(arg)
 	local j = db.journal
 	if not j or #j == 0 then
 		GM.Print("gather journal: no loot events captured")
@@ -4233,12 +4212,10 @@ GM.Cmd({ "gatherlog", "farmlog" }, function(arg)
 			tostring(e.v or "-"),
 			e.k and (" k=" .. e.k) or ""))
 	end
-end, true)
+end
 
--- the P2 probe dump: live object-name state + the capture ring.
--- Mouse over a fishing school, run it — if tt= carries the pool
--- name, pools are one mouseover-memory hook away from first-class
-GM.Cmd("gatherdebug", function()
+-- Live object-name state + capture ring probe dump.
+function G.DebugProbe()
 	local function row(s)
 		local parts = {}
 		for _, k in ipairs({ "tt", "mo", "tgt", "focus" }) do
@@ -4263,43 +4240,4 @@ GM.Cmd("gatherdebug", function()
 			GM.Print(format("  %.1fs ago %s", live.t - s.t, row(s)))
 		end
 	end
-end, { help = "probe what object names a gather surfaces" })
-
-GM.Cmd("navdebug", function()
-	local d = G.NavDiag and G.NavDiag()
-	if not d then
-		GM.Print("navdebug: no diag yet")
-		return
-	end
-	GM.Print("--- nav trace ---")
-	local parts = {}
-	for k, v in pairs(d.api) do
-		parts[#parts + 1] = k .. "="
-			.. tostring(v and 1 or 0)
-	end
-	table.sort(parts)
-	GM.Print("api: " .. table.concat(parts, " "))
-	GM.Print("cvar showInGameNavigation=" .. tostring(d.cvar)
-		.. " tracking=" .. tostring(d.tracking)
-		.. " quest=" .. tostring(d.questTracking)
-		.. " navState=" .. tostring(d.navState)
-		.. " navScreen=" .. tostring(d.navScreen))
-	GM.Print("navFrame=" .. tostring(d.navFrame)
-		.. " clamped=" .. tostring(d.navClamped)
-		.. " navDist=" .. tostring(d.navDist))
-	if d.navErr or d.routeErr then
-		GM.Print("errors: nav=" .. tostring(d.navErr)
-			.. " | route=" .. tostring(d.routeErr))
-	end
-	local wp = d.wp
-	GM.Print("waypoint=" .. (type(wp) == "table"
-		and format("%s @ %.4f,%.4f",
-			tostring(wp.map), wp.x or -1, wp.y or -1)
-		or tostring(wp)))
-	GM.Print("ours=" .. tostring(d.ours)
-		.. " cvarOwned=" .. tostring(d.cvarOwned)
-		.. " running=" .. tostring(d.run))
-end, { help = "dump the navigation chain state" })
-
-GM.Cmd({ "gather", "farm" }, function() GM.View.Toggle("gather") end,
-	{ prefix = true, help = "gather window" })
+end

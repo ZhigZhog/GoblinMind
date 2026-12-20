@@ -215,410 +215,18 @@ local function Price(key, itemID)
 	return v
 end
 
--- ============ section 1: General ============
-
-local function P_Group(t, id)
-	local path = id and GM.Groups.GroupForItem and GM.Groups.GroupForItem(id)
-	if not path or path == "Base Group" then return end
-	-- deep paths eat the label column — keep the tail: "…/B/C"
-	local a, b = path:match("([^/]+)/([^/]+)$")
-	if a and path:find("/[^/]+/[^/]+") then path = "…/" .. a .. "/" .. b end
-	t:AddTextLine("Group", path)
-end
-
-local function P_Ops(t, id, opType, e)
-	local path = id and GM.Groups.GroupForItem and GM.Groups.GroupForItem(id)
-	if not path then return end
-	-- only list op types actually overridden somewhere in the chain,
-	-- not the always-on defaults — walk "A", "A/B", "A/B/C"
-	local found, acc = false, nil
-	for seg in path:gmatch("[^/]+") do
-		acc = acc and (acc .. "/" .. seg) or seg
-		local g = GM.Groups.db.groups[acc]
-		if g and g.ops and g.ops[opType] then found = true end
-	end
-	if found then
-		t:AddTextLine(e.label, path)
-	end
-end
-
-local function P_VendorBuy(t, id)
-	local v = Price("vendorbuy", id)
-	if v and v > 0 then t:AddItemValueLine("Buy from vendor", v) end
-end
-
-local function P_VendorSell(t, id)
-	local v = GM.VendorSellPrice(id)
-	if v then t:AddItemValueLine("Sell to vendor", v) end
-end
-
-local function P_Destroy(t, id)
-	-- herbs: milling doesn't exist on Forever — no destroy output at all
-	if GM.Gathering and GM.Gathering.IsHerb and GM.Gathering.IsHerb(id) then
-		return
-	end
-	local v = Price("destroy", id)
-	-- "full" format appends the disenchant drop table — same shape as
-	-- the gathering node tooltips: name ×lo–hi ~pct% · price ea. The
-	-- table is data (not priced) — render it even when the EV itself
-	-- is honest-nil so the drop chances are never gated on mat prices
-	local drops = Opts().destroyTooltipFormat == "full"
-		and GM.Destroying and GM.Destroying.DisenchantDrops
-		and GM.Destroying.DisenchantDrops(id)
-	-- suppress when destroying earns nothing over vendoring — herbs,
-	-- ores, and mats only ever show vendor price (mill/prospect don't
-	-- exist on Forever) and the sell line already carries it
-	local vendor = GM.VendorSellPrice(id) or 0
-	if v and v > vendor then t:AddItemValueLine("Disenchant value", v) end
-	if not drops then return end
-	for _, d in ipairs(drops) do
-		local p = Price("dbmarket", d.id)
-		local range = d.lo == d.hi and tostring(d.lo)
-			or format("%d–%d", d.lo, d.hi)
-		t:AddTextLine(
-			"    " .. GM.CC("text") .. GM.ItemNameOr(d.id) .. "|r "
-				.. GM.CC("textDim") .. range .. " · " .. d.pct .. "%|r",
-			p and (MoneyFmt(p) .. " each") or nil)
-	end
-end
-
-local function P_Drops(t, id)
-	local src = GM.Drops and GM.Drops.TopSources
-		and GM.Drops.TopSources(id, 3)
-	if not src then return end
-	local full = Opts().dropSourceTooltipFormat == "full"
-	local parts = {}
-	for _, s in ipairs(src) do
-		local nm = s.name or ("#" .. s.src:sub(2))
-		local pct = format("%d%%", floor(s.rate * 100 + 0.5))
-		if s.low then pct = "~" .. pct end
-		tinsert(parts, nm .. " " .. pct
-			.. (full and GM.CC("textDim")
-				.. (s.static and " est" or " n=" .. s.n) .. "|r" or ""))
-	end
-	-- whole line bounded: names truncated, joined list clipped
-	local line = "Drops: " .. table.concat(parts, " · ")
-	if #line > 96 then line = line:sub(1, 93) .. "…" end
-	t:AddTextLine(GM.CC("text") .. line .. "|r")
-end
-
-local function P_Convert(t, id)
-	-- herbs: convert is mill->pigment on TSM; not a Forever action
-	if GM.Gathering and GM.Gathering.IsHerb and GM.Gathering.IsHerb(id) then
-		return
-	end
-	-- mill/prospect/transform source-of-cheapest lands with Part 10
-	local v = Price("convert", id)
-	if not v then return end
-	t:AddItemValueLine("Convert value", v)
-end
-
--- inventory "where" parts — omit zero buckets entirely
-local function InvParts(bags, bank, auction, mail)
-	local p = {}
-	if bags > 0 then p[#p + 1] = bags .. " bags" end
-	if bank > 0 then p[#p + 1] = bank .. " bank" end
-	if auction > 0 then p[#p + 1] = auction .. " listed" end
-	if mail > 0 then p[#p + 1] = mail .. " mail" end
-	return table.concat(p, " · ")
-end
-
-local function P_InventoryFull(t, id)
-	local inv = GM.Inventory.Count(id)
-	if inv.total == 0 then return end
-	t:AddTextLine("You own", GM.CC("text") .. inv.total .. "|r")
-	local who = (GM.OwnName and GM.OwnName()) or "player"
-	local mine = InvParts(inv.bags, inv.bank, inv.auction, inv.mail)
-	t:AddTextLine("    " .. who,
-		GM.CC("text") .. (mine ~= "" and mine or "0 held") .. "|r")
-	if inv.guild > 0 then
-		local g = GetGuildInfo("player") or "guild"
-		t:AddTextLine("    " .. g,
-			GM.CC("text") .. format("%d in guild bank", inv.guild) .. "|r")
-	end
-end
-
-local function P_InventorySimple(t, id)
-	local inv = GM.Inventory.Count(id)
-	if inv.total == 0 then return end
-	local p = {}
-	local mine = inv.bags + inv.bank + inv.mail
-	if mine > 0 then p[#p + 1] = mine .. " yours" end
-	if inv.guild > 0 then p[#p + 1] = inv.guild .. " guild" end
-	if inv.auction > 0 then p[#p + 1] = inv.auction .. " listed" end
-	t:AddTextLine("You own", GM.CC("text") .. inv.total
-		.. (#p > 0 and (" (" .. table.concat(p, " · ") .. ")") or "") .. "|r")
-end
-
--- ============ section 2: AuctionDB ============
-
--- the hovered link's itemKey when it matches the row being priced —
--- ItemEntry resolves the variant book row instead of the base's
 local function CtxKey(id)
 	return GM.lastTooltipItemID == id and GM.lastTooltipKey or nil
 end
 
-local function A_RightText(id)
-	-- provenance comes from the resolver itself: ItemEntry tags the
-	-- observation source that won (_src/_srcT) — book, mesh, or the
-	-- emitted row — so the label always matches the value shown
-	local e = GM.ItemEntry(id, CtxKey(id))
-	local n = e and e.sup or 0
-	local src, srcT = e and e._src, e and e._srcT
-	local age = srcT and (time() - srcT) or GM.DataAge()
-	local maxAge = GM.Model.Pref("dataMaxAge") or 7200
-	-- one threshold rule (F6): textDim until dataMaxAge, warn past it
-	local tag = src == "book" and " · your scan"
-		or src == "mesh" and " · shared" or ""
-	return GM.CC("text") .. format("%d listed", n) .. GM.CC("textDim")
-		.. " · " .. GM.CC(age and age >= maxAge and "warn" or "textDim")
-		.. (age and (GM.FmtAge(age) .. " ago") or "no scan yet")
-		.. tag .. "|r"
-end
+TT.Opts = Opts
+TT.MoneyFmt = MoneyFmt
+TT.AgeStr = AgeStr
+TT.Trend = Trend
+TT.Price = Price
+TT.CtxKey = CtxKey
 
-local function P_MinBuyout(t, id)
-	-- observation source resolved inside ItemEntry (book → mesh → emit);
-	-- ef reads the overlaid field
-	local v = Price("dbminbuyout", id)
-	if v then t:AddItemValueLine("Lowest buyout", v) end
-end
-
-local function P_Recent(t, id)
-	local v = Price("dbrecent", id)
-	if v then t:AddItemValueLine("Recent price", v) end
-end
-
-local function P_Market(t, id, trend)
-	local v = Price("dbmarket", id)
-	if not v then return end
-	t:AddItemValueLine("Typical price", v, trend and Trend(v, Price("dbhistorical", id)) or nil)
-end
-
-local function P_Historical(t, id)
-	local v = Price("dbhistorical", id)
-	if v then t:AddItemValueLine("Long-run price", v) end
-end
-
-local function P_RegionMarket(t, id, trend)
-	local v = Price("dbregionmarketavg", id)
-	if not v then return end
-	t:AddItemValueLine("Typical (region)", v,
-		trend and Trend(v, Price("dbregionhistorical", id)) or nil)
-end
-
-local function P_RegionHistorical(t, id)
-	local v = Price("dbregionhistorical", id)
-	if v then t:AddItemValueLine("Long-run (region)", v) end
-end
-
-local function P_RegionSale(t, id)
-	local v = Price("dbregionsale", id)
-	if v then t:AddItemValueLine("Sold for (region)", v) end
-end
-
-local function P_RegionSaleRate(t, id)
-	local v = Price("dbregionsalepercent", id)
-	if v then
-		-- percent reads like a chance; TSM's own docs explain it that way
-		t:AddTextLine("Sell chance (region)", GM.CC("text")
-			.. (v < 0.005 and "<1%" or format("%.0f%%", v * 100)) .. "|r")
-	end
-end
-
-local function P_RegionSoldPerDay(t, id)
-	local v = Price("dbregionsalerate", id)
-	if v then t:AddTextLine("Sold/day (region)", GM.CC("text") .. (GM.VelRate(v) or format("%0.1f", v)) .. "|r") end
-end
-
--- GoblinMind extensions
-local function P_Band(t, id)
-	local e = GM.ItemEntry(id, CtxKey(id))
-	if e and e.p10 and e.p90 then
-		-- placeholder math upstream (p × 0.85 / p × 1.15), NOT a real
-		-- percentile band — the label must not read as a forecast
-		t:AddTextLine("±15% of price",
-			MoneyFmt(e.p10) .. " – " .. MoneyFmt(e.p90))
-	end
-end
-
-local function P_VsTSM(t, id)
-	local e = GM.ItemEntry(id, CtxKey(id))
-	local m = GM.TSMMarket(id)
-	if e and e.p and m and m > 0 then
-		local d = (e.p - m) / m * 100
-		t:AddTextLine("vs TSM price", GM.CC(d >= 0.5 and "pos" or d <= -0.5 and "err" or "textDim")
-			.. format("%+.0f%%", d) .. "|r")
-	end
-end
-
--- X.C second opinion: the neutral (goblin) market's own read of the
--- same item — dimmed, its own vel, own label. A subdued sibling
--- line, never a peer column: the faction price is the answer, this
--- is the other market's answer
-local function P_XMarket(t, id)
-	local x = GM.XEntry and GM.XEntry(id, CtxKey(id))
-	local v = x and (x.mkt or x.p or x.mb)
-	if not v then return end
-	local e = GM.ItemEntry and GM.ItemEntry(id, CtxKey(id))
-	local suspect = GM.Venue and GM.Venue.SuspectSell
-		and GM.Venue.SuspectSell(id, v, e and (e.mkt or e.p))
-	t:AddTextLine(((GM.XHouse and GM.XHouse() or "neutral") == "neutral"
-			and "Neutral" or "Faction") .. " market",
-		GM.CC("textDim") .. MoneyFmt(v)
-		.. (x.vel and x.vel > 0
-			and (" · vel " .. (GM.VelRate and GM.VelRate(x.vel)
-				or x.vel) .. "/d")
-			or "")
-		.. (suspect and (GM.CC("warn") .. " · laundering?|r") or "")
-		.. "|r")
-end
-
-local function P_Reset(t, id)
-	local e = GM.ItemEntry(id, CtxKey(id))
-	local rs = e and e.reset
-	-- the emit's reset signal is always present for priced items;
-	-- `below` is set only when the cheapest ask sits under the anchor
-	if type(rs) == "table" then
-		if not rs.below then return end
-		t:AddTextLine("Bargain listed", GM.CC("warn") .. GM.Money(rs.below)
-			.. (rs.gap and (" · flip ~" .. GM.Money(rs.gap) .. "/ea") or "")
-			.. "|r")
-	elseif type(rs) == "number" and rs > 0 then
-		-- the in-house feed emits reset as a bare flag (=1), not a
-		-- threshold — rendering it as money printed "below 1c" (F5).
-		-- Anchor on the current cheapest listing instead
-		t:AddTextLine("Bargain listed", GM.CC("warn")
-			.. (e.mb and GM.Money(e.mb) or "cheap")
-			.. " · half price or less|r")
-	end
-end
-
-local function P_LiveBook(t, id)
-	local fresh = GM.AH.BookLive and GM.AH.BookLive()
-	if not fresh then return end
-	local mn, sup = GM.AH.BookMin(id), GM.AH.BookSupply(id)
-	if mn then
-		t:AddTextLine("Your scan", GM.CC("text") .. GM.Money(mn)
-			.. (sup and (" · " .. sup .. " listed") or "") .. "|r")
-	end
-end
-
--- ============ section 3: Accounting ============
-
-local function P_Purchase(t, id, stack)
-	local ctx = GM.Ctx and GM.Ctx(id)
-	local s = ctx and ctx.lstats
-	if not s or not s.buyQ or s.buyQ == 0 then return end
-	t.hasShiftTotals = true
-	if stack then
-		t:AddTextLine("You bought ×" .. s.buyQ,
-			MoneyFmt(s.buyT) .. " total")
-	else
-		t:AddTextLine("You bought ×" .. s.buyQ,
-			"avg " .. MoneyFmt(s.buyT / s.buyQ))
-		-- range is trader-level detail (R6) — Simple mode stays lean
-		if not t.simple
-			and s.buyMin ~= math.huge and s.buyMin ~= s.buyMax then
-			t:AddTextLine("    range",
-				MoneyFmt(s.buyMin) .. " – " .. MoneyFmt(s.buyMax))
-		end
-	end
-	local smart = GM.Ledger.Avg(id, "paid")
-	if smart then t:AddItemValueLine("Avg cost (on hand)", smart) end
-	if s.lastBuy then t:AddTextLine("Last bought", GM.CC("textDim") .. AgeStr(s.lastBuy) .. "|r") end
-end
-
-local function P_Sale(t, id, stack)
-	local ctx = GM.Ctx and GM.Ctx(id)
-	local s = ctx and ctx.lstats
-	if not s or not s.sellQ or s.sellQ == 0 then return end
-	t.hasShiftTotals = true
-	if stack then
-		t:AddTextLine("You sold ×" .. s.sellQ,
-			MoneyFmt(s.sellT) .. " total")
-	else
-		t:AddTextLine("You sold ×" .. s.sellQ,
-			"avg " .. MoneyFmt(s.sellT / s.sellQ))
-		-- range is trader-level detail (R6) — Simple mode stays lean
-		if not t.simple
-			and s.sellMin ~= math.huge and s.sellMin ~= s.sellMax then
-			t:AddTextLine("    range",
-				MoneyFmt(s.sellMin) .. " – " .. MoneyFmt(s.sellMax))
-		end
-	end
-	if s.lastSell then t:AddTextLine("Last sold", GM.CC("textDim") .. AgeStr(s.lastSell) .. "|r") end
-end
-
-local function P_SaleRate(t, id)
-	local st = GM.Ledger and GM.Ledger.Stats and GM.Ledger.Stats(id)
-	if st and st.saleRate then
-		t:AddTextLine("Your sell rate", GM.CC("text")
-			.. format("%.0f%%", st.saleRate * 100) .. "|r")
-	end
-end
-
-local function P_Expired(t, id)
-	local st = GM.Ledger and GM.Ledger.Stats and GM.Ledger.Stats(id)
-	if st and st.expireSinceSell > 0 then
-		t:AddTextLine("Expired (since sale)", tostring(st.expireSinceSell))
-	end
-end
-
-local function P_Cancelled(t, id)
-	local st = GM.Ledger and GM.Ledger.Stats and GM.Ledger.Stats(id)
-	if st and st.cancelSinceSell > 0 then
-		t:AddTextLine("Cancelled (since sale)", tostring(st.cancelSinceSell))
-	end
-end
-
--- ============ sections 4-7: ops + crafting ============
-
-local function P_PostQuantity(t, id)
-	local ops = GM.Groups.GetOps(id, "auctioning")
-	if not ops then return end
-	local cap, stack = tonumber(ops.postCap), tonumber(ops.stackSize)
-	if not cap or cap == 0 then
-		t:AddTextLine("Posts at a time", "not set") return end
-	t:AddTextLine("Posts at a time", stack and stack > 0
-		and format("%d stacks of %d", cap, stack) or tostring(cap))
-end
-
-local function P_OpPrices(t, id)
-	local ops = GM.Groups.GetOps(id, "auctioning")
-	if not ops then return end
-	local minimum = GM.Groups.EvalOp(ops, "min", id)
-	local normal = GM.Groups.EvalOp(ops, "normal", id)
-	local maximum = GM.Groups.EvalOp(ops, "max", id)
-	t:AddItemValuesLine("Post min/normal/max", minimum, normal, maximum)
-end
-
-local function P_CraftingCost(t, id)
-	local v = Price("crafting", id)
-	if not v then return end
-	local p = Price("dbmarket", id)
-	local profit = p and (p - v)
-	t:AddTextLine("Cost to craft", MoneyFmt(v)
-		.. (profit and (" · " .. GM.CC(profit >= 0 and "pos" or "err")
-			.. (profit >= 0 and "+" or "-") .. MoneyFmt(math.abs(profit))
-			.. (profit >= 0 and " profit" or " loss") .. "|r") or ""))
-end
-
-local function P_MatPrice(t, id)
-	local v = Price("matprice", id)
-	if v then t:AddItemValueLine("Value as material", v) end
-end
-
-local function P_ShoppingMax(t, id)
-	local v = GM.Groups.EvalOp(GM.Groups.GetOps(id, "shopping"), "maxPrice", id)
-	if v then t:AddItemValueLine("Shopping buys under", v) end
-end
-
-local function P_SniperBelow(t, id)
-	local v = GM.Groups.EvalOp(GM.Groups.GetOps(id, "sniper"), "belowPrice", id)
-	if v then t:AddItemValueLine("Sniper buys under", v) end
-end
-
--- ============ registry (order = TSM's registration order) ============
+-- ============ declarative section/entry registry ============
 
 local function CustomSourceEntry(name)
 	local short = #name > 22 and (name:sub(1, 21) .. "…") or name
@@ -636,240 +244,65 @@ local function CustomSourceEntry(name)
 		end }
 end
 
-local function BuildSections()
-	-- heading = tooltip section head (nil = straight under the title);
-	-- name = settings group label. label = the row's left-column text
-	-- (≤22 chars); gloss = settings hover text; settingLabel overrides
-	-- label for the settings row when it needs different phrasing
-	local general = {
-		name = "Item",
-		entries = {
-			{ key = "groupNameTooltip", set = true, default = false,
-				label = "Group",
-				gloss = "The GoblinMind group this item is filed under; its rules come from here.",
-				fn = P_Group },
-		},
-	}
-	for _, opType in ipairs(GM.Groups.OP_TYPES or {}) do
-		local cap = opType:gsub("^%l", strupper)
-		tinsert(general.entries, {
-			key = "operationTooltips." .. opType, global = true,
-			set = true, default = false,
-			label = cap .. " rules from",
-			settingLabel = cap .. " rules source",
-			gloss = "This item's " .. opType .. " settings come from this group, not the defaults.",
-			fn = function(t, id, s, e) P_Ops(t, id, opType, e) end,
-		})
-	end
-	tinsert(general.entries, { key = "destroyTooltipFormat", set = "full",
-		default = "simple", label = "Disenchant value",
-		gloss = "Typical AH worth of the materials from disenchanting one. Only shown when it beats the vendor price.",
-		fn = P_Destroy })
-	tinsert(general.entries, { key = "destroyTooltipFormat", set = "simple",
-		default = "simple", label = "Disenchant value",
-		gloss = "Typical AH worth of the materials from disenchanting one. Only shown when it beats the vendor price.",
-		fn = P_Destroy })
-	tinsert(general.entries, { key = "dropSourceTooltipFormat", set = "full",
-		default = "simple", label = "Drop sources",
-		gloss = "Mobs/objects you've actually looted this item from, with observed rates (sample counts shown).",
-		fn = P_Drops })
-	tinsert(general.entries, { key = "dropSourceTooltipFormat", set = "simple",
-		default = "simple", label = "Drop sources",
-		gloss = "Mobs/objects you've actually looted this item from, with observed rates.",
-		fn = P_Drops })
-	-- hidden = stays registered for TSM import parity but no settings
-	-- row — the producer is a no-op / not active on this client (R7)
-	tinsert(general.entries, { key = "convertTooltipFormat", set = "full",
-		default = "none", hidden = true, label = "Convert value",
-		gloss = "Worth of what this turns into (e.g. combining essences). Not active yet.",
-		fn = P_Convert })
-	tinsert(general.entries, { key = "convertTooltipFormat", set = "simple",
-		default = "none", hidden = true, label = "Convert value",
-		gloss = "Worth of what this turns into (e.g. combining essences). Not active yet.",
-		fn = P_Convert })
-	tinsert(general.entries, { key = "vendorBuyTooltip", set = true,
-		default = false, label = "Buy from vendor",
-		gloss = "What an NPC merchant charges you for one.",
-		fn = P_VendorBuy })
-	tinsert(general.entries, { key = "vendorSellTooltip", set = true,
-		default = true, label = "Sell to vendor",
-		gloss = "What an NPC merchant pays you for one.",
-		fn = P_VendorSell })
-	local customAt = #general.entries + 1
-	tinsert(general.entries, { key = "inventoryTooltipFormat", set = "full",
-		default = "simple", label = "You own",
-		settingLabel = "How many you own",
-		gloss = "How many you have, and where.",
-		fn = P_InventoryFull })
-	tinsert(general.entries, { key = "inventoryTooltipFormat", set = "simple",
-		default = "simple", label = "You own",
-		settingLabel = "How many you own",
-		gloss = "Count across your bags, bank, mail, guild bank, and live auctions.",
-		fn = P_InventorySimple })
-
-	return {
-		general,
-		{
-			heading = "Auction House", name = "Auction House",
-			module = "AuctionDB",
-			right = A_RightText,
-			entries = {
-				{ key = "minBuyout", module = "AuctionDB", set = true, default = true,
-					label = "Lowest buyout",
-					gloss = "Cheapest buyout on the Auction House right now, per item.",
-					fn = P_MinBuyout },
-				{ key = "marketValueRecent", module = "AuctionDB", set = true, default = false,
-					label = "Recent price",
-					gloss = "Market price weighted toward the latest scans.",
-					fn = P_Recent },
-				{ key = "marketValue", module = "AuctionDB", set = "noTrend", default = "withTrend",
-					label = "Typical price",
-					gloss = "What this usually goes for, averaged over recent days with odd listings ignored.",
-					fn = function(t, id) P_Market(t, id, false) end },
-				{ key = "marketValue", module = "AuctionDB", set = "withTrend", default = "withTrend",
-					label = "Typical price",
-					gloss = "What this usually goes for, averaged over recent days with odd listings ignored. The % compares it with the long-run price.",
-					fn = function(t, id) P_Market(t, id, true) end },
-				{ key = "historical", module = "AuctionDB", set = true, default = false,
-					label = "Long-run price",
-					gloss = "Average over a longer stretch (up to 60 days on TSM data, 14 on your own scans).",
-					fn = P_Historical },
-				{ key = "xMarket", module = "AuctionDB", set = true, default = true,
-					label = "Cross-market",
-					gloss = "The other auction house's own market price and sales rate — neutral at your faction AH, faction at a goblin house. Shown dimmed — a second opinion, not the local price.",
-					fn = P_XMarket },
-				{ key = "altMinBuyout", module = "AuctionDB", set = true, default = false, hidden = true, fn = function() end },
-				{ key = "altMarketValueRecent", module = "AuctionDB", set = true, default = false, hidden = true, fn = function() end },
-				{ key = "altMarketValue", module = "AuctionDB", set = "noTrend", default = "none", hidden = true, fn = function() end },
-				{ key = "altMarketValue", module = "AuctionDB", set = "withTrend", default = "none", hidden = true, fn = function() end },
-				{ key = "altHistorical", module = "AuctionDB", set = true, default = false, hidden = true, fn = function() end },
-				{ key = "regionMarketValue", module = "AuctionDB", set = "noTrend", default = "none",
-					label = "Typical (region)",
-					gloss = "Typical price averaged across every realm in your region.",
-					fn = function(t, id) P_RegionMarket(t, id, false) end },
-				{ key = "regionMarketValue", module = "AuctionDB", set = "withTrend", default = "none",
-					label = "Typical (region)",
-					gloss = "Typical price averaged across every realm in your region.",
-					fn = function(t, id) P_RegionMarket(t, id, true) end },
-				{ key = "regionHistorical", module = "AuctionDB", set = true, default = false,
-					label = "Long-run (region)",
-					gloss = "Long-run price across the whole region.",
-					fn = P_RegionHistorical },
-				{ key = "regionSale", module = "AuctionDB", set = true, default = false,
-					label = "Sold for (region)",
-					gloss = "Average price that actually sold, not just listed. Can come from this realm's scans when fresher.",
-					fn = P_RegionSale },
-				{ key = "regionSalePercent", module = "AuctionDB", set = true, default = true,
-					label = "Sell chance (region)",
-					gloss = "How often a listing actually sells instead of expiring. 33% ≈ 1 sale per 3 posts.",
-					fn = P_RegionSaleRate },
-				{ key = "regionSoldPerDay", module = "AuctionDB", set = true, default = true,
-					label = "Sold/day (region)",
-					gloss = "Average number sold per day per Auction House. High = sells fast.",
-					fn = P_RegionSoldPerDay },
-				{ key = "band", module = "AuctionDB", set = true, default = false,
-					label = "±15% of price", settingLabel = "±15% reference",
-					gloss = "A fixed ±15% around the typical price, for reference only. It is not a forecast.",
-					fn = P_Band },
-				{ key = "vsTSM", module = "AuctionDB", set = true, default = false,
-					label = "vs TSM price",
-					gloss = "How GoblinMind's price compares with TradeSkillMaster's. Only shown when TSM is installed.",
-					fn = P_VsTSM },
-				{ key = "resetSignal", module = "AuctionDB", set = true, default = false,
-					label = "Bargain listed",
-					gloss = "Someone is listing well under the typical price. Buying those and reposting could earn about this much.",
-					fn = P_Reset },
-				{ key = "liveBook", module = "AuctionDB", set = true, default = false,
-					label = "Your scan", settingLabel = "Your latest scan",
-					gloss = "Lowest price and count from your own latest AH scan.",
-					fn = P_LiveBook },
-			},
-		},
-		{
-			heading = "Your history", name = "Your history",
-			module = "Accounting",
-			entries = {
-				{ key = "purchase", module = "Accounting", set = true, default = false,
-					label = "You bought",
-					gloss = "How many you've bought on the AH and what you paid on average.",
-					fn = P_Purchase },
-				{ key = "sale", module = "Accounting", set = true, default = true,
-					label = "You sold",
-					gloss = "How many you've sold and the average you got.",
-					fn = P_Sale },
-				{ key = "saleRate", module = "Accounting", set = true, default = false,
-					label = "Your sell rate",
-					gloss = "Share of your posts that sold, versus expired or cancelled.",
-					fn = P_SaleRate },
-				{ key = "expiredAuctions", module = "Accounting", set = true, default = false,
-					label = "Expired (since sale)",
-					gloss = "Your posts that expired unsold since your last sale. Many = priced too high.",
-					fn = P_Expired },
-				{ key = "cancelledAuctions", module = "Accounting", set = true, default = false,
-					label = "Cancelled (since sale)",
-					gloss = "Your posts you cancelled since your last sale.",
-					fn = P_Cancelled },
-			},
-		},
-		{
-			heading = "Your posting rules", name = "Your posting rules",
-			module = "Auctioning",
-			entries = {
-				{ key = "postQuantity", module = "Auctioning", set = true, default = false,
-					label = "Posts at a time",
-					gloss = "How many auctions your rules post in one go.",
-					fn = P_PostQuantity },
-				{ key = "operationPrices", module = "Auctioning", set = true, default = false,
-					label = "Post min/normal/max",
-					gloss = "The floor, normal, and ceiling prices your auctioning rules use.",
-					fn = P_OpPrices },
-			},
-		},
-		{
-			heading = "Crafting", name = "Crafting", module = "Crafting",
-			entries = {
-				{ key = "craftingCost", module = "Crafting", set = true, default = true,
-					label = "Cost to craft",
-					gloss = "Price of the materials, and what's left after selling at the typical price (before the AH's cut).",
-					fn = P_CraftingCost },
-				{ key = "detailedMats", module = "Crafting", set = true, default = false, hidden = true, fn = function() end },
-				{ key = "matPrice", module = "Crafting", set = true, default = false,
-					label = "Value as material",
-					gloss = "Price GoblinMind uses for this item when it's an ingredient in a craft.",
-					fn = P_MatPrice },
-			},
-		},
-		{
-			heading = "Shopping list", name = "Shopping list",
-			module = "Shopping",
-			entries = {
-				{ key = "maxPrice", module = "Shopping", set = true, default = false,
-					label = "Shopping buys under",
-					gloss = "Your shopping list only buys this below this price.",
-					fn = P_ShoppingMax },
-			},
-		},
-		{
-			heading = "Sniper", name = "Sniper", module = "Sniper",
-			entries = {
-				{ key = "belowPrice", module = "Sniper", set = true, default = false,
-					label = "Sniper buys under",
-					gloss = "Your sniper flags listings below this price.",
-					fn = P_SniperBelow },
-			},
-		},
-	}, customAt
-end
-
+local sectionMap = {}
+local sectionOrder = {}
+local sectionSeq = 0
+local entrySeq = 0
 local sections, generalEntries, customAt
 local customCount = 0
 local optionEntries, presetMaps
+
+local function InvalidateSections()
+	sections, generalEntries, customAt = nil, nil, nil
+	customCount = 0
+	optionEntries, presetMaps = nil, nil
+end
+
+function TT.RegisterEntry(e, sectionId)
+	assert(type(e) == "table", "GM.Tooltip.RegisterEntry needs entry table")
+	local sid = sectionId or e.section or "general"
+	local cur = sectionMap[sid]
+	if not cur then
+		sectionSeq = sectionSeq + 1
+		cur = { id = sid, entries = {}, _seq = sectionSeq }
+		sectionMap[sid] = cur
+		sectionOrder[#sectionOrder + 1] = cur
+	end
+	entrySeq = entrySeq + 1
+	e._seq = entrySeq
+	cur.entries[#cur.entries + 1] = e
+	InvalidateSections()
+end
+
+function TT.RegisterSection(sec)
+	assert(type(sec) == "table" and type(sec.id) == "string" and sec.id ~= "",
+		"GM.Tooltip.RegisterSection needs { id = ... }")
+	local cur = sectionMap[sec.id]
+	if not cur then
+		sectionSeq = sectionSeq + 1
+		cur = { id = sec.id, entries = {}, _seq = sectionSeq }
+		sectionMap[sec.id] = cur
+		sectionOrder[#sectionOrder + 1] = cur
+	end
+	if sec.heading ~= nil then cur.heading = sec.heading end
+	if sec.name ~= nil then cur.name = sec.name end
+	if sec.module ~= nil then cur.module = sec.module end
+	if sec.right ~= nil then cur.right = sec.right end
+	if sec.order ~= nil then cur.order = sec.order end
+	if type(sec.entries) == "table" then
+		for _, e in ipairs(sec.entries) do
+			TT.RegisterEntry(e, sec.id)
+		end
+	end
+	InvalidateSections()
+end
 
 local function SameCustomSources(sources, entries)
 	local n = 0
 	if sources then
 		for name in pairs(sources) do
-			if n == customCount or entries[customAt + n].custom ~= name then
+			if n == customCount or not entries[customAt + n]
+				or entries[customAt + n].custom ~= name then
 				return false
 			end
 			n = n + 1
@@ -878,26 +311,56 @@ local function SameCustomSources(sources, entries)
 	return n == customCount
 end
 
-local function Sections()
-	if not sections then
-		sections, customAt = BuildSections()
-		generalEntries = sections[1].entries
-	end
-	local sources = GoblinMindPrices and GoblinMindPrices.customSources
-	local general = sections[1]
-	if not SameCustomSources(sources, general.entries) then
-		local entries = {}
-		for i = 1, customAt - 1 do entries[i] = generalEntries[i] end
-		customCount = 0
-		if sources then
-			for name in pairs(sources) do
-				tinsert(entries, CustomSourceEntry(name))
-				customCount = customCount + 1
+local function BuildSections()
+	local secs = {}
+	for i = 1, #sectionOrder do secs[i] = sectionOrder[i] end
+	table.sort(secs, function(a, b)
+		local oa, ob = a.order or 99, b.order or 99
+		if oa ~= ob then return oa < ob end
+		return (a._seq or 0) < (b._seq or 0)
+	end)
+	local genEntries, cAt
+	for _, sec in ipairs(secs) do
+		table.sort(sec.entries, function(a, b)
+			local oa, ob = a.order or 50, b.order or 50
+			if oa ~= ob then return oa < ob end
+			return (a._seq or 0) < (b._seq or 0)
+		end)
+		if sec.id == "general" then
+			genEntries = {}
+			cAt = #sec.entries + 1
+			for i, e in ipairs(sec.entries) do
+				genEntries[i] = e
+				if cAt > #sec.entries and (e.order or 50) > 80 then
+					cAt = i
+				end
 			end
 		end
-		for i = customAt, #generalEntries do tinsert(entries, generalEntries[i]) end
-		general.entries = entries
-		optionEntries, presetMaps = nil, nil
+	end
+	return secs, genEntries, cAt
+end
+
+local function Sections()
+	if not sections then
+		sections, generalEntries, customAt = BuildSections()
+	end
+	local general = sectionMap.general
+	if general and generalEntries then
+		local sources = GoblinMindPrices and GoblinMindPrices.customSources
+		if not SameCustomSources(sources, general.entries) then
+			local entries = {}
+			for i = 1, customAt - 1 do entries[i] = generalEntries[i] end
+			customCount = 0
+			if sources then
+				for name in pairs(sources) do
+					tinsert(entries, CustomSourceEntry(name))
+					customCount = customCount + 1
+				end
+			end
+			for i = customAt, #generalEntries do tinsert(entries, generalEntries[i]) end
+			general.entries = entries
+			optionEntries, presetMaps = nil, nil
+		end
 	end
 	return sections
 end
@@ -1423,41 +886,14 @@ elseif GameTooltip then
 	end)
 end
 
--- ============ options ============
-GM.Options.Register("general", {
-	label = "Show beside tooltip", kind = "bool", col = 2, order = 2,
-	-- the stored flag is INVERTED (embeddedTooltip=true embeds
-	-- into the native tip); the checkbox reads as "side panel"
-	get = function()
-		return not (GM.Model.Pref("tooltip") or {}).embeddedTooltip
-	end,
-	set = function(v) TT.SetOption("embeddedTooltip", nil, not v) end,
-})
-GM.Options.Register("general", {
-	label = "Show on modifier", kind = "cycle", col = 2, order = 3,
-	get = function()
-		return (GM.Model.Pref("tooltip") or {}).tooltipShowModifier
-			or "none"
-	end,
-	set = function(v)
-		TT.SetOption("tooltipShowModifier", nil, v)
-	end,
-	domain = { "none", "alt", "ctrl" },
-	display = { none = "always", alt = "hold Alt", ctrl = "hold Ctrl" },
-})
-GM.Options.Register("general", {
-	label = "Price format", kind = "cycle", col = 2, order = 4,
-	get = function()
-		return (GM.Model.Pref("tooltip") or {}).tooltipPriceFormat
-			or "text"
-	end,
-	set = function(v) TT.SetOption("tooltipPriceFormat", nil, v) end,
-	domain = { "text", "icon" },
-	display = { text = "text", icon = "coin icons" },
-})
-
 if GM.Module and GM.Module.AttachHost then
 	GM.Module.AttachHost("tooltips", function(t)
-		TT.RegisterProvider(t.id, t.fn, t.slot)
+		if t.kind == "section" then
+			TT.RegisterSection(t.def)
+		elseif t.kind == "entry" then
+			TT.RegisterEntry(t.def)
+		else
+			TT.RegisterProvider(t.id, t.fn, t.slot)
+		end
 	end)
 end

@@ -11,6 +11,16 @@ from lupa.lua51 import LuaRuntime
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLTIP = "addons/GoblinMind/System/Tooltip.lua"
+TOOLTIP_MODULES = (
+    "addons/GoblinMind/Core/ViewMgr.lua",
+    "addons/GoblinMind/Ledger/module.lua",
+    "addons/GoblinMind/AH/module.lua",
+    "addons/GoblinMind/Craft/module.lua",
+    "addons/GoblinMind/Ops/module.lua",
+    "addons/GoblinMind/Vendor/module.lua",
+    "addons/GoblinMind/Gather/module.lua",
+    "addons/GoblinMind/System/module.lua",
+)
 CALLS = 10_000
 STUB = (ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8")
 
@@ -156,7 +166,15 @@ def load(source):
     lua.execute(STUB)
     lua.execute(FIXTURE)
     lua.execute("registryBuilds, optionBuilds = 0, 0")
-    lua.execute(source, "GoblinMind", lua.globals().GM)
+    if "TT.RegisterSection" in source:
+        gm = lua.globals().GM
+        lua.execute((ROOT / TOOLTIP_MODULES[0]).read_text(encoding="utf-8"), "GoblinMind", gm)
+        for mod in TOOLTIP_MODULES[1:-1]:
+            lua.execute((ROOT / mod).read_text(encoding="utf-8"), "GoblinMind", gm)
+        lua.execute(source, "GoblinMind", gm)
+        lua.execute((ROOT / TOOLTIP_MODULES[-1]).read_text(encoding="utf-8"), "GoblinMind", gm)
+    else:
+        lua.execute(source, "GoblinMind", lua.globals().GM)
     return lua
 
 
