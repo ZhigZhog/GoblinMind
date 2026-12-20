@@ -189,6 +189,7 @@ local CORE_ENUS = {
 	["MINE"] = "MINE",
 	["Mining"] = "Mining",
 	["Miscellaneous"] = "Miscellaneous",
+	["Module %s requires API version %s; GoblinMind supports %d. Registration refused."] = "Module %s requires API version %s; GoblinMind supports %d. Registration refused.",
 	["Move to"] = "Move to",
 	["name"] = "name",
 	["no error by TTL"] = "no error by TTL",

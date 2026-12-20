@@ -50,6 +50,9 @@ snapshot for **CAMWOWUS1Realm5PvE-Alliance**. Live books are stored per
 realm and faction; if the emitted database lacks your scope, it can
 fall back to the starter data until a scoped snapshot is available.
 
+To extend GoblinMind with a separate WoW addon, see the
+[companion-addon guide and public API](docs/companion-addons.md).
+
 ## How prices work
 
 Your own AH scans build a local **book** (min-buyout, supply, your own

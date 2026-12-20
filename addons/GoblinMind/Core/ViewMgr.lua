@@ -197,6 +197,7 @@ end
 -- Packages register views, tabs, slash commands, options, tooltip
 -- providers, locale strings, and init hooks through one entry point:
 --   GM.Module.Register({
+--     apiVersion = 1, -- required for companions; built-ins may omit it
 --     id = "ah", label = "AUCTIONS", short = "AUCT", hint = "...",
 --     icon = nil, order = 90, tab = nil, -- tab=false suppresses tab
 --     class = "exclusive",               -- ViewMgr class
@@ -213,8 +214,21 @@ end
 -- before its host attaches queues per-kind and replays in order.
 -- ================================================================
 
-GM.Module = {}
+GM.Module = { API_VERSION = 1 }
 local M = GM.Module
+local L = GM.L or function(s) return s end
+
+M._PublicV1 = {
+	functions = {
+		"Module.Register", "View.Switch", "Options.TuningValue",
+		"L", "Print", "Widgets.Window", "Widgets.FieldLabel",
+	},
+	values = { "Module.API_VERSION" },
+	spec = {
+		"apiVersion", "id", "label", "short", "hint", "icon", "order", "tab",
+		"class", "view", "commands", "options", "tooltips", "locale", "localeId", "init",
+	},
+}
 
 local modules = {}
 local modOrder = {}
@@ -289,6 +303,15 @@ function M.Register(spec)
 	assert(type(spec) == "table" and type(spec.id) == "string" and spec.id ~= "",
 		"GM.Module.Register needs { id = string }")
 	local id = spec.id
+	local version = spec.apiVersion
+	if version ~= nil and version ~= M.API_VERSION then
+		if GM.Print then
+			local msg = string.format(L("Module %s requires API version %s; GoblinMind supports %d. Registration refused."),
+				id, tostring(version), M.API_VERSION)
+			GM.Print(GM.CC("warn") .. msg .. "|r")
+		end
+		return nil, "api_version_mismatch"
+	end
 	local prev = modules[id]
 	if not prev then
 		modSeq = modSeq + 1

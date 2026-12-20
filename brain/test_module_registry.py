@@ -1,19 +1,173 @@
 #!/usr/bin/env python3
 """Exercise GM.Module registration contract, host registries, and deferred replay."""
 
+import argparse
+import re
+import sys
 import unittest
 
 from lupa import lua51, luajit21
 
 from sim.bench_closed_view_repaint import ADDON, ROOT, STUB, WIDGETS
+from test_lkeys import MIND, SETUP, UI, read
+
+
+REF = None
+EXAMPLE = ROOT / "examples/GoblinMind_Example"
 
 
 def load_file(lua, name):
-    src = (ROOT / ADDON / f"{name}.lua").read_text(encoding="utf-8")
+    src = read(f"{ADDON}/{name}.lua", REF)
     lua.execute(src, "GoblinMind", lua.globals().GM, name=f"@{name}.lua")
 
 
+def boot_companion_host(runtime):
+    lua = runtime.LuaRuntime()
+    for name in ("wow_stub.lua", "ui_frames.lua"):
+        lua.execute(read(f"brain/sim/{name}", REF))
+    missing = []
+    lua.globals().record_missing = missing.append
+    lua.execute(SETUP)
+    ui_files = re.findall(r'<Script file="([^"]+)"', read(UI + "embeds.xml", REF))
+    mind_files = [line for line in read(MIND + "GoblinMind.toc", REF).splitlines()
+                  if line.endswith(".lua")]
+    for folder, files in ((UI, ui_files), (MIND, mind_files)):
+        for name in files:
+            path = folder + name.replace("\\", "/")
+            args = ("GoblinMind", lua.globals().GM) if folder == MIND else ()
+            lua.execute(read(path, REF), *args, name=f"@{path}")
+    lua.execute('fire_event("ADDON_LOADED", "GoblinMind")')
+    return lua, missing
+
+
 class ModuleRegistryTest(unittest.TestCase):
+    def test_external_api_version_refuses_before_any_extension(self):
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                lua = runtime.LuaRuntime()
+                lua.execute(STUB)
+                lua.execute("GM.Cmd, GM.Options, GM.RegisterLocale, GM.Tooltip = nil, nil, nil, nil")
+                load_file(lua, "Core/ViewMgr")
+                lua.execute(r"""
+                local M = GM.Module
+                assert(M.API_VERSION == 1, "expected a numbered public module API")
+                local warnings = {}
+                GM.CC = function() return "" end
+                GM.Print = function(msg) warnings[#warnings + 1] = msg end
+                local legacy = { id = "legacy" }
+                assert(M.Register(legacy) == legacy)
+                local original = { id = "companion.versioned", apiVersion = 1 }
+                assert(M.Register(original) == original)
+                local rev = M.TabRev()
+                local dispatched = 0
+                local function hook() dispatched = dispatched + 1 end
+                local kinds = { "cmd", "options", "tooltips", "locale", "init" }
+                local function reject(version)
+                    local result, reason = M.Register({
+                        id = original.id, apiVersion = version, label = "REJECTED",
+                        view = { Show = hook },
+                        commands = { { "refusedcmd", hook } },
+                        options = { tuning = {
+                            { key = "companion.refused", label = "Refused", group = "Refused",
+                              min = 0, default = 1, max = 2 },
+                        } },
+                        tooltips = hook, locale = { ["Refused"] = "Refused" }, init = hook,
+                    })
+                    assert(result == nil and reason == "api_version_mismatch")
+                    local warning = warnings[#warnings]
+                    assert(warning:find(original.id, 1, true))
+                    assert(warning:find("requires API version " .. tostring(version), 1, true))
+                    assert(warning:find("supports 1. Registration refused.", 1, true))
+                    assert(M.Get(original.id) == original and #M.List() == 2)
+                    assert(M.TabRev() == rev and #M.Tabs() == 0 and GM.View.Def(original.id) == nil)
+                    for _, kind in ipairs(kinds) do assert(M.PendingCount(kind) == 0, kind) end
+                end
+                reject(0)
+                for _, kind in ipairs(kinds) do M.AttachHost(kind, hook) end
+                reject(2)
+                reject("1")
+                reject(1.5)
+                reject(false)
+                assert(dispatched == 0 and #warnings == 5)
+                """)
+
+    def test_public_v1_surface_matches_guide(self):
+        guide = (ROOT / "docs/companion-addons.md").read_text(encoding="utf-8")
+        source = read(f"{MIND}Core/ViewMgr.lua", REF)
+        register = source.split("function M.Register(spec)", 1)[1].split("function M.Get", 1)[0]
+        tabs = source.split("function M.Tabs()", 1)[1].split("-- Auto-attach", 1)[0]
+        spec_fields = set(re.findall(r"\bspec\.(\w+)", register))
+        spec_fields.update(re.findall(r"\bs\.(\w+)", tabs))
+        spec_fields.discard("_seq")
+        documented = {}
+        for kind, name in re.findall(r"(?m)^\| (Function|Value|Spec) \| `([\w.]+)` \|", guide):
+            documented.setdefault(kind, []).append(name.removeprefix("GM."))
+
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                lua, _ = boot_companion_host(runtime)
+                gm = lua.globals().GoblinMind
+                surface = gm.Module._PublicV1
+                self.assertIsNotNone(surface, "expected an enumerable public v1 contract")
+                for heading, key in (("Function", "functions"), ("Value", "values"), ("Spec", "spec")):
+                    self.assertCountEqual(documented[heading], list(surface[key].values()))
+                self.assertEqual(spec_fields, set(surface.spec.values()))
+                for path in surface.functions.values():
+                    self.assertEqual(lua.eval(f"type(GoblinMind.{path})"), "function", path)
+                for path in surface["values"].values():
+                    self.assertEqual(lua.eval(f"GoblinMind.{path}"), 1, path)
+
+    def test_companion_example_loads_outside_the_host(self):
+        toc = (EXAMPLE / "GoblinMind_Example.toc").read_text(encoding="utf-8").splitlines()
+        self.assertIn("## Dependencies: GoblinMind", toc)
+        self.assertFalse(any(line.startswith("## SavedVariables") for line in toc))
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                lua, missing = boot_companion_host(runtime)
+                ns = lua.table()
+                for name in toc:
+                    if name.endswith(".lua"):
+                        lua.execute((EXAMPLE / name).read_text(encoding="utf-8"),
+                                    EXAMPLE.name, ns, name=f"@{name}")
+                lua.execute(r"""
+                local GM = GoblinMind
+                local host, title = CreateFrame("Frame", nil, UIParent),
+                    UIParent:CreateFontString()
+                host:SetWidth(1600)
+                title:SetText("GoblinMind")
+                GM.Dashboard.AddTabs(host, title, "dash")
+                local tab
+                for _, b in ipairs(host._gmTabs) do
+                    local text = b.text:GetText()
+                    if text == "Companion Example" or text == "EX" then tab = b end
+                end
+                assert(tab, "companion tab missing after startup registration")
+                tab:Click()
+                local frame = assert(GoblinMindCompanionExampleFrame)
+                assert(find_text(frame, "Example value: 3"))
+                frame:Hide()
+                SlashCmdList.GOBLINMIND("companionexample")
+                assert(frame:IsShown(), "companion slash command did not show the view")
+
+                GM.Settings.Show()
+                local settings = ui_state(GM.Settings.Refresh)
+                settings.tabs.btns.tuning:Click()
+                assert(find_text(settings.frame, "Companion example"))
+                assert(find_text(settings.frame, "Example value"))
+                local edit
+                for _, row in ipairs(settings.tabStates.tuning) do
+                    if row.key == "goblinmind.example.sample" then edit = row.edit end
+                end
+                assert(edit and edit:IsVisible() and edit:GetText() == "3"
+                    and edit._scripts.OnEnterPressed, "missing example Tuning editor")
+                edit:SetText("4.5")
+                edit._scripts.OnEnterPressed(edit)
+                assert(GM.Options.TuningValue("goblinmind.example.sample") == 4.5)
+                SlashCmdList.GOBLINMIND("companionexample")
+                assert(find_text(frame, "Example value: 4.5"))
+                """)
+                self.assertEqual(missing, [], "unregistered companion or host locale keys")
+
     def test_stub_registration_adds_tab_and_switches(self):
         for runtime in (lua51, luajit21):
             with self.subTest(runtime=runtime.__name__):
@@ -988,4 +1142,8 @@ class ModuleRegistryTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--ref", help="read host addon sources from this git ref")
+    args, remaining = parser.parse_known_args()
+    REF = args.ref
+    unittest.main(argv=[sys.argv[0], *remaining], verbosity=2)

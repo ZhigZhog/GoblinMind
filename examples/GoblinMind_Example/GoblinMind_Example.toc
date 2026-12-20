@@ -1,0 +1,6 @@
+## Interface: 16001
+## Title: GoblinMind Companion Example
+## Notes: Optional demonstration of the GoblinMind module API.
+## Dependencies: GoblinMind
+
+Example.lua
