@@ -614,7 +614,7 @@ class ModuleRegistryTest(unittest.TestCase):
                     "help — command list", "? — command list",
                     "orders", "writs", "writ", "board ", "deprobe", "perf",
                     "tsclose", "crafttrace", "owndump", "ahfaction", "void",
-                    "cancelprobe", "fontcheck", "warehouse",
+                    "cancelprobe", "fontcheck", "warehouse", "warehouse",
                     "bankdebug", "destroy", "xscan", "arb", "destroydemo",
                     "sett", "options", "ledger", "overview", "ah", "auctions",
                     "myauctions", "dash", "home", "budget", "vendor", "bank",
@@ -801,6 +801,32 @@ class ModuleRegistryTest(unittest.TestCase):
             with self.subTest(runtime=runtime.__name__):
                 lua = runtime.LuaRuntime()
                 lua.execute(STUB)
+                lua.execute(r"""
+                local reg = {}
+                _G._registeredEnUS = reg
+                local fakeLib = {
+                    _internal = { themes = { default = {
+                        styles = {}, fonts = {}, chrome = {}, roles = {},
+                    } } },
+                    RegisterTheme = function() return true end,
+                    CreateContext = function()
+                        return {
+                            GetLocalizer = function()
+                                return function(k) return reg[k] or k end
+                            end,
+                            Refont = function() end,
+                        }
+                    end,
+                    RegisterLocale = function(_, owner, locale, strings)
+                        if owner == "GoblinMind" and locale == "enUS" then
+                            for k, v in pairs(strings) do reg[k] = v end
+                        end
+                    end,
+                }
+                LibStub = function(name)
+                    if name == "GoblinUI-1.0" then return fakeLib end
+                end
+                """)
                 for mod in ("Core/Theme", "Core/GoblinUIHost", "Core/Model", "Core/ViewMgr",
                             "Ledger/module", "AH/module", "Craft/module", "Ops/module",
                             "Vendor/module", "Gather/module", "Bank/module",
@@ -810,9 +836,15 @@ class ModuleRegistryTest(unittest.TestCase):
                 assert(#GM._localeCollisions == 0,
                     "unexpected locale collisions: " .. #GM._localeCollisions)
                 -- Spot-check Core + package-exclusive keys
-                assert(GM.L("AUCTIONS") == "AUCTIONS")
-                assert(GM.L("GATHERING") == "GATHERING")
-                assert(GM.L("SETTINGS") == "SETTINGS")
+                assert(_registeredEnUS["AUCTIONS"] == "AUCTIONS")
+                assert(_registeredEnUS["GATHERING"] == "GATHERING")
+                assert(_registeredEnUS["SETTINGS"] == "SETTINGS")
+                assert(_registeredEnUS["SUBTREE"] == "SUBTREE")
+                -- Restored Settings tab-ID keys must stay explicitly registered in enUS
+                for _, k in ipairs({ "chars", "gather", "general", "profile", "ticker", "tooltips" }) do
+                    assert(_registeredEnUS[k] == k,
+                        "expected enUS locale key to be registered: " .. k)
+                end
                 """)
 
 

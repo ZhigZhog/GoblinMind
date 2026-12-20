@@ -274,6 +274,7 @@ GM.Module.Register({
 		["Drop sources"] = "Drop sources",
 		["FILTER: all"] = "FILTER: all",
 		["GATHER"] = "GATHER",
+		["gather"] = "gather",
 		["GATHERING"] = "GATHERING",
 		["GATHERING · MAP OVERLAY"] = "GATHERING · MAP OVERLAY",
 		["GATHERING · MINIMAP LAYERS"] = "GATHERING · MINIMAP LAYERS",
