@@ -26,8 +26,6 @@ GM.Drops = {}
 local D = GM.Drops
 
 local MAX_SOURCES = 5      -- stored sources per item
-local DISPLAY_FLOOR = 20   -- windows needed before a source ranks
-local APPROX_FLOOR = 50    -- below this the tooltip marks ~
 
 local PREFIX = { Creature = "c", Vehicle = "c", GameObject = "o",
 	Item = "i" }
@@ -215,6 +213,8 @@ end
 -- contribution (dropsAck), so the effective count = crowd + un-uploaded local
 -- delta — never double-counted.
 function D.TopSources(itemID, count)
+	local displayFloor = GM.Options.TuningValue("gather.drops.displayFloor")
+	local approxFloor = GM.Options.TuningValue("gather.drops.approxFloor")
 	local m = GM.db and GM.db.drops and GM.db.drops[itemID]
 	local sc = GM.Scope and GM.Scope()
 	local realm = sc and GoblinMindDB and GoblinMindDB.realms
@@ -251,13 +251,13 @@ function D.TopSources(itemID, count)
 			+ math.max(0, (nL[src] or 0) - (an[src] or 0))
 		local k = rk + math.max(0, lk - (ad and ad[src] and ad[src].k or 0))
 		local q = rq + math.max(0, lq - (ad and ad[src] and ad[src].q or 0))
-		if n >= DISPLAY_FLOOR and k > 0 then
+		if n >= displayFloor and k > 0 then
 			tinsert(out, {
 				src = src,
 				name = namesL[src] or namesR[src],
 				rate = k / n,
 				k = k, q = q, n = n,
-				low = n < APPROX_FLOOR,
+				low = n < approxFloor,
 				crowd = (rk > 0 or (nR[src] or 0) > 0) or nil,
 			})
 		end
@@ -308,16 +308,17 @@ end
 -- farm-derived cost of one unit: expected total loot value over
 -- the windows needed to farm it — windows-per-unit × the source's
 -- window EV, cheapest observed source wins. nil when no source has
--- enough local samples (DISPLAY_FLOOR — below it a lucky streak
+-- enough local samples (below the floor a lucky streak
 -- prices a mat at pennies)
 function D.FarmCost(itemID)
 	local m = GM.db and GM.db.drops and GM.db.drops[itemID]
 	local nL = GM.db and GM.db.dropsN or {}
 	if not m then return end
+	local displayFloor = GM.Options.TuningValue("gather.drops.displayFloor")
 	local best
 	for src, st in pairs(m) do
 		local n, q = nL[src] or 0, st.q or 0
-		local sev = n >= DISPLAY_FLOOR and q > 0 and SrcEV(src)
+		local sev = n >= displayFloor and q > 0 and SrcEV(src)
 		if sev then
 			local c = (n / q) * sev
 			if not best or c < best then best = c end

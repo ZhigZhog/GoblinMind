@@ -223,19 +223,9 @@ function G.KindTag(k)
 	return G.KindHex(k) .. G.KindLabel(k) .. "|r"
 end
 
+local function Tuning(key) return GM.Options.TuningValue("gather." .. key) end
+
 local WINDOW_SEC = 3        -- gather cast -> loot attribution window
-local NODE_MERGE_YD = 14    -- one record ≈ one spawn point: routes
-                            -- need exact stand-spots, not group
-                            -- centroids (gather range ≈10yd, so one
-                            -- physical node still folds approaches)
-local ZONE_MERGE_YD = 150   -- kills this close join one farm zone
-local FAMILY_MERGE_YD = 300 -- same creature family doubles the reach
-local MOB_MERGE_YD = 500    -- a shared MOB NAME outreaches family —
-                            -- "Magram Necromancer" in both camps is one
-                            -- spawn population split across records
-local SPAWN_TOUCH_YD = 400  -- pockets this close = the spawn fields
-                            -- touch (mediates shared-name folds past
-                            -- MOB_MERGE_YD)
 local CAMP_R_MAX = 500      -- a camp's claimed radius, hard bound —
                             -- r rides the merge gates below, so an
                             -- uncapped fold snowballs a continent-
@@ -278,7 +268,6 @@ local function FamKeys(zn)
 	end
 	return k
 end
-local LINK_YD = 250         -- route-solver component link distance
 local DEFAULT_YPU = 1500    -- yards per normalized map unit (fallback)
 local SOLVE_PTS_MAX = 350   -- past this the O(n^2) solver passes
                             -- chunk frames; collapse to POIs first
@@ -286,18 +275,9 @@ local POI_YD = 45           -- sparsify cell: spawns this close act
                             -- as one route stop anyway
 local PUMP_MS = 60          -- background solve budget/tick (BUILD
                             -- gets the full 200ms)
-local GATHER_SEC = 2.5      -- gather cast + loot time per stop
-local RESPAWN_PRIOR = 900   -- node respawn prior (learned bound wins)
 local ARRIVE_YD = 20        -- waypoint advance radius
-local ACTIVE_GAP = 90       -- kills this close = same farm session
-local SESSION_GAP = 600     -- gaps past this = a break, not dead time
 local HIST_MAX = 150        -- per-zone event log bound
-local POCKET_YD = 30        -- kills within this = same mob spawn
-local MOB_RESPAWN_PRIOR = 180 -- classic open-world respawn guess
-local RESPAWN_OBS_MIN = 45  -- rekill gaps under this carry no info
-local KILL_RATE_PRIOR = 3   -- kills/min before a zone has data
 local COALESCE_S = 4        -- loot windows this close = one kill
-local EMPTY_KILLS = 10      -- kills with zero yield = barren camp
 
 -- transport modes (yards/sec) — the GPM model's travel cost;
 -- db.speedIx picks which the solver assumes
@@ -672,7 +652,7 @@ end
 
 function G.RespawnSec(map, kind)
 	return db.resp and db.resp[map] and db.resp[map][kind]
-		or RESPAWN_PRIOR
+		or Tuning("route.respawn")
 end
 
 -- inside the learned respawn window → the spawn is down, dim it.
@@ -700,6 +680,7 @@ local PerfNow = debugprofilestop
 	or function() return GetTime() * 1000 end
 
 local function MergeNode(p, kind, name, opt)
+	local NODE_MERGE_YD = Tuning("merge.node")
 	local list = NodeList(p.map)
 	if not list then return nil end
 	local now = time()
@@ -941,6 +922,8 @@ local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 -- than exist), and re-killing a pocket after a gap bounds respawn:
 -- the mob was back, so respawn <= the observed gap.
 local function MergePocket(zn, p)
+	local POCKET_YD = Tuning("merge.pocket")
+	local RESPAWN_OBS_MIN = Tuning("farm.respawnObserved")
 	if not (p.x or p.n) then return end
 	zn.pockets = zn.pockets or {}
 	local best, bd
@@ -999,6 +982,9 @@ end
 -- Returns the qualifying distance so the caller feeds the
 -- NEAREST candidate, not the first in pair order.
 local function ZoneMergeDist(zn, p, fam, mobGrp, mob)
+	local ZONE_MERGE_YD = Tuning("merge.zone")
+	local FAMILY_MERGE_YD = Tuning("merge.family")
+	local MOB_MERGE_YD = Tuning("merge.mob")
 	-- fixed reach only — gating on zn.r snowballs: every absorbed
 	-- kill extends r, which extends the next merge's reach, until
 	-- one "camp" swallows half the zone (the giant Witherbark disc)
@@ -1047,6 +1033,11 @@ end
 -- absorbs what fits inside evidence already gathered — r only
 -- ever grew where a kill actually landed.
 local function ZonesNear(a, b)
+	local ZONE_MERGE_YD = Tuning("merge.zone")
+	local FAMILY_MERGE_YD = Tuning("merge.family")
+	local MOB_MERGE_YD = Tuning("merge.mob")
+	local SPAWN_TOUCH_YD = Tuning("merge.spawnTouch")
+	local POCKET_YD = Tuning("merge.pocket")
 	local d = DistYd(a, b)
 	if d and d <= ZONE_MERGE_YD then return true end
 	if d then
@@ -1104,6 +1095,7 @@ end
 -- and the timestamped event log all combine; respawn keeps the
 -- tightest learned bound
 local function FoldZone(dst, src)
+	local POCKET_YD = Tuning("merge.pocket")
 	dst.kills = (dst.kills or 0) + (src.kills or 0)
 	dst.activeT = (dst.activeT or 0) + (src.activeT or 0)
 	dst.cnt = (dst.cnt or 0) + (src.cnt or 0)
@@ -1159,6 +1151,7 @@ end
 -- candidates come from every map's list; the continent frame is
 -- what makes ZonesNear distance real
 local function CoalesceZones()
+	local EMPTY_KILLS = Tuning("farm.emptyKills")
 	if not db.zones then return end
 	local flat = {}
 	for _, list in pairs(db.zones) do
@@ -1258,6 +1251,8 @@ function G.ZonePlace(zn)
 end
 
 local function MergeZone(p, kind, items, mob, mobMoney, fam)
+	local ACTIVE_GAP = Tuning("farm.activeGap")
+	local EMPTY_KILLS = Tuning("farm.emptyKills")
 	local list = ZoneList(p.map)
 	if not list then return nil end
 	local now = GetTime()
@@ -1459,7 +1454,7 @@ local function ZoneRate(zn)
 	if zn.activeT and zn.activeT > 30 and zn.kills > 3 then
 		return zn.kills / (zn.activeT / 60)
 	end
-	return KILL_RATE_PRIOR
+	return Tuning("farm.killRate")
 end
 
 -- the camp's physical ceiling: pockets / respawn. nil until we've
@@ -1467,7 +1462,7 @@ end
 function G.ZoneCapacity(zn)
 	local np = #(zn.pockets or {})
 	if np < 2 then return nil end
-	return np * 60 / (zn.resp or MOB_RESPAWN_PRIOR)
+	return np * 60 / (zn.resp or Tuning("farm.respawn"))
 end
 
 -- what a farmer actually sustains here: grinding rate capped by
@@ -1505,6 +1500,7 @@ end
 -- dead time) and don't count toward the session. This is the
 -- "earned" figure — what the ground actually paid per minute.
 function G.ZoneWall(zn)
+	local SESSION_GAP = Tuning("farm.sessionGap")
 	local hi = zn.hist
 	if not hi or #hi < 2 then return nil end
 	local span, v = 0, hi[1].v
@@ -1521,6 +1517,7 @@ end
 -- consecutive deltas, session gaps included — a camp whose
 -- respawns stall the loop shows it here
 function G.ZoneCycle(zn)
+	local SESSION_GAP = Tuning("farm.sessionGap")
 	local hi = zn.hist
 	if not hi or #hi < 2 then return nil end
 	local gaps = {}
@@ -1719,8 +1716,6 @@ end
 
 -- GL_KIND comes from the registry (glCats) — GatherLite's
 -- "fishing" category now maps to the fish kind too
-local GL_MERGE_YD = 8   -- import dedup: tighter than live-merge so
-                        -- legit adjacent spawn points stay separate
 
 -- display name for an imported node: object->locale name via
 -- GatherLite's own tables (matches our static loot keys), else the
@@ -1743,6 +1738,7 @@ local function GLNodeName(e)
 end
 
 local function GLImportOne(e, kind)
+	local GL_MERGE_YD = Tuning("merge.import")
 	if type(e) ~= "table" or not e.mapID or not e.posX
 		or not e.posY or e.posX < 0 or e.posX > 1 then
 		return "skip"
@@ -1943,6 +1939,7 @@ end
 -- min(1, lapSec/respawn). This is what lets a tight circuit of
 -- rich spawns beat a whole-zone traverse.
 local function RouteStats(order, pts, evs, ctx)
+	local GATHER_SEC = Tuning("route.harvestSeconds")
 	local travel = 0
 	for i = 1, #order do
 		travel = travel + DistYd(pts[order[i]],
@@ -2054,6 +2051,7 @@ end
 -- union-find components under LINK_YD so detached spawn pockets
 -- score as their own candidate loops
 local function Components(pts)
+	local LINK_YD = Tuning("route.linkYards")
 	local parent = {}
 	local function find(i)
 		while parent[i] ~= i do
@@ -2097,7 +2095,17 @@ local solvePump, lastCb
 
 -- a solve's inputs, not just its epoch: respawn/speed/contention
 -- can change without a record write (learned bounds, settings)
+local solveRules
 local function SolveKey(map, kind)
+	local rules = table.concat({
+		Tuning("route.linkYards"), Tuning("route.harvestSeconds"),
+		GM.Options.TuningValue("ah.pricing.vendorReject"),
+		GM.Options.TuningValue("ah.pricing.farmVendorCap"),
+		GM.Options.TuningValue("ah.pricing.farmAskCap"),
+	}, "|")
+	if solveRules ~= rules then
+		solveCache, solveRules = {}, rules
+	end
 	return tostring(map) .. "|" .. kind .. "|" .. dataV .. "|"
 		.. (db.speedIx or 2) .. "|" .. (db.contIx or 1) .. "|"
 		.. tostring(G.RespawnSec(map, kind))
@@ -2202,7 +2210,7 @@ function SolveNow(map, kind, ms)
 			end
 		end
 		if not (def and def.spot) or not home then return nil end
-		local cyc = def.cycleSec or GATHER_SEC
+		local cyc = def.cycleSec or Tuning("route.harvestSeconds")
 		return {
 			stops = { pts[home] },
 			kind = kind, map = map,
@@ -2509,15 +2517,19 @@ end
 
 -- zone-merge pass is O(camps²) — run it once per data version,
 -- not once per leaderboard rebuild
-local coalV
+local coalV, coalRules
 function G.Leaderboard(scope)
 	-- scope: optional set of allowed mapIDs — the UI passes the
 	-- zone/continent filter so solve enqueues and camp rows only
 	-- cost the maps that can display. World callers (map marks)
 	-- omit it and get the old everything
-	if coalV ~= dataV then
+	local rules = table.concat({
+		Tuning("merge.zone"), Tuning("merge.family"), Tuning("merge.mob"),
+		Tuning("merge.spawnTouch"), Tuning("merge.pocket"), Tuning("farm.emptyKills"),
+	}, "|")
+	if coalV ~= dataV or coalRules ~= rules then
 		CoalesceZones()
-		coalV = dataV
+		coalV, coalRules = dataV, rules
 	end
 	local function inScope(map)
 		return not scope or scope[map]
@@ -2969,10 +2981,10 @@ end
 -- outside it creates. Personal bookmarks drawn on every surface;
 -- never mesh-shared
 local PIN_CAP = 60          -- per-map bound; oldest drop first
-local PIN_YD = 25           -- same-spot merge radius
 G.pinFlash = nil            -- { map, n, w, c, t } — draw pulse
 
 function G.PinAdd(map, x, y, src)
+	local PIN_YD = Tuning("merge.pin")
 	if not (map and x and y) then return nil end
 	db.pins = db.pins or {}
 	local list = db.pins[map] or {}
@@ -3380,8 +3392,6 @@ end
 -- mixed windows) neither advance nor break the streak. The mint
 -- catch alone decides between co-located rows — that picks among
 -- equally-near guesses, it doesn't overturn evidence.
-local RETYPE_STREAK = 3
-local RETYPE_YD = 15 -- "same spawn point": co-located rows are exact
 local TRUNK_ID = {
 	[20708] = true, [21113] = true, [21150] = true, [21228] = true,
 }
@@ -3437,6 +3447,7 @@ end
 -- spot isn't the bobber's, so an open-water fish caught beside
 -- wreckage must not re-type it to an unrelated school
 local function PoolOfClass(nd, cls, items)
+	local RETYPE_YD = Tuning("merge.retype")
 	local best, bd, bm
 	for _, r in ipairs(PoolRows(nd.c)) do
 		if r.name ~= nd.name and PoolClass(r.name) == cls then
@@ -3455,6 +3466,8 @@ local function PoolOfClass(nd, cls, items)
 end
 
 local function RetypePool(nd, items, pool)
+	local RETYPE_YD = Tuning("merge.retype")
+	local RETYPE_STREAK = Tuning("merge.retypeStreak")
 	if not (nd and nd.n and nd.w) then return end
 	-- the merge just re-stamped the nearest row's name; a node the
 	-- catches already typed keeps its decided type — but only while
