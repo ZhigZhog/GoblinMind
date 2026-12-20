@@ -222,10 +222,11 @@ local modSeq = 0
 local tabRev = 0
 local hosts = {}
 local pending = {}
+local draining = {}
 
 local function DispatchHost(kind, item)
 	local h = hosts[kind]
-	if h then
+	if h and not draining[kind] then
 		h(item)
 	else
 		local q = pending[kind]
@@ -258,13 +259,25 @@ function M.AttachHost(kind, fn)
 	assert(type(kind) == "string" and type(fn) == "function",
 		"GM.Module.AttachHost needs (kind, fn)")
 	hosts[kind] = fn
+	if draining[kind] then return end
 	local q = pending[kind]
-	if q then
+	if not q or #q == 0 then
 		pending[kind] = nil
-		for _, item in ipairs(q) do
-			fn(item)
-		end
+		return
 	end
+	draining[kind] = true
+	while q and #q > 0 do
+		local item = table.remove(q, 1)
+		local ok, err = pcall(hosts[kind], item)
+		if not ok then
+			if #q == 0 then pending[kind] = nil end
+			draining[kind] = nil
+			error(err, 0)
+		end
+		q = pending[kind]
+	end
+	pending[kind] = nil
+	draining[kind] = nil
 end
 
 function M.PendingCount(kind)
@@ -326,9 +339,9 @@ function M.Register(spec)
 	if type(spec.tooltips) == "function" then
 		DispatchHost("tooltips", { id = id, fn = spec.tooltips })
 	elseif type(spec.tooltips) == "table" then
-		for _, fn in ipairs(spec.tooltips) do
+		for i, fn in ipairs(spec.tooltips) do
 			if type(fn) == "function" then
-				DispatchHost("tooltips", { id = id, fn = fn })
+				DispatchHost("tooltips", { id = id .. "#" .. i, fn = fn })
 			end
 		end
 	end
