@@ -194,7 +194,9 @@ jobs:
           fails = "${{ steps.logs.outputs.fails }}"
           prompt = (
               f"CI gates failed on PR #{pr} (branch `{head}`) in {repo}. "
-              f"Failing jobs: {fails}. Check out that branch, run the "
+              f"Failing jobs: {fails}. First read AGENTS.md — the "
+              f"'Session contract' section is your operational brief. "
+              f"Check out that branch, run the "
               f"brain test battery (`python brain/test_*.py` — needs "
               f"`pip install lupa`), find what the PR broke, fix it, and "
               f"push to the same branch. If a failure reproduces on main "

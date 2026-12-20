@@ -100,6 +100,9 @@ jobs:
           prompt = (
               f"GitHub issue #{num} in {repo}: {title}\n\n{body}\n\n"
               f"Issue URL: {url}\n\n"
+              "First read AGENTS.md — the 'Session contract' section at "
+              "the top is your operational brief (gates, repro commands, "
+              "working rules).\n\n"
               "Spec first: read the issue and the relevant code, and if "
               "the approach has real forks or touches shared seams, post "
               "your plan and wait for confirmation before implementing. "
