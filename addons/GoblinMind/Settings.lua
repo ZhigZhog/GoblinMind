@@ -1292,8 +1292,16 @@ function S.Toggle()
 	if ui.frame:IsShown() then ui.frame:Hide() else S.Show() end
 end
 
-GM.View.Register("settings", {
-	Show = S.Show, Hide = S.Hide, Toggle = S.Toggle,
-	Data = Data,
-	Refresh = S.Refresh,
-	IsShown = function() return ui and ui.frame and ui.frame:IsShown() end })
+GM.Module.Register({
+	id = "settings", label = "SETTINGS", short = "SET", order = 110,
+	hint = "Adjust GoblinMind preferences.",
+	view = {
+		Show = S.Show, Hide = S.Hide, Toggle = S.Toggle,
+		Data = Data,
+		Refresh = S.Refresh,
+		IsShown = function() return ui and ui.frame and ui.frame:IsShown() end,
+	},
+	commands = {
+		{ { "sett", "options" }, function() GM.View.Toggle("settings") end, true },
+	},
+})

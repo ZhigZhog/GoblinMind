@@ -669,8 +669,16 @@ function OU.OpenGroup(path, opType)
 	GM.Dashboard.Switch("ops")
 end
 
-GM.View.Register("ops", {
-	Show = OU.Show, Hide = OU.Hide, Toggle = OU.Toggle,
-	Data = Data,
-	Refresh = OU.Refresh,
-	IsShown = function() return ui and ui.frame and ui.frame:IsShown() end })
+GM.Module.Register({
+	id = "ops", label = "OPS", short = "OPS", order = 40,
+	hint = "Configure shopping, auctioning and other operations.",
+	view = {
+		Show = OU.Show, Hide = OU.Hide, Toggle = OU.Toggle,
+		Data = Data,
+		Refresh = OU.Refresh,
+		IsShown = function() return ui and ui.frame and ui.frame:IsShown() end,
+	},
+	commands = {
+		{ { "ops", "operations" }, function() GM.View.Toggle("ops") end, true },
+	},
+})

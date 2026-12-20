@@ -190,3 +190,213 @@ end
 function V.Off(key, event)
 	if subs and subs[event] then subs[event][key] = nil end
 end
+
+-- ================================================================
+-- GM.Module — module registration contract built on GM.View.
+--
+-- Packages register views, tabs, slash commands, options, tooltip
+-- providers, locale strings, and init hooks through one entry point:
+--   GM.Module.Register({
+--     id = "ah", label = "AUCTIONS", short = "AUCT", hint = "...",
+--     icon = nil, order = 90, tab = nil, -- tab=false suppresses tab
+--     class = "exclusive",               -- ViewMgr class
+--     view = { Show=..., Hide=..., Toggle=..., Refresh=..., IsShown=... },
+--     commands = { { names, fn, opts }, ... },
+--     options = { page = "general", fields = { ... } },
+--     tooltips = providerFn,             -- fn(builder, itemID, stack)
+--     locale = { ["key"] = "text", ... },
+--     init = fn,
+--   })
+--
+-- Extension hosts (cmd, options, tooltips, locale, init) attach via
+-- GM.Module.AttachHost(kind, handler). Any registration arriving
+-- before its host attaches queues per-kind and replays in order.
+-- ================================================================
+
+GM.Module = {}
+local M = GM.Module
+
+local modules = {}
+local modOrder = {}
+local modSeq = 0
+local tabRev = 0
+local hosts = {}
+local pending = {}
+
+local function DispatchHost(kind, item)
+	local h = hosts[kind]
+	if h then
+		h(item)
+	else
+		local q = pending[kind]
+		if not q then
+			q = {}
+			pending[kind] = q
+		end
+		q[#q + 1] = item
+	end
+end
+
+local function StripGoblinPrefix(name)
+	if type(name) ~= "string" then return name end
+	local stripped = name:gsub("^/?[Gg][Oo][Bb][Ll][Ii][Nn]%s+", "")
+	return stripped
+end
+
+local function NormalizeCmdNames(names)
+	if type(names) == "table" then
+		local out = {}
+		for i, n in ipairs(names) do
+			out[i] = StripGoblinPrefix(n)
+		end
+		return out
+	end
+	return StripGoblinPrefix(names)
+end
+
+function M.AttachHost(kind, fn)
+	assert(type(kind) == "string" and type(fn) == "function",
+		"GM.Module.AttachHost needs (kind, fn)")
+	hosts[kind] = fn
+	local q = pending[kind]
+	if q then
+		pending[kind] = nil
+		for _, item in ipairs(q) do
+			fn(item)
+		end
+	end
+end
+
+function M.PendingCount(kind)
+	local q = pending[kind]
+	return q and #q or 0
+end
+
+function M.Register(spec)
+	assert(type(spec) == "table" and type(spec.id) == "string" and spec.id ~= "",
+		"GM.Module.Register needs { id = string }")
+	local id = spec.id
+	local prev = modules[id]
+	if not prev then
+		modSeq = modSeq + 1
+		modOrder[#modOrder + 1] = id
+		spec._seq = modSeq
+	else
+		spec._seq = prev._seq
+	end
+	modules[id] = spec
+	if spec.label and spec.tab ~= false then
+		tabRev = tabRev + 1
+	end
+
+	if type(spec.view) == "table" then
+		local vdef = {}
+		for k, v in pairs(spec.view) do vdef[k] = v end
+		if spec.class then vdef.class = spec.class end
+		V.Register(id, vdef)
+	end
+
+	if type(spec.commands) == "table" then
+		for _, c in ipairs(spec.commands) do
+			if type(c) == "table" and c[1] and type(c[2]) == "function" then
+				DispatchHost("cmd", {
+					id = id,
+					names = NormalizeCmdNames(c[1]),
+					fn = c[2],
+					opts = c[3],
+				})
+			end
+		end
+	end
+
+	if type(spec.options) == "table" then
+		local page = spec.options.page or "general"
+		local fields = spec.options.fields or spec.options
+		for _, f in ipairs(fields) do
+			if type(f) == "table" and f.label and f.kind then
+				DispatchHost("options", {
+					id = id,
+					page = f.page or page,
+					def = f,
+				})
+			end
+		end
+	end
+
+	if type(spec.tooltips) == "function" then
+		DispatchHost("tooltips", { id = id, fn = spec.tooltips })
+	elseif type(spec.tooltips) == "table" then
+		for _, fn in ipairs(spec.tooltips) do
+			if type(fn) == "function" then
+				DispatchHost("tooltips", { id = id, fn = fn })
+			end
+		end
+	end
+
+	if type(spec.locale) == "table" then
+		DispatchHost("locale", {
+			id = id,
+			strings = spec.locale,
+			locale = spec.localeId or "enUS",
+		})
+	end
+
+	if type(spec.init) == "function" then
+		DispatchHost("init", { id = id, fn = spec.init })
+	end
+
+	return spec
+end
+
+function M.Get(id)
+	return modules[id]
+end
+
+function M.List()
+	local out = {}
+	for i, id in ipairs(modOrder) do out[i] = id end
+	return out
+end
+
+function M.TabRev()
+	return tabRev
+end
+
+function M.Tabs()
+	local out = {}
+	for _, id in ipairs(modOrder) do
+		local s = modules[id]
+		if s and s.label and s.tab ~= false then
+			out[#out + 1] = {
+				key = id,
+				id = id,
+				label = s.label,
+				short = s.short or s.label,
+				hint = s.hint,
+				icon = s.icon,
+				order = s.order or (100 + (s._seq or 0)),
+				_seq = s._seq or 0,
+			}
+		end
+	end
+	table.sort(out, function(a, b)
+		if a.order ~= b.order then return a.order < b.order end
+		return a._seq < b._seq
+	end)
+	return out
+end
+
+-- Auto-attach hosts that loaded earlier in the .toc; hosts loading
+-- later (Tooltip.lua, Core ADDON_LOADED init) call AttachHost themselves.
+if GM.Cmd then
+	M.AttachHost("cmd", function(c) GM.Cmd(c.names, c.fn, c.opts) end)
+end
+if GM.Options and GM.Options.Register then
+	M.AttachHost("options", function(o) GM.Options.Register(o.page, o.def) end)
+end
+if GM.RegisterLocale then
+	M.AttachHost("locale", function(l) GM.RegisterLocale(l.strings, l.locale) end)
+end
+if GM.Tooltip and GM.Tooltip.RegisterProvider then
+	M.AttachHost("tooltips", function(t) GM.Tooltip.RegisterProvider(t.id, t.fn) end)
+end

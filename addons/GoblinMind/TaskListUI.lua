@@ -246,26 +246,36 @@ function TU.Toggle()
 	if ui.frame:IsShown() then ui.frame:Hide() else TU.Show() end
 end
 
-GM.View.Register("tasks", { class = "contextual",
-	Show = TU.Show, Hide = TU.Hide, Toggle = TU.Toggle,
-	Data = Tasks,
-	Refresh = TU.Refresh, IsShown = TU.IsOpen })
+GM.Module.Register({
+	id = "tasks", class = "contextual",
+	view = {
+		Show = TU.Show, Hide = TU.Hide, Toggle = TU.Toggle,
+		Data = Tasks,
+		Refresh = TU.Refresh, IsShown = TU.IsOpen,
+	},
+	commands = {
+		{ "tasks", function() GM.View.Toggle("tasks") end, true },
+	},
+	options = {
+		page = "general",
+		fields = {
+			{
+				label = "Task list window", kind = "bool", col = 2, order = 6,
+				get = function()
+					return GM.View.IsShown("tasks") and true or false
+				end,
+				set = function(v)
+					if v ~= (GM.View.IsShown("tasks") and true or false) then
+						GM.View.Toggle("tasks")
+					end
+				end,
+			},
+		},
+	},
+})
 
 if GM.OnItemInfoLoaded then
 	GM.OnItemInfoLoaded(function()
 		if TU.IsOpen() then TU.Refresh() end
 	end)
 end
-
--- ============ options ============
-GM.Options.Register("general", {
-	label = "Task list window", kind = "bool", col = 2, order = 6,
-	get = function()
-		return GM.View.IsShown("tasks") and true or false
-	end,
-	set = function(v)
-		if v ~= (GM.View.IsShown("tasks") and true or false) then
-			GM.View.Toggle("tasks")
-		end
-	end,
-})

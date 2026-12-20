@@ -410,6 +410,13 @@ if GM.OnItemInfoLoaded then
 	end)
 end
 
-GM.View.Register("sniper", { class = "contextual",
-	Show = SU.Show, Hide = SU.Hide, Toggle = SU.Toggle,
-	Refresh = SU.Refresh, IsShown = SU.IsOpen })
+GM.Module.Register({
+	id = "sniper", class = "contextual",
+	view = {
+		Show = SU.Show, Hide = SU.Hide, Toggle = SU.Toggle,
+		Refresh = SU.Refresh, IsShown = SU.IsOpen,
+	},
+	commands = {
+		{ "snip", function() GM.View.Toggle("sniper") end, true },
+	},
+})

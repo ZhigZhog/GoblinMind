@@ -1430,10 +1430,15 @@ function UI.Prewarm()
 	end)
 end
 
-GM.View.Register("gather", {
-	Show = UI.Show, Hide = UI.Hide, Toggle = UI.Toggle,
-	Data = Data,
-	Refresh = UI.Refresh, IsShown = UI.IsShown })
+GM.Module.Register({
+	id = "gather", label = "GATHER", short = "GTHR", order = 80,
+	hint = "Browse resources and build gathering routes.",
+	view = {
+		Show = UI.Show, Hide = UI.Hide, Toggle = UI.Toggle,
+		Data = Data,
+		Refresh = UI.Refresh, IsShown = UI.IsShown,
+	},
+})
 
 if GM.OnItemInfoLoaded then
 	GM.OnItemInfoLoaded(function()

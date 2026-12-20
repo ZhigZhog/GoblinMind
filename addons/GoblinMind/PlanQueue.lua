@@ -2738,39 +2738,46 @@ end)
 -- PQ.* at CALL time, not registration — MarketUI wraps
 -- GM.PlanQueue.Refresh after load to co-repaint its pane, and a
 -- captured reference would bypass the hook
-GM.View.Register("planner", { class = "pinned",
-	Show = function(...) return PQ.Show(...) end,
-	Hide = function(...) return PQ.Hide(...) end,
-	Toggle = function(...) return PQ.Toggle(...) end,
-	Data = function(...) return Data(...) end,
-	Refresh = function(...) return PQ.Refresh(...) end,
-	IsShown = function(...) return PQ.IsShown(...) end })
-
--- ============ options ============
--- the solve's three knobs — the plan window owns the tuning that
--- shapes its own steps (Reset reads the same prefs for its signal)
-GM.Options.Register("general", {
-	label = "Risk budget (% of gold)", kind = "num", order = 1,
-	get = function()
-		return floor((GM.Model.Pref("riskBudget") or 0) * 100 + 0.5)
-	end,
-	set = function(v)
-		GM.Model.SetPref("riskBudget", max(0, min(1, v / 100)))
-	end,
-})
-GM.Options.Register("general", {
-	label = "Min profit margin (%)", kind = "num", order = 2,
-	get = function()
-		return floor((GM.Model.Pref("minProfitMargin") or 0) * 100 + 0.5)
-	end,
-	set = function(v)
-		GM.Model.SetPref("minProfitMargin", max(0, v / 100))
-	end,
-})
-GM.Options.Register("general", {
-	label = "Max days to clear", kind = "num", order = 3,
-	get = function() return GM.Model.Pref("maxDaysToClear") or "" end,
-	set = function(v)
-		GM.Model.SetPref("maxDaysToClear", max(1, floor(v)))
-	end,
+GM.Module.Register({
+	id = "planner", class = "pinned",
+	view = {
+		Show = function(...) return PQ.Show(...) end,
+		Hide = function(...) return PQ.Hide(...) end,
+		Toggle = function(...) return PQ.Toggle(...) end,
+		Data = function(...) return Data(...) end,
+		Refresh = function(...) return PQ.Refresh(...) end,
+		IsShown = function(...) return PQ.IsShown(...) end,
+	},
+	-- the solve's three knobs — the plan window owns the tuning that
+	-- shapes its own steps (Reset reads the same prefs for its signal)
+	options = {
+		page = "general",
+		fields = {
+			{
+				label = "Risk budget (% of gold)", kind = "num", order = 1,
+				get = function()
+					return floor((GM.Model.Pref("riskBudget") or 0) * 100 + 0.5)
+				end,
+				set = function(v)
+					GM.Model.SetPref("riskBudget", max(0, min(1, v / 100)))
+				end,
+			},
+			{
+				label = "Min profit margin (%)", kind = "num", order = 2,
+				get = function()
+					return floor((GM.Model.Pref("minProfitMargin") or 0) * 100 + 0.5)
+				end,
+				set = function(v)
+					GM.Model.SetPref("minProfitMargin", max(0, v / 100))
+				end,
+			},
+			{
+				label = "Max days to clear", kind = "num", order = 3,
+				get = function() return GM.Model.Pref("maxDaysToClear") or "" end,
+				set = function(v)
+					GM.Model.SetPref("maxDaysToClear", max(1, floor(v)))
+				end,
+			},
+		},
+	},
 })

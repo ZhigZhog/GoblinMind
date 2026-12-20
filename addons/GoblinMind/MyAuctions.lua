@@ -550,9 +550,18 @@ function GM.Inventory.RefreshBids(...)
 	if ui and ui.frame:IsShown() then MA.Refresh() end
 end
 
-GM.View.Register("auctions", { class = "peer",
-	events = { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED" },
-	Show = MA.Show, Hide = MA.Hide, Toggle = MA.Toggle,
-	Data = Data,
-	Refresh = MA.Refresh,
-	IsShown = function() return ui and ui.frame and ui.frame:IsShown() end })
+GM.Module.Register({
+	id = "auctions", label = "AUCTIONS", short = "AUCT", order = 90,
+	hint = "Review listings, bids and bag posting decisions.",
+	class = "peer",
+	view = {
+		events = { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED" },
+		Show = MA.Show, Hide = MA.Hide, Toggle = MA.Toggle,
+		Data = Data,
+		Refresh = MA.Refresh,
+		IsShown = function() return ui and ui.frame and ui.frame:IsShown() end,
+	},
+	commands = {
+		{ { "auctions", "myauctions" }, function() GM.View.Toggle("auctions") end, true },
+	},
+})

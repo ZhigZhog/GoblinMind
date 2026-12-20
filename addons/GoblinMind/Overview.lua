@@ -1558,15 +1558,23 @@ if GM.Ledger and GM.Ledger.OnMoney then
 	end)
 end
 
-GM.View.Register("overview", {
-	Show = OV.Show, Hide = OV.Hide, Toggle = OV.Toggle,
-	Data = Data,
-	Refresh = OV.Refresh,
-	-- the wealth header is ledger-backed: money/chat deltas settle
-	-- rcbl, bag/inbox/owned changes move stock+posted — repaint on
-	-- all of them so "incoming" drops the moment proceeds collect
-	-- (money events arrive via GM.Ledger.OnMoney above)
-	events = { "CHAT_MSG_MONEY", "BAG_UPDATE",
-		"MAIL_INBOX_UPDATE", "OWNED_AUCTIONS_UPDATED" },
-	evDelay = 0.3,
-	IsShown = function() return ui and ui.frame and ui.frame:IsShown() end })
+GM.Module.Register({
+	id = "overview", label = "LEDGER", short = "LDGR", order = 60,
+	hint = "Review wealth, accounts and transactions.",
+	view = {
+		Show = OV.Show, Hide = OV.Hide, Toggle = OV.Toggle,
+		Data = Data,
+		Refresh = OV.Refresh,
+		-- the wealth header is ledger-backed: money/chat deltas settle
+		-- rcbl, bag/inbox/owned changes move stock+posted — repaint on
+		-- all of them so "incoming" drops the moment proceeds collect
+		-- (money events arrive via GM.Ledger.OnMoney above)
+		events = { "CHAT_MSG_MONEY", "BAG_UPDATE",
+			"MAIL_INBOX_UPDATE", "OWNED_AUCTIONS_UPDATED" },
+		evDelay = 0.3,
+		IsShown = function() return ui and ui.frame and ui.frame:IsShown() end,
+	},
+	commands = {
+		{ { "ledger", "overview" }, function() GM.View.Toggle("overview") end, true },
+	},
+})

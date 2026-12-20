@@ -269,8 +269,17 @@ if GM.OnItemInfoLoaded then
 	end)
 end
 
-GM.View.Register("destroy", { class = "peer",
-	Show = DU.Show, Hide = DU.Hide, Toggle = DU.Toggle,
-	Data = Data,
-	Refresh = DU.Refresh,
-	IsShown = function() return ui and ui.frame and ui.frame:IsShown() end })
+GM.Module.Register({
+	id = "destroy", label = "DESTROY", short = "DSTR", order = 100,
+	hint = "Compare the value of materials from destroying items.",
+	class = "peer",
+	view = {
+		Show = DU.Show, Hide = DU.Hide, Toggle = DU.Toggle,
+		Data = Data,
+		Refresh = DU.Refresh,
+		IsShown = function() return ui and ui.frame and ui.frame:IsShown() end,
+	},
+	commands = {
+		{ "destroy", function() GM.View.Toggle("destroy") end, true },
+	},
+})

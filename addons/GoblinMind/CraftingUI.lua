@@ -2005,20 +2005,32 @@ function CU.Toggle()
 	else CU.Show() end
 end
 
-GM.View.Register("crafting", { class = "peer",
-	events = { "BAG_UPDATE" }, evDelay = 0.3,
-	Show = CU.Show, Hide = CU.Hide, Toggle = CU.Toggle,
-	Data = Data,
-	Refresh = CU.Refresh,
-	IsShown = function() return ui and ui.frame and ui.frame:IsShown() end })
-
--- ============ options ============
-GM.Options.Register("general", {
-	label = "Hide unlearned recipes", kind = "bool", order = 8,
-	get = function()
-		return GM.Model.Pref("hideUnlearned") and true or false
-	end,
-	set = function(v)
-		GM.Model.SetPref("hideUnlearned", v and true or nil)
-	end,
+GM.Module.Register({
+	id = "crafting", label = "CRAFT", short = "CRFT", order = 50,
+	hint = "Browse recipes, check materials and queue crafts.",
+	class = "peer",
+	view = {
+		events = { "BAG_UPDATE" }, evDelay = 0.3,
+		Show = CU.Show, Hide = CU.Hide, Toggle = CU.Toggle,
+		Data = Data,
+		Refresh = CU.Refresh,
+		IsShown = function() return ui and ui.frame and ui.frame:IsShown() end,
+	},
+	commands = {
+		{ "crafts", function() GM.View.Toggle("crafting") end, true },
+	},
+	options = {
+		page = "general",
+		fields = {
+			{
+				label = "Hide unlearned recipes", kind = "bool", order = 8,
+				get = function()
+					return GM.Model.Pref("hideUnlearned") and true or false
+				end,
+				set = function(v)
+					GM.Model.SetPref("hideUnlearned", v and true or nil)
+				end,
+			},
+		},
+	},
 })

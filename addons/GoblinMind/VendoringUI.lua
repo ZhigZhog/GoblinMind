@@ -706,10 +706,14 @@ end)
 -- peer-class: the vendor window rides with the auctions/crafting/
 -- destroy group — it survives switches between peers and clears
 -- when a non-peer tab wins
-GM.View.Register("vendor", { class = "peer",
-	events = { "BAG_UPDATE", "MERCHANT_UPDATE",
-		"BUYBACK_UPDATE" },
-	Show = VU.Show, Hide = VU.Hide, Toggle = VU.Toggle,
-	Data = Data,
-	Refresh = VU.Refresh,
-	IsShown = function() return ui and ui.frame and ui.frame:IsShown() end })
+GM.Module.Register({
+	id = "vendor", class = "peer",
+	view = {
+		events = { "BAG_UPDATE", "MERCHANT_UPDATE",
+			"BUYBACK_UPDATE" },
+		Show = VU.Show, Hide = VU.Hide, Toggle = VU.Toggle,
+		Data = Data,
+		Refresh = VU.Refresh,
+		IsShown = function() return ui and ui.frame and ui.frame:IsShown() end,
+	},
+})

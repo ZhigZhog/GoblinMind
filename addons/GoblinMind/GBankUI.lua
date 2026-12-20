@@ -424,10 +424,17 @@ f:SetScript("OnUpdate", function(_, e)
 	end
 end)
 
-GM.View.Register("gbank", { class = "contextual",
-	events = { "BAG_UPDATE", "GUILDBANKBAGSLOTS_CHANGED",
-		"GUILDBANKTAB_CHANGED", "GUILDBANK_UPDATE_TABS" },
-	Show = GU.Show, Hide = GU.Hide, Toggle = GU.Toggle,
-	Data = Data,
-	Refresh = GU.Refresh,
-	IsShown = function() return ui and ui.frame and ui.frame:IsShown() end })
+GM.Module.Register({
+	id = "gbank", class = "contextual",
+	view = {
+		events = { "BAG_UPDATE", "GUILDBANKBAGSLOTS_CHANGED",
+			"GUILDBANKTAB_CHANGED", "GUILDBANK_UPDATE_TABS" },
+		Show = GU.Show, Hide = GU.Hide, Toggle = GU.Toggle,
+		Data = Data,
+		Refresh = GU.Refresh,
+		IsShown = function() return ui and ui.frame and ui.frame:IsShown() end,
+	},
+	commands = {
+		{ "gbank", function() GM.View.Toggle("gbank") end, true },
+	},
+})

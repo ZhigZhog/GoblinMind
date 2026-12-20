@@ -289,11 +289,18 @@ f:SetScript("OnEvent", function(_, e)
 	end
 end)
 
-GM.View.Register("bank", { class = "contextual",
-	events = { "BAG_UPDATE", "PLAYERBANKSLOTS_CHANGED",
-		"PLAYERBANKBAGSLOTS_CHANGED",
-		"PLAYERREAGENTBANKSLOTS_CHANGED" },
-	Show = BU.Show, Hide = BU.Hide, Toggle = BU.Toggle,
-	Data = Data,
-	Refresh = BU.Refresh,
-	IsShown = function() return ui and ui.frame and ui.frame:IsShown() end })
+GM.Module.Register({
+	id = "bank", class = "contextual",
+	view = {
+		events = { "BAG_UPDATE", "PLAYERBANKSLOTS_CHANGED",
+			"PLAYERBANKBAGSLOTS_CHANGED",
+			"PLAYERREAGENTBANKSLOTS_CHANGED" },
+		Show = BU.Show, Hide = BU.Hide, Toggle = BU.Toggle,
+		Data = Data,
+		Refresh = BU.Refresh,
+		IsShown = function() return ui and ui.frame and ui.frame:IsShown() end,
+	},
+	commands = {
+		{ "bank", function() GM.View.Toggle("bank") end, true },
+	},
+})

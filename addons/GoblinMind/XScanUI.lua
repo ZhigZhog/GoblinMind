@@ -276,27 +276,37 @@ if GM.Ledger and GM.Ledger.OnMoney then
 	end)
 end
 
-GM.View.Register("xscan", { class = "peer",
-	Show = XU.Show, Hide = XU.Hide, Toggle = XU.Toggle,
-	Refresh = XU.Refresh,
-	IsShown = function() return ui and ui.frame:IsShown() end })
-
--- ============ options ============
-GM.Options.Register("general", {
-	label = "Neutral AH (Blackwater)", kind = "bool", order = 9,
-	-- default ON; off stores explicit false, on clears the key —
-	-- can't be "v and nil or false": that idiom always yields false
-	get = function() return GM.Model.Pref("neutralAH") ~= false end,
-	set = function(v)
-		if v then GM.Model.SetPref("neutralAH", nil)
-		else GM.Model.SetPref("neutralAH", false) end
-		-- the whole second-market side repaints — spread rows,
-		-- sibling reads, verdicts all hang off it
-		if GM.XScanUI and GM.XScanUI.Refresh then
-			GM.XScanUI.Refresh()
-		end
-		if GM.PlanQueue and GM.PlanQueue.Refresh then
-			GM.PlanQueue.Refresh()
-		end
-	end,
+GM.Module.Register({
+	id = "xscan", class = "peer",
+	view = {
+		Show = XU.Show, Hide = XU.Hide, Toggle = XU.Toggle,
+		Refresh = XU.Refresh,
+		IsShown = function() return ui and ui.frame:IsShown() end,
+	},
+	commands = {
+		{ { "xscan", "arb" }, function() GM.View.Toggle("xscan") end, true },
+	},
+	options = {
+		page = "general",
+		fields = {
+			{
+				label = "Neutral AH (Blackwater)", kind = "bool", order = 9,
+				-- default ON; off stores explicit false, on clears the key —
+				-- can't be "v and nil or false": that idiom always yields false
+				get = function() return GM.Model.Pref("neutralAH") ~= false end,
+				set = function(v)
+					if v then GM.Model.SetPref("neutralAH", nil)
+					else GM.Model.SetPref("neutralAH", false) end
+					-- the whole second-market side repaints — spread rows,
+					-- sibling reads, verdicts all hang off it
+					if GM.XScanUI and GM.XScanUI.Refresh then
+						GM.XScanUI.Refresh()
+					end
+					if GM.PlanQueue and GM.PlanQueue.Refresh then
+						GM.PlanQueue.Refresh()
+					end
+				end,
+			},
+		},
+	},
 })
