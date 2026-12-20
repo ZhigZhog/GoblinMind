@@ -789,7 +789,7 @@ class ModuleRegistryTest(unittest.TestCase):
                     else:
                         for mod in ("Core/ViewMgr", "Craft/module"):
                             load_file(lua, mod)
-                        assert lua.eval('GM.Module.PendingCount("options")') == 4
+                        assert lua.eval('GM.Module.PendingCount("options")') == 6
                         load_file(lua, "Core/Model")
                     for mod in ("System/Settings", "System/module"):
                         load_file(lua, mod)
@@ -798,7 +798,7 @@ class ModuleRegistryTest(unittest.TestCase):
                     local O = GM.Options
                     local defs = O.For("tuning")
                     local orange, yellow, green = defs[1].key, defs[2].key, defs[3].key
-                    assert(#defs == 3 and orange == "craft.bandWeight.orange")
+                    assert(#defs == 5 and orange == "craft.bandWeight.orange")
                     assert(yellow == "craft.bandWeight.yellow" and green == "craft.bandWeight.green")
                     assert(O.TuningValue(orange) == 1.25 and O.TuningValue(yellow) == 1
                         and O.TuningValue(green) == 0.5 and next(GM.db) == nil)
@@ -808,23 +808,29 @@ class ModuleRegistryTest(unittest.TestCase):
                         min = 0, max = 1, default = math.huge,
                     }))
                     O.RegisterTuning("pkg:craft", defs[1])
-                    assert(#defs == 3 and defs[1].key == orange)
+                    assert(#defs == 5 and defs[1].key == orange)
                     GM.Model.SetPref("tuning." .. orange, "bad")
                     assert(O.TuningValue(orange) == 1.25)
                     O.SetTuningValue(orange, math.huge)
                     assert(GM.Model.Pref("tuning." .. orange) == "bad")
 
-                    local labels, fields = {}, {}
+                    local labels, fields, hints = {}, {}, {}
                     local function widget()
                         return {
                             SetPoint = function() end,
+                            SetJustifyH = function() end,
+                            SetWordWrap = function(self, wrap) self.wrap = wrap end,
                             ClearFocus = function() end,
                             SetText = function(self, text) self.text = text end,
                             GetText = function(self) return self.text end,
                         }
                     end
                     GM.L = function(key) return key end
-                    GM.MakeFontString = widget
+                    GM.MakeFontString = function(_, _, size)
+                        local fs = widget()
+                        if size == 9 then hints[#hints + 1] = fs end
+                        return fs
+                    end
                     GM.Widgets.Panel = widget
                     GM.Widgets.FieldLabel = function(_, label) labels[#labels + 1] = label end
                     GM.Widgets.BindCommit = function(edit, commit) edit.commit = commit end
@@ -843,7 +849,7 @@ class ModuleRegistryTest(unittest.TestCase):
                     end
                     assert(tab and tab.label == "TUNING")
                     local rows = tab.build(widget(), { StackPanel = function() end })
-                    assert(#rows == 3 and #fields == 4 and labels[1] == "Orange rank weight")
+                    assert(#rows == 5 and #fields == 6 and labels[1] == "Orange rank weight")
                     assert(rows[1].edit:GetText() == "1.25")
                     rows[1].edit:SetText("99")
                     rows[1].edit:commit()
@@ -855,9 +861,56 @@ class ModuleRegistryTest(unittest.TestCase):
                     tab.refresh(rows, { tuning = {
                         [orange] = O.TuningValue(orange), [yellow] = O.TuningValue(yellow),
                         [green] = O.TuningValue(green),
+                        [defs[4].key] = O.TuningValue(defs[4].key),
+                        [defs[5].key] = O.TuningValue(defs[5].key),
                     } })
                     assert(rows[3].edit:GetText() == "1.5")
+                    assert(hints[1]:GetText() == "0.01–5 (default 1.25)" and hints[1].wrap == false)
+                    O.RegisterTuning("pkg:extra", {
+                        key = "extra.range", label = "Extra", group = "Other",
+                        min = -1e-8, max = 1e15, default = 1e6,
+                    })
+                    tab.build(widget(), { StackPanel = function() end })
+                    local hint = hints[#hints]
+                    assert(hint:GetText() == "-0.00000001–1000000000000000 (default 1000000)")
+                    assert(hint.wrap == false)
                     """)
+
+    def test_tuning_sweep_options_are_localized_and_drive_pricing(self):
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                lua = runtime.LuaRuntime()
+                lua.execute(STUB)
+                lua.execute("""
+                    GetItemInfo = function(id)
+                        return nil, nil, 0, nil, nil, nil, nil, nil, nil, nil,
+                            id == 100 and 1200000 or 1500
+                    end
+                """)
+                for mod in ("Core/Model", "Core/GoblinUIHost", "Core/ViewMgr", "AH/module",
+                            "Craft/module", "Gather/module", "Model/Pricing"):
+                    load_file(lua, mod)
+                lua.execute(r"""
+                GM.db = {}
+                local O = GM.Options
+                local defs = O.For("tuning")
+                local groups = {}
+                for _, def in ipairs(defs) do
+                    assert(O.TuningValue(def.key) == def.default, def.key)
+                    groups[def.group] = true
+                end
+                local n = 0
+                for _ in pairs(groups) do n = n + 1 end
+                assert(#defs == 57 and n == 7)
+                assert(GM.VendorSellPrice(99) == 1500)
+                O.SetTuningValue("ah.pricing.vendorReject", 1500)
+                assert(GM.VendorSellPrice(99) == nil)
+                O.SetTuningValue("ah.pricing.vendorReject", 1501)
+                assert(GM.VendorSellPrice(99) == 1500)
+                O.SetTuningValue("ah.pricing.vendorReject", 10000000)
+                assert(O.TuningValue("ah.pricing.vendorReject") == 1000000)
+                assert(GM.VendorSellPrice(100) == nil)
+                """)
 
     def test_options_tab_registry_ordering(self):
         """P2: GM.Options.RegisterTab orders package-contributed Settings tabs."""
@@ -926,7 +979,7 @@ class ModuleRegistryTest(unittest.TestCase):
                 assert(_registeredEnUS["SUBTREE"] == "SUBTREE")
                 -- Restored Settings tab-ID keys must stay explicitly registered in enUS
                 for _, k in ipairs({ "chars", "gather", "general", "profile", "ticker", "tooltips",
-                        "tuning", "TUNING", "%g–%g (default %g)", "Crafting — Profession leveling",
+                        "tuning", "TUNING", "%s–%s (default %s)", "Crafting — Profession leveling",
                         "Orange rank weight", "Yellow rank weight", "Green rank weight" }) do
                     assert(_registeredEnUS[k] == k,
                         "expected enUS locale key to be registered: " .. k)

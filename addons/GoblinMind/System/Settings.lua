@@ -44,6 +44,17 @@ function S.RefreshTuningTab(rows, vm)
 	end
 end
 
+local function PlainNumber(value)
+	local text = tostring(value)
+	local sign, whole, frac, exponent = text:match("^([%-]?)(%d+)%.?(%d*)[eE]([%+%-]?%d+)$")
+	if not exponent then return text end
+	local digits = whole .. frac
+	local point = #whole + tonumber(exponent)
+	if point <= 0 then return sign .. "0." .. string.rep("0", -point) .. digits end
+	if point >= #digits then return sign .. digits .. string.rep("0", point - #digits) end
+	return sign .. digits:sub(1, point) .. "." .. digits:sub(point + 1)
+end
+
 function S.BuildTuningTab(parent, host)
 	local panel = W.Panel(parent, { w = 600, h = 150, title = "TUNING" })
 	local u = GM.ui
@@ -78,12 +89,16 @@ function S.BuildTuningTab(parent, host)
 		for _, def in ipairs(groups[name]) do
 			local key = def.key
 			local frame = AddRow(26)
-			W.FieldLabel(frame, GM.L(def.label), 4, 7, 260)
+			W.FieldLabel(frame, GM.L(def.label), 4, 7, 248)
 			local edit = EditBox(frame, 80)
-			edit:SetPoint("TOPRIGHT", -208, -4)
+			edit:SetPoint("TOPRIGHT", -218, -4)
 			local bounds = GM.MakeFontString(frame, GM.FONT, 9, "textDim")
 			bounds:SetPoint("LEFT", edit, "RIGHT", 9, 0)
-			bounds:SetText(format(GM.L("%g–%g (default %g)"), def.min, def.max, def.default))
+			bounds:SetPoint("RIGHT", frame, "RIGHT", -4, 0)
+			bounds:SetJustifyH("LEFT")
+			bounds:SetWordWrap(false)
+			bounds:SetText(format(GM.L("%s–%s (default %s)"),
+				PlainNumber(def.min), PlainNumber(def.max), PlainNumber(def.default)))
 			W.BindCommit(edit, function(self)
 				GM.Options.SetTuningValue(key, tonumber(self:GetText()))
 				self:ClearFocus()

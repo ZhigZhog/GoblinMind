@@ -15,22 +15,27 @@ local floor = math.floor
 I.marks = {}    -- bookKey -> { bait=?, steps=?, walls={seller=n}, wallHist={seller={...}} }
 I.suspects = nil -- seller -> { score, last, obs, scanB } (persisted in SV)
 
-local STEP_GAP = 1         -- exact-1c chains are the literal bot tell
-local STEP_PCT = 0.02      -- uniform micro-steps <=2% of price read as bot too
-local STEP_MIN = 3         -- chain length that reads as algorithmic
-local BAIT_DROP = 0.60     -- cheapest ask <= 60% of next = sniper bait
-local BAIT_MED = 0.45      -- …or <= 45% of the book's median ask
-local WALL_MIN = 4         -- same-seller lots + book share = a wall
-local WALL_SHARE = 0.35    --   (4 stray lots on a 75-lot book aren't a wall)
-local WALL_TOP = 6         -- …or dominance of the cheapest window chokes
-local WALL_TOP_MIN = 3     --   the reference: >=3 of the cheapest 6
-local SUSPECT_AT = 4       -- decayed score that marks a seller as a solver
-local SCORE_HALF = 259200  -- suspect score half-life (3d) — reputation fades
-local OBS_MIN = 2          -- distinct scans before a seller can be branded
-local OBS_BUCKET = 900     -- scans inside a 15m window = one observation
+local LEGACY_BUCKET = 900
 local WALL_EXPIRE = 604800 -- drop wall history unseen for 7d
 local itemRevision = 0
 local itemMarks = {}
+
+local function Tuning(key) return GM.Options.TuningValue("ah.intel." .. key) end
+
+local function Rules()
+	return {
+		stepGap = Tuning("stepGap"), stepPct = Tuning("stepPct"),
+		stepMin = Tuning("stepMin"), stepSellerShare = Tuning("stepSellerShare"),
+		baitDrop = Tuning("baitDrop"), baitMedian = Tuning("baitMedian"),
+		wallMin = Tuning("wallMin"), wallShare = Tuning("wallShare"),
+		wallTop = floor(Tuning("wallTop")), wallTopMin = Tuning("wallTopMin"),
+		wallTopShare = Tuning("wallTopShare"), wallHeldShare = Tuning("wallHeldShare"),
+		suspectAt = Tuning("suspectAt"), obsMin = Tuning("obsMin"),
+		halfLife = Tuning("suspectHalfLife"), bucketSize = floor(Tuning("obsBucket")),
+		baitPoints = Tuning("baitPoints"), stepPoints = Tuning("stepPoints"),
+		wallPoints = Tuning("wallPoints"),
+	}
+end
 
 local function Suspects()
 	GoblinMindHistory = GoblinMindHistory or {}
@@ -47,27 +52,35 @@ local function Walls()
 end
 
 -- lazy decay on read: the stored score is the accumulator, the
--- effective score fades at SCORE_HALF so reputation isn't permanent
-local function EffScore(e, now)
+-- effective score fades so reputation isn't permanent
+local function EffScore(e, now, halfLife)
 	if not e then return 0 end
 	local age = math.max(0, (now or time()) - (e.last or 0))
-	return (e.score or 0) * 0.5 ^ (age / SCORE_HALF)
+	return (e.score or 0) * 0.5 ^ (age / (halfLife or Tuning("suspectHalfLife")))
 end
 
--- scanB = observation bucket (floor(scanT / OBS_BUCKET)) — repeated
--- scans of the same evidence inside 15m count as ONE observation, so
--- per-item rescans can't inflate a seller toward the suspect line
-local function Bump(seller, pts, scanB, state)
+local function NewObservation(e, scanB, scanT, width, previousT)
+	local previous = e.scanB
+	local previousWidth = e.scanBW or LEGACY_BUCKET
+	if previous and previousWidth ~= width then
+		previous = floor((e.scanBT or previousT or previous * previousWidth) / width)
+	end
+	e.scanB = scanB
+	e.scanBW = width ~= LEGACY_BUCKET and width or nil
+	e.scanBT = width ~= LEGACY_BUCKET and scanT or nil
+	return previous ~= scanB
+end
+
+local function Bump(seller, pts, scanB, scanT, state)
 	if not seller or seller == "" then return end
 	local s = state.suspects
 	local e = s[seller]
 	if not e then e = { score = 0, obs = 0 } s[seller] = e end
-	e.score = EffScore(e, state.now) + pts -- decay in before adding keeps it honest
-	e.last = state.now
-	if e.scanB ~= scanB then
+	e.score = EffScore(e, state.now, state.rules.halfLife) + pts
+	if NewObservation(e, scanB, scanT, state.rules.bucketSize, e.last) then
 		e.obs = (e.obs or 0) + 1
-		e.scanB = scanB
 	end
+	e.last = state.now
 end
 
 function I.Score(seller)
@@ -75,9 +88,10 @@ function I.Score(seller)
 	return e and floor(EffScore(e) + 0.5) or 0
 end
 
-local function IsSuspect(e, now)
+local function IsSuspect(e, now, rules)
 	if not e then return false end
-	return EffScore(e, now) >= SUSPECT_AT and (e.obs or 0) >= OBS_MIN
+	return EffScore(e, now, rules and rules.halfLife) >= (rules and rules.suspectAt or Tuning("suspectAt"))
+		and (e.obs or 0) >= (rules and rules.obsMin or Tuning("obsMin"))
 end
 
 function I.IsSuspect(seller)
@@ -123,11 +137,10 @@ local function RecordWall(id, seller, l, n, scanT, scanB, state, checkpoint)
 			prev = prev + cnt
 			held = held + math.min(cnt, sig[fp] or 0)
 		end
-		e.replenished = prev > 0 and held / prev < 0.5 or nil
+		e.replenished = prev > 0 and held / prev < state.rules.wallHeldShare or nil
 	end
-	if e.scanB ~= scanB then
+	if NewObservation(e, scanB, scanT, state.rules.bucketSize, e.seen) then
 		e.scans = (e.scans or 0) + 1
-		e.scanB = scanB
 	end
 	e.seen, e.n, e.sig = scanT, n, sig
 	return e
@@ -140,18 +153,19 @@ end
 -- itemID granularity — the relist pattern is a seller's record
 -- across the whole item, not per suffix
 local function AnalyzeLadder(bk, l, scanT, state, checkpoint)
-	local scanB = floor(scanT / OBS_BUCKET)
+	local rules = state.rules
+	local scanB = floor(scanT / rules.bucketSize)
 	local id = GM.AH and GM.AH.BookID and GM.AH.BookID(bk) or bk
 	local m = {}
 	-- bait: a lone cheap lot far under the next ask OR the book's own
 	-- median — posted to drag snipers/solvers to a low reference
 	if #l >= 2 and not l[1].own and l[2].unit > 0 then
 		local med = l[math.ceil(#l / 2)].unit
-		if l[1].unit <= l[2].unit * BAIT_DROP
-			or l[1].unit <= med * BAIT_MED then
+		if l[1].unit <= l[2].unit * rules.baitDrop
+			or l[1].unit <= med * rules.baitMedian then
 			l[1].bait = true
 			m.bait = true
-			Bump(l[1].seller, 2, scanB, state)
+			Bump(l[1].seller, rules.baitPoints, scanB, scanT, state)
 		end
 	end
 	-- step chains: long runs of asks 1c apart (or a uniform micro-
@@ -162,7 +176,7 @@ local function AnalyzeLadder(bk, l, scanT, state, checkpoint)
 	-- a fully anonymous run can't be exonerated so it still flags
 	local run, prevGap = 1, nil
 	local function CloseRun(hi)
-		if run >= STEP_MIN then
+		if run >= rules.stepMin then
 			local byS, named, top = {}, 0, 0
 			for j = hi - run + 1, hi do
 				checkpoint()
@@ -177,14 +191,14 @@ local function AnalyzeLadder(bk, l, scanT, state, checkpoint)
 				checkpoint()
 				if n > top then top, topS = n, s end
 			end
-			if named == 0 or top >= math.ceil(run * 0.5) then
+			if named == 0 or top >= math.ceil(run * rules.stepSellerShare) then
 				for j = hi - run + 1, hi do
 					checkpoint()
 					l[j].step = true
 				end
 				-- the suspect point belongs to the laddering account —
 				-- a bystander lot inside its rungs isn't evidence
-				Bump(topS or "?", 1, scanB, state)
+				Bump(topS or "?", rules.stepPoints, scanB, scanT, state)
 				m.steps = (m.steps or 0) + run
 			end
 		end
@@ -193,9 +207,9 @@ local function AnalyzeLadder(bk, l, scanT, state, checkpoint)
 	for i = 2, #l do
 		checkpoint()
 		local g = l[i].unit - l[i - 1].unit
-		if g == STEP_GAP
+		if g == rules.stepGap
 			or (g > 0 and g == prevGap
-				and g <= math.max(STEP_GAP, l[i].unit * STEP_PCT)) then
+				and g <= math.max(rules.stepGap, l[i].unit * rules.stepPct)) then
 			run = run + 1
 		else
 			CloseRun(i - 1)
@@ -215,23 +229,23 @@ local function AnalyzeLadder(bk, l, scanT, state, checkpoint)
 			bySeller[s] = (bySeller[s] or 0) + 1
 		end
 	end
-	for i = 1, math.min(#l, WALL_TOP) do
+	local topN = math.min(#l, rules.wallTop)
+	for i = 1, topN do
 		local s = l[i].seller
 		if s and s ~= "?" then topCount[s] = (topCount[s] or 0) + 1 end
 	end
 	for seller, n in pairs(bySeller) do
 		checkpoint()
 		local top = topCount[seller] or 0
-		local topN = math.min(#l, WALL_TOP)
-		if (n >= WALL_MIN and n >= #l * WALL_SHARE)
-			or (top >= WALL_TOP_MIN and top >= topN * 0.5) then
+		if (n >= rules.wallMin and n >= #l * rules.wallShare)
+			or (top >= rules.wallTopMin and top >= topN * rules.wallTopShare) then
 			m.walls = m.walls or {}
 			m.walls[seller] = n
 			local e = RecordWall(id, seller, l, n, scanT, scanB, state, checkpoint)
 			m.wallHist = m.wallHist or {}
 			m.wallHist[seller] = { scans = e.scans,
 				age = e.seen - e.first, replenished = e.replenished }
-			Bump(seller, 2, scanB, state)
+			Bump(seller, rules.wallPoints, scanB, scanT, state)
 			for _, r in ipairs(l) do
 				checkpoint()
 				if r.seller == seller then r.wall = true end
@@ -241,7 +255,7 @@ local function AnalyzeLadder(bk, l, scanT, state, checkpoint)
 	-- already-suspect sellers get every row flagged outright
 	for _, r in ipairs(l) do
 		checkpoint()
-		if r.seller and IsSuspect(state.suspects[r.seller], state.now) then r.solver = true end
+		if r.seller and IsSuspect(state.suspects[r.seller], state.now, rules) then r.solver = true end
 	end
 	state.marks[bk] = m
 	-- reset qualification rides the same walk: the sorted ladder is
@@ -268,6 +282,7 @@ end
 local function Analyze(rows, _, yieldIfNeeded)
 	local checkpoint = yieldIfNeeded or Noop
 	local scanT = GM.AH.bookT or time()
+	local rules = Rules()
 	local startRevision = itemRevision
 	local byItem = {}
 	for _, r in ipairs(rows) do
@@ -290,7 +305,7 @@ local function Analyze(rows, _, yieldIfNeeded)
 	repeat
 		revision = itemRevision
 		local history = GoblinMindHistory or {}
-		state = { marks = {}, now = revision == startRevision and scanT or time(),
+		state = { marks = {}, now = revision == startRevision and scanT or time(), rules = rules,
 			suspects = CopyEntries(history.suspects, checkpoint) }
 		if history.wallHist then
 			state.wallHist = {}
@@ -340,7 +355,7 @@ function I.AnalyzeItem(id, asks, scanT, key)
 	if not (id and asks and asks[1]) then return end
 	itemRevision = itemRevision + 1
 	local state = { items = true, marks = I.marks, suspects = Suspects(),
-		now = time(), wallHist = GoblinMindHistory.wallHist }
+		now = time(), wallHist = GoblinMindHistory.wallHist, rules = Rules() }
 	table.sort(asks, ByUnit)
 	local bk = GM.AH and GM.AH.BookKey and GM.AH.BookKey(id, key) or id
 	AnalyzeLadder(bk, asks, scanT or state.now, state, Noop)
@@ -377,8 +392,10 @@ end
 function I.Dump()
 	local s = I.suspects or Suspects()
 	local list = {}
+	local halfLife = Tuning("suspectHalfLife")
+	local suspectAt, obsMin = Tuning("suspectAt"), Tuning("obsMin")
 	for name, e in pairs(s) do
-		list[#list + 1] = { name = name, e = e, sc = floor(EffScore(e) + 0.5) }
+		list[#list + 1] = { name = name, e = e, sc = floor(EffScore(e, nil, halfLife) + 0.5) }
 	end
 	table.sort(list, function(a, b) return a.sc > b.sc end)
 	if #list == 0 or list[1].sc <= 0 then
@@ -390,7 +407,7 @@ function I.Dump()
 		local e = list[i]
 		if e.sc <= 0 then break end
 		GM.Print(format("  %s%s|r — score %d across %d obs, last seen %s",
-			GM.CC(e.sc >= SUSPECT_AT and (e.e.obs or 0) >= OBS_MIN
+			GM.CC(e.sc >= suspectAt and (e.e.obs or 0) >= obsMin
 				and "warn" or "textDim"),
 			e.name, e.sc, e.e.obs or 0, date("%H:%M", e.e.last or 0)))
 	end

@@ -55,6 +55,7 @@ table.sort(views)
 for _, name in ipairs(views) do GM.View.Show(name) end
 
 local settings = ui_state(GM.Settings.Refresh)
+settings.tabs.btns.tuning:Click()
 settings.tabs.btns.gather:Click()
 for _, range in ipairs(GM.GatherHUD.RANGES) do
     assert(find_text(settings.frame, format("%d yd", range)), "missing HUD range button")

@@ -18,8 +18,7 @@ local floor, ceil, max, min = math.floor, math.ceil, math.max, math.min
 local tinsert = table.insert
 local GetInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 
-local AH_CUT = 0.05
-local MIN_VEL_EVENTS = 5 -- TradePlan's veln floor (PR #116)
+local function AuctionCut() return GM.Options.TuningValue("ah.model.cut") end
 local DAY = 86400
 
 R.opps = {}     -- itemID -> qualified opportunity (latest ladder)
@@ -48,6 +47,10 @@ local function MeetsMargin(opp)
 end
 
 local function LadderFresh(opp)
+	if (opp.cut or 0.05) ~= AuctionCut()
+		or (opp.minVelEvents or 5) ~= GM.Options.TuningValue("ah.model.velocityEvents") then
+		return false
+	end
 	return not opp.fromBook or GM.AH.BookSnapshotFresh(opp.t)
 end
 
@@ -66,7 +69,7 @@ function R.RestoreOpps()
 			and book[id] and GM.AH.BookSnapshotFresh(opp.t) then
 			if MeetsMargin(opp) then
 				opp.fromBook = true
-				R.opps[id] = opp
+				if LadderFresh(opp) then R.opps[id] = opp end
 			end
 		else
 			saved[id] = nil
@@ -132,7 +135,7 @@ end
 
 local function Velocity(id)
 	local plan = GM.Trade and GM.Trade.PlanVelocity
-	if plan then return plan(id, MIN_VEL_EVENTS) end
+	if plan then return plan(id) end
 	local e = GM.ItemEntry(id)
 	return e and e.vel, false
 end
@@ -209,13 +212,17 @@ local function Qualify(id, l, sig, ctx)
 	local avg = cost / qty
 	local target = R.Target(anchor, avg, margin)
 	local dep = (GM.AH.DepositCost and GM.AH.DepositCost(id, qty)) or 0
-	local proceeds = target * (1 - AH_CUT) - dep / qty
+	local cut = AuctionCut()
+	local proceeds = target * (1 - cut) - dep / qty
 	local m = (proceeds - avg) / avg
 	if m < margin then return nil, "under margin floor" end
 	return {
 		itemID = id, qty = qty, cost = cost, avg = ceil(avg),
 		anchor = anchor, target = target, margin = m, deposit = dep,
 		profit = floor(proceeds * qty - cost), vel = vel,
+		cut = cut ~= 0.05 and cut or nil,
+		minVelEvents = GM.Model.Pref("tuning.ah.model.velocityEvents")
+			and GM.Options.TuningValue("ah.model.velocityEvents") or nil,
 		-- the brain's modeled EV (demand sell-through × undercut risk)
 		-- rides when the emit carried it — display + plan value only,
 		-- it is never a qualification gate
@@ -308,7 +315,7 @@ function R.Sync(pos)
 	if (pos.bought or 0) > 0 and pos.sold >= pos.bought then
 		R.Positions()[pos.itemID] = nil
 		local est = floor(((st and st.sellAvg) or pos.target or 0)
-			* pos.sold * (1 - AH_CUT)) - (pos.cost or 0)
+			* pos.sold * (1 - AuctionCut())) - (pos.cost or 0)
 		GM.Print(format("%sreset closed — %s: sold %d · est. profit %s%s|r",
 			GM.CC("pos"), (GM.ItemName and GM.ItemName(pos.itemID)
 				or tostring(pos.itemID)),
@@ -436,7 +443,7 @@ function R.Defend(id)
 	BuyLeg(steps, id, qty, cost, { defense = true })
 	PostSteps(steps, id, qty, pos.target)
 	local ok, err = GM.PlanQueue.Enqueue(Plan(id, steps, "defend", cost,
-		floor(pos.target * (1 - AH_CUT) * qty - cost)))
+		floor(pos.target * (1 - AuctionCut()) * qty - cost)))
 	if not ok then return nil, err end
 	pos.threat = nil
 	return true

@@ -175,7 +175,7 @@ local function PlanVelocity(itemID, minEvents)
 	if not vel then return nil end
 	local e = GM.ItemEntry and GM.ItemEntry(itemID)
 	local n = e and e.veln
-	if n and n < minEvents then
+	if n and n < (minEvents or GM.Options.TuningValue("ah.model.velocityEvents")) then
 		local capped = n / VEL_WINDOW_DAYS
 		if capped < vel then return capped, true end
 	end
@@ -200,16 +200,16 @@ end
 
 -- GM.Trade.LevelPlan(prof, fromLvl, toLvl, opts) -> plan | nil, err
 --   prof: registry id ("blacksmithing") or display name
---   opts: horizonDays (7), ahCut (0.05), haircut (0.5),
---         minVelEvents (5), bandWeight ({orange,yellow,green}
+--   opts: horizonDays, ahCut, haircut, minVelEvents,
+--         bandWeight ({orange,yellow,green}
 --         rank-score multipliers overriding Craft's Tuning weights)
 function T.LevelPlan(prof, fromLvl, toLvl, opts)
 	opts = opts or {}
-	local horizon = opts.horizonDays or 7
-	local ahCut = opts.ahCut or 0.05
-	local haircut = opts.haircut or 0.5
-	local minVelEvents = opts.minVelEvents or 5
 	local tuningValue = GM.Options.TuningValue
+	local horizon = opts.horizonDays or tuningValue("craft.plan.horizonDays")
+	local ahCut = opts.ahCut or tuningValue("ah.model.cut")
+	local haircut = opts.haircut or tuningValue("craft.plan.haircut")
+	local minVelEvents = opts.minVelEvents or tuningValue("ah.model.velocityEvents")
 	local bandW = {
 		orange = tuningValue("craft.bandWeight.orange"),
 		yellow = tuningValue("craft.bandWeight.yellow"),

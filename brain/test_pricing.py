@@ -197,6 +197,21 @@ def measure(lua, run, count):
     return statistics.median(durations), tuple(results[i] for i in range(1, count + 1))
 
 
+def check_farm_cost(lua):
+    lua.execute(source(ADDON / "Model/Drops.lua"), "GoblinMind", lua.globals().GM)
+    lua.execute("""
+        ITEM_DB[99] = { sell = 1500 }
+        GM.ItemQuality = function() return 0 end
+        GM.db.drops, GM.db.dropsN = { [99] = { mob = { q = 20 } } }, { mob = 20 }
+        GM.Gather = { ItemVal = GM.FarmValue }
+        assert(GM.Drops.FarmCost(99) == 1500, "initial source value")
+        GM.Model.SetPref("tuning.ah.pricing.farmVendorCap", 1000)
+        assert(GM.Drops.FarmCost(99) == 0, "cached farm cost survived a tuning edit")
+        GM.Model.SetPref("tuning.ah.pricing.farmVendorCap", 1500)
+        assert(GM.Drops.FarmCost(99) == 1500, "updated source value")
+    """)
+
+
 def benchmark(engine, ref):
     before, after = runtime(engine, ref), runtime(engine)
     bench_before, bench_after = (
@@ -235,7 +250,9 @@ def main():
                 name, check = checks[i][1], checks[i][2]
                 check()
                 print(f"  ok  {name}")
-            print(f"{lua.lua_implementation}: {len(checks)} pricing checks passed")
+            check_farm_cost(lua)
+            print("  ok  farm cost revalues a cached source after price tuning")
+            print(f"{lua.lua_implementation}: {len(checks) + 1} pricing checks passed")
 
 
 if __name__ == "__main__":

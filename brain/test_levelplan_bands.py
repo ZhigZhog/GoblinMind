@@ -77,6 +77,14 @@ check("partial override still uses the saved green weight",
 	plan.steps[1].recipeID == 2)
 GM.Model.SetPref("tuning." .. key, nil)
 
+GM.Options.SetTuningValue("ah.model.velocityEvents", 2)
+GM.ItemEntry = function() return { veln = 3 } end
+GM.Price = function() return 1 end
+local vel, thin = GM.Trade.PlanVelocity(201)
+check("saved minimum sales count applies without an override", vel == 1 and not thin)
+vel, thin = GM.Trade.PlanVelocity(201, 5)
+check("explicit minimum sales count overrides Tuning", vel == 3 / 7 and thin)
+
 -- a green recipe good ENOUGH still wins — penalized, not banned
 GM.Price = function(src, id)
 	if src ~= "dbmarket" then return nil end
@@ -93,7 +101,7 @@ def run(runtime):
     lua = runtime.LuaRuntime()
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     lua.globals().GM.db = lua.table()
-    for mod in ("Core/Model", "Core/ViewMgr", "Model/TradePlan", "Craft/module"):
+    for mod in ("Core/Model", "Core/ViewMgr", "Model/TradePlan", "Craft/module", "AH/module"):
         lua.execute(
             (ROOT / f"addons/GoblinMind/{mod}.lua").read_text(encoding="utf-8"),
             "GoblinMind", lua.globals().GM)

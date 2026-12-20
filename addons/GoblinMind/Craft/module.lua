@@ -32,6 +32,10 @@ GM.Module.Register({
 				default = 1, min = 0.01, max = 5, group = "Crafting — Profession leveling" },
 			{ key = "craft.bandWeight.green", label = "Green rank weight",
 				default = 0.5, min = 0.01, max = 5, group = "Crafting — Profession leveling" },
+			{ key = "craft.plan.horizonDays", label = "Leveling sales horizon (days)",
+				default = 7, min = 0, max = 365, group = "Crafting — Profession leveling" },
+			{ key = "craft.plan.haircut", label = "Revenue retained past horizon (fraction)",
+				default = 0.5, min = 0, max = 1, group = "Crafting — Profession leveling" },
 		},
 		fields = {
 			{
@@ -116,6 +120,7 @@ GM.Module.Register({
 		["HAS SKILL UP"] = "HAS SKILL UP",
 		["Hide unlearned recipes"] = "Hide unlearned recipes",
 		["LEVEL PLAN PREVIEW"] = "LEVEL PLAN PREVIEW",
+		["Leveling sales horizon (days)"] = "Leveling sales horizon (days)",
 		["Material shortfalls for the full plan: %d"] = "Material shortfalls for the full plan: %d",
 		["No matching recipes"] = "No matching recipes",
 		["No recipes captured"] = "No recipes captured",
@@ -126,6 +131,7 @@ GM.Module.Register({
 		["PROFITABLE"] = "PROFITABLE",
 		["QUEUE"] = "QUEUE",
 		["RECIPES"] = "RECIPES",
+		["Revenue retained past horizon (fraction)"] = "Revenue retained past horizon (fraction)",
 		["Skipped"] = "Skipped",
 		["Skipped — recipe not learned"] = "Skipped — recipe not learned",
 		["Steps added: %d"] = "Steps added: %d",

@@ -1717,7 +1717,7 @@ function C.List()
 			-- same sales, so it counts against the cap; fails since the
 			-- last sale (the ledger's own record) divide it further.
 			local vel = GM.Trade and GM.Trade.PlanVelocity
-				and GM.Trade.PlanVelocity(r.itemID, 5)
+				and GM.Trade.PlanVelocity(r.itemID)
 			if vel then
 				local days = GM.Model.Pref("craftQueueDays") or 2
 				local cap = max(0, floor(vel * days)
