@@ -145,7 +145,7 @@ GM.Module.Register({
 		["ticker"] = "ticker",
 		["TICKER TAPE"] = "TICKER TAPE",
 		["TOOLTIP LINES"] = "TOOLTIP LINES",
-		["tooltips"] = "tooltips",
 		["TOOLTIPS"] = "TOOLTIPS",
+		["tooltips"] = "tooltips",
 	},
 })
