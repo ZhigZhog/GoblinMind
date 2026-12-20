@@ -82,6 +82,10 @@ class PackageReleaseTests(unittest.TestCase):
             capture_output=True, text=True, encoding="utf-8",
         )
 
+    def write_companion_example(self):
+        example = Path("examples/GoblinMind_Example")
+        shutil.copytree(ROOT / example, self.root / example)
+
     def write_appdata(self, timestamp):
         self.appdata.write_text(
             f'select(2, ...).LoadData("AUCTIONDB_NON_COMMODITY","{TSM_SCOPE}",'
@@ -171,6 +175,7 @@ class PackageReleaseTests(unittest.TestCase):
         self.assertEqual(list(self.archive.parent.iterdir()), [self.archive])
 
     def test_zip_contains_fresh_schema_valid_data(self):
+        self.write_companion_example()
         started = int(time.time())
         self.write_appdata(started - 60)
         self.write_book(started)
@@ -208,6 +213,7 @@ class PackageReleaseTests(unittest.TestCase):
             for name, contents in ML_REPORTS.items():
                 self.assertEqual(archive.read(f"GoblinMind/brain/{name}"), contents)
             self.assertNotIn("GoblinMind/brain/feeds.json", archive.namelist())
+            self.assertFalse(any("GoblinMind_Example" in name.split("/") for name in archive.namelist()))
         self.assertEqual(self.data.read_bytes(), STALE)
         self.assertEqual(api_state.read_text(), state)
         self.assertFalse((self.brain / "book_history.json").exists())
@@ -242,6 +248,7 @@ class PackageReleaseTests(unittest.TestCase):
               f"generated={db.generated}, vendorInf={len(vendors)} entries)")
 
     def test_lean_zip_drops_the_training_harness(self):
+        self.write_companion_example()
         started = int(time.time())
         self.write_appdata(started - 60)
         self.write_book(started)
@@ -249,6 +256,7 @@ class PackageReleaseTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         with zipfile.ZipFile(self.archive) as archive:
             names = archive.namelist()
+            self.assertFalse(any("GoblinMind_Example" in name.split("/") for name in names))
             self.assertNotIn("GoblinMind/brain/ml/train.py", names)
             self.assertNotIn("GoblinMind/brain/ml/proof.py", names)
             self.assertNotIn("GoblinMind/brain/ml/npnet.py", names)
