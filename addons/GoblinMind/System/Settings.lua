@@ -473,7 +473,9 @@ local function Build()
 	local ys = { 26, 26 }
 	local opts = GM.Options.For("general")
 	sort(opts, function(a, b)
-		return (a.order or 99) < (b.order or 99)
+		local oa, ob = a.order or 99, b.order or 99
+		if oa ~= ob then return oa < ob end
+		return (a._seq or 0) < (b._seq or 0)
 	end)
 	for _, d in ipairs(opts) do
 		local col = (d.col == 2) and 2 or 1

@@ -226,10 +226,10 @@ local draining = {}
 
 local function DispatchHost(kind, item)
 	local h = hosts[kind]
-	if h and not draining[kind] then
+	local q = pending[kind]
+	if h and not draining[kind] and (not q or #q == 0) then
 		h(item)
 	else
-		local q = pending[kind]
 		if not q then
 			q = {}
 			pending[kind] = q
@@ -341,7 +341,7 @@ function M.Register(spec)
 	elseif type(spec.tooltips) == "table" then
 		for i, fn in ipairs(spec.tooltips) do
 			if type(fn) == "function" then
-				DispatchHost("tooltips", { id = id .. "#" .. i, fn = fn })
+				DispatchHost("tooltips", { id = id, slot = i, fn = fn })
 			end
 		end
 	end
@@ -411,5 +411,5 @@ if GM.RegisterLocale then
 	M.AttachHost("locale", function(l) GM.RegisterLocale(l.strings, l.locale) end)
 end
 if GM.Tooltip and GM.Tooltip.RegisterProvider then
-	M.AttachHost("tooltips", function(t) GM.Tooltip.RegisterProvider(t.id, t.fn) end)
+	M.AttachHost("tooltips", function(t) GM.Tooltip.RegisterProvider(t.id, t.fn, t.slot) end)
 end
