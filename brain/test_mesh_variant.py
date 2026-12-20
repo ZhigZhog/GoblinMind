@@ -24,7 +24,7 @@ def run(runtime):
             return unpack(fields)
         end
     ''')
-    for name in ('Core.lua', 'AH.lua', 'Mesh.lua'):
+    for name in ('Core/Core.lua', 'Model/AH.lua', 'Model/Mesh.lua'):
         lua.execute((ADDON / name).read_text(encoding='utf-8'),
                     'GoblinMind', lua.globals().GM, name='@' + name)
 

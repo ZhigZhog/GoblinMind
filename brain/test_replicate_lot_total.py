@@ -13,7 +13,7 @@ from lupa import lua51, luajit21
 
 ROOT = Path(__file__).resolve().parents[1]
 STUB = (ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8")
-AH = (ROOT / "addons/GoblinMind/AH.lua").read_text(encoding="utf-8")
+AH = (ROOT / "addons/GoblinMind/Model/AH.lua").read_text(encoding="utf-8")
 
 # tuple layout: stackSize at [3], buyout at [11] (itemID at [18] =
 # buyIdx+7 → buyIdx=11), seller inside the [12..17] window, tl enum

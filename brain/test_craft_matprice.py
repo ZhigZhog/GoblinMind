@@ -9,7 +9,7 @@ from lupa import lua51, luajit21
 
 ROOT = Path(__file__).resolve().parents[1]
 ADDON = ROOT / "addons/GoblinMind"
-MODULES = ("Pricing", "Crafting")
+MODULES = ("Model/Pricing", "Model/Crafting")
 SETUP = r'''
 local market = { [1] = 500, [5] = 500, [10] = 9000 }
 local farm = { [3] = 70, [4] = 90, [5] = 60 }

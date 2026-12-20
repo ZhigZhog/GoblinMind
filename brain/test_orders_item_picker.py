@@ -14,7 +14,7 @@ from lupa import lua51, luajit21
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ORDERS_UI = "addons/GoblinMind/OrdersUI.lua"
+ORDERS_UI = "addons/GoblinMind/Commerce/OrdersUI.lua"
 RUNTIMES = (("Lua 5.1", lua51), ("LuaJIT", luajit21))
 
 STUB = """
@@ -204,7 +204,7 @@ def open_picker(runtime, source, *, search=False):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(STUB)
     env = lua.globals()
-    codec = (ROOT / "addons/GoblinMind/Codec.lua").read_text(encoding="utf-8")
+    codec = (ROOT / "addons/GoblinMind/Core/Codec.lua").read_text(encoding="utf-8")
     lua.execute(codec, "GoblinMind", env.GM)
     lua.execute(source, "GoblinMind", env.GM)
     env.open_picker(search)

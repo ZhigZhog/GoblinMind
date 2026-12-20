@@ -8,7 +8,7 @@ from lupa import lua51, luajit21
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BANKING = ROOT / "addons" / "GoblinMind" / "Banking.lua"
+BANKING = ROOT / "addons" / "GoblinMind" / "Model/Banking.lua"
 RUNTIMES = (("Lua 5.1", lua51), ("LuaJIT 2.1", luajit21))
 
 HARNESS = """

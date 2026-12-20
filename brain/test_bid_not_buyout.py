@@ -94,7 +94,7 @@ def cases(runtime):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute(SETUP)
-    for name in ("AH", "Auctioning", "Shopping", "Ops", "AHUI", "MyAuctions"):
+    for name in ("Model/AH", "Model/Auctioning", "Model/Shopping", "Model/Ops", "AH/AHUI", "AH/MyAuctions"):
         lua.execute((ADDON / f"{name}.lua").read_text(encoding="utf-8"),
                     "GoblinMind", lua.globals().GM)
     return lua.execute(FIXTURE)

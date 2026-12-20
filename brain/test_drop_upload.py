@@ -20,7 +20,7 @@ SCOPE = 'Normal-Alliance'
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIMES = (Lua51Runtime, LuaJITRuntime)
 STUB = (ROOT / 'brain/sim/wow_stub.lua').read_text(encoding='utf-8')
-DROPS = (ROOT / 'addons/GoblinMind/Drops.lua').read_text(encoding='utf-8')
+DROPS = (ROOT / 'addons/GoblinMind/Model/Drops.lua').read_text(encoding='utf-8')
 
 
 def drops_runtime(runtime):

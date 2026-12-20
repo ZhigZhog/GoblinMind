@@ -74,7 +74,7 @@ def load(runtime, source, book_size, queue_size, covered):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     gm = lua.globals().GM
-    lua.execute((ROOT / ADDON / "Pricing.lua").read_text(encoding="utf-8"), "GoblinMind", gm)
+    lua.execute((ROOT / ADDON / "Model/Pricing.lua").read_text(encoding="utf-8"), "GoblinMind", gm)
     lua.execute(source, "GoblinMind", gm)
     setup, build, plans = lua.execute(FIXTURE)
     setup(book_size, queue_size, covered)
@@ -92,7 +92,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", help="Git ref with the old Crafting.lua")
     args = parser.parse_args()
-    path = ADDON / "Crafting.lua"
+    path = ADDON / "Model/Crafting.lua"
     before = subprocess.check_output(
         ["git", "show", f"{args.baseline}:{path.as_posix()}"], cwd=ROOT, encoding="utf-8"
     )

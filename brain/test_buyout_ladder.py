@@ -240,13 +240,13 @@ def run(label, runtime, ref):
         lua = runtime()
         lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
         lua.execute(reset.SETUP)
-        for module in ("AH.lua", "Auctioning.lua", "TradePlan.lua", "PlanQueue.lua",
-                       "Intel.lua", "Reset.lua", "Ladder.lua"):
+        for module in ("Model/AH.lua", "Model/Auctioning.lua", "Model/TradePlan.lua", "Plan/PlanQueue.lua",
+                       "Model/Intel.lua", "Model/Reset.lua", "Model/Ladder.lua"):
             load(lua, module)
         lua.globals().check = check
         lua.execute(SCENARIO)
         lua.execute("GM.Widgets = { Btn = function(...) return {} end }")
-        for module in ("ViewMgr.lua", "AHUI.lua"):
+        for module in ("Core/ViewMgr.lua", "AH/AHUI.lua"):
             load(lua, module)
         lua.execute(COMMAND_SCENARIO)
 
@@ -254,7 +254,7 @@ def run(label, runtime, ref):
         lua = runtime()
         lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
         lua.execute(market.SETUP)
-        for module in ("Theme", "Core", "ViewMgr", "AH", "Ops", "Reset", "Ladder", "MarketUI"):
+        for module in ("Core/Theme", "Core/Core", "Core/ViewMgr", "Model/AH", "Model/Ops", "Model/Reset", "Model/Ladder", "AH/MarketUI"):
             load(lua, f"{module}.lua")
         lua.globals().CHECK = check
         lua.execute(MARKET_SCENARIO)

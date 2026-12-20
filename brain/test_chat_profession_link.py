@@ -11,8 +11,8 @@ from sim.bench_closed_view_repaint import ADDON, ROOT, STUB, WIDGETS
 
 
 RUNTIMES = (("Lua 5.1", lua51), ("LuaJIT 2.1", luajit21))
-ADDON_FILES = ("Core", "Theme", "Time", "Model", "ViewMgr", "ItemInput",
-               "Crafting", "CraftingUI")
+ADDON_FILES = ("Core/Core", "Core/Theme", "Core/Time", "Core/Model", "Core/ViewMgr", "Core/ItemInput",
+               "Model/Crafting", "Craft/CraftingUI")
 
 FIXTURE = """
 local linked = false

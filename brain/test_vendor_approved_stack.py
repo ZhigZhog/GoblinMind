@@ -113,8 +113,8 @@ def run(runtime, scenario, ref):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     exercise = lua.execute(FIXTURE)
-    for name in ("Theme", "Core", "Pricing", "Groups", "Auctioning", "Banking",
-                 "Vendoring", "PlanQueue", "Ops"):
+    for name in ("Core/Theme", "Core/Core", "Model/Pricing", "Model/Groups", "Model/Auctioning", "Model/Banking",
+                 "Model/Vendoring", "Plan/PlanQueue", "Model/Ops"):
         path = f"addons/GoblinMind/{name}.lua"
         source = (subprocess.check_output(["git", "show", f"{ref}:{path}"],
                                           cwd=ROOT, encoding="utf-8")

@@ -202,11 +202,11 @@ def picker(runtime, ref, size):
     lua = runtime.LuaRuntime()
     lua.execute(STUB.read_text(encoding="utf-8"))
     lua.execute("SlashCmdList = {}; print = function() end")
-    lua.execute(source("Codec.lua", ref), "GoblinMind", lua.globals().GM)
-    lua.execute(source("Core.lua", ref), "GoblinMind", lua.globals().GM)
+    lua.execute(source("Core/Codec.lua", ref), "GoblinMind", lua.globals().GM)
+    lua.execute(source("Core/Core.lua", ref), "GoblinMind", lua.globals().GM)
     lua.globals().CATALOG_SIZE = size
     lua.execute(SETUP)
-    for filename in ("ViewMgr.lua", "OrdersUI.lua"):
+    for filename in ("Core/ViewMgr.lua", "Commerce/OrdersUI.lua"):
         lua.execute(source(filename, ref), "GoblinMind", lua.globals().GM)
     lua.globals().startPicker()
     return lua

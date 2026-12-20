@@ -11,7 +11,7 @@ from lupa import lua51, luajit21
 
 
 ROOT = Path(__file__).resolve().parents[2]
-BANKING = "addons/GoblinMind/Banking.lua"
+BANKING = "addons/GoblinMind/Model/Banking.lua"
 RUNTIMES = (("Lua 5.1", lua51), ("LuaJIT 2.1", luajit21))
 SCANS = ("WarehousingScan", "MailableGroups", "MailingScan")
 

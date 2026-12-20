@@ -257,7 +257,7 @@ SCENARIOS = (
 
 
 def view_source(ref):
-    path = ADDON / "ViewMgr.lua"
+    path = ADDON / "Core/ViewMgr.lua"
     if ref is None:
         return (ROOT / path).read_text(encoding="utf-8")
     return subprocess.check_output(
@@ -272,12 +272,12 @@ def make_view(runtime, source, scenario):
     lua.execute(WIDGETS)
     gm = lua.globals().GM
     _, key, *_ = scenario
-    models = {"bank": (), "overview": ("Ledger",), "crafting": ("Inventory", "Crafting")}
-    for name in ("Core", "Theme", "Time", "Model", *models[key]):
+    models = {"bank": (), "overview": ("Model/Ledger",), "crafting": ("Model/Inventory", "Model/Crafting")}
+    for name in ("Core/Core", "Core/Theme", "Core/Time", "Core/Model", *models[key]):
         path = ROOT / ADDON / f"{name}.lua"
         lua.execute(path.read_text(encoding="utf-8"), "GoblinMind", gm, name=f"@{path.name}")
     lua.execute(source, "GoblinMind", gm)
-    name = {"bank": "BankUI", "overview": "Overview", "crafting": "CraftingUI"}[key]
+    name = {"bank": "Bank/BankUI", "overview": "Ledger/Overview", "crafting": "Craft/CraftingUI"}[key]
     path = ROOT / ADDON / f"{name}.lua"
     lua.execute(path.read_text(encoding="utf-8"), "GoblinMind", gm, name=f"@{path.name}")
     lua.execute(FIXTURE)

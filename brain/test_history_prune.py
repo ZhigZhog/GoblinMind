@@ -68,7 +68,7 @@ def make_session(runtime):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(STUB.read_text(encoding="utf-8"))
     lua.execute("SlashCmdList = {}")
-    for name in ("Core", "Pricing", "History"):
+    for name in ("Core/Core", "Model/Pricing", "Model/History"):
         lua.execute(addon_source(name), "GoblinMind", lua.globals().GM, name=f"@{name}.lua")
     lua.execute(SETUP)
     return lua

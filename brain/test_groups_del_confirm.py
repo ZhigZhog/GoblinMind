@@ -12,7 +12,7 @@ from sim.bench_groups_scroll import WIDGETS
 ROOT = Path(__file__).resolve().parents[1]
 ADDON = ROOT / "addons/GoblinMind"
 STUB = (ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8")
-GROUPS_UI = (ADDON / "GroupsUI.lua").read_text(encoding="utf-8")
+GROUPS_UI = (ADDON / "Ops/GroupsUI.lua").read_text(encoding="utf-8")
 RUNTIMES = (("Lua 5.1", lua51), ("LuaJIT 2.1", luajit21))
 
 SETUP = """
@@ -70,7 +70,7 @@ def make_view(runtime, source=GROUPS_UI):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(STUB)
     gm = lua.globals().GM
-    lua.execute((ADDON / "Groups.lua").read_text(encoding="utf-8"), "GoblinMind", gm)
+    lua.execute((ADDON / "Model/Groups.lua").read_text(encoding="utf-8"), "GoblinMind", gm)
     lua.execute(WIDGETS)
     view = lua.execute(SETUP)
     lua.execute(source, "GoblinMind", gm)

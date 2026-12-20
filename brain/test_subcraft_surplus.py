@@ -112,7 +112,7 @@ def plan_for(runtime, fixture=FIXTURE):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(source("brain/sim/wow_stub.lua"))
     lua.execute(SETUP)
-    for name in ("Pricing", "Tradeskill", "TradePlan", "Crafting"):
+    for name in ("Model/Pricing", "Model/Tradeskill", "Model/TradePlan", "Model/Crafting"):
         lua.execute(source(f"addons/GoblinMind/{name}.lua"),
                     "GoblinMind", lua.globals().GM)
     return lua.execute(fixture)

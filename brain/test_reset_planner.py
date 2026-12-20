@@ -548,8 +548,8 @@ def run(label, runtime, ref):
                   .decode("utf-8") if ref else (ROOT / path).read_text(encoding="utf-8"))
         lua.execute(source, "GoblinMind", lua.globals().GM, name=f"@{module}")
 
-    for module in ("AH.lua", "Auctioning.lua", "TradePlan.lua", "PlanQueue.lua",
-                   "Intel.lua", "Reset.lua"):
+    for module in ("Model/AH.lua", "Model/Auctioning.lua", "Model/TradePlan.lua", "Plan/PlanQueue.lua",
+                   "Model/Intel.lua", "Model/Reset.lua"):
         load(module)
     lua.globals().check = check
     lua.execute(SCENARIO)
@@ -573,7 +573,7 @@ def run(label, runtime, ref):
         SetPanelShown = function(frame, shown) frame:SetShown(shown) end,
         NewAppearance = function() end,
     }""")
-    for module in ("ViewMgr.lua", "AHUI.lua", "ResetUI.lua"):
+    for module in ("Core/ViewMgr.lua", "AH/AHUI.lua", "Plan/ResetUI.lua"):
         load(module)
     lua.execute(VIEW_SCENARIO)
     lua.execute(LABEL_SCENARIO)

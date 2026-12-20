@@ -57,7 +57,7 @@ class VendorSellJunkTest(unittest.TestCase):
             lua = runtime.LuaRuntime(unpack_returned_tuples=True)
             lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
             scan = lua.execute(FIXTURE)
-            for name in ("Theme", "Core", "Pricing", "Groups", "Banking", "Vendoring"):
+            for name in ("Core/Theme", "Core/Core", "Model/Pricing", "Model/Groups", "Model/Banking", "Model/Vendoring"):
                 lua.execute(
                     (ROOT / "addons/GoblinMind" / f"{name}.lua").read_text(encoding="utf-8"),
                     "GoblinMind", lua.globals().GM,

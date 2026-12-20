@@ -8,7 +8,7 @@ from pathlib import Path
 from lupa import lua51, luajit21
 
 ROOT = Path(__file__).resolve().parent.parent
-WRITS = 'addons/GoblinMind/Writs.lua'
+WRITS = 'addons/GoblinMind/Model/Writs.lua'
 STUB = ROOT / 'brain/sim/wow_stub.lua'
 
 CASES = (
@@ -96,10 +96,10 @@ def run(runtime, source):
     lua.execute(STUB.read_text(encoding='utf-8'))
     lua.execute('_NAME = "Buyer"; SlashCmdList = {}; print = function() end')
     addon = lua.globals().GM
-    for fn in ('Codec.lua', 'EvSync.lua'):
+    for fn in ('Core/Codec.lua', 'Core/EvSync.lua'):
         src = ROOT / f'addons/GoblinMind/{fn}'
         lua.execute(src.read_text(encoding='utf-8'), 'GoblinMind', addon, name=f'@{fn}')
-    core = ROOT / 'addons/GoblinMind/Core.lua'
+    core = ROOT / 'addons/GoblinMind/Core/Core.lua'
     lua.execute(core.read_text(encoding='utf-8'), 'GoblinMind', addon, name='@Core.lua')
     lua.execute(source, 'GoblinMind', addon, name='@Writs.lua')
     failures = 0

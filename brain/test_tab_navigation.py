@@ -56,7 +56,7 @@ class TabNavigationTest(unittest.TestCase):
         """
         for runtime in (lua51, luajit21):
             with self.subTest(runtime=runtime.__name__):
-                run(runtime, ("Time", "Core", "ViewMgr", "Dashboard"), setup, scenario)
+                run(runtime, ("Core/Time", "Core/Core", "Core/ViewMgr", "Ledger/Dashboard"), setup, scenario)
 
     def test_search_returns_to_shop_from_other_pages(self):
         setup = r"""
@@ -92,7 +92,7 @@ class TabNavigationTest(unittest.TestCase):
         """
         for runtime in (lua51, luajit21):
             with self.subTest(runtime=runtime.__name__):
-                run(runtime, ("Core", "AHUI"), setup, scenario)
+                run(runtime, ("Core/Core", "AH/AHUI"), setup, scenario)
 
     def test_scan_scope_follows_group_selection_on_every_page(self):
         setup = r"""
@@ -164,7 +164,7 @@ class TabNavigationTest(unittest.TestCase):
         """
         for runtime in (lua51, luajit21):
             with self.subTest(runtime=runtime.__name__):
-                run(runtime, ("Core", "Theme", "Model", "AHUI"), setup, scenario)
+                run(runtime, ("Core/Core", "Core/Theme", "Core/Model", "AH/AHUI"), setup, scenario)
 
 
 if __name__ == "__main__":

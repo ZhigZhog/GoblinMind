@@ -66,7 +66,7 @@ def run(runtime, suffix, level):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute(SETUP)
-    for module in ("Core", "AH", "MarketUI"):
+    for module in ("Core/Core", "Model/AH", "AH/MarketUI"):
         lua.execute((ADDON / f"{module}.lua").read_text(encoding="utf-8"),
                     "GoblinMind", lua.globals().GM)
     return lua.execute(SCENARIO, suffix, level)

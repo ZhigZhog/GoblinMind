@@ -335,7 +335,7 @@ def run(label, runtime, ref):
     # 1. GatherHUD MVC
     lua = runtime()
     lua.execute(source("brain/sim/wow_stub.lua", ref))
-    hud_src = source("addons/GoblinMind/GatherHUD.lua", ref)
+    hud_src = source("addons/GoblinMind/Gather/GatherHUD.lua", ref)
     lua.globals().check = check
     lua.globals().load_hud = lambda: lua.execute(
         hud_src, "GoblinMind", lua.globals().GM, name="@GatherHUD.lua"
@@ -345,7 +345,7 @@ def run(label, runtime, ref):
     # 2. AH.lua dispatch
     lua = runtime()
     lua.execute(source("brain/sim/wow_stub.lua", ref))
-    ah_src = source("addons/GoblinMind/AH.lua", ref)
+    ah_src = source("addons/GoblinMind/Model/AH.lua", ref)
     lua.globals().check = check
     lua.globals().load_ah = lambda: lua.execute(
         ah_src, "GoblinMind", lua.globals().GM, name="@AH.lua"
@@ -355,17 +355,17 @@ def run(label, runtime, ref):
     # 3. Raw print + single PLAYER_MONEY listener + Audit ship boundary
     lua = runtime()
     lua.execute(source("brain/sim/wow_stub.lua", ref))
-    core_src = source("addons/GoblinMind/Core.lua", ref)
-    ledger_src = source("addons/GoblinMind/Ledger.lua", ref)
-    budgets_src = source("addons/GoblinMind/Budgets.lua", ref)
-    audit_src = source("addons/GoblinMind/Audit.lua", ref)
+    core_src = source("addons/GoblinMind/Core/Core.lua", ref)
+    ledger_src = source("addons/GoblinMind/Model/Ledger.lua", ref)
+    budgets_src = source("addons/GoblinMind/Model/Budgets.lua", ref)
+    audit_src = source("addons/GoblinMind/System/Audit.lua", ref)
     lua.globals().check = check
 
     def load_core_stack():
         for name, src in (
-            ("Core.lua", core_src),
-            ("Ledger.lua", ledger_src),
-            ("Budgets.lua", budgets_src),
+            ("Core/Core.lua", core_src),
+            ("Model/Ledger.lua", ledger_src),
+            ("Model/Budgets.lua", budgets_src),
         ):
             lua.execute(src, "GoblinMind", lua.globals().GM, name=f"@{name}")
 

@@ -174,7 +174,7 @@ def run(label, runtime, ref):
     lua = runtime()
     lua.execute(source("brain/sim/wow_stub.lua", ref))
     lua.execute(SETUP)
-    for module in ("AH.lua", "PlanQueue.lua", "Crafting.lua"):
+    for module in ("Model/AH.lua", "Plan/PlanQueue.lua", "Model/Crafting.lua"):
         lua.execute(source(f"addons/GoblinMind/{module}", ref),
                     "GoblinMind", lua.globals().GM, name=f"@{module}")
     lua.globals().check = check

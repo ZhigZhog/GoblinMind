@@ -255,7 +255,7 @@ def run_case(runtime, scenario):
     load_goblinui(lua, REF)
     lua.execute(SETUP)
     lua.execute("GM.MoneyShort = tostring")
-    for name in ("AH", "Auctioning", "Ops", "ItemInput", "Widgets", "Shopping", "Sniper", "SniperUI"):
+    for name in ("Model/AH", "Model/Auctioning", "Model/Ops", "Core/ItemInput", "Core/Widgets", "Model/Shopping", "Model/Sniper", "AH/SniperUI"):
         path = ADDON / f"{name}.lua"
         source = (
             subprocess.check_output(["git", "show", f"{REF}:{path.relative_to(ROOT).as_posix()}"],

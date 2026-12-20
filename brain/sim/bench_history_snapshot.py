@@ -17,7 +17,7 @@ from lupa import lua51, luajit21
 ROOT = Path(__file__).resolve().parents[2]
 ADDON = Path("addons/GoblinMind")
 STUB = (ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8")
-FILES = ("Time.lua", "Core.lua", "Pricing.lua", "History.lua")
+FILES = ("Core/Time.lua", "Core/Core.lua", "Model/Pricing.lua", "Model/History.lua")
 
 HARNESS = """
 SlashCmdList = {}
@@ -173,7 +173,7 @@ def make_vm(runtime, ref: str | None, load_real_data: bool = False):
         lua.execute(data_src, name="@Data.lua")
     lua.execute(HARNESS)
     for fname in FILES:
-        src = read_source(ADDON / fname, ref if fname == "History.lua" else None)
+        src = read_source(ADDON / fname, ref if fname == "Model/History.lua" else None)
         lua.execute(src, "GoblinMind", lua.globals().GM, name=f"@{fname}")
     return lua
 

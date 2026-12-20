@@ -163,7 +163,7 @@ class VendorReagentRouteTest(unittest.TestCase):
         for runtime in (lua51, luajit21):
             lua = runtime.LuaRuntime(unpack_returned_tuples=True)
             lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
-            for name in ("Theme", "Pricing", "Crafting"):
+            for name in ("Core/Theme", "Model/Pricing", "Model/Crafting"):
                 path = ROOT / "addons/GoblinMind" / f"{name}.lua"
                 lua.execute(path.read_text(encoding="utf-8"), "GoblinMind", lua.globals().GM)
             plan = lua.execute(FIXTURE)
@@ -201,7 +201,7 @@ class VendorReagentRouteTest(unittest.TestCase):
             lua = runtime.LuaRuntime(unpack_returned_tuples=True)
             lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
             lua.execute("SlashCmdList = {}; GM.View.Register = function() end; print = function() end")
-            for name in ("Theme", "Core", "Pricing", "Banking", "Vendoring", "PlanQueue", "Crafting"):
+            for name in ("Core/Theme", "Core/Core", "Model/Pricing", "Model/Banking", "Model/Vendoring", "Plan/PlanQueue", "Model/Crafting"):
                 path = ROOT / "addons/GoblinMind" / f"{name}.lua"
                 lua.execute(path.read_text(encoding="utf-8"), "GoblinMind", lua.globals().GM)
             run = lua.execute(SPLIT_FIXTURE)

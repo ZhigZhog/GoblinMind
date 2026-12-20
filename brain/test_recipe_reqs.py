@@ -253,10 +253,10 @@ def make_lua_env(runtime, ref, sources, bands):
         f"skillBands = {lua_encode(sub_bnd)} }}"
     )
     for rel in (
-        "addons/GoblinMind/Tradeskill.lua",
-        "addons/GoblinMind/TradePlan.lua",
-        "addons/GoblinMind/Crafting.lua",
-        "addons/GoblinMind/CraftingUI.lua",
+        "addons/GoblinMind/Model/Tradeskill.lua",
+        "addons/GoblinMind/Model/TradePlan.lua",
+        "addons/GoblinMind/Model/Crafting.lua",
+        "addons/GoblinMind/Craft/CraftingUI.lua",
     ):
         src = read_source(rel, ref)
         fn = lua.eval(f"function(...) {src}\nend")

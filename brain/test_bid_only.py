@@ -9,7 +9,7 @@ from lupa import lua51, luajit21
 
 ROOT = Path(__file__).resolve().parents[1]
 ADDON = ROOT / "addons/GoblinMind"
-MODULES = ("AH", "Auctioning", "Solver", "Shopping", "Ops", "AHUI")
+MODULES = ("Model/AH", "Model/Auctioning", "Model/Solver", "Model/Shopping", "Model/Ops", "AH/AHUI")
 SETUP = r'''
 local function noop() end
 local id, name = 123, "Test item"

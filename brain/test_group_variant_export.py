@@ -104,7 +104,7 @@ class GroupVariantExportTests(unittest.TestCase):
             lua.execute(WIDGETS)
             lua.execute(data)
             g = lua.globals()
-            for name in ("Groups", "GroupsUI"):
+            for name in ("Model/Groups", "Ops/GroupsUI"):
                 lua.execute((ADDON / f"{name}.lua").read_text(encoding="utf-8"),
                             "GoblinMind", g.GM, name=f"@{name}.lua")
             assign = lua.execute(CATALOGUE)

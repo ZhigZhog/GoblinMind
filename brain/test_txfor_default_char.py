@@ -49,7 +49,7 @@ def load(runtime):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute("SlashCmdList = {}")
-    for name in ("Core", "Ledger", "Inventory"):
+    for name in ("Core/Core", "Model/Ledger", "Model/Inventory"):
         lua.execute((ADDON / f"{name}.lua").read_text(encoding="utf-8"),
                     "GoblinMind", lua.globals().GM)
     return lua

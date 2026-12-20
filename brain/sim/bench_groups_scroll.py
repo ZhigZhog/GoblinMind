@@ -15,7 +15,7 @@ from lupa import lua51, luajit21
 
 
 ROOT = Path(__file__).resolve().parents[2]
-UI = "addons/GoblinMind/GroupsUI.lua"
+UI = "addons/GoblinMind/Ops/GroupsUI.lua"
 SAMPLES = 7
 
 WIDGETS = """
@@ -223,7 +223,7 @@ def main():
         ["git", "show", f"{args.baseline}:{UI}"], cwd=ROOT, encoding="utf-8"
     )
     after = (ROOT / UI).read_text(encoding="utf-8")
-    groups = (ROOT / "addons/GoblinMind/Groups.lua").read_text(encoding="utf-8")
+    groups = (ROOT / "addons/GoblinMind/Model/Groups.lua").read_text(encoding="utf-8")
     stub = (ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8")
     print(f"Median of {SAMPLES} runs of {args.paints:,} wheel paints; "
           "8,700 matches, 20 visible rows, stubbed WoW widgets.\n")

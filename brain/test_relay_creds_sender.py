@@ -8,7 +8,7 @@ from pathlib import Path
 from lupa import lua51, luajit21
 
 ROOT = Path(__file__).resolve().parent.parent
-ORDERS = 'addons/GoblinMind/Orders.lua'
+ORDERS = 'addons/GoblinMind/Model/Orders.lua'
 
 
 def run(runtime, source):
@@ -16,7 +16,7 @@ def run(runtime, source):
     print(lua.lua_implementation)
     lua.execute((ROOT / 'brain/sim/wow_stub.lua').read_text(encoding='utf-8'))
     lua.execute('_NAME = "Buyer"')
-    for fn in ('Codec.lua', 'EvSync.lua'):
+    for fn in ('Core/Codec.lua', 'Core/EvSync.lua'):
         src = (ROOT / f'addons/GoblinMind/{fn}').read_text(encoding='utf-8')
         lua.execute(src, 'GoblinMind', lua.globals().GM, name=f'@{fn}')
     lua.execute(source, 'GoblinMind', lua.globals().GM, name='@Orders.lua')

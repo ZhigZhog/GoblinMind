@@ -10,7 +10,7 @@ from lupa import lua51, luajit21
 
 
 ROOT = Path(__file__).resolve().parents[1]
-WRITS = Path("addons/GoblinMind/Writs.lua")
+WRITS = Path("addons/GoblinMind/Model/Writs.lua")
 
 STUB = """
 local enchant = "|Henchant:20008|h[Enchant Bracer - Greater Intellect]|h"
@@ -73,7 +73,7 @@ def run(name, runtime, source):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute(STUB)
-    for fn in ("Codec.lua", "EvSync.lua"):
+    for fn in ("Core/Codec.lua", "Core/EvSync.lua"):
         src = (ROOT / f"addons/GoblinMind/{fn}").read_text(encoding="utf-8")
         lua.execute(src, "GoblinMind", lua.globals().GM, name=f"@{fn}")
     lua.execute(source, "GoblinMind", lua.globals().GM, name="@Writs.lua")

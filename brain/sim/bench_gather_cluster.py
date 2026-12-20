@@ -104,7 +104,7 @@ def run(runtime, ref, samples):
     lua = runtime()
     lua.execute((ROOT / "brain" / "sim" / "wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute(SETUP)
-    for filename in ("MapManager.lua", "GatherMap.lua"):
+    for filename in ("Gather/MapManager.lua", "Gather/GatherMap.lua"):
         lua.execute(source(ref, filename), "GoblinMind", lua.globals().GM,
                     name=f"@{filename}")
     lua.execute(WORKLOAD)

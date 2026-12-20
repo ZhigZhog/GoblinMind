@@ -97,10 +97,10 @@ def load(runtime):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(SETUP)
     env = lua.globals()
-    for fn in ("Codec.lua", "EvSync.lua"):
+    for fn in ("Core/Codec.lua", "Core/EvSync.lua"):
         src = (picker.ROOT / f"addons/GoblinMind/{fn}").read_text(encoding="utf-8")
         lua.execute(src, "GoblinMind", env.GM, name=f"@{fn}")
-    src = (picker.ROOT / "addons/GoblinMind/Orders.lua").read_text(encoding="utf-8")
+    src = (picker.ROOT / "addons/GoblinMind/Model/Orders.lua").read_text(encoding="utf-8")
     lua.execute(src, "GoblinMind", env.GM)
     lua.execute(DRIVE)
     return env

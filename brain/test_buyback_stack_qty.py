@@ -154,10 +154,10 @@ class BuybackStackTest(unittest.TestCase):
                 lua = runtime.LuaRuntime(unpack_returned_tuples=True)
                 lua.execute(STUB)
                 gm = lua.globals().GM
-                lua.execute((ADDON / "Theme.lua").read_text(encoding="utf-8"),
+                lua.execute((ADDON / "Core/Theme.lua").read_text(encoding="utf-8"),
                             "GoblinMind", gm)
                 run = lua.execute(SETUP)
-                for name in ("Ledger", "Vendoring", "VendoringUI"):
+                for name in ("Model/Ledger", "Model/Vendoring", "Vendor/VendoringUI"):
                     lua.execute((ADDON / f"{name}.lua").read_text(encoding="utf-8"),
                                 "GoblinMind", gm)
                 tx, *buyback = run(use_sell_button)

@@ -94,7 +94,7 @@ def cases(runtime):
         GM.CharKey = function() return "Tester-Realm" end
         Enum = { AuctionHouseNotification = { BidPlaced = 0 } }
     ''')
-    for name in ("Ledger", "AH", "Shopping", "Ops"):
+    for name in ("Model/Ledger", "Model/AH", "Model/Shopping", "Model/Ops"):
         lua.execute((ADDON / f"{name}.lua").read_text(encoding="utf-8"),
                     "GoblinMind", lua.globals().GM)
     return lua.execute(FIXTURE)

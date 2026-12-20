@@ -32,7 +32,7 @@ class ModuleRegistryTest(unittest.TestCase):
                 GM.RGB = function(k) return 1, 1, 1 end
                 GM.Widgets.Tip = function(b, lines) b.tip = lines end
                 """)
-                for mod in ("Time", "Core", "Model", "ViewMgr", "Dashboard"):
+                for mod in ("Core/Time", "Core/Core", "Core/Model", "Core/ViewMgr", "Ledger/Dashboard"):
                     load_file(lua, mod)
                 lua.execute(r"""
                 local shown = {}
@@ -131,8 +131,8 @@ class ModuleRegistryTest(unittest.TestCase):
                 GM.RegisterLocale = nil
                 GM.Tooltip = nil
                 """)
-                load_file(lua, "Time")
-                load_file(lua, "ViewMgr")
+                load_file(lua, "Core/Time")
+                load_file(lua, "Core/ViewMgr")
                 lua.execute(r"""
                 local log = {}
                 local earlyCmdArg
@@ -191,8 +191,8 @@ class ModuleRegistryTest(unittest.TestCase):
                 """)
 
                 # Now load Core + Model (attaches cmd and options hosts)
-                load_file(lua, "Core")
-                load_file(lua, "Model")
+                load_file(lua, "Core/Core")
+                load_file(lua, "Core/Model")
                 lua.execute(r"""
                 assert(GM.Module.PendingCount("cmd") == 0, "Core should drain cmd queue")
                 assert(GM.Module.PendingCount("options") == 0, "Model should drain options queue")
@@ -252,8 +252,8 @@ class ModuleRegistryTest(unittest.TestCase):
             with self.subTest(runtime=runtime.__name__):
                 lua = runtime.LuaRuntime()
                 lua.execute(STUB)
-                load_file(lua, "Time")
-                load_file(lua, "ViewMgr")
+                load_file(lua, "Core/Time")
+                load_file(lua, "Core/ViewMgr")
                 lua.execute(r"""
                 local shown = {}
                 local function reg(id, class)

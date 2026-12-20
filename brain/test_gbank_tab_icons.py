@@ -15,7 +15,7 @@ from lupa import lua51, luajit21
 
 
 ROOT = Path(__file__).resolve().parents[1]
-GBANK_UI = "addons/GoblinMind/GBankUI.lua"
+GBANK_UI = "addons/GoblinMind/Bank/GBankUI.lua"
 WOW_STUB = (ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8")
 RUNTIMES = (("Lua 5.1", lua51), ("LuaJIT 2.1", luajit21))
 

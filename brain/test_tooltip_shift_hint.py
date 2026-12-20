@@ -11,7 +11,7 @@ from lupa import lua51, luajit21
 
 ROOT = Path(__file__).resolve().parents[1]
 ADDON = ROOT / "addons/GoblinMind"
-TOOLTIP = "addons/GoblinMind/Tooltip.lua"
+TOOLTIP = "addons/GoblinMind/System/Tooltip.lua"
 HINT = ("Shift: lifetime totals", None)
 
 STUB = r"""
@@ -73,7 +73,7 @@ def render(runtime, source, preset="simple", item=1, shift=False):
     lua = runtime.LuaRuntime()
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute(STUB)
-    lua.execute((ADDON / "Theme.lua").read_text(encoding="utf-8"), "GoblinMind", lua.globals().GM)
+    lua.execute((ADDON / "Core/Theme.lua").read_text(encoding="utf-8"), "GoblinMind", lua.globals().GM)
     lua.execute(source, "GoblinMind", lua.globals().GM)
     return [(row[1], row[2]) for row in lua.globals().Render(preset, item, shift).values()]
 

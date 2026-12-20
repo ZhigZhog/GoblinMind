@@ -121,7 +121,7 @@ g.GoblinMindLedger = lt(lua, {
     },
 })
 
-for fn in ('Core.lua', 'Ledger.lua', 'Inventory.lua'):
+for fn in ('Core/Core.lua', 'Model/Ledger.lua', 'Model/Inventory.lua'):
     load(lua, fn)
 
 check('files load under unresolved realm', True)
@@ -250,7 +250,7 @@ sv2.inv = lt(lua2, {
     'Zhig-' + REALM: {'at': 110, 'bags': {4338: 9}, 'bank': {3575: 5}},
     'Unstable': {'at': 95, 'bags': {6948: 1}, 'bank': {}},
 })
-for fn in ('Core.lua', 'Ledger.lua', 'Inventory.lua'):
+for fn in ('Core/Core.lua', 'Model/Ledger.lua', 'Model/Inventory.lua'):
     load(lua2, fn)
 check('realm recovered from the key split itself',
       g2.GM.RealmName() == REALM)
@@ -288,7 +288,7 @@ sv3.inv = lt(lua3, {
     'Zhig': {'at': 100, 'bags': {4338: 2}, 'bank': {}},
     'Unstable': {'at': 95, 'bags': {6948: 1}, 'bank': {}},
 })
-for fn in ('Core.lua', 'Ledger.lua', 'Inventory.lua'):
+for fn in ('Core/Core.lua', 'Model/Ledger.lua', 'Model/Inventory.lua'):
     load(lua3, fn)
 check('truly unknown realm stays empty', g3.GM.RealmName() == '')
 g3.fire_event('ADDON_LOADED', 'GoblinMind')

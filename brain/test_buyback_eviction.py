@@ -88,7 +88,7 @@ def run(runtime, scenario):
                 'GM.LinkID = function(link) return link and tonumber(link:match("item:(%d+)")) end; '
                 'GM.VendorSellPrice = function() return 20 end')
     slots = lua.execute(MERCHANT)
-    for name in ("Ledger", "Vendoring"):
+    for name in ("Model/Ledger", "Model/Vendoring"):
         lua.execute((ADDON / f"{name}.lua").read_text(encoding="utf-8"),
                     "GoblinMind", lua.globals().GM)
     pending, tx, expense = lua.execute(SCENARIO, slots)(scenario)

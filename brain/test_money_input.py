@@ -161,7 +161,7 @@ def run(name, runtime):
     load_goblinui(lua)
     lua.execute(WIDGET_STUB)
     lua.globals().check = check
-    for filename in ("Budgets.lua", "Widgets.lua"):
+    for filename in ("Model/Budgets.lua", "Core/Widgets.lua"):
         lua.execute(
             (ADDON / filename).read_text(encoding="utf-8"),
             "GoblinMind",

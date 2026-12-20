@@ -39,7 +39,7 @@ def merchant_repair(runtime, cost, needs):
     lua.execute(STUB)
     lua.execute(WIDGETS)
     show = lua.execute(MERCHANT, cost, needs)
-    for name in ("ViewMgr", "VendoringUI"):
+    for name in ("Core/ViewMgr", "Vendor/VendoringUI"):
         source = (ROOT / ADDON / f"{name}.lua").read_text(encoding="utf-8")
         lua.execute(source, "GoblinMind", lua.globals().GM)
     return show()

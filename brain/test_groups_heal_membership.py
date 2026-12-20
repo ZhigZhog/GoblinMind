@@ -60,7 +60,7 @@ end
 def run_heal(runtime, spec, opspec=""):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
-    lua.execute((ADDON / "Groups.lua").read_text(encoding="utf-8"),
+    lua.execute((ADDON / "Model/Groups.lua").read_text(encoding="utf-8"),
                 "GoblinMind", lua.globals().GM)
     return lua.execute(FIXTURE)(spec, opspec)
 
