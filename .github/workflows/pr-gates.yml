@@ -73,7 +73,7 @@ jobs:
         run: |
           # local-only brain data, SVs, logs, secrets, vault paths —
           # nothing on this list may ever ride a PR
-          PATH_RX='brain/feeds\.json|brain/brain\.log|filed_bugs\.json|book_history|book_daily|sale_events|api_state|api_book|\.env(\.|$)|WTF[\\/]SavedVariables|Second Brain|WoWVault'
+          PATH_RX='brain/feeds\.json|brain/brain\.log|filed_bugs\.json|book_history|book_daily|sale_events|api_state|api_book|\.env(\.|$)|(_history\.json|\.bak)"?$|WTF[\\/]SavedVariables|(^"?|[\\/])(WTF|SavedVariables)([\\/]|"?$)|Second Brain|WoWVault'
           SECRET_RX='sk-[A-Za-z0-9_-]{20,}|BEGIN [A-Z ]*PRIVATE KEY|client_secret["'"'"' ]*[:=]'
           bad=0
           git diff --name-only "$BASE...$HEAD" | grep -E "$PATH_RX" \
