@@ -5064,9 +5064,10 @@ def cmd_watch(appdata, outs, interval=5, settle=APPDATA_SETTLE_SECONDS, feed='ts
     # its saves queue into _DEFERRED_API for the loop to merge.
     emit_state = {'busy': False, 'again': False}
     release = _ReleaseCheck() if feed == 'book' else None
+    last_emit_version = None
 
     def emit_book(why, *, changed_only=False):
-        nonlocal last_emit
+        nonlocal last_emit, last_emit_version
         if emit_state['busy']:
             emit_state['again'] = True
             return
@@ -5102,6 +5103,7 @@ def cmd_watch(appdata, outs, interval=5, settle=APPDATA_SETTLE_SECONDS, feed='ts
             pass
         emit_state['busy'] = True
         last_emit = time.time()
+        latest_version = last_emit_version = release.version
 
         def _run():
             nonlocal last_sv_emit, last_sv_sig
@@ -5110,7 +5112,7 @@ def cmd_watch(appdata, outs, interval=5, settle=APPDATA_SETTLE_SECONDS, feed='ts
                 t0 = time.time()
                 sv_sig = cmd_book(appdata, outs, root, feedname, realm,
                                   sources=book_sources,
-                                  latest_version=release.version)
+                                  latest_version=latest_version)
                 LOG.debug('  book emit (%s) done in %.1fs', why,
                           time.time() - t0)
                 if sv_sig is not None:
@@ -5322,6 +5324,9 @@ def cmd_watch(appdata, outs, interval=5, settle=APPDATA_SETTLE_SECONDS, feed='ts
             LOG.info('periodic emit — last emit %dm ago',
                      int((now - last_emit) / 60))
             emit_book('periodic')
+        if release is not None and not emit_state['busy'] and \
+                release.version != last_emit_version:
+            emit_book('release changed')
         if now - last_beat >= HEARTBEAT:
             last_beat = now
             LOG.debug('heartbeat — watching, last mtime=%s',

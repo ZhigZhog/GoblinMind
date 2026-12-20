@@ -184,7 +184,7 @@ class WatchTests(unittest.TestCase):
                 self.assertIn('items={[1]={mb=200}}', text)
 
     def watch_flush(self, *, after_read=False, identical=False, reads=None,
-                    destinations=1, release_version=None):
+                    destinations=1, release_version=None, delayed_release=False):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             sv = root / 'WTF' / 'Account' / 'Test' / 'SavedVariables'
@@ -192,6 +192,7 @@ class WatchTests(unittest.TestCase):
             sv = sv / 'GoblinMind.lua'
             now = 1000
             emitted = []
+            pending_release = None
             outputs = [root / str(i) / 'Data.lua' for i in range(destinations)]
             for out in outputs:
                 out.parent.mkdir()
@@ -218,13 +219,28 @@ class WatchTests(unittest.TestCase):
             ticks = iter([1300, 1305] if after_read
                          else [1005, 1299, 1300, 1305])
 
+            class WatchThread(InlineThread):
+                def __init__(self, target, *, name, **kwargs):
+                    super().__init__(target, **kwargs)
+                    self.name = name
+
+                def start(self):
+                    nonlocal pending_release
+                    if delayed_release and self.name == 'release-check':
+                        pending_release = self.target
+                    else:
+                        super().start()
+
             def sleep(_):
                 nonlocal now
                 now = next(ticks, None)
                 if now is None:
                     raise KeyboardInterrupt
                 if now == 1005:
-                    flush(100 if identical else 200, now)
+                    if delayed_release:
+                        pending_release()
+                    else:
+                        flush(100 if identical else 200, now)
 
             flush(100, now)
             consumers = (dict(OPS_CONSUMERS=(), SV_CONSUMERS=(),
@@ -241,7 +257,7 @@ class WatchTests(unittest.TestCase):
                     API_STATE_PATH=str(root / 'state.json'),
                     FILED_PATH=str(root / 'filed.json'),
                     _DEFERRED_API=[],
-                    threading=SimpleNamespace(Thread=InlineThread),
+                    threading=SimpleNamespace(Thread=WatchThread),
                     _enc=capture_book_emits(capture_emit), **consumers), \
                     patch.object(gb.urllib.request, 'urlopen', side_effect=[
                         release_response('1.10-Gallywix') if release_version
@@ -265,6 +281,10 @@ class WatchTests(unittest.TestCase):
 
     def test_watch_emits_release_version(self):
         self.watch_flush(release_version='1.10.0')
+
+    def test_release_refresh_emits_without_a_file_change(self):
+        self.assertEqual(self.watch_flush(release_version='1.10.0', delayed_release=True),
+                         [(1000, 100), (1005, 100)])
 
     def test_flush_after_read_is_not_acknowledged_by_first_emit(self):
         self.assertEqual(self.watch_flush(after_read=True),
