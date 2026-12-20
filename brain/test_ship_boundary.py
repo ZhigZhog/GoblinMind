@@ -135,6 +135,11 @@ class ShipBoundaryTests(unittest.TestCase):
         self.commit()
         self.assert_audit(0, "boundary clean")
 
+    def test_absolute_vault_path_in_markdown_link(self):
+        self.write("notes.md", f"[notes](<D:\\{VAULT}\\x.md>)\n")
+        self.commit()
+        self.assert_audit(1, "Second Brain absolute path added")
+
     def test_relative_and_interpolated_vault_paths(self):
         lines = (
             f"~/{VAULT}/x",

@@ -17,7 +17,7 @@ SECRET_RX = re.compile(
     rb"""sk-[A-Za-z0-9_-]{20,}|BEGIN [A-Z ]*PRIVATE KEY|client_secret["' ]*[:=]"""
 )
 VAULT_RX = re.compile(
-    rb"""(?:^|[\s"'(=,\x60])(?:[a-z]:[\\/]+|[\\/]{2,}|/)"""
+    rb"""(?:^|[\s"'(=,<\x60])(?:[a-z]:[\\/]+|[\\/]{2,}|/)"""
     rb"""(?:[^\\/\r\n"'\x60<>:]+[\\/]+)*second brain"""
     rb"""(?=[\\/]|[ \t\r]*["'\x60<>)]|[ \t\r]*$|[.,;:!?](?:\s|$))""",
     re.IGNORECASE,
