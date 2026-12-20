@@ -296,6 +296,313 @@ class ModuleRegistryTest(unittest.TestCase):
                 assert(shown.ex2 and not shown.p1 and not shown.p2 and shown.ctx and shown.pin)
                 """)
 
+    def test_multiple_tooltip_providers_per_module(self):
+        """Regression: a module with multiple tooltip providers keeps all of them."""
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                lua = runtime.LuaRuntime()
+                lua.execute(STUB)
+                lua.execute(r"""
+                SlashCmdList = {}
+                GM.Tooltip = nil
+                GM.RGB = function() return 1, 1, 1 end
+                GM.DataAge = function() return 0 end
+                GM.RealmAge = function() return 0 end
+                GM.AH = { BookAge = function() return 0 end, BookLive = function() return false end }
+                GM.Groups = { OP_TYPES = {}, ItemGroup = function() return nil end }
+                GM.ItemEntry = function() return nil end
+                GM.XEntry = function() return nil end
+                GM.VendorSellPrice = function() return nil end
+                GM.TSMMarket = function() return nil end
+                GM.StackSize = function() return 1 end
+                GM.ItemStackSize = function() return 1 end
+                GM.Inventory = { Count = function() return { total = 0 } end, Summary = function() return nil end }
+                GM.Crafting = {}
+                GM.Destroying = {}
+                GM.Drops = {}
+                GM.Pricing = { Eval = function() return nil end }
+                GM.Ledger = { Stats = function() return nil end }
+                GM.History = {}
+                GM.Shopping = {}
+                GM.Sniper = {}
+                GM.Auctioning = {}
+                GM.Vendoring = {}
+                GM.Venue = {}
+                GM.Reset = {}
+                GM.Orders = {}
+                GM.Writs = {}
+                GM.Gather = {}
+                IsShiftKeyDown = function() return false end
+                IsAltKeyDown = function() return false end
+                IsControlKeyDown = function() return false end
+                Enum = { TooltipDataType = { Item = 0 } }
+                local postHook
+                TooltipDataProcessor = {
+                    AddTooltipPostCall = function(_, fn) postHook = fn end,
+                }
+                local lines = {}
+                GameTooltip = CreateFrame()
+                GameTooltip.AddLine = function(_, text) lines[#lines + 1] = tostring(text) end
+                GameTooltip.AddDoubleLine = function(_, l, r)
+                    lines[#lines + 1] = tostring(l) .. "=" .. tostring(r)
+                end
+                GameTooltip.Show = function() end
+                _TT_TEST = {
+                    trigger = function(id)
+                        lines = {}
+                        postHook(GameTooltip, { id = id })
+                        return lines
+                    end,
+                }
+                """)
+                for mod in ("Core/Time", "Core/Model", "Core/ViewMgr"):
+                    load_file(lua, mod)
+                lua.execute(r"""
+                local calls = {}
+                GM.Module.Register({
+                    id = "multi_tip",
+                    tooltips = {
+                        function(b, id)
+                            calls[#calls + 1] = "p1:" .. id
+                            b:AddTextLine("P1", tostring(id))
+                        end,
+                        function(b, id)
+                            calls[#calls + 1] = "p2:" .. id
+                            b:AddTextLine("P2", tostring(id))
+                        end,
+                        function(b, id)
+                            calls[#calls + 1] = "p3:" .. id
+                            b:AddTextLine("P3", tostring(id))
+                        end,
+                    },
+                })
+                assert(GM.Module.PendingCount("tooltips") == 3)
+                _TT_CALLS = calls
+                """)
+                # Now load real System/Tooltip.lua — replays all 3 providers under distinct IDs
+                load_file(lua, "System/Tooltip")
+                lua.execute(r"""
+                assert(GM.Module.PendingCount("tooltips") == 0)
+                GM.Tooltip.SetOption("embeddedTooltip", nil, true)
+                local out = _TT_TEST.trigger(2589)
+                assert(#_TT_CALLS == 3, "expected all 3 providers to run, got " .. #_TT_CALLS)
+                assert(_TT_CALLS[1] == "p1:2589" and _TT_CALLS[2] == "p2:2589" and _TT_CALLS[3] == "p3:2589")
+                local joined = table.concat(out, "|")
+                assert(joined:find("P1=2589", 1, true), "missing P1 line: " .. joined)
+                assert(joined:find("P2=2589", 1, true), "missing P2 line: " .. joined)
+                assert(joined:find("P3=2589", 1, true), "missing P3 line: " .. joined)
+
+                -- Re-registering updates each indexed provider in place without duplicating
+                GM.Module.Register({
+                    id = "multi_tip",
+                    tooltips = {
+                        function(b, id) b:AddTextLine("P1v2", tostring(id)) end,
+                        function(b, id) b:AddTextLine("P2v2", tostring(id)) end,
+                        function(b, id) b:AddTextLine("P3v2", tostring(id)) end,
+                    },
+                })
+                local out2 = _TT_TEST.trigger(2589)
+                local j2 = table.concat(out2, "|")
+                assert(j2:find("P1v2=2589", 1, true) and j2:find("P2v2=2589", 1, true) and j2:find("P3v2=2589", 1, true))
+                assert(not j2:find("P1=2589", 1, true), "stale P1 should be replaced in place")
+                """)
+
+    def test_throwing_init_and_attach_host_recovery(self):
+        """Regression: throwing init/host callback must not drop remaining queued callbacks."""
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                lua = runtime.LuaRuntime()
+                lua.execute(STUB)
+                lua.execute(r"""
+                SlashCmdList = {}
+                GM.Cmd = nil
+                GM.Options = nil
+                GM.RegisterLocale = nil
+                GM.Tooltip = nil
+                """)
+                load_file(lua, "Core/Time")
+                load_file(lua, "Core/ViewMgr")
+                load_file(lua, "Core/Core")
+                lua.execute(r"""
+                -- 1) Under Core's ADDON_LOADED init host, a throwing module init logs
+                --    the error and still invokes all remaining healthy init callbacks.
+                local ran = {}
+                GM.Module.Register({
+                    id = "init_ok_1",
+                    init = function() ran[#ran + 1] = "ok1" end,
+                })
+                GM.Module.Register({
+                    id = "init_bad",
+                    init = function()
+                        ran[#ran + 1] = "bad"
+                        error("boom_init")
+                    end,
+                })
+                GM.Module.Register({
+                    id = "init_ok_2",
+                    init = function() ran[#ran + 1] = "ok2" end,
+                })
+                assert(GM.Module.PendingCount("init") == 3)
+                GM.frame._scripts.OnEvent(GM.frame, "ADDON_LOADED", "GoblinMind")
+                assert(GM.Module.PendingCount("init") == 0)
+                assert(#ran == 3 and ran[1] == "ok1" and ran[2] == "bad" and ran[3] == "ok2",
+                    "expected ok1,bad,ok2; got " .. table.concat(ran, ","))
+                local sawErr = false
+                for _, line in ipairs(GM.log) do
+                    if line:find("boom_init", 1, true) then sawErr = true end
+                end
+                assert(sawErr, "expected init error to be logged via GM.Print")
+
+                -- 2) Under an unprotected host passed directly to AttachHost, a throw
+                --    keeps the uninvoked tail in the queue so retry replays healthy items.
+                local hostRan = {}
+                GM.Module.Register({
+                    id = "opt_1",
+                    options = { fields = { { label = "A", kind = "bool" } } },
+                })
+                GM.Module.Register({
+                    id = "opt_bad",
+                    options = { fields = { { label = "BAD", kind = "bool" } } },
+                })
+                GM.Module.Register({
+                    id = "opt_2",
+                    options = { fields = { { label = "B", kind = "bool" } } },
+                })
+                assert(GM.Module.PendingCount("options") == 3)
+                local function flakyHost(o)
+                    hostRan[#hostRan + 1] = o.def.label
+                    if o.def.label == "BAD" then error("host_boom") end
+                end
+                local ok, err = pcall(GM.Module.AttachHost, "options", flakyHost)
+                assert(not ok and tostring(err):find("host_boom", 1, true))
+                assert(GM.Module.PendingCount("options") == 1,
+                    "uninvoked item B must remain pending after throw")
+                -- Retry replays remaining healthy callback B
+                GM.Module.AttachHost("options", flakyHost)
+                assert(GM.Module.PendingCount("options") == 0)
+                assert(#hostRan == 3 and hostRan[1] == "A" and hostRan[2] == "BAD" and hostRan[3] == "B",
+                    "expected A,BAD,B; got " .. table.concat(hostRan, ","))
+                """)
+
+    def test_reentrant_registration_preserves_fifo_order(self):
+        """Regression: re-entrant registration during queue replay runs A,B,C not A,C,B."""
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                lua = runtime.LuaRuntime()
+                lua.execute(STUB)
+                lua.execute(r"""
+                GM.Cmd = nil
+                GM.Options = nil
+                GM.RegisterLocale = nil
+                GM.Tooltip = nil
+                """)
+                load_file(lua, "Core/Time")
+                load_file(lua, "Core/ViewMgr")
+                lua.execute(r"""
+                local order = {}
+                GM.Module.Register({
+                    id = "mod_a",
+                    init = function()
+                        order[#order + 1] = "A"
+                        GM.Module.Register({
+                            id = "mod_c",
+                            init = function()
+                                order[#order + 1] = "C"
+                            end,
+                        })
+                    end,
+                })
+                GM.Module.Register({
+                    id = "mod_b",
+                    init = function()
+                        order[#order + 1] = "B"
+                    end,
+                })
+                assert(GM.Module.PendingCount("init") == 2)
+                GM.Module.AttachHost("init", function(m) m.fn() end)
+                assert(GM.Module.PendingCount("init") == 0)
+                assert(#order == 3 and order[1] == "A" and order[2] == "B" and order[3] == "C",
+                    "expected FIFO A,B,C; got " .. table.concat(order, ","))
+
+                -- Also verify re-entrant registration from the last queued item
+                local order2 = {}
+                GM.Module.Register({
+                    id = "loc_a",
+                    locale = { a = "1" },
+                })
+                GM.Module.AttachHost("locale", function(l)
+                    order2[#order2 + 1] = l.id
+                    if l.id == "loc_a" then
+                        GM.Module.Register({ id = "loc_b", locale = { b = "2" } })
+                    end
+                end)
+                assert(GM.Module.PendingCount("locale") == 0)
+                assert(#order2 == 2 and order2[1] == "loc_a" and order2[2] == "loc_b",
+                    "expected loc_a,loc_b; got " .. table.concat(order2, ","))
+                """)
+
+    def test_help_command_list_preserves_pre_migration_order(self):
+        """Regression: /goblin help and ? preserve pre-#277 command order."""
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                lua = runtime.LuaRuntime()
+                lua.execute(STUB)
+                lua.execute(r"""SlashCmdList = {}""")
+                for mod in ("Core/Time", "Core/Core", "Core/Model", "Core/ViewMgr"):
+                    load_file(lua, mod)
+                lua.execute(r"""
+                -- Register migrated module commands in arbitrary UI-package order
+                -- (reverse of Core.lua's original order)
+                local noop = function() end
+                local migrated = {
+                    { "tasks", { { "tasks", noop, true } } },
+                    { "sniper", { { "snip", noop, true } } },
+                    { "mail", { { "mail", noop, true } } },
+                    { "gbank", { { "gbank", noop, true } } },
+                    { "bank", { { "bank", noop, true } } },
+                    { "dash", { { { "dash", "home", "budget" }, noop, true } } },
+                    { "auctions", { { { "auctions", "myauctions" }, noop, true } } },
+                    { "ah", { { "ah", noop } } },
+                    { "overview", { { { "ledger", "overview" }, noop, true } } },
+                    { "settings", { { { "sett", "options" }, noop, true } } },
+                    { "xscan", { { { "xscan", "arb" }, noop, true } } },
+                    { "destroy", { { "destroy", noop, true } } },
+                    { "orders", { { { "orders", "writs", "writ" }, noop, true } } },
+                    { "crafting", { { "crafts", noop, true } } },
+                    { "ops", { { { "ops", "operations" }, noop, true } } },
+                    { "groups", { { "groups", noop, true } } },
+                    { "custom_mod", { { "zcustom", noop } } },
+                }
+                for _, m in ipairs(migrated) do
+                    GM.Module.Register({ id = m[1], commands = m[2] })
+                end
+
+                local list = GM.CmdList()
+                local expected_core_prefix = {
+                    "plan", "bug", "status", "lkeys", "lstrict", "meshprobe",
+                    "backend", "onboard", "import", "fontdump", "api", "options",
+                    "minimap", "groups", "ops", "operations", "crafts",
+                    "craftdebug", "craftpurge", "craftprobe", "codprobe",
+                    "help — command list", "? — command list",
+                    "orders", "writs", "writ", "board ", "deprobe", "perf",
+                    "tsclose", "crafttrace", "owndump", "ahfaction", "void",
+                    "cancelprobe", "fontcheck", "warehouse", "warehouse",
+                    "bankdebug", "destroy", "xscan", "arb", "destroydemo",
+                    "sett", "options", "ledger", "overview", "ah", "auctions",
+                    "myauctions", "dash", "home", "budget", "vendor", "bank",
+                    "gbank", "mail", "snip", "intel", "tasks", "uidump",
+                    "ahdump", "bags", "inv", "ledger ", "price", "zcustom",
+                }
+                assert(#list == #expected_core_prefix,
+                    "length mismatch: got " .. #list .. " expected " .. #expected_core_prefix)
+                for i, want in ipairs(expected_core_prefix) do
+                    local got = list[i]:gsub(" — .*$", "")
+                    local wantName = want:gsub(" — .*$", "")
+                    assert(got == wantName,
+                        string.format("entry #%d: got %q, expected %q", i, tostring(list[i]), want))
+                end
+                """)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

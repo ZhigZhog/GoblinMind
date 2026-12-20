@@ -43,7 +43,13 @@ GM.frame:SetScript("OnEvent", function(_, event, arg1, arg2)
 		if GM.Crafting then GM.Crafting.Init() end
 		if GM.Budget then GM.Budget.Init() end
 		if GM.Module and GM.Module.AttachHost then
-			GM.Module.AttachHost("init", function(m) m.fn() end)
+			GM.Module.AttachHost("init", function(m)
+				local ok, err = pcall(m.fn)
+				if not ok and GM.Print then
+					GM.Print(GM.CC("err") .. "module init failed ("
+						.. tostring(m.id) .. "): " .. tostring(err) .. "|r")
+				end
+			end)
 		end
 		GM.frame:UnregisterEvent("ADDON_LOADED")
 	elseif event == "PLAYER_LOGIN" then
@@ -158,7 +164,7 @@ function GM.Cmd(names, fn, opts)
 	for _, n in ipairs(names) do
 		GM.CMDS[#GM.CMDS + 1] = {
 			n = n, fn = fn,
-			p = opts.prefix, h = opts.help,
+			p = opts.prefix, h = opts.help, o = opts.order,
 		}
 	end
 end
@@ -197,10 +203,50 @@ function GM.CmdRun(msg)
 	return GM.PlanQueue.Toggle()
 end
 
+-- Canonical /goblin help order (pre-module-migration sequence).
+-- Unknown commands append after these in registration order.
+local CMD_ORDER_LIST = {
+	"plan", "bug", "status", "lkeys", "lstrict", "meshprobe", "backend",
+	"onboard", "import", "fontdump", "api", "options", "minimap",
+	"groups", "ops", "operations", "crafts", "craftdebug", "craftpurge",
+	"craftprobe", "codprobe", "help", "?", "orders", "writs", "writ",
+	"board ", "deprobe", "perf", "tsclose", "crafttrace", "owndump",
+	"ahfaction", "void", "cancelprobe", "fontcheck", "warehouse",
+	"warehouse", "bankdebug", "destroy", "xscan", "arb", "destroydemo",
+	"sett", "options", "ledger", "overview", "ah", "auctions",
+	"myauctions", "dash", "home", "budget", "vendor", "bank", "gbank",
+	"mail", "snip", "intel", "tasks", "uidump", "ahdump", "bags", "inv",
+	"ledger ", "price", "autoscan", "autosc", "reset", "ladder",
+	"reset dump", "mmdebug", "hud", "gatherhud", "gatherreset",
+	"farmreset", "gatherimport", "glimport", "gatherlog", "farmlog",
+	"gatherdebug", "navdebug", "gather", "farm", "audit", "ticker",
+	"tape",
+}
+local CMD_RANKS = {}
+for i, name in ipairs(CMD_ORDER_LIST) do
+	local r = CMD_RANKS[name]
+	if not r then r = {} CMD_RANKS[name] = r end
+	r[#r + 1] = i
+end
+
 function GM.CmdList()
+	local ranked = {}
+	local seen = {}
+	for i, c in ipairs(GM.CMDS) do
+		local k = (seen[c.n] or 0) + 1
+		seen[c.n] = k
+		local ranks = CMD_RANKS[c.n]
+		local ord = c.o or (ranks and ranks[k]) or (10000 + i)
+		ranked[i] = { c = c, o = ord, i = i }
+	end
+	table.sort(ranked, function(a, b)
+		if a.o ~= b.o then return a.o < b.o end
+		return a.i < b.i
+	end)
 	local t = {}
-	for _, c in ipairs(GM.CMDS) do
-		t[#t + 1] = c.n .. (c.h and (" — " .. c.h) or "")
+	for i, r in ipairs(ranked) do
+		local c = r.c
+		t[i] = c.n .. (c.h and (" — " .. c.h) or "")
 	end
 	return t
 end
