@@ -290,7 +290,7 @@ GM.Module.Register({
 		page = "general",
 		fields = {
 			{
-				label = "Neutral AH (Blackwater)", kind = "bool", order = 9,
+				label = "Neutral AH (Blackwater)", kind = "bool", order = 10,
 				-- default ON; off stores explicit false, on clears the key —
 				-- can't be "v and nil or false": that idiom always yields false
 				get = function() return GM.Model.Pref("neutralAH") ~= false end,

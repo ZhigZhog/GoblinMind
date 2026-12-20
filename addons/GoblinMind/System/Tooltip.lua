@@ -993,17 +993,17 @@ local OptionEntries, MatchesPreset
 -- Module tooltip providers: registered via GM.Tooltip.RegisterProvider
 -- (directly or through GM.Module.Register({ tooltips = fn })).
 local providers = {}
-function TT.RegisterProvider(id, fn)
+function TT.RegisterProvider(id, fn, slot)
 	assert(type(fn) == "function", "GM.Tooltip.RegisterProvider needs fn")
 	if id then
 		for i, p in ipairs(providers) do
-			if p.id == id then
+			if p.id == id and p.slot == slot then
 				p.fn = fn
 				return
 			end
 		end
 	end
-	providers[#providers + 1] = { id = id, fn = fn }
+	providers[#providers + 1] = { id = id, slot = slot, fn = fn }
 end
 
 local function Fill(itemID, tooltip)
@@ -1458,6 +1458,6 @@ GM.Options.Register("general", {
 
 if GM.Module and GM.Module.AttachHost then
 	GM.Module.AttachHost("tooltips", function(t)
-		TT.RegisterProvider(t.id, t.fn)
+		TT.RegisterProvider(t.id, t.fn, t.slot)
 	end)
 end

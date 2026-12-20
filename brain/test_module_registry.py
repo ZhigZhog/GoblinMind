@@ -376,23 +376,35 @@ class ModuleRegistryTest(unittest.TestCase):
                         end,
                     },
                 })
-                assert(GM.Module.PendingCount("tooltips") == 3)
+                -- Register a real module whose literal id matches the old synthetic
+                -- "multi_tip#1" pattern — must not collide with multi_tip's slot 1
+                GM.Module.Register({
+                    id = "multi_tip#1",
+                    tooltips = function(b, id)
+                        calls[#calls + 1] = "hash1:" .. id
+                        b:AddTextLine("HASH1", tostring(id))
+                    end,
+                })
+                assert(GM.Module.PendingCount("tooltips") == 4)
                 _TT_CALLS = calls
                 """)
-                # Now load real System/Tooltip.lua — replays all 3 providers under distinct IDs
+                # Now load real System/Tooltip.lua — replays all 4 providers without collision
                 load_file(lua, "System/Tooltip")
                 lua.execute(r"""
                 assert(GM.Module.PendingCount("tooltips") == 0)
                 GM.Tooltip.SetOption("embeddedTooltip", nil, true)
                 local out = _TT_TEST.trigger(2589)
-                assert(#_TT_CALLS == 3, "expected all 3 providers to run, got " .. #_TT_CALLS)
-                assert(_TT_CALLS[1] == "p1:2589" and _TT_CALLS[2] == "p2:2589" and _TT_CALLS[3] == "p3:2589")
+                assert(#_TT_CALLS == 4, "expected all 4 providers to run, got " .. #_TT_CALLS)
+                assert(_TT_CALLS[1] == "p1:2589" and _TT_CALLS[2] == "p2:2589"
+                    and _TT_CALLS[3] == "p3:2589" and _TT_CALLS[4] == "hash1:2589")
                 local joined = table.concat(out, "|")
                 assert(joined:find("P1=2589", 1, true), "missing P1 line: " .. joined)
                 assert(joined:find("P2=2589", 1, true), "missing P2 line: " .. joined)
                 assert(joined:find("P3=2589", 1, true), "missing P3 line: " .. joined)
+                assert(joined:find("HASH1=2589", 1, true), "missing HASH1 line: " .. joined)
 
                 -- Re-registering updates each indexed provider in place without duplicating
+                -- and leaves module "multi_tip#1" intact
                 GM.Module.Register({
                     id = "multi_tip",
                     tooltips = {
@@ -404,6 +416,7 @@ class ModuleRegistryTest(unittest.TestCase):
                 local out2 = _TT_TEST.trigger(2589)
                 local j2 = table.concat(out2, "|")
                 assert(j2:find("P1v2=2589", 1, true) and j2:find("P2v2=2589", 1, true) and j2:find("P3v2=2589", 1, true))
+                assert(j2:find("HASH1=2589", 1, true), "multi_tip#1 provider must survive multi_tip re-registration")
                 assert(not j2:find("P1=2589", 1, true), "stale P1 should be replaced in place")
                 """)
 
@@ -477,11 +490,20 @@ class ModuleRegistryTest(unittest.TestCase):
                 assert(not ok and tostring(err):find("host_boom", 1, true))
                 assert(GM.Module.PendingCount("options") == 1,
                     "uninvoked item B must remain pending after throw")
-                -- Retry replays remaining healthy callback B
+                -- New registration before retry must queue behind retained tail B (never ACB)
+                GM.Module.Register({
+                    id = "opt_3",
+                    options = { fields = { { label = "C", kind = "bool" } } },
+                })
+                assert(GM.Module.PendingCount("options") == 2,
+                    "new registration C must queue behind retained tail B")
+                assert(#hostRan == 2, "C must not run ahead of retained tail B")
+                -- Retry replays remaining healthy callbacks in strict FIFO order: B then C
                 GM.Module.AttachHost("options", flakyHost)
                 assert(GM.Module.PendingCount("options") == 0)
-                assert(#hostRan == 3 and hostRan[1] == "A" and hostRan[2] == "BAD" and hostRan[3] == "B",
-                    "expected A,BAD,B; got " .. table.concat(hostRan, ","))
+                assert(#hostRan == 4 and hostRan[1] == "A" and hostRan[2] == "BAD"
+                    and hostRan[3] == "B" and hostRan[4] == "C",
+                    "expected A,BAD,B,C; got " .. table.concat(hostRan, ","))
                 """)
 
     def test_reentrant_registration_preserves_fifo_order(self):
@@ -605,6 +627,113 @@ class ModuleRegistryTest(unittest.TestCase):
                     assert(got == wantName,
                         string.format("entry #%d: got %q, expected %q", i, tostring(list[i]), want))
                 end
+                """)
+
+    def test_settings_general_row_order_matches_pre_migration(self):
+        """Regression: Settings General same-column row order matches pre-#277 (aa8bc82)."""
+        import re
+
+        toc = (ROOT / ADDON / "GoblinMind.toc").read_text(encoding="utf-8")
+        toc_files = [
+            ln.strip().replace("\\", "/")
+            for ln in toc.splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+        real_opts = []
+        for rel in toc_files:
+            src = (ROOT / ADDON / rel).read_text(encoding="utf-8")
+            for m in re.finditer(r'GM\.Options\.Register\(\s*"general"\s*,\s*\{([^}]+)\}', src, re.S):
+                body = m.group(1)
+                lbl = re.search(r'label\s*=\s*"([^"]+)"', body)
+                col = re.search(r"col\s*=\s*(\d+)", body)
+                ord_ = re.search(r"order\s*=\s*(\d+)", body)
+                if lbl:
+                    real_opts.append((lbl.group(1), int(col.group(1)) if col else 1, int(ord_.group(1)) if ord_ else 99))
+            for m in re.finditer(r'options\s*=\s*\{(.*?)\n\t\},', src, re.S):
+                block = m.group(1)
+                if 'fields' not in block:
+                    continue
+                pm = re.search(r'page\s*=\s*"([^"]+)"', block)
+                if pm and pm.group(1) != "general":
+                    continue
+                for fm in re.finditer(r'label\s*=\s*"([^"]+)"(.*?)(?=label\s*=|\Z)', block, re.S):
+                    rest = fm.group(2)
+                    col = re.search(r"col\s*=\s*(\d+)", rest)
+                    ord_ = re.search(r"order\s*=\s*(\d+)", rest)
+                    real_opts.append((fm.group(1), int(col.group(1)) if col else 1, int(ord_.group(1)) if ord_ else 99))
+
+        for runtime in (lua51, luajit21):
+            with self.subTest(runtime=runtime.__name__):
+                lua = runtime.LuaRuntime()
+                lua.execute(STUB)
+                for mod in ("Core/Time", "Core/Model", "Core/ViewMgr"):
+                    load_file(lua, mod)
+                reg = lua.eval(r"""
+                function(label, col, order)
+                    GM.Options.Register("general", {
+                        label = label, kind = "bool", col = col, order = order,
+                        get = function() return false end, set = function() end,
+                    })
+                end
+                """)
+                for label, col, order in real_opts:
+                    reg(label, col, order)
+                lua.execute(r"""
+                local opts = GM.Options.For("general")
+                table.sort(opts, function(a, b)
+                    local oa, ob = a.order or 99, b.order or 99
+                    if oa ~= ob then return oa < ob end
+                    return (a._seq or 0) < (b._seq or 0)
+                end)
+
+                local col1, col2 = {}, {}
+                for _, d in ipairs(opts) do
+                    if d.col == 2 then col2[#col2 + 1] = d.label
+                    else col1[#col1 + 1] = d.label end
+                end
+
+                local want1 = {
+                    "Risk budget (% of gold)",
+                    "Min profit margin (%)",
+                    "Max days to clear",
+                    "Data stale after (sec)",
+                    "Yell memory (min)",
+                    "Auto-scan while AH open",
+                    "Market item autoscan",
+                    "Hide unlearned recipes",
+                    "Craft queue horizon (days)",
+                    "Neutral AH (Blackwater)",
+                    "Language",
+                }
+                local want2 = {
+                    "Minimap button",
+                    "Show beside tooltip",
+                    "Show on modifier",
+                    "Price format",
+                    "Trade-yell listener",
+                    "Task list window",
+                    "First-run guide",
+                }
+                assert(#col1 == #want1, "col1 len " .. #col1 .. " ~= " .. #want1)
+                for i, w in ipairs(want1) do
+                    assert(col1[i] == w, "col1 #" .. i .. ": got " .. tostring(col1[i]) .. ", want " .. w)
+                end
+                assert(#col2 == #want2, "col2 len " .. #col2 .. " ~= " .. #want2)
+                for i, w in ipairs(want2) do
+                    assert(col2[i] == w, "col2 #" .. i .. ": got " .. tostring(col2[i]) .. ", want " .. w)
+                end
+
+                -- Equal-order tie-breaker stays stable by registration _seq
+                GM.Options.Register("tie", { label = "First", kind = "bool", order = 5 })
+                GM.Options.Register("tie", { label = "Second", kind = "bool", order = 5 })
+                GM.Options.Register("tie", { label = "Third", kind = "bool", order = 5 })
+                local ties = GM.Options.For("tie")
+                table.sort(ties, function(a, b)
+                    local oa, ob = a.order or 99, b.order or 99
+                    if oa ~= ob then return oa < ob end
+                    return (a._seq or 0) < (b._seq or 0)
+                end)
+                assert(ties[1].label == "First" and ties[2].label == "Second" and ties[3].label == "Third")
                 """)
 
 

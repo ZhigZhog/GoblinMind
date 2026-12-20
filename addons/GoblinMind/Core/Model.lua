@@ -207,6 +207,7 @@ function GM.Options.Register(page, def)
 		"GM.Options.Register needs { label, kind }")
 	local p = GM.Options.pages[page]
 	if not p then p = {} GM.Options.pages[page] = p end
+	def._seq = #p + 1
 	p[#p + 1] = def
 end
 function GM.Options.For(page)
