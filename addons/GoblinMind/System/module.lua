@@ -102,7 +102,7 @@ GM.Module.Register({
 		end },
 	},
 	locale = {
-		["%g–%g (default %g)"] = "%g–%g (default %g)",
+		["%s–%s (default %s)"] = "%s–%s (default %s)",
 		["/reload to send now"] = "/reload to send now",
 		["< BACK"] = "< BACK",
 		["Adjust GoblinMind preferences."] = "Adjust GoblinMind preferences.",

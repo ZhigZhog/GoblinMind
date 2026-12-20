@@ -814,17 +814,23 @@ class ModuleRegistryTest(unittest.TestCase):
                     O.SetTuningValue(orange, math.huge)
                     assert(GM.Model.Pref("tuning." .. orange) == "bad")
 
-                    local labels, fields = {}, {}
+                    local labels, fields, hints = {}, {}, {}
                     local function widget()
                         return {
                             SetPoint = function() end,
+                            SetJustifyH = function() end,
+                            SetWordWrap = function(self, wrap) self.wrap = wrap end,
                             ClearFocus = function() end,
                             SetText = function(self, text) self.text = text end,
                             GetText = function(self) return self.text end,
                         }
                     end
                     GM.L = function(key) return key end
-                    GM.MakeFontString = widget
+                    GM.MakeFontString = function(_, _, size)
+                        local fs = widget()
+                        if size == 9 then hints[#hints + 1] = fs end
+                        return fs
+                    end
                     GM.Widgets.Panel = widget
                     GM.Widgets.FieldLabel = function(_, label) labels[#labels + 1] = label end
                     GM.Widgets.BindCommit = function(edit, commit) edit.commit = commit end
@@ -859,6 +865,15 @@ class ModuleRegistryTest(unittest.TestCase):
                         [defs[5].key] = O.TuningValue(defs[5].key),
                     } })
                     assert(rows[3].edit:GetText() == "1.5")
+                    assert(hints[1]:GetText() == "0.01–5 (default 1.25)" and hints[1].wrap == false)
+                    O.RegisterTuning("pkg:extra", {
+                        key = "extra.range", label = "Extra", group = "Other",
+                        min = -1e-8, max = 1e15, default = 1e6,
+                    })
+                    tab.build(widget(), { StackPanel = function() end })
+                    local hint = hints[#hints]
+                    assert(hint:GetText() == "-0.00000001–1000000000000000 (default 1000000)")
+                    assert(hint.wrap == false)
                     """)
 
     def test_tuning_sweep_options_are_localized_and_drive_pricing(self):
@@ -960,7 +975,7 @@ class ModuleRegistryTest(unittest.TestCase):
                 assert(_registeredEnUS["SUBTREE"] == "SUBTREE")
                 -- Restored Settings tab-ID keys must stay explicitly registered in enUS
                 for _, k in ipairs({ "chars", "gather", "general", "profile", "ticker", "tooltips",
-                        "tuning", "TUNING", "%g–%g (default %g)", "Crafting — Profession leveling",
+                        "tuning", "TUNING", "%s–%s (default %s)", "Crafting — Profession leveling",
                         "Orange rank weight", "Yellow rank weight", "Green rank weight" }) do
                     assert(_registeredEnUS[k] == k,
                         "expected enUS locale key to be registered: " .. k)
