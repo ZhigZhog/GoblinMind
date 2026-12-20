@@ -175,7 +175,7 @@ GM.Module.Register({
 			{ key = "ah.model.wallMultiple", label = "Solver ask-wall price cap (multiple)",
 				default = 3, min = 1, max = 100, group = "Auction House — Pricing and planning" },
 			{ key = "ah.pricing.vendorReject", label = "Vendor price reject threshold (copper)",
-				default = 1000000, min = 1, max = 10000000, group = "Auction House — Pricing and planning" },
+				default = 1000000, min = 1, max = 1000000, group = "Auction House — Pricing and planning" },
 			{ key = "ah.pricing.farmVendorCap", label = "Farm vendor price cap (copper)",
 				default = 50000, min = 0, max = 10000000, group = "Auction House — Pricing and planning" },
 			{ key = "ah.pricing.farmAskCap", label = "Unconfirmed farm ask cap (copper)",

@@ -882,8 +882,9 @@ class ModuleRegistryTest(unittest.TestCase):
                 lua = runtime.LuaRuntime()
                 lua.execute(STUB)
                 lua.execute("""
-                    GetItemInfo = function()
-                        return nil, nil, 0, nil, nil, nil, nil, nil, nil, nil, 1500
+                    GetItemInfo = function(id)
+                        return nil, nil, 0, nil, nil, nil, nil, nil, nil, nil,
+                            id == 100 and 1200000 or 1500
                     end
                 """)
                 for mod in ("Core/Model", "Core/GoblinUIHost", "Core/ViewMgr", "AH/module",
@@ -906,6 +907,9 @@ class ModuleRegistryTest(unittest.TestCase):
                 assert(GM.VendorSellPrice(99) == nil)
                 O.SetTuningValue("ah.pricing.vendorReject", 1501)
                 assert(GM.VendorSellPrice(99) == 1500)
+                O.SetTuningValue("ah.pricing.vendorReject", 10000000)
+                assert(O.TuningValue("ah.pricing.vendorReject") == 1000000)
+                assert(GM.VendorSellPrice(100) == nil)
                 """)
 
     def test_options_tab_registry_ordering(self):
