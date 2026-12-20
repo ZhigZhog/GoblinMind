@@ -9,6 +9,45 @@ group import/export. Guarded `TSMAPI_FOUR` calls remain as optional
 fallbacks (`GM.TSMMarket`, `destroy` source) and go nil without TSM.
 Primary data = the in-house book feed below.
 
+## Session contract — automated contributors, read first
+
+A `devin`-labeled issue spawns a spec-first session; a failing PR
+gate spawns an autofix session on that branch. `main` is protected:
+PRs only (no direct pushes, no force-push), `test battery` +
+`ship-boundary audit` required with strict (up-to-date) checks.
+
+**Verify locally before opening the PR — the gates run exactly:**
+- `pip install lupa numpy`, then every `brain/test_*.py` file
+  (`test_writ_flood.py` with `--uses 2000`, not its 1M soak
+  default). Battery runs ubuntu/py3.12 — Windows-only passes don't
+  count.
+- `python brain/eval/run_eval.py --require-green` whenever
+  emit/book/`Data.lua` paths move.
+- Ship boundary: a diff must never add `brain/feeds.json`,
+  `brain/brain.log`, `*_history.json`, `api_state.json`, `*.bak`,
+  SavedVariables/WTF paths, `.env`, Second-Brain absolute paths, or
+  secret-shaped strings — the boundary audit fails the PR.
+- `ml-checks` is required-but-skippable: it only runs when
+  `brain/ml/`, `value_model.py`, `demand_model.py`, `solver.py`, or
+  `nn_predict.py` move.
+
+**Working rules**
+- Branch off `main`; the PR links its issue (`Closes #N`).
+- Spec-first: a real fork or a shared seam (registry shape, SV
+  layout, wire format, emit fields) → post the plan, wait for
+  confirmation. Otherwise implement.
+- Mirror neighboring code. Lua sims run in lupa Lua 5.5 (`load`,
+  not `loadstring`; integer-epoch `time()`; `lua.table_from` is
+  shallow). Before touching Lua that touches `GM.*` surfaces read
+  the **Sim-harness stub contract** bullet below — it is the #1
+  test-rot class.
+- `addons/GoblinMind_Data/Data.lua` merges keep the target-branch
+  copy (`merge=ours`) — never hand-resolve; the watcher re-emits.
+- Commit messages say **why**, in the repo's `area:` prefixes
+  (`groups:`, `emit:`, `ci:`, `tests:`).
+- A gate failing on `main` without your change → report it in the
+  PR; don't fix unrelated code in a feature branch.
+
 - **All notes live in `D:\Second Brain\Projects\GoblinMind\`** (moved
   out of `D:\WoW Mods\WoWVault\` 2026-12-03; the Second Brain is the
   source of truth — `WoWVault\` paths in code comments and below
