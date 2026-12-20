@@ -9,6 +9,7 @@ GM.Module.Register({
 	commands = {
 		{ "codprobe", function() GM.MailUI.CodProbe() end, true },
 		{ "warehouse", function() GM.Banking.WarehousingScan() end, true },
+		{ "warehouse", function() GM.Banking.WarehousingScan() end, true },
 		{ "bankdebug", function()
 			GM.Banking.debug = not GM.Banking.debug
 			GM.Print("bank debug " .. (GM.Banking.debug and "ON" or "off"))
