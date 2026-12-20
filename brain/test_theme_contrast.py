@@ -61,7 +61,7 @@ def check(runtime, ref):
     for path in ("Libs/LibStub", "Core/Core", "Core/Theme"):
         lua.execute(source(f"addons/GoblinUI/{path}.lua", ref))
     gm = lua.table()
-    for name in ("Theme", "GoblinUIHost"):
+    for name in ("Core/Theme", "Core/GoblinUIHost"):
         lua.execute(source(f"addons/GoblinMind/{name}.lua", ref), "GoblinMind", gm)
 
     ok = True

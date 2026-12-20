@@ -110,7 +110,7 @@ def load_fixture(runtime):
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute(WIDGETS)
     callbacks = lua.execute(FIXTURE)
-    for name in ("Groups", "GroupsUI"):
+    for name in ("Model/Groups", "Ops/GroupsUI"):
         lua.execute((ADDON / f"{name}.lua").read_text(encoding="utf-8"),
                     "GoblinMind", lua.globals().GM)
     return callbacks
@@ -124,7 +124,7 @@ def click_ren(runtime, destination):
 def rename_subtree(runtime):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
-    lua.execute((ADDON / "Groups.lua").read_text(encoding="utf-8"),
+    lua.execute((ADDON / "Model/Groups.lua").read_text(encoding="utf-8"),
                 "GoblinMind", lua.globals().GM)
     return lua.execute(r'''
 		local G = GM.Groups

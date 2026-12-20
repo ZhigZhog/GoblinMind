@@ -67,7 +67,7 @@ def make_session(runtime, db_setup):
     lua = runtime.LuaRuntime()
     lua.execute(STUB.read_text(encoding="utf-8"))
     lua.execute(SETUP)
-    for name in ("Core", "Pricing", "History", "Groups", "GroupsUI"):
+    for name in ("Core/Core", "Model/Pricing", "Model/History", "Model/Groups", "Ops/GroupsUI"):
         lua.execute((ADDON / f"{name}.lua").read_text(encoding="utf-8"),
                     "GoblinMind", lua.globals().GM, name=f"@{name}.lua")
     lua.execute(FIXTURE)
@@ -88,7 +88,7 @@ class ScopedItemsTests(unittest.TestCase):
                 with self.subTest(surface="Catalogue"):
                     self.assertEqual({row.id: row.grp for row in vm.catList.values()},
                                      expected_catalogue)
-                with self.subTest(surface="History"):
+                with self.subTest(surface="Model/History"):
                     self.assertEqual({item: history.Points(item)[1].p
                                       for item in history.db["items"].keys()},
                                      expected_history)

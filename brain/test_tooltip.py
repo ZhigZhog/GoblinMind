@@ -10,7 +10,7 @@ from lupa.lua51 import LuaRuntime
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TOOLTIP = "addons/GoblinMind/Tooltip.lua"
+TOOLTIP = "addons/GoblinMind/System/Tooltip.lua"
 CALLS = 10_000
 STUB = (ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8")
 

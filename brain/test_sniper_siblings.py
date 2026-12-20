@@ -115,7 +115,7 @@ def make_view(runtime):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(STUB)
     view = lua.execute(SETUP)
-    for module in ("ViewMgr", "Sniper", "SniperUI"):
+    for module in ("Core/ViewMgr", "Model/Sniper", "AH/SniperUI"):
         source = (ADDON / f"{module}.lua").read_text(encoding="utf-8")
         lua.execute(source, "GoblinMind", lua.globals().GM)
     return view

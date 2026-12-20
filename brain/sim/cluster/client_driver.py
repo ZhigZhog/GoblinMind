@@ -129,8 +129,8 @@ class Client:
         self.g = self.lua.globals()
         self.g._NAME = NAME
         self.g._NOW.t = int(time.time())
-        for fn in ('Codec.lua', 'EvSync.lua', 'Mesh.lua',
-                   'Orders.lua', 'Writs.lua'):
+        for fn in ('Core/Codec.lua', 'Core/EvSync.lua', 'Model/Mesh.lua',
+                   'Model/Orders.lua', 'Model/Writs.lua'):
             with open(os.path.join(ADDON, fn), encoding='utf-8') as fh:
                 self.lua.execute(fh.read(), 'GoblinMind', self.g.GM,
                                  name='@' + fn)

@@ -220,7 +220,7 @@ end
 
 # map-projection helpers: the harness skips Core.lua, so pull the
 # real GM.MapPos/GM.WorldPos block out of it (same code under test)
-core = addon_source('Core')
+core = addon_source('Core/Core')
 seg = core.split(
     '-- ===================== map projection =====================',
     1)[1]
@@ -236,7 +236,7 @@ lua.execute('GM.RealmName = function() return "" end\n' + fac_seg)
 # same trick for the scanline fill — GatherMap's zone blobs call
 # the real W.PolyFill (Widget table gets replaced later for
 # DropLines, so reattach PolyFill after that stub too)
-wd = addon_source('Widgets')
+wd = addon_source('Core/Widgets')
 polyfill = 'function W.PolyFill' + wd.split(
     'function W.PolyFill', 1)[1].split(
     '-- full-height column panel', 1)[0]
@@ -262,7 +262,7 @@ GM.ItemIcon = function(id) return id and GetItemIcon(id) end
 
 # load Drops.lua first — Gather's LootItems delegates the window
 # decode to GM.Drops.ReadWindow (the shared loot parser)
-src = addon_source('Drops')
+src = addon_source('Model/Drops')
 chunk = g.load(src, '@Drops.lua')
 chunk('GoblinMind', g.GM)
 
@@ -280,12 +280,12 @@ lua.execute("""
 
 # the tradeskill registry must exist before Gather — its
 # RegisterKind calls read gather-facet defs at chunk eval
-src = open('addons/GoblinMind/Tradeskill.lua', encoding='utf-8').read()
+src = open('addons/GoblinMind/Model/Tradeskill.lua', encoding='utf-8').read()
 chunk = g.load(src, '@Tradeskill.lua')
 chunk('GoblinMind', g.GM)
 
 # the level solver — pure model, reads GM.Trade at call time
-src = addon_source('TradePlan')
+src = addon_source('Model/TradePlan')
 chunk = g.load(src, '@TradePlan.lua')
 chunk('GoblinMind', g.GM)
 
@@ -293,17 +293,17 @@ chunk('GoblinMind', g.GM)
 loot_self = 'You receive loot: %s.'
 g.LOOT_ITEM_SELF = loot_self
 g.LOOT_ITEM_SELF_MULTIPLE = 'You receive loot: (%2$d) %1$s.'
-src = addon_source('Gather')
+src = addon_source('Model/Gather')
 chunk = g.load(src, '@Gather.lua')
 chunk('GoblinMind', g.GM)
 
 # MapManager owns the object-draw pipeline GatherMap paints through
-src = addon_source('MapManager')
+src = addon_source('Gather/MapManager')
 chunk = g.load(src, '@MapManager.lua')
 chunk('GoblinMind', g.GM)
 
 # GatherMap for the window-pane checks
-src = addon_source('GatherMap')
+src = addon_source('Gather/GatherMap')
 chunk = g.load(src, '@GatherMap.lua')
 chunk('GoblinMind', g.GM)
 
@@ -1490,7 +1490,7 @@ loaded_map, selected_map = lua.execute('''
     if run then GM.Gather.StopRoute() end
     _POS.map = m
     return loaded, window.zoneFilter
-''', addon_source('GatherUI'))
+''', addon_source('Gather/GatherUI'))
 check(f'LOAD in Zone 7301 starts map {loaded_map}, stays scoped to {selected_map}'
       ' (expected no run and scope 7301)',
       loaded_map is None and selected_map == 7301)
@@ -2255,8 +2255,8 @@ RadarNodes[3] = { kind = "ore", name = "c", n = 1100, w = 2005 }
 RadarNodes[4] = { kind = "ore", name = "d", n = 1550, w = 2005 }
 RadarNodes[5] = { kind = "herb", name = "e", x = 0.99, y = 0.99 }
 ''')
-radar_path = Path('addons/GoblinMind/GatherMinimap.lua')
-radar_src = addon_source('GatherMinimap')
+radar_path = Path('addons/GoblinMind/Gather/GatherMinimap.lua')
+radar_src = addon_source('Gather/GatherMinimap')
 radar_tick, radar_click = g.Radar(radar_src)
 fresh_tick, fresh_click = g.Radar(radar_src)
 
@@ -3285,7 +3285,7 @@ check('control: unhooked corpse-less window still plants a chest',
 print('== P6 floating node HUD (GatherHUD.lua) ==')
 # pure view over the existing records: plant a handful directly,
 # then drive the throttled tick and the view-model the paint reads
-g.HUD_SRC = addon_source('GatherHUD')
+g.HUD_SRC = addon_source('Gather/GatherHUD')
 lua.execute('''
 	local noop = function() end
 	local loose = { __index = function() return noop end }

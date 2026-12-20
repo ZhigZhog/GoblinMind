@@ -31,7 +31,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ADDON = ROOT / "addons" / "GoblinMind"
-HOST = ADDON / "GoblinUIHost.lua"
+HOST = ADDON / "Core" / "GoblinUIHost.lua"
 
 # style/color names that legitimately appear inside helper calls —
 # they are GM.Panel fills and GM.RGB keys, not display text
@@ -129,8 +129,10 @@ def plausible(s, direct=False):
 def collect():
     keys = set()
     direct = set()
-    for path in glob.glob(str(ADDON / "*.lua")):
-        src = open(path, encoding="utf-8").read()
+    for path in sorted(ADDON.rglob("*.lua")):
+        if "Libs" in path.relative_to(ADDON).parts:
+            continue
+        src = path.read_text(encoding="utf-8")
         for rx in (DIRECT_L, OR_LIT, KV_OPT):
             direct.update(m.group(1) for m in rx.finditer(src))
         for m in PAIR.finditer(src):

@@ -12,7 +12,7 @@ from lupa import lua51, luajit21
 
 ROOT = Path(__file__).resolve().parents[1]
 STUB = (ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8")
-AH = (ROOT / "addons/GoblinMind/AH.lua").read_text(encoding="utf-8")
+AH = (ROOT / "addons/GoblinMind/Model/AH.lua").read_text(encoding="utf-8")
 
 OLD_T = 1700000000   # predates BOOK_HEAL_T (1797303600)
 NEW_T = 1799999999   # a post-fix scan

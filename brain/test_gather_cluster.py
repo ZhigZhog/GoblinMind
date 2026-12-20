@@ -135,7 +135,7 @@ def run(name, runtime):
     lua.execute((ROOT / "brain" / "sim" / "wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute(STUB)
     lua.globals().check = check
-    for filename in ("MapManager.lua", "GatherMap.lua"):
+    for filename in ("Gather/MapManager.lua", "Gather/GatherMap.lua"):
         lua.execute(
             (ADDON / filename).read_text(encoding="utf-8"),
             "GoblinMind",

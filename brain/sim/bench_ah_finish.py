@@ -17,7 +17,7 @@ from lupa import lua51, luajit21
 
 ROOT = Path(__file__).resolve().parents[2]
 ADDON = Path("addons/GoblinMind")
-FILES = ("Time.lua", "AH.lua", "Intel.lua", "Sniper.lua", "Mesh.lua")
+FILES = ("Core/Time.lua", "Model/AH.lua", "Model/Intel.lua", "Model/Sniper.lua", "Model/Mesh.lua")
 STUB = Path(__file__).with_name("wow_stub.lua").read_text(encoding="utf-8")
 
 FIXTURE = """

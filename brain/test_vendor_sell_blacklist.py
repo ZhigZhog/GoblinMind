@@ -101,8 +101,8 @@ class VendorSellBlacklistTest(unittest.TestCase):
                     lua.execute("SlashCmdList = {}; GM.View.Register = function() end; "
                                 "print = function() end")
                     calls = lua.execute(MERCHANT)
-                    for name in ("Theme", "Core", "Pricing", "Groups", "Banking", "Vendoring",
-                                 "Auctioning", "Ops", "PlanQueue"):
+                    for name in ("Core/Theme", "Core/Core", "Model/Pricing", "Model/Groups", "Model/Banking", "Model/Vendoring",
+                                 "Model/Auctioning", "Model/Ops", "Plan/PlanQueue"):
                         lua.execute((ADDON / f"{name}.lua").read_text(encoding="utf-8"),
                                     "GoblinMind", lua.globals().GM)
                     actual = lua.execute(SCENARIO, calls)(scenario)

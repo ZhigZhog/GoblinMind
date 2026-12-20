@@ -21,7 +21,7 @@ REF = None
 RUNTIMES = (("lua51", lua51), ("luajit21", luajit21))
 
 FITCOUNT_FILES = (
-    ("addons/GoblinMind/Widgets.lua", 1),
+    ("addons/GoblinMind/Core/Widgets.lua", 1),
     ("brain/test_bid_only.py", 1),
     ("brain/test_buyback_stack_qty.py", 1),
     ("brain/test_gather.py", 2),
@@ -85,7 +85,7 @@ def craft_runtime(runtime):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(source("brain/sim/wow_stub.lua"))
     lua.execute(CRAFT_SETUP)
-    for name in ("Pricing", "Tradeskill", "TradePlan", "Crafting"):
+    for name in ("Model/Pricing", "Model/Tradeskill", "Model/TradePlan", "Model/Crafting"):
         lua.execute(
             source(f"addons/GoblinMind/{name}.lua"),
             "GoblinMind",
@@ -484,14 +484,14 @@ class Lane2DuplicationTest(unittest.TestCase):
                 lua.execute(source("brain/sim/ui_frames.lua"))
                 load_goblinui(lua, REF)
                 lua.execute("GM = { FONT = 'f', FONT_MED = 'fm', FONT_BOLD = 'fb' }")
-                lua.execute(source("addons/GoblinMind/Theme.lua"), "GoblinMind", lua.globals().GM)
-                lua.execute(source("addons/GoblinMind/GoblinUIHost.lua"), "GoblinMind", lua.globals().GM)
-                lua.execute(source("addons/GoblinMind/Widgets.lua"), "GoblinMind", lua.globals().GM)
+                lua.execute(source("addons/GoblinMind/Core/Theme.lua"), "GoblinMind", lua.globals().GM)
+                lua.execute(source("addons/GoblinMind/Core/GoblinUIHost.lua"), "GoblinMind", lua.globals().GM)
+                lua.execute(source("addons/GoblinMind/Core/Widgets.lua"), "GoblinMind", lua.globals().GM)
                 self.assertTrue(lua.execute(gm_probe))
         print("Widget consolidation: standalone GoblinUI + GoblinMind passed on lua51 + luajit21")
 
     def test_ordersui_uses_gm_itemkey_and_picker_loads_codec(self):
-        orders_src = source("addons/GoblinMind/OrdersUI.lua")
+        orders_src = source("addons/GoblinMind/Commerce/OrdersUI.lua")
         picker_src = source("brain/test_orders_item_picker.py")
         inline_coercions = re.findall(r"tonumber\(([^)]+)\)\s+or\s+\1\b", orders_src)
         self.assertEqual(
@@ -504,7 +504,7 @@ class Lane2DuplicationTest(unittest.TestCase):
             picker_src,
             "test_orders_item_picker.py should load Codec.lua instead of mirroring ItemKey",
         )
-        self.assertIn("Codec.lua", picker_src)
+        self.assertIn("Core/Codec.lua", picker_src)
         print("OrdersUI ItemKey delegation: 0 inline coercions, picker loads Codec.lua")
 
 

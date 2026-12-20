@@ -26,8 +26,8 @@ def load_inventory(runtime, inventory_source=None):
         function GetRealmName() return "Realm" end
         GM.AH = {}
     """)
-    for name in ("Core.lua", "Inventory.lua"):
-        source = inventory_source if name == "Inventory.lua" else None
+    for name in ("Core/Core.lua", "Model/Inventory.lua"):
+        source = inventory_source if name == "Model/Inventory.lua" else None
         if source is None:
             source = (ADDON / name).read_text(encoding="utf-8")
         lua.execute(source, "GoblinMind", lua.globals().GM)
@@ -168,7 +168,7 @@ def held_value_batch(runtime, source, items, auctions):
 
 
 def benchmark(base_ref):
-    path = (ADDON / "Inventory.lua").relative_to(ROOT).as_posix()
+    path = (ADDON / "Model/Inventory.lua").relative_to(ROOT).as_posix()
     base = subprocess.check_output(["git", "show", f"{base_ref}:{path}"],
                                    cwd=ROOT, encoding="utf-8")
     samples, repeats = 11, 30

@@ -62,7 +62,7 @@ class LedgerReconcileTest(unittest.TestCase):
         for label, runtime in RUNTIMES:
             for claim in (50, 0):
                 with self.subTest(runtime=label, claim=claim):
-                    lua = session(runtime, ("Core", "Ledger", "Inventory", "Budgets"),
+                    lua = session(runtime, ("Core/Core", "Model/Ledger", "Model/Inventory", "Model/Budgets"),
                                   OWNED_SETUP)
                     got = lua.execute("""
                         local claim = ...
@@ -112,7 +112,7 @@ class LedgerReconcileTest(unittest.TestCase):
     def test_cold_seller_take_with_delayed_inbox_headers(self):
         for label, runtime in RUNTIMES:
             with self.subTest(runtime=label):
-                lua = session(runtime, ("Core", "Ledger", "Inventory"),
+                lua = session(runtime, ("Core/Core", "Model/Ledger", "Model/Inventory"),
                               OWNED_SETUP + HOOK_SETUP + """
                     inboxMoney = 10
                     function GetInboxNumItems() return 1 end
@@ -155,7 +155,7 @@ class LedgerReconcileTest(unittest.TestCase):
     def test_cold_seller_open_all_continues_after_wallet_seed(self):
         for label, runtime in RUNTIMES:
             with self.subTest(runtime=label):
-                lua = session(runtime, ("Core", "Ledger", "Inventory"),
+                lua = session(runtime, ("Core/Core", "Model/Ledger", "Model/Inventory"),
                               OWNED_SETUP + HOOK_SETUP + """
                     inbox = { 10, 15 }
                     function GetInboxNumItems() return #inbox end
@@ -193,7 +193,7 @@ class LedgerReconcileTest(unittest.TestCase):
     def test_cold_seller_receipt_survives_mail_close(self):
         for label, runtime in RUNTIMES:
             with self.subTest(runtime=label):
-                lua = session(runtime, ("Core", "Ledger", "Inventory"),
+                lua = session(runtime, ("Core/Core", "Model/Ledger", "Model/Inventory"),
                               OWNED_SETUP + HOOK_SETUP + """
                     inboxMoney = 10
                     function GetInboxNumItems() return inboxMoney > 0 and 1 or 0 end
@@ -228,7 +228,7 @@ class LedgerReconcileTest(unittest.TestCase):
     def test_cold_seller_receipt_is_not_repaid_after_owned_reconcile(self):
         for label, runtime in RUNTIMES:
             with self.subTest(runtime=label):
-                lua = session(runtime, ("Core", "Ledger", "Inventory"),
+                lua = session(runtime, ("Core/Core", "Model/Ledger", "Model/Inventory"),
                               OWNED_SETUP + HOOK_SETUP + """
                     inboxMoney = 10
                     function GetInboxNumItems() return inboxMoney > 0 and 1 or 0 end
@@ -281,7 +281,7 @@ class LedgerReconcileTest(unittest.TestCase):
         for label, runtime in RUNTIMES:
             for effect, expected in cases.items():
                 with self.subTest(runtime=label, effect=effect):
-                    lua = session(runtime, ("Ledger", "Vendoring"), HOOK_SETUP + """
+                    lua = session(runtime, ("Model/Ledger", "Model/Vendoring"), HOOK_SETUP + """
                         local sold = false
                         GM.LinkID = function() return 123 end
                         function GetNumBuybackItems() return sold and 1 or 0 end
@@ -341,7 +341,7 @@ class LedgerReconcileTest(unittest.TestCase):
         for label, runtime in RUNTIMES:
             for merchant_opened in (False, True):
                 with self.subTest(runtime=label, merchant_opened=merchant_opened):
-                    lua = session(runtime, ("Ledger", "Vendoring"), HOOK_SETUP + """
+                    lua = session(runtime, ("Model/Ledger", "Model/Vendoring"), HOOK_SETUP + """
                         GM.LinkID = function() return 123 end
                         function GetMerchantItemLink() return "|Hitem:123|h[Test item]|h" end
                         function GetMerchantItemInfo() return nil, nil, 20000, 1 end
@@ -378,7 +378,7 @@ class LedgerReconcileTest(unittest.TestCase):
     def test_cold_planned_vendor_buy_preserves_measured_cost(self):
         for label, runtime in RUNTIMES:
             with self.subTest(runtime=label):
-                lua = session(runtime, ("Core", "Ledger", "Vendoring"), HOOK_SETUP + """
+                lua = session(runtime, ("Core/Core", "Model/Ledger", "Model/Vendoring"), HOOK_SETUP + """
                     SlashCmdList = {}
                     _NAME = "Tester"
                     function GetRealmName() return "Realm" end
@@ -409,7 +409,7 @@ class LedgerReconcileTest(unittest.TestCase):
     def test_buyout_before_first_money_event(self):
         for label, runtime in RUNTIMES:
             with self.subTest(runtime=label):
-                lua = session(runtime, ("Ledger", "AH"), SETUP + """
+                lua = session(runtime, ("Model/Ledger", "Model/AH"), SETUP + """
                     GM.CharKey = function() return "Tester-Realm" end
                     GoblinMindSettings._money = 200
                     GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
@@ -442,7 +442,7 @@ class LedgerReconcileTest(unittest.TestCase):
     def test_empty_owned_enum_does_not_verify_replayed_receivable(self):
         for label, runtime in RUNTIMES:
             with self.subTest(runtime=label):
-                lua = session(runtime, ("Core", "Ledger", "Inventory"), OWNED_SETUP)
+                lua = session(runtime, ("Core/Core", "Model/Ledger", "Model/Inventory"), OWNED_SETUP)
                 got = lua.execute("""
                     GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
                         gold = { { t = time() - 1, je = { rcbl = 250, ext = -250 } } },
@@ -466,7 +466,7 @@ class LedgerReconcileTest(unittest.TestCase):
     def test_char_key_migration_revalidates_replayed_receivable(self):
         for label, runtime in RUNTIMES:
             with self.subTest(runtime=label):
-                lua = session(runtime, ("Core", "Ledger", "Inventory"), OWNED_SETUP)
+                lua = session(runtime, ("Core/Core", "Model/Ledger", "Model/Inventory"), OWNED_SETUP)
                 got = lua.execute("""
                     _REALM = ""
                     function GetNormalizedRealmName() return _REALM end
@@ -501,7 +501,7 @@ class LedgerReconcileTest(unittest.TestCase):
         nothing (the phantom-receivable gate)."""
         for label, runtime in RUNTIMES:
             with self.subTest(runtime=label):
-                lua = session(runtime, ("Core", "Ledger", "Inventory"), OWNED_SETUP)
+                lua = session(runtime, ("Core/Core", "Model/Ledger", "Model/Inventory"), OWNED_SETUP)
                 got = lua.execute("""
                     GM.AH.open = true
                     GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
@@ -547,7 +547,7 @@ class LedgerReconcileTest(unittest.TestCase):
         revenue the books couldn't disprove (the 430g slug phantom)."""
         for label, runtime in RUNTIMES:
             with self.subTest(runtime=label):
-                lua = session(runtime, ("Core", "Ledger", "Inventory"), OWNED_SETUP)
+                lua = session(runtime, ("Core/Core", "Model/Ledger", "Model/Inventory"), OWNED_SETUP)
                 got = lua.execute("""
                     GM.AH.open = true
                     GoblinMindLedger = { byChar = { ["Tester-Realm"] = {} } }
@@ -583,7 +583,7 @@ class LedgerReconcileTest(unittest.TestCase):
         trail untouched."""
         for label, runtime in RUNTIMES:
             with self.subTest(runtime=label):
-                lua = session(runtime, ("Core", "Ledger", "Inventory"), OWNED_SETUP)
+                lua = session(runtime, ("Core/Core", "Model/Ledger", "Model/Inventory"), OWNED_SETUP)
                 got = lua.execute("""
                     GoblinMindLedger = { byChar = { ["Tester-Realm"] = {} } }
                     fire_event("ADDON_LOADED", "GoblinMind")

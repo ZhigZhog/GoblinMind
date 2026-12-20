@@ -145,7 +145,7 @@ def measure(runtime, revision):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute((SIM / 'wow_stub.lua').read_text(encoding='utf-8'))
     lua.execute(STUBS)
-    for name in ('Core.lua', 'Inventory.lua', 'Crafting.lua'):
+    for name in ('Core/Core.lua', 'Model/Inventory.lua', 'Model/Crafting.lua'):
         lua.execute(source(name, revision), 'GoblinMind', lua.globals().GM)
     lua.execute(FIXTURE)
     g = lua.globals()

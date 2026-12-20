@@ -71,9 +71,9 @@ def window_runtime(runtime, ref=None, standalone=False):
     load_goblinui(lua, ref)
     if standalone:
         return lua
-    for module in ("Theme", "Time", "GoblinUIHost", "ViewMgr", "Model", "Widgets",
-                   "Dashboard", "ResetUI", "AHUI", "Shopping", "MyAuctions", "WritsUI",
-                   "TaskListUI"):
+    for module in ("Core/Theme", "Core/Time", "Core/GoblinUIHost", "Core/ViewMgr", "Core/Model", "Core/Widgets",
+                   "Ledger/Dashboard", "Plan/ResetUI", "AH/AHUI", "Model/Shopping", "AH/MyAuctions", "Commerce/WritsUI",
+                   "System/TaskListUI"):
         load(f"addons/GoblinMind/{module}.lua", "GoblinMind", lua.globals().GM)
     return lua
 
@@ -670,7 +670,7 @@ def run(runtime, label, ref):
         print(result)
     lua.globals().check = check
     lua.execute(SCENARIO)
-    paths = ("BankUI", "MailUI", "MarketUI", "VendoringUI")
+    paths = ("Bank/BankUI", "Bank/MailUI", "AH/MarketUI", "Vendor/VendoringUI")
     sources = []
     for name in paths:
         path = f"addons/GoblinMind/{name}.lua"

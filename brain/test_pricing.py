@@ -181,7 +181,7 @@ def runtime(engine, ref=None):
     lua = engine.LuaRuntime()
     lua.execute(source(Path("brain/sim/wow_stub.lua")))
     lua.execute(FIXTURE, ITEMS)
-    for module in ("Pricing.lua", "Groups.lua"):
+    for module in ("Model/Pricing.lua", "Model/Groups.lua"):
         lua.execute(source(ADDON / module, ref), "GoblinMind", lua.globals().GM)
     return lua
 

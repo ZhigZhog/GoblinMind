@@ -29,7 +29,7 @@ def make_runtime(runtime, ref, measure=None):
         for name in files:
             path = root + name.replace("\\", "/")
             args = ("GoblinMind", lua.globals().GM) if root == MIND else ()
-            if name == "PlanQueue.lua":
+            if name.replace("\\", "/") == "Plan/PlanQueue.lua":
                 lua.execute("""
                     local L = GM.L
                     GM.L = function(key)

@@ -271,7 +271,7 @@ def preview(runtime, ref=None):
     lua.execute(source("brain/sim/wow_stub.lua"))
     load_goblinui(lua, ref)
     lua.execute(FRAMES)
-    for name in ("Widgets", "Crafting", "TradePlan", "CraftingUI"):
+    for name in ("Core/Widgets", "Model/Crafting", "Model/TradePlan", "Craft/CraftingUI"):
         lua.execute(source(f"addons/GoblinMind/{name}.lua"), "GoblinMind", lua.globals().GM)
     lua.execute(FIXTURE)
     return lua

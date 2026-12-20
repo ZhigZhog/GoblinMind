@@ -11,7 +11,7 @@ from lupa import lua51, luajit21
 from test_window_polish import window_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
-AUCTIONING = "addons/GoblinMind/Auctioning.lua"
+AUCTIONING = "addons/GoblinMind/Model/Auctioning.lua"
 
 HOVER = r"""
 GM.AHUI.Show()

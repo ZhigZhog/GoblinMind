@@ -87,7 +87,7 @@ def run(label, runtime, ref):
     stub = source("brain/sim/wow_stub.lua", ref)
     modules = {
         name: source(f"addons/GoblinMind/{name}.lua", ref)
-        for name in ("Theme", "Codec", "Core", "Ledger", "Budgets", "Audit", "Widgets")
+        for name in ("Core/Theme", "Core/Codec", "Core/Core", "Model/Ledger", "Model/Budgets", "System/Audit", "Core/Widgets")
     }
 
     def load(name):
@@ -105,7 +105,7 @@ def run(label, runtime, ref):
             date = os.date
             print = function() end
         """)
-        for name in ("Theme", "Codec", "Core", "Ledger", "Budgets", "Audit"):
+        for name in ("Core/Theme", "Core/Codec", "Core/Core", "Model/Ledger", "Model/Budgets", "System/Audit"):
             load(name)
         lua.execute('fire_event("ADDON_LOADED", "GoblinMind"); fire_event("PLAYER_LOGIN")')
 
@@ -118,7 +118,7 @@ def run(label, runtime, ref):
         lua.execute(CHECK_RELOAD)
     lua.execute(WIDGET_STUB)
     load_goblinui(lua, ref)
-    load("Widgets")
+    load("Core/Widgets")
     lua.execute(CHECK_WIDGET)
     print(f"  {checks - failures}/{checks} checks passed")
     return not failures

@@ -10,7 +10,7 @@ import unittest
 
 import test_orders_item_picker as picker
 
-ORDERS = "addons/GoblinMind/Orders.lua"
+ORDERS = "addons/GoblinMind/Model/Orders.lua"
 
 BOARD = """
 local noop = function() end
@@ -114,7 +114,7 @@ def plan_buttons(runtime, claim_units="2", recipes=True, num_made=1):
     # the PLAN wiring is the real Orders.lua model; the rest of the
     # board model stays stubbed
     stub = env.GM.Orders
-    for fn in ("Codec.lua", "EvSync.lua"):
+    for fn in ("Core/Codec.lua", "Core/EvSync.lua"):
         src = (picker.ROOT / f"addons/GoblinMind/{fn}").read_text(encoding="utf-8")
         lua.execute(src, "GoblinMind", env.GM, name=f"@{fn}")
     lua.execute((picker.ROOT / ORDERS).read_text(encoding="utf-8"),

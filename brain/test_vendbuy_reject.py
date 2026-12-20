@@ -97,7 +97,7 @@ class VendorBuyTest(unittest.TestCase):
                     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
                     lua.execute("SlashCmdList = {}; GM.View.Register = function() end; "
                                 "print = function() end")
-                    for name in ("Core", "Vendoring", "PlanQueue"):
+                    for name in ("Core/Core", "Model/Vendoring", "Plan/PlanQueue"):
                         lua.execute((ADDON / f"{name}.lua").read_text(encoding="utf-8"),
                                     "GoblinMind", lua.globals().GM)
                     run = lua.execute(FIXTURE)

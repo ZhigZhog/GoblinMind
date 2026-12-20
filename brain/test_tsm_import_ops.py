@@ -46,7 +46,7 @@ end
 def run_import(runtime, ops_first, seed_prefixed_copy=False, rename_plain=False):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
-    for name in ("Groups", "Import"):
+    for name in ("Model/Groups", "Model/Import"):
         lua.execute((ADDON / f"{name}.lua").read_text(encoding="utf-8"),
                     "GoblinMind", lua.globals().GM)
     return lua.execute(FIXTURE)(ops_first, seed_prefixed_copy, rename_plain)

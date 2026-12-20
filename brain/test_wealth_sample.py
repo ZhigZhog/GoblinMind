@@ -88,7 +88,7 @@ def run(name, runtime):
     lua = runtime()
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute("SlashCmdList = {}")
-    for filename in ("Core.lua", "Budgets.lua"):
+    for filename in ("Core/Core.lua", "Model/Budgets.lua"):
         lua.execute(
             (ROOT / "addons" / "GoblinMind" / filename).read_text(encoding="utf-8"),
             "GoblinMind",

@@ -99,7 +99,7 @@ class Client:
         self.g = self.lua.globals()
         self.g._NAME = name
         self.g._NOW.t = int(time.time())
-        for fn in ('Codec.lua', 'EvSync.lua', 'Mesh.lua', 'Orders.lua', 'Writs.lua'):
+        for fn in ('Core/Codec.lua', 'Core/EvSync.lua', 'Model/Mesh.lua', 'Model/Orders.lua', 'Model/Writs.lua'):
             self.load_addon(fn)
         for iid, nm in (items or {}).items():
             self.g.ITEM_DB[iid] = self.lua.table_from(
@@ -1572,7 +1572,7 @@ def s36_meshprobe(w):
     # real node/presence handlers for the remaining wire traffic.
     scope = x.g.GM.Scope
     x.lua.execute('SlashCmdList = {}')
-    for fn in ('Core.lua', 'Tradeskill.lua', 'Gather.lua'):
+    for fn in ('Core/Core.lua', 'Model/Tradeskill.lua', 'Model/Gather.lua'):
         x.load_addon(fn)
     x.g.GM.Scope = scope
     # market bus: M beacon batch + presence + node trickle records

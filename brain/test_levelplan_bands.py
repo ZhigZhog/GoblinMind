@@ -78,7 +78,7 @@ def run(runtime):
     lua = runtime.LuaRuntime()
     lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
     lua.execute(
-        (ROOT / "addons/GoblinMind/TradePlan.lua").read_text(encoding="utf-8"),
+        (ROOT / "addons/GoblinMind/Model/TradePlan.lua").read_text(encoding="utf-8"),
         "GoblinMind", lua.globals().GM)
     lua.execute(FIXTURE)
     results = []

@@ -8,8 +8,8 @@ from lupa import lua51, luajit21
 
 ROOT = Path(__file__).resolve().parents[1]
 STUB = (ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8")
-AH = (ROOT / "addons/GoblinMind/AH.lua").read_text(encoding="utf-8")
-SNIPER = (ROOT / "addons/GoblinMind/Sniper.lua").read_text(encoding="utf-8")
+AH = (ROOT / "addons/GoblinMind/Model/AH.lua").read_text(encoding="utf-8")
+SNIPER = (ROOT / "addons/GoblinMind/Model/Sniper.lua").read_text(encoding="utf-8")
 
 FIXTURE = r'''
 local itemID, link = 123, "|Hitem:123|h[Test item]|h"

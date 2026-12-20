@@ -85,7 +85,7 @@ def check(runtime):
         GM.AH.open = true
         GM.AH.Execute = function() return "confirm" end
     """)
-    shopping = (ROOT / "addons/GoblinMind/Shopping.lua").read_text(encoding="utf-8")
+    shopping = (ROOT / "addons/GoblinMind/Model/Shopping.lua").read_text(encoding="utf-8")
     lua.execute(shopping, "GoblinMind", gm)
     staged = sniper.hits[1]
     staged.state = "ready"

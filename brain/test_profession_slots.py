@@ -103,9 +103,9 @@ def make_env(runtime, ref, setup=""):
     if setup:
         lua.execute(setup)
     toc = read_source("addons/GoblinMind/GoblinMind.toc", ref)
-    mods = ("Crafting", "CraftingUI")
-    if "Tradeskill.lua" in toc:
-        mods = ("Tradeskill", *mods)
+    mods = ("Model/Crafting", "Craft/CraftingUI")
+    if "Model/Tradeskill.lua" in toc.replace("\\", "/"):
+        mods = ("Model/Tradeskill", *mods)
     for mod in mods:
         src = read_source(f"addons/GoblinMind/{mod}.lua", ref)
         lua.execute(src, "GoblinMind", lua.globals().GM, name=f"@{mod}.lua")

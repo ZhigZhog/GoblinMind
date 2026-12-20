@@ -308,7 +308,7 @@ class MarketCommodityQuoteTest(unittest.TestCase):
         lua = runtime.LuaRuntime()
         lua.execute((ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8"))
         lua.execute(SETUP)
-        for module in ("Theme", "Core", "ViewMgr", "AH", "Ops", "MarketUI"):
+        for module in ("Core/Theme", "Core/Core", "Core/ViewMgr", "Model/AH", "Model/Ops", "AH/MarketUI"):
             lua.execute((ADDON / f"{module}.lua").read_text(encoding="utf-8"),
                         "GoblinMind", lua.globals().GM)
         return lua

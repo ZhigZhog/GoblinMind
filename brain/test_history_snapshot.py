@@ -17,7 +17,7 @@ from lupa import lua51, luajit21
 ROOT = Path(__file__).resolve().parents[1]
 ADDON = Path("addons/GoblinMind")
 STUB = (ROOT / "brain/sim/wow_stub.lua").read_text(encoding="utf-8")
-FILES = ("Time.lua", "Core.lua", "Pricing.lua", "History.lua")
+FILES = ("Core/Time.lua", "Core/Core.lua", "Model/Pricing.lua", "Model/History.lua")
 BASE_REF = "origin/main"
 TARGET_REF = None
 
@@ -63,12 +63,21 @@ end
 def read_source(rel: Path, ref: str | None) -> str:
     if ref is None:
         return (ROOT / rel).read_text(encoding="utf-8")
-    return subprocess.check_output(
-        ["git", "show", f"{ref}:{rel.as_posix()}"],
-        cwd=ROOT,
-        text=True,
-        encoding="utf-8",
-    )
+    try:
+        return subprocess.check_output(
+            ["git", "show", f"{ref}:{rel.as_posix()}"],
+            cwd=ROOT,
+            text=True,
+            encoding="utf-8",
+            stderr=subprocess.DEVNULL,
+        )
+    except subprocess.CalledProcessError:
+        return subprocess.check_output(
+            ["git", "show", f"{ref}:{(ADDON / rel.name).as_posix()}"],
+            cwd=ROOT,
+            text=True,
+            encoding="utf-8",
+        )
 
 
 def make_session(runtime, history_ref: str | None = None):
@@ -77,7 +86,7 @@ def make_session(runtime, history_ref: str | None = None):
     lua.globals().print = lambda *args: None
     lua.execute(SETUP)
     for fname in FILES:
-        ref = history_ref if fname == "History.lua" else None
+        ref = history_ref if fname == "Model/History.lua" else None
         lua.execute(read_source(ADDON / fname, ref),
                     "GoblinMind", lua.globals().GM, name=f"@{fname}")
     return lua
