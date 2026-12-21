@@ -15,6 +15,7 @@ import zipfile
 from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from demand_model import FEATURES as DEMAND_FEATURES
 from goblin_brain import ML_MODEL_V
@@ -120,11 +121,15 @@ class PackageReleaseTests(unittest.TestCase):
             "model_v": ML_MODEL_V - 1, "weights": {}, "metrics": {},
         }), encoding="utf-8")
         warning = StringIO()
-        with redirect_stderr(warning):
+        with (
+            patch.dict(os.environ, {"PYTHONIOENCODING": "ascii"}),
+            redirect_stderr(warning),
+        ):
             stage(self.root)
         self.assertEqual(target.read_bytes(), stub)
         self.assertIn("keeping nightly model stub", warning.getvalue())
         self.assertIn(f"is not {ML_MODEL_V}", warning.getvalue())
+        self.assertIn(" — refused, heuristics only", warning.getvalue())
 
         model.write_text(json.dumps({
             "model_v": ML_MODEL_V, "weights": {}, "metrics": {},

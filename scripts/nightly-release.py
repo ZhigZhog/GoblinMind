@@ -104,7 +104,8 @@ def stage_model(worktree):
             [sys.executable, "-c",
              "import sys; from brain.goblin_brain import load_ml_models; "
              "sys.exit(load_ml_models(sys.argv[1]) is None)", candidate],
-            cwd=worktree, capture_output=True, text=True)
+            cwd=worktree, capture_output=True, encoding="utf-8",
+            env=dict(os.environ, PYTHONIOENCODING="utf-8"))
         if check.returncode:
             print(f"Warning: keeping nightly model stub; {check.stderr.strip()}",
                   file=sys.stderr)
