@@ -12,7 +12,7 @@ import tempfile
 import time
 import unittest
 import zipfile
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -108,6 +108,23 @@ class PackageReleaseTests(unittest.TestCase):
             '[2008]={mb=350,mbx=360,sup=7,n=2},[2010]={mb=500}}}}}}\n',
             encoding="utf-8",
         )
+
+    def test_nightly_preserves_utf8_git_log(self):
+        git = ["git", "-C", str(self.root), "--git-dir=.git"]
+        subject = "nightly — release ❌"
+        subprocess.run([*git, "init", "--quiet"], check=True)
+        subprocess.run(
+            [*git, "-c", "user.name=Release Test", "-c", "user.email=test@example.invalid",
+             "-c", "commit.gpgsign=false", "-c", "i18n.commitEncoding=UTF-8",
+             "commit", "--quiet", "--allow-empty", "-F", "-"],
+            input=subject.encode("utf-8"), check=True,
+        )
+        nightly = runpy.run_path(str(ROOT / "scripts" / "nightly-release.py"))
+        echoed = StringIO()
+        with redirect_stdout(echoed):
+            log = nightly["out"]([*git, "log", "-1", "--encoding=UTF-8", "--format=%s"])
+        self.assertEqual(log, subject)
+        self.assertIn(subject, echoed.getvalue())
 
     def test_nightly_keeps_stub_for_an_incompatible_installed_model(self):
         installed = self.root / "installed"
