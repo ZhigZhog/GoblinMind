@@ -3200,7 +3200,8 @@ def _read_release_series(path, scopes):
 
 def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
              sources=None, for_release=False, market_snapshot=None,
-             models_path=None, book_history_path=None, sale_events_path=None):
+             models_path=None, book_history_path=None, sale_events_path=None,
+             latest_version=None):
     """Emit GoblinMindDB from our own feeds. Merges every
     GoblinMind.lua on the account: newest book snapshot wins per
     item, all snapshots feed the history, ledger sells sum across
@@ -3904,6 +3905,8 @@ def cmd_book(sv_arg, out_paths, root=None, feed=None, realm=None, *,
         'realmAge': tsm_realm_age or None,
         'regionAge': tsm_region_age or None,
         'feed': feed,
+        **({'latestVersion': latest_version}
+           if not for_release and latest_version is not None else {}),
         **({} if for_release else {
             'meshAck': mesh_seq,
             # Only subtract the active account's contribution; legacy
@@ -4948,6 +4951,61 @@ def _watch_single_instance():
         return
 
 
+RELEASE_CHECK_INTERVAL = 6 * 60 * 60
+RELEASE_CHECK_TIMEOUT = 5
+
+
+def _latest_release_version():
+    req = urllib.request.Request(
+        'https://api.github.com/repos/ZhigZhog/GoblinMind/releases/latest',
+        headers={'Accept': 'application/vnd.github+json',
+                 'User-Agent': 'GoblinMind'})
+    try:
+        with urllib.request.urlopen(req, timeout=RELEASE_CHECK_TIMEOUT) as response:
+            release = json.loads(response.read(256 * 1024))
+    except Exception as e:
+        LOG.debug('release check failed: %s', e)
+        return None
+    if (not isinstance(release, dict)
+            or release.get('draft') is not False
+            or release.get('prerelease') is not False):
+        return None
+    tag = release.get('tag_name')
+    match = isinstance(tag, str) and re.fullmatch(
+        r'v?([0-9]{1,9})\.([0-9]{1,9})(?:\.([0-9]{1,9}))?(?:-Gallywix)?',
+        tag, re.IGNORECASE)
+    if match:
+        return '.'.join(str(int(part or '0')) for part in match.groups())
+    return None
+
+
+class _ReleaseCheck:
+    def __init__(self):
+        self.version = None
+        self._busy = False
+        self._next_check = None
+
+    def poll(self):
+        now = time.monotonic()
+        if self._busy or (self._next_check is not None and now < self._next_check):
+            return
+        self._busy = True
+        self._next_check = now + RELEASE_CHECK_INTERVAL
+        try:
+            threading.Thread(target=self._refresh, daemon=True,
+                             name='release-check').start()
+        except RuntimeError:
+            self.version = None
+            self._busy = False
+            LOG.debug('could not start release check', exc_info=True)
+
+    def _refresh(self):
+        try:
+            self.version = _latest_release_version()
+        finally:
+            self._busy = False
+
+
 def cmd_watch(appdata, outs, interval=5, settle=APPDATA_SETTLE_SECONDS, feed='tsm',
               root=None, feedname=None, realm=None):
     """Poll AppData mtime; emit after the file goes quiet. The TSM
@@ -5005,9 +5063,11 @@ def cmd_watch(appdata, outs, interval=5, settle=APPDATA_SETTLE_SECONDS, feed='ts
     # into a single catch-up. The thread never writes api_state —
     # its saves queue into _DEFERRED_API for the loop to merge.
     emit_state = {'busy': False, 'again': False}
+    release = _ReleaseCheck() if feed == 'book' else None
+    last_emit_version = None
 
     def emit_book(why, *, changed_only=False):
-        nonlocal last_emit
+        nonlocal last_emit, last_emit_version
         if emit_state['busy']:
             emit_state['again'] = True
             return
@@ -5043,6 +5103,7 @@ def cmd_watch(appdata, outs, interval=5, settle=APPDATA_SETTLE_SECONDS, feed='ts
             pass
         emit_state['busy'] = True
         last_emit = time.time()
+        latest_version = last_emit_version = release.version
 
         def _run():
             nonlocal last_sv_emit, last_sv_sig
@@ -5050,7 +5111,8 @@ def cmd_watch(appdata, outs, interval=5, settle=APPDATA_SETTLE_SECONDS, feed='ts
             try:
                 t0 = time.time()
                 sv_sig = cmd_book(appdata, outs, root, feedname, realm,
-                                  sources=book_sources)
+                                  sources=book_sources,
+                                  latest_version=latest_version)
                 LOG.debug('  book emit (%s) done in %.1fs', why,
                           time.time() - t0)
                 if sv_sig is not None:
@@ -5078,6 +5140,8 @@ def cmd_watch(appdata, outs, interval=5, settle=APPDATA_SETTLE_SECONDS, feed='ts
         _save_api_state(st)
 
     while True:
+        if release is not None:
+            release.poll()
         try:
             st = os.stat(appdata)
             mtime, size = st.st_mtime, st.st_size
@@ -5260,6 +5324,9 @@ def cmd_watch(appdata, outs, interval=5, settle=APPDATA_SETTLE_SECONDS, feed='ts
             LOG.info('periodic emit — last emit %dm ago',
                      int((now - last_emit) / 60))
             emit_book('periodic')
+        if release is not None and not emit_state['busy'] and \
+                release.version != last_emit_version:
+            emit_book('release changed')
         if now - last_beat >= HEARTBEAT:
             last_beat = now
             LOG.debug('heartbeat — watching, last mtime=%s',

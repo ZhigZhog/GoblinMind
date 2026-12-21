@@ -223,6 +223,7 @@ class PackageReleaseTests(unittest.TestCase):
         lua.execute(payload)
         db = lua.globals().GoblinMindDB
         self.assertEqual((db.version, db.source, db.feed), (3, "bookfeed", "forever"))
+        self.assertIsNone(db.latestVersion)
         self.assertGreaterEqual(db.generated, started)
         self.assertEqual(db.dataAge, started)
         self.assertEqual(db.realmAge, started - 60)

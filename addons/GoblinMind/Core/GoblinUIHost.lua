@@ -240,6 +240,7 @@ local CORE_ENUS = {
 	["tx %d · rx %d"] = "tx %d · rx %d",
 	["Undercut"] = "Undercut",
 	["Vendor buy"] = "Vendor buy",
+	["Version %s is available (you have %s). Update on CurseForge."] = "Version %s is available (you have %s). Update on CurseForge.",
 	["writ ops"] = "writ ops",
 	["WRITS"] = "WRITS",
 	["— unbound"] = "— unbound",
