@@ -70,6 +70,8 @@ class _Tee:
 
 
 def _install_log():
+    sys.stdout.reconfigure(errors="replace")
+    sys.stderr.reconfigure(errors="replace")
     fh = open(LOG_PATH, 'a', encoding='utf-8')
     sys.stdout = _Tee(sys.stdout, fh)
     sys.stderr = _Tee(sys.stderr, fh)
