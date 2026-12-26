@@ -516,6 +516,13 @@ local function Build()
 	ui.euiTheme:SetPoint("BOTTOMLEFT", 12, 8)
 	ui.euiTheme:SetShown(GM.EUI and GM.EUI.Detected() or false)
 
+	ui.euiSync = W.ActionBtn(gen, "Match EllesmereUI to GoblinMind", 228, 20)
+	ui.euiSync:SetPoint("BOTTOMRIGHT", -12, 7)
+	ui.euiSync:SetAction(function()
+		if GM.EUI and GM.EUI.SyncToEUI then GM.EUI.SyncToEUI() end
+	end)
+	ui.euiSync:SetShown(GM.EUI and GM.EUI.Enabled() or false)
+
 	-- ===== TOOLTIP LINES =====
 	local tt = W.Panel(f, { w = 600, h = 256, title = "TOOLTIP LINES" })
 	ui.ttPanel = tt
@@ -917,6 +924,9 @@ function S.Refresh(vm)
 		if detected then
 			ui.euiTheme:SetChecked(GM.Model.Pref("ellesmereTheme") ~= false)
 		end
+	end
+	if ui.euiSync then
+		ui.euiSync:SetShown(GM.EUI and GM.EUI.Enabled() or false)
 	end
 	if ui.detail then ui.detail.paint() end
 	if ui.tkW then

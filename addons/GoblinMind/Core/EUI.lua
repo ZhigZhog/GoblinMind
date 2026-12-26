@@ -49,6 +49,11 @@ local unlockDimmed = nil
 local unlockDirty = nil
 local UNLOCK_DIM_ALPHA = 0.55
 
+local GOBLIN_GOLD_R, GOBLIN_GOLD_G, GOBLIN_GOLD_B = 225 / 255, 186 / 255, 0
+local PRESET_NAME = "GoblinMind"
+local presetRegistered = false
+local presetTargets = nil
+
 -- ============ color math ============
 
 local function Clamp01(x)
@@ -393,9 +398,11 @@ function EUI.Apply()
 		if GM.FixupFonts then GM.FixupFonts() end
 		RepaintOpenViews()
 		applied = true
+		EUI.RegisterPreset()
 		return true
 	end
 
+	EUI.UnregisterPreset()
 	if not applied then return false end
 
 	-- Opted back out to stock Goblin gold
@@ -774,6 +781,273 @@ function EUI.UnregisterMovers()
 	end
 	moversRegistered = false
 	return true
+end
+
+-- ============ E3: Goblin gold inside EllesmereUI ============
+
+local function GetThemeTables(e)
+	local presets = rawget(_G, "THEME_PRESETS")
+	if type(presets) ~= "table" and e then presets = rawget(e, "THEME_PRESETS") end
+	local order = rawget(_G, "THEME_ORDER")
+	if type(order) ~= "table" and e then order = rawget(e, "THEME_ORDER") end
+	local bgFiles = rawget(_G, "_THEME_BG_FILES")
+	if type(bgFiles) ~= "table" and e then bgFiles = rawget(e, "_THEME_BG_FILES") end
+	return presets, order, bgFiles
+end
+
+local function ExtractPresetRGB(entry)
+	if type(entry) ~= "table" then return nil end
+	if type(entry.bg) == "table" then
+		local r, g, b = ExtractPresetRGB(entry.bg)
+		if r then return r, g, b end
+	end
+	local r = Clamp01(entry.r or entry[1])
+	local g = Clamp01(entry.g or entry[2])
+	local b = Clamp01(entry.b or entry[3])
+	if r and g and b then return r, g, b end
+	return nil
+end
+
+local function FindDarkestPreset(presets, order, bgFiles)
+	local seen = {}
+	local candidates = {}
+	local function add(name)
+		if type(name) == "string" and name ~= "" and name ~= PRESET_NAME and not seen[name] then
+			seen[name] = true
+			candidates[#candidates + 1] = name
+		end
+	end
+	if type(order) == "table" then
+		local ok, n = pcall(function() return #order end)
+		if ok and type(n) == "number" then
+			for i = 1, n do
+				local okV, v = pcall(function() return order[i] end)
+				if okV then add(v) end
+			end
+		end
+	end
+	local extra = {}
+	local function collectKeys(tbl)
+		if type(tbl) ~= "table" then return end
+		pcall(function()
+			for k in pairs(tbl) do
+				if type(k) == "string" and k ~= "" and k ~= PRESET_NAME and not seen[k] then
+					extra[#extra + 1] = k
+				end
+			end
+		end)
+	end
+	collectKeys(presets)
+	collectKeys(bgFiles)
+	table.sort(extra)
+	for i = 1, #extra do add(extra[i]) end
+
+	local function getBg(name)
+		if type(bgFiles) ~= "table" then return nil end
+		local ok, v = pcall(function() return bgFiles[name] end)
+		if ok and type(v) == "string" and v ~= "" then return v end
+		return nil
+	end
+
+	local hasBg = false
+	for i = 1, #candidates do
+		if getBg(candidates[i]) then
+			hasBg = true
+			break
+		end
+	end
+
+	local bestName, bestLum
+	for i = 1, #candidates do
+		local name = candidates[i]
+		local okBg = (not hasBg) or (getBg(name) ~= nil)
+		if okBg and type(presets) == "table" then
+			local okE, entry = pcall(function() return presets[name] end)
+			if okE then
+				local r, g, b = ExtractPresetRGB(entry)
+				if r then
+					local l = Lum(r, g, b)
+					if not bestLum or l < bestLum then
+						bestLum = l
+						bestName = name
+					end
+				end
+			end
+		end
+	end
+
+	if not bestName then
+		for i = 1, #candidates do
+			local name = candidates[i]
+			local okBg = (not hasBg) or (getBg(name) ~= nil)
+			if okBg then
+				local lower = string.lower(name)
+				if string.find(lower, "dark", 1, true)
+					or string.find(lower, "black", 1, true)
+					or string.find(lower, "midnight", 1, true)
+					or string.find(lower, "obsidian", 1, true)
+					or string.find(lower, "void", 1, true)
+					or string.find(lower, "charcoal", 1, true) then
+					bestName = name
+					break
+				end
+			end
+		end
+	end
+	if not bestName then
+		for i = 1, #candidates do
+			local name = candidates[i]
+			local okBg = (not hasBg) or (getBg(name) ~= nil)
+			if okBg then
+				bestName = name
+				break
+			end
+		end
+	end
+
+	return bestName, bestName and getBg(bestName) or nil
+end
+
+local function OrderHas(order, name)
+	for i = 1, #order do
+		if order[i] == name then return true end
+	end
+	return false
+end
+
+local function RemoveFromOrder(order, name)
+	local removed = false
+	for i = #order, 1, -1 do
+		if order[i] == name then
+			table.remove(order, i)
+			removed = true
+		end
+	end
+	return removed
+end
+
+local function BuildPresetColor(presets)
+	local named = false
+	pcall(function()
+		for k, v in pairs(presets) do
+			if k ~= PRESET_NAME and type(v) == "table" then
+				if v.r ~= nil and v[1] == nil then
+					named = true
+				end
+				break
+			end
+		end
+	end)
+	if named then
+		return { r = GOBLIN_GOLD_R, g = GOBLIN_GOLD_G, b = GOBLIN_GOLD_B }
+	end
+	return { GOBLIN_GOLD_R, GOBLIN_GOLD_G, GOBLIN_GOLD_B }
+end
+
+function EUI.PresetRegistered()
+	return presetRegistered
+end
+
+function EUI.DarkestPreset()
+	local presets, order, bgFiles = GetThemeTables(GetEUI())
+	return FindDarkestPreset(presets, order, bgFiles)
+end
+
+function EUI.RegisterPreset()
+	if not EUI.Enabled() then return false end
+	local e = GetEUI()
+	local presets, order, bgFiles = GetThemeTables(e)
+	if type(presets) ~= "table" or type(order) ~= "table" then
+		return false
+	end
+
+	local _, bgFile = FindDarkestPreset(presets, order, bgFiles)
+	local entry = BuildPresetColor(presets)
+	local wrotePreset, wroteOrder, wroteBg = false, false, false
+
+	local ok1 = pcall(function()
+		presets[PRESET_NAME] = entry
+		wrotePreset = true
+	end)
+	local ok2 = ok1 and pcall(function()
+		if not OrderHas(order, PRESET_NAME) then
+			order[#order + 1] = PRESET_NAME
+			wroteOrder = true
+		end
+	end)
+	local ok3 = ok2
+	if ok2 and type(bgFiles) == "table" and bgFile then
+		ok3 = pcall(function()
+			bgFiles[PRESET_NAME] = bgFile
+			wroteBg = true
+		end)
+	end
+
+	if not (ok1 and ok2 and ok3) then
+		if wroteBg then pcall(function() bgFiles[PRESET_NAME] = nil end) end
+		if wroteOrder then pcall(RemoveFromOrder, order, PRESET_NAME) end
+		if wrotePreset then pcall(function() presets[PRESET_NAME] = nil end) end
+		return false
+	end
+
+	presetRegistered = true
+	presetTargets = { presets = presets, order = order, bgFiles = bgFiles }
+	return true
+end
+
+function EUI.UnregisterPreset()
+	local removed = false
+	local function clean(presets, order, bgFiles)
+		if type(presets) == "table" then
+			pcall(function()
+				if presets[PRESET_NAME] ~= nil then
+					presets[PRESET_NAME] = nil
+					removed = true
+				end
+			end)
+		end
+		if type(order) == "table" then
+			local ok, did = pcall(RemoveFromOrder, order, PRESET_NAME)
+			if ok and did then removed = true end
+		end
+		if type(bgFiles) == "table" then
+			pcall(function()
+				if bgFiles[PRESET_NAME] ~= nil then
+					bgFiles[PRESET_NAME] = nil
+					removed = true
+				end
+			end)
+		end
+	end
+
+	if presetTargets then
+		clean(presetTargets.presets, presetTargets.order, presetTargets.bgFiles)
+	end
+	local presets, order, bgFiles = GetThemeTables(GetEUI())
+	clean(presets, order, bgFiles)
+
+	local wasRegistered = presetRegistered
+	presetRegistered = false
+	presetTargets = nil
+	return wasRegistered or removed
+end
+
+function EUI.SyncToEUI()
+	if not EUI.Enabled() then return false end
+	local e = GetEUI()
+	if not e then return false end
+
+	local presets, order, bgFiles = GetThemeTables(e)
+	local darkest = FindDarkestPreset(presets, order, bgFiles)
+	if darkest and type(e.SetActiveTheme) == "function" then
+		SafeCall(e.SetActiveTheme, darkest)
+	end
+
+	if type(e.SetAccentColor) ~= "function" then
+		return false
+	end
+	local ok = SafeCall(e.SetAccentColor, GOBLIN_GOLD_R, GOBLIN_GOLD_G, GOBLIN_GOLD_B)
+	return ok and true or false
 end
 
 local function HookRefresh()
