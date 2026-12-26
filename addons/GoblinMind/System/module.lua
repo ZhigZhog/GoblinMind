@@ -134,6 +134,7 @@ GM.Module.Register({
 		["ISSUES ↗"] = "ISSUES ↗",
 		["LATER"] = "LATER",
 		["Match EllesmereUI theme"] = "Match EllesmereUI theme",
+		["Match EllesmereUI to GoblinMind"] = "Match EllesmereUI to GoblinMind",
 		["Minimap button"] = "Minimap button",
 		["NEXT >"] = "NEXT >",
 		["no companion app "] = "no companion app ",
