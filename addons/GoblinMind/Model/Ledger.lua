@@ -182,7 +182,14 @@ function GM.Ledger.Init()
 	pcall(mf.RegisterEvent, mf, "PLAYER_MONEY")
 	local confirmed, flushing, seedCash
 	local pendingMail, deferredCash, mailClosed, inboxFresh = {}, 0, false, true
-	local function SeedMoney(now)
+	local function PendingMailTotal()
+		local total = 0
+		for _, entry in pairs(pendingMail) do
+			total = total + entry.taken * entry.amt
+		end
+		return total
+	end
+	local function SeedMoney(now, extraPending)
 		confirmed = now
 		-- A balance snap already compares against replayed cash, which
 		-- includes modeled spends. Only future deltas need pairing.
@@ -190,7 +197,9 @@ function GM.Ledger.Init()
 		pendingBuy = {}
 		pendingIn = {}
 		if seedCash and now > seedCash then
-			deferredCash = deferredCash + (now - seedCash)
+			local cap = PendingMailTotal() + (extraPending or 0)
+			local need = math.max(0, cap - deferredCash)
+			deferredCash = deferredCash + math.min(now - seedCash, need)
 		end
 		seedCash = nil
 		GM.Ledger.Adjust("cash", now, "reconcile")
@@ -227,13 +236,6 @@ function GM.Ledger.Init()
 			if key then counts[key] = (counts[key] or 0) + 1 end
 		end
 		return counts
-	end
-	local function PendingMailTotal()
-		local total = 0
-		for _, entry in pairs(pendingMail) do
-			total = total + entry.taken * entry.amt
-		end
-		return total
 	end
 	local RecordMoney
 	local function SettleMail(syncCash)
@@ -297,7 +299,7 @@ function GM.Ledger.Init()
 
 	RecordMoney = function(now, noSettle, extraPending)
 		if not confirmed then
-			SeedMoney(now)
+			SeedMoney(now, extraPending)
 		else
 			local d = now - confirmed
 			confirmed = now

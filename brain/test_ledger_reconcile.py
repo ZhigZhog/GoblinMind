@@ -599,6 +599,111 @@ class LedgerReconcileTest(unittest.TestCase):
                 print(f"{label} underbooked + second take: {got}", flush=True)
                 self.assertEqual(got, (0, 20, 120, 10))
 
+    def test_cold_seed_caps_deferred_cash_with_surplus_preseed_inflow(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core/Core", "Model/Ledger", "Model/Inventory"),
+                              OWNED_SETUP + HOOK_SETUP + """
+                    inbox = {
+                        { aid = 8001, money = 10 },
+                        { aid = 8002, money = 10 },
+                    }
+                    function GetInboxNumItems() return #inbox, #inbox end
+                    function GetInboxInvoiceInfo(i)
+                        local r = inbox[i]
+                        if not r then return nil end
+                        return "seller", "Herb", "Gus", r.money, r.money, 0, 0,
+                            nil, nil, nil, 1, r.aid
+                    end
+                    function GetInboxHeaderInfo(i)
+                        local r = inbox[i]
+                        return nil, nil, nil, nil, r and r.money or 0
+                    end
+                    function AutoLootMailItem() end
+                """)
+                got = lua.execute("""
+                    GoblinMindSettings._money = 100
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { je = { cash = 100, rcbl = 50, ext = -150 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    local function Tick(n)
+                        for _ = 1, n do
+                            _NOW.t = _NOW.t + 0.1
+                            run_due()
+                        end
+                    end
+                    -- Cold wallet: take first 10g invoice, then receive 10g + 40g unrelated pre-seed inflow
+                    AutoLootMailItem(1)
+                    GoblinMindSettings._money = 150
+                    fire_event("PLAYER_MONEY")
+                    Tick(6)
+                    -- Queue second 10g invoice before first settles
+                    AutoLootMailItem(2)
+                    table.remove(inbox, 1)
+                    fire_event("MAIL_INBOX_UPDATE")
+                    local afterFirst = GM.Ledger.Accounts().rcbl
+                    -- Second take's PLAYER_MONEY arrives before its inbox row disappears
+                    GoblinMindSettings._money = 160
+                    fire_event("PLAYER_MONEY")
+                    Tick(6)
+                    local beforeSecondRefresh = GM.Ledger.Accounts().rcbl
+                    table.remove(inbox, 1)
+                    fire_event("MAIL_INBOX_UPDATE")
+                    Tick(6)
+                    local acct = GM.Ledger.Accounts()
+                    return afterFirst, beforeSecondRefresh, acct.cash, acct.rcbl
+                """)
+                print(f"{label} cold surplus pre-seed inflow: {got}", flush=True)
+                self.assertEqual(got, (40, 40, 160, 30))
+
+    def test_cold_eventless_settle_seeds_with_extra_pending(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core/Core", "Model/Ledger", "Model/Inventory"),
+                              OWNED_SETUP + HOOK_SETUP + """
+                    inbox = { { aid = 8003, money = 10 } }
+                    function GetInboxNumItems() return #inbox, #inbox end
+                    function GetInboxInvoiceInfo(i)
+                        local r = inbox[i]
+                        if not r then return nil end
+                        return "seller", "Ore", "Hal", r.money, r.money, 0, 0,
+                            nil, nil, nil, 1, r.aid
+                    end
+                    function GetInboxHeaderInfo(i)
+                        local r = inbox[i]
+                        return nil, nil, nil, nil, r and r.money or 0
+                    end
+                    function AutoLootMailItem() end
+                """)
+                got = lua.execute("""
+                    GoblinMindSettings._money = 100
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { je = { cash = 100, rcbl = 50, ext = -150 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    local function Tick(n)
+                        for _ = 1, n do
+                            _NOW.t = _NOW.t + 0.1
+                            run_due()
+                        end
+                    end
+                    -- Cold wallet: eventless +10g payout settles via MAIL_INBOX_UPDATE -> SettleMail(true)
+                    AutoLootMailItem(1)
+                    GoblinMindSettings._money = 110
+                    table.remove(inbox, 1)
+                    fire_event("MAIL_INBOX_UPDATE")
+                    local afterFirst = GM.Ledger.Accounts().rcbl
+                    -- Subsequent non-mail receivable payment must not be swallowed by bogus pendingIn
+                    GoblinMindSettings._money = 125
+                    fire_event("PLAYER_MONEY")
+                    Tick(8)
+                    local acct = GM.Ledger.Accounts()
+                    return afterFirst, acct.cash, acct.rcbl
+                """)
+                print(f"{label} cold eventless settle + next payment: {got}", flush=True)
+                self.assertEqual(got, (40, 125, 25))
+
     def test_inbox_update_before_player_money_no_double_deduction(self):
         for label, runtime in RUNTIMES:
             for cold in (True, False):
