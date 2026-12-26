@@ -111,6 +111,7 @@ local function BuildGatherTab(f, ctx)
 		local kinds = GM.Gather.KINDS
 		local function paintSwatch(k)
 			local c = GM.Gather.KindCol(k)
+			st.ovSwatch[k]._gmCustomBg = true
 			st.ovSwatch[k]._gmBg:SetColorTexture(c[1], c[2], c[3])
 		end
 		local function pick(k)

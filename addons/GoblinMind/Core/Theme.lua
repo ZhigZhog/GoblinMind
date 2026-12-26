@@ -194,7 +194,9 @@ end
 
 function GM.RepaintTheme()
 	for frame, spec in pairs(GM._panelFixups) do
-		GM.Panel(frame, spec[1], spec[2])
+		if not frame._gmCustomBg then
+			GM.Panel(frame, spec[1], spec[2])
+		end
 	end
 	for fs, spec in pairs(GM._fontFixups) do
 		if spec[5] and fs.SetTextColor then

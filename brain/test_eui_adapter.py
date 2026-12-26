@@ -107,6 +107,10 @@ local qplan = GM.Widgets.ActionBtn(host, "Add craftable steps", 175)
 GM.Panel(qplan, "accent")
 local darkR, darkG, darkB = GM.RGB("contLowest")
 qplan.text:SetTextColor(darkR, darkG, darkB)
+-- Custom color swatch (e.g. Gather overlay / Ledger char swatch)
+local swatch = GM.Widgets.RowButton(host, { w = 16, h = 16, fill = "contHigh" })
+swatch._gmCustomBg = true
+swatch._gmBg:SetColorTexture(0.91, 0.22, 0.33)
 local row1 = CreateFrame("Button", nil, host)
 GM.Widgets.HoverTint(row1)
 local stockHoverR = row1.hl.color[1]
@@ -164,6 +168,8 @@ local euiBtnR = expBtn._gmBg.color[1]
 check("existing static button recolored on apply", math.abs(euiBtnR - stockBtnR) > 0.01, true)
 check("overridden button label color not clobbered by RepaintTheme",
     math.abs(qplan.text.color[1] - darkR) < 0.001, true)
+check("custom swatch _gmBg preserved across RepaintTheme",
+    math.abs(swatch._gmBg.color[1] - 0.91) < 0.001, true)
 
 -- Label created while EUI shares one font path restores to Regular, not SemiBold
 local euiLabel = GM.MakeFontString(host, GM.FONT, 11, "text")
