@@ -364,6 +364,7 @@ function EUI.Apply()
 		GM.FONT = fonts.regular
 		GM.FONT_MED = fonts.medium
 		GM.FONT_BOLD = fonts.semibold
+		if GM.RepaintTheme then GM.RepaintTheme() end
 		if GM.Widgets and GM.Widgets.ResetColorCache then
 			GM.Widgets.ResetColorCache()
 		end
@@ -383,6 +384,7 @@ function EUI.Apply()
 	GM.FONT_MED = STOCK_FONTS.medium
 	GM.FONT_BOLD = STOCK_FONTS.semibold
 	ApplyGoblinUITheme("goblinmind")
+	if GM.RepaintTheme then GM.RepaintTheme() end
 	if GM.Widgets and GM.Widgets.ResetColorCache then
 		GM.Widgets.ResetColorCache()
 	end

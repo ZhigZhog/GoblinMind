@@ -118,6 +118,8 @@ function GM.FmtAge(sec)
 	return sec .. "s"
 end
 
+GM._panelFixups = setmetatable({}, { __mode = "k" })
+
 -- Shared backdrop matching TSM's flat dark panels + thin outline.
 -- This client has no SetBackdrop — flat fill texture + 1px edge strips
 -- achieve the identical look on any client.
@@ -135,6 +137,7 @@ function GM.Panel(frame, fill, border)
 		l:SetPoint("TOPLEFT"); l:SetPoint("BOTTOMLEFT"); l:SetWidth(1)
 		r:SetPoint("TOPRIGHT"); r:SetPoint("BOTTOMRIGHT"); r:SetWidth(1)
 	end
+	GM._panelFixups[frame] = { fill, border }
 	frame._gmBg:SetColorTexture(GM.RGB(fill or "contLow"))
 	-- chromed panels use _gmBg as a translucent tint over the inner
 	-- slice instead of an opaque fill (SetColorTexture resets alpha)
@@ -181,10 +184,22 @@ end
 function GM.MakeFontString(parent, template, size, colorKey, flags)
 	local fs = parent:CreateFontString(nil, "OVERLAY")
 	local font = template or GM.FONT
+	local ckey = colorKey or "text"
 	ApplyFont(fs, font, size or 11, flags)
-	GM._fontFixups[fs] = { font, size or 11, flags, FontRole(font) }
-	fs:SetTextColor(GM.RGB(colorKey or "text"))
+	GM._fontFixups[fs] = { font, size or 11, flags, FontRole(font), ckey }
+	fs:SetTextColor(GM.RGB(ckey))
 	return fs
+end
+
+function GM.RepaintTheme()
+	for frame, spec in pairs(GM._panelFixups) do
+		GM.Panel(frame, spec[1], spec[2])
+	end
+	for fs, spec in pairs(GM._fontFixups) do
+		if spec[5] and fs.SetTextColor then
+			fs:SetTextColor(GM.RGB(spec[5]))
+		end
+	end
 end
 
 function GM.FixupFonts()

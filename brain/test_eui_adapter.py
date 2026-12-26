@@ -97,9 +97,11 @@ GM.View = {
     Refresh = function(k) refreshed[k] = (refreshed[k] or 0) + 1 end,
 }
 
--- Create an existing FontString and HoverTint row before EUI applies
+-- Create an existing FontString, static accent Button, and HoverTint row before EUI applies
 local host = CreateFrame("Frame", nil, UIParent)
 local fs = GM.MakeFontString(host, GM.FONT, 11, "text")
+local expBtn = GM.Widgets.Button(host, { w = 90, h = 22, size = 10, textColor = "contLowest", fill = "accent", label = "EXPORT" })
+local stockBtnR = expBtn._gmBg.color[1]
 local row1 = CreateFrame("Button", nil, host)
 GM.Widgets.HoverTint(row1)
 local stockHoverR = row1.hl.color[1]
@@ -150,9 +152,11 @@ check("RegisterDarkModeRefresh hooked", type(refreshCb), "function")
 check("open view repainted", (refreshed.openWin or 0) >= 1, true)
 check("closed view not repainted", refreshed.closedWin or 0, 0)
 
--- Existing hover row recolored after ResetColorCache
+-- Existing hover row and static accent button recolored on apply
 local euiHoverR = row1.hl.color[1]
 check("existing HoverTint recolored on apply", euiHoverR ~= stockHoverR, true)
+local euiBtnR = expBtn._gmBg.color[1]
+check("existing static button recolored on apply", math.abs(euiBtnR - stockBtnR) > 0.01, true)
 
 -- Runtime theme flip via RegisterDarkModeRefresh
 curAccent = { 0.20, 0.90, 0.40 }
@@ -181,6 +185,8 @@ check("opt-out restores stock font", GM.FONT, stockFont)
 check("opt-out restores goblinmind theme", GM.ui.themeId, "goblinmind")
 check("opt-out restores stock hover color",
     math.abs(row1.hl.color[1] - stockHoverR) < 0.001, true)
+check("opt-out restores static button fill",
+    math.abs(expBtn._gmBg.color[1] - stockBtnR) < 0.001, true)
 
 -- PLAYER_LOGIN respects pref=false and stays on stock
 fire_event("PLAYER_LOGIN")
