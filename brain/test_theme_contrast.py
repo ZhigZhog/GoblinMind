@@ -78,7 +78,10 @@ def check_palette(runtime, label, gm):
     on_accent = contrast(gm.C.onAccent, gm.C.accent)
     if on_accent < 4.5:
         print(f"{runtime.__name__} [{label}]: FAIL onAccent on accent {on_accent:.2f}:1 (< 4.50:1)")
-    return ok and hierarchical and on_accent >= 4.5
+    accent_on_dark = contrast(gm.C.accent, gm.C.accentDark)
+    if accent_on_dark < 4.5:
+        print(f"{runtime.__name__} [{label}]: FAIL accent on accentDark {accent_on_dark:.2f}:1 (< 4.50:1)")
+    return ok and hierarchical and on_accent >= 4.5 and accent_on_dark >= 4.5
 
 
 def check(runtime, ref):
@@ -120,6 +123,13 @@ EUI_PROFILES = (
             GetAccentColor = function() return 1.0, 1.0, 1.0 end,
             GetDarkModeBg = function() return 0.04, 0.04, 0.06 end,
             GetDarkModeFill = function() return 0.18, 0.18, 0.22 end,
+        }
+    """),
+    ("eui-all-black", """
+        EllesmereUI = {
+            GetAccentColor = function() return 0.0, 0.0, 0.0 end,
+            GetDarkModeBg = function() return 0.0, 0.0, 0.0 end,
+            GetDarkModeFill = function() return 0.0, 0.0, 0.0 end,
         }
     """),
 )

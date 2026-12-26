@@ -177,10 +177,15 @@ end
 function EUI.Enabled()
 	if not EUI.Detected() then return false end
 	local pref
-	if GM.Model and GM.Model.Pref then
+	if GM.db and GM.Model and GM.Model.Pref then
 		pref = GM.Model.Pref("ellesmereTheme")
 	elseif GM.db then
 		pref = GM.db.ellesmereTheme
+	else
+		local sv = rawget(_G, "GoblinMindSettings")
+		if type(sv) == "table" then
+			pref = sv.ellesmereTheme
+		end
 	end
 	return pref ~= false
 end
@@ -285,9 +290,18 @@ function EUI.Palette()
 		dr, dg, db = ar * 0.45, ag * 0.45, ab * 0.45
 	end
 	local accentL = HexLum(pal.accent)
-	local maxDarkL = math.max(0.005, (accentL + 0.05) / TARGET_CONTRAST - 0.05)
+	local maxDarkL = math.max(0, (accentL + 0.05) / TARGET_CONTRAST - 0.05)
 	dr, dg, db = ClampMaxLum(dr, dg, db, maxDarkL)
-	pal.accentDark = RGBToHex(dr, dg, db)
+	local darkHex = RGBToHex(dr, dg, db)
+	local step = 0
+	while ContrastL(accentL, HexLum(darkHex)) < MIN_CONTRAST and step < 8 do
+		step = step + 1
+		dr = math.max(0, dr - 1 / 255)
+		dg = math.max(0, dg - 1 / 255)
+		db = math.max(0, db - 1 / 255)
+		darkHex = RGBToHex(dr, dg, db)
+	end
+	pal.accentDark = darkHex
 
 	-- onAccent: highest-contrast text color against accent fill
 	local lowL = HexLum(pal.contLowest)
