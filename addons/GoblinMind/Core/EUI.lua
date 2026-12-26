@@ -46,6 +46,7 @@ local listenerHooked = false
 local unlockActive = false
 local unlockSnapshot = nil
 local unlockDimmed = nil
+local unlockDirty = nil
 local UNLOCK_DIM_ALPHA = 0.55
 
 -- ============ color math ============
@@ -576,6 +577,12 @@ local function ResolveWindowFrame(spec, ensure)
 	return rawget(_G, spec.key)
 end
 
+local function PosEqual(a, b)
+	if not a and not b then return true end
+	if type(a) ~= "table" or type(b) ~= "table" then return false end
+	return a.point == b.point and a.relPoint == b.relPoint and a.x == b.x and a.y == b.y
+end
+
 local function RestoreDimmed()
 	if not unlockDimmed then return end
 	for frame, prevAlpha in pairs(unlockDimmed) do
@@ -604,6 +611,7 @@ local function OnUnlockMode(a1, a2)
 		unlockActive = true
 		unlockSnapshot = {}
 		unlockDimmed = {}
+		unlockDirty = {}
 		for _, spec in ipairs(UNLOCK_WINDOWS) do
 			local saved = WinPos.Load(spec.key)
 			unlockSnapshot[spec.key] = saved or false
@@ -629,28 +637,43 @@ local function OnUnlockMode(a1, a2)
 		return
 	end
 
-	-- Closing unlock mode: restore dimmed alphas and honor save/discard/exit.
+	-- Closing unlock mode: restore dimmed alphas and honor save/discard/exit
+	-- only for windows touched during this unlock session, so transient anchors
+	-- (e.g. CraftingUI's TileForeign beside GoblinMindOrders) stay intact.
 	RestoreDimmed()
 	if reason == "discard" and unlockSnapshot then
 		for _, spec in ipairs(UNLOCK_WINDOWS) do
 			local prev = unlockSnapshot[spec.key]
-			if prev == false then
-				WinPos.Clear(spec.key)
-			elseif type(prev) == "table" then
-				WinPos.Save(spec.key, prev)
+			local prevPos = type(prev) == "table" and prev or nil
+			local touched = (unlockDirty and unlockDirty[spec.key])
+				or not PosEqual(WinPos.Load(spec.key), prevPos)
+			if touched then
+				if prev == false then
+					WinPos.Clear(spec.key)
+				elseif prevPos then
+					WinPos.Save(spec.key, prevPos)
+				end
+				local f = ResolveWindowFrame(spec, false)
+				if f then WinPos.ApplyFrame(f, spec.key) end
 			end
-			local f = ResolveWindowFrame(spec, false)
-			if f then WinPos.ApplyFrame(f, spec.key) end
 		end
 	else
 		for _, spec in ipairs(UNLOCK_WINDOWS) do
-			local f = ResolveWindowFrame(spec, false)
-			if f and WinPos.Load(spec.key) then
-				WinPos.ApplyFrame(f, spec.key)
+			local prev = unlockSnapshot and unlockSnapshot[spec.key]
+			local prevPos = type(prev) == "table" and prev or nil
+			local curPos = WinPos.Load(spec.key)
+			local touched = (unlockDirty and unlockDirty[spec.key])
+				or not PosEqual(curPos, prevPos)
+			if touched then
+				local f = ResolveWindowFrame(spec, false)
+				if f and curPos then
+					WinPos.ApplyFrame(f, spec.key)
+				end
 			end
 		end
 	end
 	unlockSnapshot = nil
+	unlockDirty = nil
 	unlockActive = false
 end
 
@@ -681,11 +704,17 @@ function EUI.RegisterMovers()
 				return WinPos.Load(key)
 			end,
 			savePosition = function(...)
+				local saved
 				if select("#", ...) == 0 then
 					local f = ResolveWindowFrame(spec, false)
-					return f and WinPos.SaveFrame(f, key) or false
+					saved = f and WinPos.SaveFrame(f, key) or false
+				else
+					saved = WinPos.Save(key, ...)
 				end
-				return WinPos.Save(key, ...)
+				if saved and unlockActive and unlockDirty then
+					unlockDirty[key] = true
+				end
+				return saved
 			end,
 			applyPosition = function(...)
 				local f = ResolveWindowFrame(spec, true)
@@ -695,6 +724,9 @@ function EUI.RegisterMovers()
 			end,
 			clearPosition = function()
 				WinPos.Clear(key)
+				if unlockActive and unlockDirty then
+					unlockDirty[key] = true
+				end
 				local f = ResolveWindowFrame(spec, false)
 				if f then WinPos.ApplyFrame(f, key) end
 			end,
@@ -723,6 +755,7 @@ function EUI.UnregisterMovers()
 	if unlockActive then
 		RestoreDimmed()
 		unlockSnapshot = nil
+		unlockDirty = nil
 		unlockActive = false
 	end
 	moversRegistered = false
