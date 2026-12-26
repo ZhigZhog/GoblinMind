@@ -186,8 +186,9 @@ function GM.MakeFontString(parent, template, size, colorKey, flags)
 	local font = template or GM.FONT
 	local ckey = colorKey or "text"
 	ApplyFont(fs, font, size or 11, flags)
-	GM._fontFixups[fs] = { font, size or 11, flags, FontRole(font), ckey }
-	fs:SetTextColor(GM.RGB(ckey))
+	local r, g, b = GM.RGB(ckey)
+	GM._fontFixups[fs] = { font, size or 11, flags, FontRole(font), ckey, r, g, b }
+	fs:SetTextColor(r, g, b)
 	return fs
 end
 
@@ -197,7 +198,20 @@ function GM.RepaintTheme()
 	end
 	for fs, spec in pairs(GM._fontFixups) do
 		if spec[5] and fs.SetTextColor then
-			fs:SetTextColor(GM.RGB(spec[5]))
+			local untouched = true
+			if fs.GetTextColor and spec[6] then
+				local cr, cg, cb = fs:GetTextColor()
+				if cr and (math.abs(cr - spec[6]) > 0.01
+					or math.abs(cg - spec[7]) > 0.01
+					or math.abs(cb - spec[8]) > 0.01) then
+					untouched = false
+				end
+			end
+			if untouched then
+				local nr, ng, nb = GM.RGB(spec[5])
+				fs:SetTextColor(nr, ng, nb)
+				spec[6], spec[7], spec[8] = nr, ng, nb
+			end
 		end
 	end
 end

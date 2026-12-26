@@ -40,6 +40,7 @@ function methods:GetStringWidth()
 	return #tostring(self:GetText()) * (self.fontSize or 10) * 0.55
 end
 function methods:SetTextColor(...) self.color = {...} end
+function methods:GetTextColor() local c = self.color or {} return c[1], c[2], c[3], c[4] end
 function methods:SetColorTexture(...) self.color = {...} end
 function methods:SetTexture(texture) self.texture = texture end
 function methods:SetAlpha(alpha) self.alpha = alpha end

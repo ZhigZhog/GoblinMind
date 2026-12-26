@@ -102,6 +102,11 @@ local host = CreateFrame("Frame", nil, UIParent)
 local fs = GM.MakeFontString(host, GM.FONT, 11, "text")
 local expBtn = GM.Widgets.Button(host, { w = 90, h = 22, size = 10, textColor = "contLowest", fill = "accent", label = "EXPORT" })
 local stockBtnR = expBtn._gmBg.color[1]
+-- Button whose label color was overridden after creation (e.g. CraftingUI qplanBtn)
+local qplan = GM.Widgets.ActionBtn(host, "Add craftable steps", 175)
+GM.Panel(qplan, "accent")
+local darkR, darkG, darkB = GM.RGB("contLowest")
+qplan.text:SetTextColor(darkR, darkG, darkB)
 local row1 = CreateFrame("Button", nil, host)
 GM.Widgets.HoverTint(row1)
 local stockHoverR = row1.hl.color[1]
@@ -157,6 +162,8 @@ local euiHoverR = row1.hl.color[1]
 check("existing HoverTint recolored on apply", euiHoverR ~= stockHoverR, true)
 local euiBtnR = expBtn._gmBg.color[1]
 check("existing static button recolored on apply", math.abs(euiBtnR - stockBtnR) > 0.01, true)
+check("overridden button label color not clobbered by RepaintTheme",
+    math.abs(qplan.text.color[1] - darkR) < 0.001, true)
 
 -- Label created while EUI shares one font path restores to Regular, not SemiBold
 local euiLabel = GM.MakeFontString(host, GM.FONT, 11, "text")
