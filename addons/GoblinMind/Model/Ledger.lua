@@ -228,6 +228,13 @@ function GM.Ledger.Init()
 		end
 		return counts
 	end
+	local function PendingMailTotal()
+		local total = 0
+		for _, entry in pairs(pendingMail) do
+			total = total + entry.taken * entry.amt
+		end
+		return total
+	end
 	local RecordMoney
 	local function SettleMail(syncCash)
 		if mailClosed or not inboxFresh or not next(pendingMail) then return end
@@ -256,7 +263,7 @@ function GM.Ledger.Init()
 		if syncCash then
 			local now = GetMoney and GetMoney() or 0
 			if not confirmed or now ~= confirmed then
-				RecordMoney(now, true, true)
+				RecordMoney(now, true, totalDrop)
 			end
 		end
 		local owe = GM.Ledger.Accounts().rcbl
@@ -288,20 +295,23 @@ function GM.Ledger.Init()
 		inboxFresh = false
 	end
 
-	RecordMoney = function(now, noSettle, forceSkip)
-		local skip = forceSkip or next(pendingMail) ~= nil
+	RecordMoney = function(now, noSettle, extraPending)
 		if not confirmed then
 			SeedMoney(now)
 		else
 			local d = now - confirmed
 			confirmed = now
 			if d ~= 0 then
-				GM.Ledger.Gold(d, "money", skip)
-				if d > 0 and skip then
+				local cap = PendingMailTotal() + (extraPending or 0)
+				if d > 0 and cap > 0 then
 					local rem = ConsumeMailInflow(d)
-					if rem > 0 then
-						deferredCash = deferredCash + rem
-					end
+					local already = d - rem
+					local need = math.max(0, cap - deferredCash)
+					local defer = math.min(rem, need)
+					deferredCash = deferredCash + defer
+					GM.Ledger.Gold(d, "money", already + defer)
+				else
+					GM.Ledger.Gold(d, "money", false)
 				end
 			end
 		end
@@ -840,14 +850,16 @@ function GM.Ledger.Gold(delta, source, skipReceivable)
 	else
 		je = { cash = delta, ext = -delta }
 	end
-	if delta > 0 and not skipReceivable then
+	local skipAmt = type(skipReceivable) == "number" and skipReceivable
+		or (skipReceivable and delta or 0)
+	if delta > 0 and skipAmt < delta then
 		-- settle outstanding auction receivables first: positive
 		-- inflow is attributed to uncollected proceeds up to the rcbl
 		-- balance, remainder stays untracked (ext). Aggregate, not
 		-- per-sale — a bare money delta can't name its auction.
 		-- Any portion already settled per-invoice by SettleMail is
 		-- consumed from pendingIn so PLAYER_MONEY can't double-deduct.
-		local un = ConsumeMailInflow(delta)
+		local un = ConsumeMailInflow(delta - skipAmt)
 		local owe = GM.Ledger.Accounts
 			and (GM.Ledger.Accounts().rcbl or 0) or 0
 		local x = math.min(un, owe)

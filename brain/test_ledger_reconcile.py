@@ -481,7 +481,63 @@ class LedgerReconcileTest(unittest.TestCase):
                     return beforeRefresh, acct.cash, acct.rcbl
                 """)
                 print(f"{label} spend + unrelated income + retry: {got}", flush=True)
-                self.assertEqual(got, (50, 110, 40))
+                # +10 unrelated/COD settles 10 via money, +10 seller settles 10 via mail
+                # (20 total for 20 total inflows; never double-deducted).
+                self.assertEqual(got, (40, 110, 30))
+
+    def test_mixed_seller_and_cod_mail_settles_both(self):
+        for label, runtime in RUNTIMES:
+            for money_event in (True, False):
+                with self.subTest(runtime=label, money_event=money_event):
+                    lua = session(runtime, ("Core/Core", "Model/Ledger", "Model/Inventory"),
+                                  OWNED_SETUP + HOOK_SETUP + """
+                        inbox = {
+                            { kind = "seller", aid = 6001, money = 10 },
+                            { kind = "cod", money = 20 },
+                        }
+                        function GetInboxNumItems() return #inbox, #inbox end
+                        function GetInboxInvoiceInfo(i)
+                            local r = inbox[i]
+                            if not r or r.kind ~= "seller" then return nil end
+                            return "seller", "Herb", "Eve", r.money, r.money, 0, 0,
+                                nil, nil, nil, 1, r.aid
+                        end
+                        function GetInboxHeaderInfo(i)
+                            local r = inbox[i]
+                            return nil, nil, nil, nil, r and r.money or 0
+                        end
+                        function AutoLootMailItem() end
+                    """)
+                    got = lua.execute("""
+                        local moneyEvent = ...
+                        GoblinMindSettings._money = 100
+                        GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                            gold = { { je = { cash = 100, rcbl = 30, ext = -130 } } },
+                        } } }
+                        fire_event("ADDON_LOADED", "GoblinMind")
+                        GM.Ledger.SeedMoney(100)
+                        local function Tick(n)
+                            for _ = 1, n do
+                                _NOW.t = _NOW.t + 0.1
+                                run_due()
+                            end
+                        end
+                        AutoLootMailItem(1) -- 10g seller invoice
+                        AutoLootMailItem(2) -- 20g COD payment
+                        -- Both payouts land before MAIL_INBOX_UPDATE
+                        GoblinMindSettings._money = 130
+                        if moneyEvent then
+                            fire_event("PLAYER_MONEY")
+                            Tick(6)
+                        end
+                        inbox = {}
+                        fire_event("MAIL_INBOX_UPDATE")
+                        Tick(6)
+                        local acct = GM.Ledger.Accounts()
+                        return acct.cash, acct.rcbl
+                    """, money_event)
+                    print(f"{label} mixed seller+COD (event={money_event}): {got}", flush=True)
+                    self.assertEqual(got, (130, 0))
 
     def test_inbox_update_before_player_money_no_double_deduction(self):
         for label, runtime in RUNTIMES:
