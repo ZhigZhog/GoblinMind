@@ -1714,6 +1714,11 @@ function OU.Hide()
 	if ui and ui.frame then ui.frame:Hide() end
 end
 
+function OU.GetFrame()
+	Build()
+	return ui.frame
+end
+
 function OU.Toggle()
 	if ui and ui.frame and ui.frame:IsShown() then OU.Hide()
 	else OU.Show() end

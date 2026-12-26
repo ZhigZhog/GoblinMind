@@ -1111,6 +1111,15 @@ function lib:NewWidgetBackend(host)
 		else
 			f:SetPoint("CENTER", o.x or 0, o.y or 0)
 		end
+		f._defaultPos = {
+			point = o.point or "CENTER",
+			relPoint = o.point or "CENTER",
+			x = o.x or 0,
+			y = o.y or 0,
+		}
+		if o.name and host.WinPos and host.WinPos.RestoreFrame then
+			host.WinPos.RestoreFrame(f, o.name)
+		end
 		-- "normal" window strata on this client (PlanQueue's note): HIGH +
 		-- Toplevel stacks with TSM/Ellesmere panels. Toplevel's auto-raise
 		-- is unreliable here, so clicks raise manually — last-clicked wins.
@@ -1147,7 +1156,12 @@ function lib:NewWidgetBackend(host)
 			if header ~= f then header:EnableMouse(true) end
 			header:RegisterForDrag("LeftButton")
 			header:SetScript("OnDragStart", function() f:StartMoving() end)
-			header:SetScript("OnDragStop", function() f:StopMovingOrSizing() end)
+			header:SetScript("OnDragStop", function()
+				f:StopMovingOrSizing()
+				if o.name and host.WinPos and host.WinPos.SaveFrame then
+					host.WinPos.SaveFrame(f, o.name)
+				end
+			end)
 		end
 		if o.noChrome then return f end
 

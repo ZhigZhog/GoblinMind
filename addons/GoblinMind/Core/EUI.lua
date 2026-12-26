@@ -40,6 +40,13 @@ local STOCK_FONTS = {
 local applied = false
 local refreshHooked = false
 local lsmRegistered = false
+local loggedIn = false
+local moversRegistered = false
+local listenerHooked = false
+local unlockActive = false
+local unlockSnapshot = nil
+local unlockDimmed = nil
+local UNLOCK_DIM_ALPHA = 0.55
 
 -- ============ color math ============
 
@@ -394,6 +401,334 @@ function EUI.Apply()
 	return false
 end
 
+-- ============ window position persistence (GoblinMindSettings.winPos) ============
+
+GM.WinPos = {}
+local WinPos = GM.WinPos
+
+local VALID_POINTS = {
+	TOPLEFT = true, TOP = true, TOPRIGHT = true,
+	LEFT = true, CENTER = true, RIGHT = true,
+	BOTTOMLEFT = true, BOTTOM = true, BOTTOMRIGHT = true,
+}
+
+local function IsFinite(v)
+	return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function PosStore(create)
+	local db = GM.db or rawget(_G, "GoblinMindSettings")
+	if type(db) ~= "table" then return nil end
+	if not db.winPos and create then db.winPos = {} end
+	return db.winPos
+end
+
+local function CopyPos(p)
+	if type(p) ~= "table" then return nil end
+	if type(p.point) ~= "string" or not VALID_POINTS[p.point] then return nil end
+	local rp = type(p.relPoint) == "string" and VALID_POINTS[p.relPoint] and p.relPoint or p.point
+	if not (IsFinite(p.x) and IsFinite(p.y)) then return nil end
+	return { point = p.point, relPoint = rp, x = p.x, y = p.y }
+end
+
+local function ParsePosTable(t)
+	if type(t) ~= "table" then return nil end
+	local pt = t.point or t[1]
+	if type(pt) ~= "string" or not VALID_POINTS[pt] then return nil end
+	local rp = t.relPoint or t.relativePoint or t[2]
+	if type(rp) ~= "string" or not VALID_POINTS[rp] then rp = pt end
+	local x = t.x or t.xOfs or t[3]
+	local y = t.y or t.yOfs or t[4]
+	if not (IsFinite(x) and IsFinite(y)) then return nil end
+	return { point = pt, relPoint = rp, x = x, y = y }
+end
+
+-- Tolerant parser for EUI's 4- and 6-arg savePosition call sites as well as
+-- 3-arg (pt, x, y), 5-arg (pt, relTo, relPt, x, y), leading self/key arg,
+-- and table ({point, relPoint, x, y}) forms.
+local function ParsePos(...)
+	local n = select("#", ...)
+	if n == 0 then return nil end
+	local a1 = select(1, ...)
+	if n == 1 and type(a1) == "table" then
+		return ParsePosTable(a1)
+	end
+	if n == 2 and type(select(2, ...)) == "table" then
+		return ParsePosTable(select(2, ...))
+	end
+	local pt, rp, x, y
+	local start = 1
+	if type(a1) == "table" or (type(a1) == "string" and not VALID_POINTS[a1]) then
+		start = 2
+	end
+	for i = start, n do
+		local v = select(i, ...)
+		if not pt then
+			if type(v) == "string" and VALID_POINTS[v] then
+				pt = v
+			end
+		elseif not x then
+			if type(v) == "string" and VALID_POINTS[v] and not rp then
+				rp = v
+			elseif IsFinite(v) then
+				x = v
+			end
+		elseif not y then
+			if IsFinite(v) then
+				y = v
+				break
+			end
+		end
+	end
+	if not (pt and x and y) then return nil end
+	return { point = pt, relPoint = rp or pt, x = x, y = y }
+end
+
+WinPos.Parse = ParsePos
+
+function WinPos.Load(key)
+	if type(key) ~= "string" or key == "" then return nil end
+	local store = PosStore(false)
+	if not store then return nil end
+	return CopyPos(store[key])
+end
+
+function WinPos.Save(key, ...)
+	if type(key) ~= "string" or key == "" then return false end
+	local pos = ParsePos(...)
+	if not pos then return false end
+	local store = PosStore(true)
+	if not store then return false end
+	store[key] = pos
+	return true
+end
+
+function WinPos.Clear(key)
+	if type(key) ~= "string" or key == "" then return end
+	local store = PosStore(false)
+	if store then store[key] = nil end
+end
+
+function WinPos.SaveFrame(frame, key)
+	if not (frame and type(key) == "string" and key ~= "") then return false end
+	if type(frame.GetPoint) == "function" then
+		local ok, pt, relTo, rp, x, y = pcall(frame.GetPoint, frame, 1)
+		if ok and type(pt) == "string" and VALID_POINTS[pt] then
+			local uiParent = rawget(_G, "UIParent")
+			if relTo ~= nil and relTo ~= uiParent and relTo ~= "UIParent"
+				and type(frame.GetCenter) == "function"
+				and uiParent and type(uiParent.GetCenter) == "function" then
+				local okC, cx, cy = pcall(frame.GetCenter, frame)
+				local okU, ux, uy = pcall(uiParent.GetCenter, uiParent)
+				if okC and okU and IsFinite(cx) and IsFinite(cy)
+					and IsFinite(ux) and IsFinite(uy) then
+					return WinPos.Save(key, "CENTER", "CENTER", cx - ux, cy - uy)
+				end
+			end
+			return WinPos.Save(key, pt, rp or pt, x or 0, y or 0)
+		end
+	end
+	return false
+end
+
+function WinPos.ApplyFrame(frame, key, pos)
+	if not frame then return false end
+	local p = CopyPos(pos) or (key and WinPos.Load(key)) or CopyPos(frame._defaultPos)
+	if not p then return false end
+	local uiParent = rawget(_G, "UIParent")
+	if type(frame.ClearAllPoints) == "function" then
+		pcall(frame.ClearAllPoints, frame)
+	end
+	if type(frame.SetPoint) == "function" then
+		pcall(frame.SetPoint, frame, p.point, uiParent, p.relPoint, p.x, p.y)
+		return true
+	end
+	return false
+end
+
+function WinPos.RestoreFrame(frame, key)
+	if not (frame and type(key) == "string" and key ~= "") then return false end
+	local p = WinPos.Load(key)
+	if not p then return false end
+	return WinPos.ApplyFrame(frame, key, p)
+end
+
+-- ============ EUI unlock-mode movers ============
+
+-- Windows registered as EUI unlock elements at PLAYER_LOGIN.
+-- Note: Dashboard is a home mode mounted inside GoblinMindPlanFrame,
+-- not a separate frame, so it shares the Planner mover.
+local UNLOCK_WINDOWS = {
+	{ key = "GoblinMindAH",        label = "GoblinMind Auction House", mod = "AHUI" },
+	{ key = "GoblinMindPlanFrame", label = "GoblinMind Planner",       mod = "PlanQueue" },
+	{ key = "GoblinMindCrafts",    label = "GoblinMind Crafting",      mod = "CraftingUI" },
+	{ key = "GoblinMindOrders",    label = "GoblinMind Writs",         mod = "OrdersUI" },
+	{ key = "GoblinMindMail",      label = "GoblinMind Mail",          mod = "MailUI" },
+	{ key = "GoblinMindOverview",  label = "GoblinMind Overview",      mod = "Overview" },
+}
+
+local function ResolveWindowFrame(spec, ensure)
+	local m = GM[spec.mod]
+	if ensure and type(m) == "table" and type(m.GetFrame) == "function" then
+		local ok, f = pcall(m.GetFrame)
+		if ok and f then return f end
+	end
+	return rawget(_G, spec.key)
+end
+
+local function RestoreDimmed()
+	if not unlockDimmed then return end
+	for frame, prevAlpha in pairs(unlockDimmed) do
+		if type(frame.SetAlpha) == "function" then
+			pcall(frame.SetAlpha, frame, prevAlpha)
+		end
+	end
+	unlockDimmed = nil
+end
+
+local function OnUnlockMode(a1, a2)
+	local isOpen, reason
+	if type(a1) == "boolean" then
+		isOpen, reason = a1, a2
+	elseif a1 == "exit" or a1 == "save" or a1 == "discard" then
+		isOpen, reason = false, a1
+	elseif a1 == "open" or a1 == "enter" then
+		isOpen, reason = true, nil
+	else
+		isOpen = a1 and true or false
+		reason = a2
+	end
+
+	if isOpen then
+		if unlockActive then return end
+		unlockActive = true
+		unlockSnapshot = {}
+		unlockDimmed = {}
+		for _, spec in ipairs(UNLOCK_WINDOWS) do
+			local saved = WinPos.Load(spec.key)
+			unlockSnapshot[spec.key] = saved or false
+			local f = ResolveWindowFrame(spec, false)
+			if f and type(f.IsShown) == "function" then
+				local okS, shown = pcall(f.IsShown, f)
+				if okS and shown then
+					local prev = 1
+					if type(f.GetAlpha) == "function" then
+						local okA, a = pcall(f.GetAlpha, f)
+						if okA and IsFinite(a) then prev = a end
+					end
+					unlockDimmed[f] = prev
+					if GM.Widgets and GM.Widgets.CancelAnim then
+						pcall(GM.Widgets.CancelAnim, f)
+					end
+					if type(f.SetAlpha) == "function" then
+						pcall(f.SetAlpha, f, UNLOCK_DIM_ALPHA)
+					end
+				end
+			end
+		end
+		return
+	end
+
+	-- Closing unlock mode: restore dimmed alphas and honor save/discard/exit.
+	RestoreDimmed()
+	if reason == "discard" and unlockSnapshot then
+		for _, spec in ipairs(UNLOCK_WINDOWS) do
+			local prev = unlockSnapshot[spec.key]
+			if prev == false then
+				WinPos.Clear(spec.key)
+			elseif type(prev) == "table" then
+				WinPos.Save(spec.key, prev)
+			end
+			local f = ResolveWindowFrame(spec, false)
+			if f then WinPos.ApplyFrame(f, spec.key) end
+		end
+	else
+		for _, spec in ipairs(UNLOCK_WINDOWS) do
+			local f = ResolveWindowFrame(spec, false)
+			if f and WinPos.Load(spec.key) then
+				WinPos.ApplyFrame(f, spec.key)
+			end
+		end
+	end
+	unlockSnapshot = nil
+	unlockActive = false
+end
+
+function EUI.IsUnlocked()
+	return unlockActive
+end
+
+function EUI.RegisterMovers()
+	if moversRegistered then return true end
+	local e = GetEUI()
+	if not e or type(e.RegisterUnlockElements) ~= "function" then
+		return false
+	end
+
+	local elements = {}
+	for _, spec in ipairs(UNLOCK_WINDOWS) do
+		local key = spec.key
+		-- Ensure each window frame exists at PLAYER_LOGIN before registration.
+		ResolveWindowFrame(spec, true)
+		local label = GM.L and GM.L(spec.label) or spec.label
+		elements[#elements + 1] = {
+			key = key,
+			label = label,
+			getFrame = function()
+				return ResolveWindowFrame(spec, true)
+			end,
+			loadPosition = function()
+				return WinPos.Load(key)
+			end,
+			savePosition = function(...)
+				if select("#", ...) == 0 then
+					local f = ResolveWindowFrame(spec, false)
+					return f and WinPos.SaveFrame(f, key) or false
+				end
+				return WinPos.Save(key, ...)
+			end,
+			applyPosition = function(...)
+				local f = ResolveWindowFrame(spec, true)
+				if not f then return false end
+				local p = select("#", ...) > 0 and ParsePos(...) or nil
+				return WinPos.ApplyFrame(f, key, p)
+			end,
+			clearPosition = function()
+				WinPos.Clear(key)
+				local f = ResolveWindowFrame(spec, false)
+				if f then WinPos.ApplyFrame(f, key) end
+			end,
+		}
+	end
+
+	local ok = SafeCall(e.RegisterUnlockElements, elements, "GoblinMind")
+	if not ok then return false end
+	moversRegistered = true
+
+	if not listenerHooked and type(e.RegisterUnlockModeListener) == "function" then
+		local okL = SafeCall(e.RegisterUnlockModeListener, "GoblinMind", OnUnlockMode)
+		if okL then listenerHooked = true end
+	end
+	return true
+end
+
+function EUI.UnregisterMovers()
+	if not moversRegistered then return false end
+	local e = GetEUI()
+	if e and type(e.UnregisterUnlockElement) == "function" then
+		for _, spec in ipairs(UNLOCK_WINDOWS) do
+			SafeCall(e.UnregisterUnlockElement, spec.key)
+		end
+	end
+	if unlockActive then
+		RestoreDimmed()
+		unlockSnapshot = nil
+		unlockActive = false
+	end
+	moversRegistered = false
+	return true
+end
+
 local function HookRefresh()
 	if refreshHooked then return end
 	local e = GetEUI()
@@ -415,12 +750,17 @@ evFrame:SetScript("OnEvent", function(_, event, arg1)
 			if arg1 == addonName or not applied then
 				EUI.Apply()
 			end
+			if loggedIn and not moversRegistered then
+				EUI.RegisterMovers()
+			end
 		end
 	elseif event == "PLAYER_LOGIN" then
+		loggedIn = true
 		EUI.RegisterLSM()
 		if EUI.Detected() then
 			HookRefresh()
 			EUI.Apply()
+			EUI.RegisterMovers()
 		end
 	end
 end)

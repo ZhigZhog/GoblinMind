@@ -569,6 +569,11 @@ function PQ.Prewarm()
 	Build()
 end
 
+function PQ.GetFrame()
+	Build()
+	return ui.frame
+end
+
 -- transient scan-progress line (post/cancel scans write here while
 -- their serialized book queries work through the queue)
 function PQ.ScanStatus(text)

@@ -1997,6 +1997,11 @@ function CU.Hide()
 	if ui and ui.frame then ui.frame:Hide() end
 end
 
+function CU.GetFrame()
+	BuildUI()
+	return ui.frame
+end
+
 function CU.Toggle()
 	BuildUI()
 	if ui.frame:IsShown() then
