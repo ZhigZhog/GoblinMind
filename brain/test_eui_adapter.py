@@ -238,6 +238,96 @@ check("broken EUI: font falls back to vendored Montserrat", GM.FONT, stockFont)
 """
 
 
+SCENARIO_SAVED_OPTOUT_BEFORE_CORE_DB = """
+-- EUI.lua registers ADDON_LOADED before Core/Core.lua assigns GM.db.
+-- With EllesmereUI already loaded and saved ellesmereTheme = false in
+-- GoblinMindSettings, ADDON_LOADED("GoblinMind") must not transiently
+-- apply the ellesmere theme while GM.db is still nil.
+EllesmereUI = {
+    GetAccentColor = function() return 0.20, 0.80, 0.90 end,
+    GetDarkModeBg = function() return 0.05, 0.06, 0.10 end,
+    GetDarkModeFill = function() return 0.14, 0.16, 0.24 end,
+    DarkenColor = function(r, g, b, f) return r * (f or 0.45), g * (f or 0.45), b * (f or 0.45) end,
+    CurrentFontPath = function() return "Interface\\\\AddOns\\\\EllesmereUI\\\\Media\\\\Inter.ttf" end,
+    RegisterDarkModeRefresh = function() end,
+}
+
+GoblinMindSettings = { ellesmereTheme = false }
+GM.db = nil
+
+local stockAccent = GM.C.accent
+local stockFont = GM.FONT
+local setThemeCalls = {}
+local origSetTheme = GM.ui.SetTheme
+function GM.ui:SetTheme(id)
+    setThemeCalls[#setThemeCalls + 1] = id
+    return origSetTheme(self, id)
+end
+
+fire_event("ADDON_LOADED", "GoblinMind")
+
+check("early opt-out: Detected() is true", GM.EUI.Detected(), true)
+check("early opt-out: Enabled() is false while GM.db is nil", GM.EUI.Enabled(), false)
+check("early opt-out: theme stayed goblinmind", GM.ui.themeId, "goblinmind")
+check("early opt-out: no transient SetTheme call", #setThemeCalls, 0)
+check("early opt-out: accent stayed stock", GM.C.accent, stockAccent)
+check("early opt-out: font stayed stock", GM.FONT, stockFont)
+
+-- Core/Core.lua then binds GM.db and PLAYER_LOGIN fires
+GM.db = GoblinMindSettings
+fire_event("PLAYER_LOGIN")
+check("early opt-out: still goblinmind after PLAYER_LOGIN", GM.ui.themeId, "goblinmind")
+check("early opt-out: still stock accent after PLAYER_LOGIN", GM.C.accent, stockAccent)
+"""
+
+
+SCENARIO_ALL_BLACK_CONTRAST = """
+local function hexToLum(hex)
+    local r = tonumber(string.sub(hex, 1, 2), 16) / 255
+    local g = tonumber(string.sub(hex, 3, 4), 16) / 255
+    local b = tonumber(string.sub(hex, 5, 6), 16) / 255
+    local function lin(c)
+        if c <= 0.04045 then return c / 12.92 end
+        return ((c + 0.055) / 1.055) ^ 2.4
+    end
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+end
+
+local function contrast(h1, h2)
+    local l1, l2 = hexToLum(h1), hexToLum(h2)
+    if l1 > l2 then l1, l2 = l2, l1 end
+    return (l2 + 0.05) / (l1 + 0.05)
+end
+
+local curAccent = { 0, 0, 0 }
+EllesmereUI = {
+    GetAccentColor = function() return curAccent[1], curAccent[2], curAccent[3] end,
+    GetDarkModeBg = function() return 0, 0, 0 end,
+    GetDarkModeFill = function() return 0, 0, 0 end,
+    DarkenColor = function(r, g, b, f) return r * (f or 0.45), g * (f or 0.45), b * (f or 0.45) end,
+    CurrentFontPath = function() return nil end,
+    RegisterDarkModeRefresh = function() end,
+}
+
+local pal = GM.EUI.Palette()
+for _, key in ipairs({
+    "surface", "surfaceVariant", "contLowest", "contLow",
+    "contMedium", "contHigh", "contHighest",
+}) do
+    local c = contrast(pal.accent, pal[key])
+    check("all-black: accent vs " .. key .. " >= 4.5", c >= 4.5, true)
+end
+local darkRatio = contrast(pal.accent, pal.accentDark)
+check("all-black: accent vs accentDark >= 4.5", darkRatio >= 4.5, true)
+
+-- Also verify a near-black colored accent on all-black surfaces
+curAccent = { 0, 0, 0.2 }
+local palBlue = GM.EUI.Palette()
+local blueDarkRatio = contrast(palBlue.accent, palBlue.accentDark)
+check("dark-blue on black: accent vs accentDark >= 4.5", blueDarkRatio >= 4.5, true)
+"""
+
+
 def run(label, runtime, ref):
     failures = []
 
@@ -250,7 +340,13 @@ def run(label, runtime, ref):
             + ("" if ok else f" (expected {expected!r})")
         )
 
-    for scenario in (SCENARIO_ABSENT, SCENARIO_DETECT_AND_SYNC, SCENARIO_BROKEN_EUI):
+    for scenario in (
+        SCENARIO_ABSENT,
+        SCENARIO_DETECT_AND_SYNC,
+        SCENARIO_BROKEN_EUI,
+        SCENARIO_SAVED_OPTOUT_BEFORE_CORE_DB,
+        SCENARIO_ALL_BLACK_CONTRAST,
+    ):
         lua, _ = make_env(runtime, ref)
         lua.globals().check = check
         lua.execute(scenario)
