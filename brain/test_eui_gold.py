@@ -379,6 +379,38 @@ check("settings: recheck restores THEME_ORDER", #THEME_ORDER, 3)
 """
 
 
+SCENARIO_DARK_BACKDROP_VS_ACCENT = """
+-- Stock-like EllesmereUI presets where THEME_PRESETS holds accent colors:
+-- "Dark" has a brighter accent than "Midnight", yet "Dark" is the darker backdrop.
+THEME_PRESETS = {
+    Default  = { 0.35, 0.55, 0.85 },
+    Midnight = { 0.12, 0.16, 0.45 },
+    Dark     = { 0.70, 0.72, 0.75 },
+}
+THEME_ORDER = { "Default", "Midnight", "Dark" }
+_THEME_BG_FILES = {
+    Default  = "bg-default.tga",
+    Midnight = "bg-midnight.tga",
+    Dark     = "bg-dark.tga",
+}
+local pickedTheme = nil
+EllesmereUI = {
+    GetAccentColor = function() return 0.35, 0.55, 0.85 end,
+    SetActiveTheme = function(t) pickedTheme = t end,
+    SetAccentColor = function() end,
+}
+
+fire_event("ADDON_LOADED", "GoblinMind")
+fire_event("PLAYER_LOGIN")
+
+local name, bg = GM.EUI.DarkestPreset()
+check("backdrop: Dark beats Midnight despite brighter accent", name, "Dark")
+check("backdrop: GoblinMind bg uses Dark artwork", _THEME_BG_FILES["GoblinMind"], "bg-dark.tga")
+check("backdrop: SyncToEUI picks Dark", GM.EUI.SyncToEUI(), true)
+check("backdrop: SetActiveTheme received Dark", pickedTheme, "Dark")
+"""
+
+
 def run_scenario(runtime, label, name, code, ref=None, pre_lua="", extra_modules=()):
     lua, gm = make_env(runtime, ref=ref, pre_lua=pre_lua)
     for mod in extra_modules:
@@ -418,6 +450,7 @@ def main():
             ("pref_off_on_reload", SCENARIO_PREF_OFF_ON_RELOAD, "GoblinMindSettings = { ellesmereTheme = false }", ()),
             ("absent", SCENARIO_ABSENT, "", ()),
             ("named_rgb_and_pcall_safety", SCENARIO_NAMED_RGB_AND_PCALL_SAFETY, "", ()),
+            ("dark_backdrop_vs_accent", SCENARIO_DARK_BACKDROP_VS_ACCENT, "", ()),
             ("settings_button", SCENARIO_SETTINGS_BUTTON, "", ("System/Settings",)),
         ):
             p, fails = run_scenario(rt, label, sname, scode, ref=args.ref, pre_lua=pre, extra_modules=mods)

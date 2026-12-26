@@ -808,6 +808,31 @@ local function ExtractPresetRGB(entry)
 	return nil
 end
 
+local DARK_THEME_KEYWORDS = {
+	"dark", "black", "obsidian", "noir", "charcoal", "void", "midnight",
+}
+
+local function DarkKeywordRank(name, bgFile)
+	local lower = string.lower(name)
+	for rank, kw in ipairs(DARK_THEME_KEYWORDS) do
+		if lower == kw then return rank end
+	end
+	for rank, kw in ipairs(DARK_THEME_KEYWORDS) do
+		if string.find(lower, kw, 1, true) then
+			return #DARK_THEME_KEYWORDS + rank
+		end
+	end
+	if type(bgFile) == "string" and bgFile ~= "" then
+		local lowerBg = string.lower(bgFile)
+		for rank, kw in ipairs(DARK_THEME_KEYWORDS) do
+			if string.find(lowerBg, kw, 1, true) then
+				return #DARK_THEME_KEYWORDS * 2 + rank
+			end
+		end
+	end
+	return nil
+end
+
 local function FindDarkestPreset(presets, order, bgFiles)
 	local seen = {}
 	local candidates = {}
@@ -857,14 +882,15 @@ local function FindDarkestPreset(presets, order, bgFiles)
 		end
 	end
 
+	-- 1. Prefer presets with an explicit .bg color table (actual backdrop luminance).
 	local bestName, bestLum
 	for i = 1, #candidates do
 		local name = candidates[i]
 		local okBg = (not hasBg) or (getBg(name) ~= nil)
 		if okBg and type(presets) == "table" then
 			local okE, entry = pcall(function() return presets[name] end)
-			if okE then
-				local r, g, b = ExtractPresetRGB(entry)
+			if okE and type(entry) == "table" and type(entry.bg) == "table" then
+				local r, g, b = ExtractPresetRGB(entry.bg)
 				if r then
 					local l = Lum(r, g, b)
 					if not bestLum or l < bestLum then
@@ -876,20 +902,40 @@ local function FindDarkestPreset(presets, order, bgFiles)
 		end
 	end
 
+	-- 2. Otherwise THEME_PRESETS holds accent colors, not backdrops: match dark
+	--    backdrop preset names / bg filenames first (e.g. Dark ahead of Midnight).
+	if not bestName then
+		local bestRank
+		for i = 1, #candidates do
+			local name = candidates[i]
+			local bg = getBg(name)
+			local okBg = (not hasBg) or (bg ~= nil)
+			if okBg then
+				local rank = DarkKeywordRank(name, bg)
+				if rank and (not bestRank or rank < bestRank) then
+					bestRank = rank
+					bestName = name
+				end
+			end
+		end
+	end
+
+	-- 3. Fallback: lowest RGB luminance in THEME_PRESETS, then first bg-backed preset.
 	if not bestName then
 		for i = 1, #candidates do
 			local name = candidates[i]
 			local okBg = (not hasBg) or (getBg(name) ~= nil)
-			if okBg then
-				local lower = string.lower(name)
-				if string.find(lower, "dark", 1, true)
-					or string.find(lower, "black", 1, true)
-					or string.find(lower, "midnight", 1, true)
-					or string.find(lower, "obsidian", 1, true)
-					or string.find(lower, "void", 1, true)
-					or string.find(lower, "charcoal", 1, true) then
-					bestName = name
-					break
+			if okBg and type(presets) == "table" then
+				local okE, entry = pcall(function() return presets[name] end)
+				if okE then
+					local r, g, b = ExtractPresetRGB(entry)
+					if r then
+						local l = Lum(r, g, b)
+						if not bestLum or l < bestLum then
+							bestLum = l
+							bestName = name
+						end
+					end
 				end
 			end
 		end
