@@ -1,5 +1,42 @@
 # GoblinMind changelog
 
+## 1.2.0 — 2026-12-20
+
+### Modular architecture — the addon is now ten packages
+
+- GoblinMind is rebuilt as a platform kernel + one shared model
+  layer + **ten self-contained module packages** — AH, Bank, Craft,
+  Gather, Commerce, Ledger, Ops, Plan, Vendor, System. Each package
+  registers its own windows, slash commands, options, tooltip lines,
+  and text at load: dropping a module folder in installs it.
+  (#268–#272, PRs #277–#281)
+- The main tab bar is built from the registry — modules add their
+  own tabs instead of riding a hardcoded list.
+- **Companion addons can now extend GoblinMind**: a documented,
+  stable v1 module API with a version/compat check, a
+  companion-addon guide (`docs/companion-addons.md`), and a working
+  example module shipped in `examples/`. (#289)
+
+### New: Tuning — the addon's judgment knobs are editable
+
+- Settings gains a per-module **Tuning** section: 54 judgment
+  constants — level-plan rank weights, market judgments, gather
+  merge/yield assumptions, craft economics — are real options now,
+  not hardcoded values. Defaults are unchanged; adjust the ones
+  you disagree with. (#287, #288)
+
+### Fixes
+
+- Folded loot windows no longer teach gather respawns phantom
+  timings; cached farm costs revalue when pricing edits change an
+  item's worth; the vendor-price safety ceiling survives tuning
+  edits; level-plan economics honor multi-output craft yields.
+- Tooltip lines key correctly per provider, the
+  deferred-registration queue replays in order without throwing,
+  `/goblin help` lists commands in canonical order (mapdebug
+  included), and a duplicate warehouse help entry plus dropped
+  enUS tab-ID keys are restored.
+
 ## 1.1.1 — 2026-12-18
 
 ### Price-history repair — expect briefly sparse charts
