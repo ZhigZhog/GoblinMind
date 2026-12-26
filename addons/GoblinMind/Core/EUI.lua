@@ -234,20 +234,30 @@ function EUI.Palette()
 		ar, ag, ab = HexToRGB(STOCK_PALETTE.accent)
 	end
 
-	-- Surfaces: a subtle cast of the live accent over our own
-	-- luminance ladder. EUI's window chrome is neutral dark — the
-	-- suite identity lives in the accent — so adoption here means
-	-- "our fills, their cast": hue shifts, brightness never rises
-	-- past stock. (GetDarkModeBg/Fill are EUI's unit-frame bar
-	-- palette — fill #111111 under bg #4f4f4f — NOT window chrome;
-	-- mapping them inverted our ramp and read as washed-out grey.)
+	-- Surfaces: a subtle cast of the ACTIVE THEME's resolved color —
+	-- the same color that tints their options panel — over our own
+	-- luminance ladder. EUI's window chrome is neutral dark, so
+	-- adoption here means "our fills, their cast": hue shifts,
+	-- brightness never rises past stock. (GetDarkModeBg/Fill are
+	-- EUI's unit-frame bar palette — fill #111111 under bg #4f4f4f —
+	-- NOT window chrome; mapping them inverted our ramp and read as
+	-- washed-out grey.)
+	local tintR, tintG, tintB
+	if type(e.GetActiveTheme) == "function" and type(e.ResolveThemeColor) == "function" then
+		local okT, theme = SafeCall(e.GetActiveTheme)
+		if okT and type(theme) == "string" then
+			tintR, tintG, tintB = ReadRGB(e.ResolveThemeColor, theme)
+		end
+	end
+	if not tintR then tintR, tintG, tintB = ar, ag, ab end
+
 	local stockFillCap = {}
 	for _, key in ipairs(FILLS) do
 		stockFillCap[key] = math.min(HexLum(STOCK_PALETTE[key]) or 0, MAX_FILL_LUM)
 	end
 	for _, key in ipairs(FILLS) do
 		local sr, sg, sb = HexToRGB(STOCK_PALETTE[key])
-		local tr, tg, tb = LerpRGB(sr, sg, sb, ar, ag, ab, FILL_TINT)
+		local tr, tg, tb = LerpRGB(sr, sg, sb, tintR, tintG, tintB, FILL_TINT)
 		local cr, cg, cb = ClampMaxLum(tr, tg, tb, stockFillCap[key])
 		pal[key] = RGBToHex(cr, cg, cb)
 	end
@@ -1112,6 +1122,25 @@ local function HookRefresh()
 	if ok then refreshHooked = true end
 end
 
+-- Repaint on live accent/theme changes: every ApplyAccentLive pass —
+-- accent swatches, class-color flips, and theme-dropdown picks (their
+-- setValue re-resolves the accent) — fires `callback` entries in the
+-- exported _accentElements registry, so we re-pull the palette.
+local accentHooked = false
+local accentCb = function() EUI.Apply() end
+local function HookAccent()
+	if accentHooked then return end
+	local e = GetEUI()
+	if not e or type(e._accentElements) ~= "table" then return end
+	local ok = pcall(function()
+		local t = e._accentElements
+		if type(t._idx) == "table" and t._idx[accentCb] then return end
+		t[#t + 1] = { type = "callback", fn = accentCb }
+		if type(t._idx) == "table" then t._idx[accentCb] = #t end
+	end)
+	if ok then accentHooked = true end
+end
+
 local evFrame = CreateFrame("Frame")
 pcall(evFrame.RegisterEvent, evFrame, "ADDON_LOADED")
 pcall(evFrame.RegisterEvent, evFrame, "PLAYER_LOGIN")
@@ -1120,6 +1149,7 @@ evFrame:SetScript("OnEvent", function(_, event, arg1)
 		EUI.RegisterLSM()
 		if EUI.Detected() then
 			HookRefresh()
+			HookAccent()
 			if arg1 == addonName or not applied then
 				EUI.Apply()
 			end
@@ -1132,6 +1162,7 @@ evFrame:SetScript("OnEvent", function(_, event, arg1)
 		EUI.RegisterLSM()
 		if EUI.Detected() then
 			HookRefresh()
+			HookAccent()
 			EUI.Apply()
 			EUI.RegisterMovers()
 		end
