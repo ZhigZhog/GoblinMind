@@ -539,6 +539,66 @@ class LedgerReconcileTest(unittest.TestCase):
                     print(f"{label} mixed seller+COD (event={money_event}): {got}", flush=True)
                     self.assertEqual(got, (130, 0))
 
+    def test_underbooked_invoice_does_not_double_deduct_next_take(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core/Core", "Model/Ledger", "Model/Inventory"),
+                              OWNED_SETUP + HOOK_SETUP + """
+                    inbox = {
+                        { aid = 7001, money = 10 },
+                        { aid = 7002, money = 10 },
+                    }
+                    function GetInboxNumItems() return #inbox, #inbox end
+                    function GetInboxInvoiceInfo(i)
+                        local r = inbox[i]
+                        if not r then return nil end
+                        return "seller", "Herb", "Fay", r.money, r.money, 0, 0,
+                            nil, nil, nil, 1, r.aid
+                    end
+                    function GetInboxHeaderInfo(i)
+                        local r = inbox[i]
+                        return nil, nil, nil, nil, r and r.money or 0
+                    end
+                    function AutoLootMailItem() end
+                """)
+                got = lua.execute("""
+                    GoblinMindSettings._money = 100
+                    -- Underbooked rcbl (5) while two 10g seller takes are pending
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { je = { cash = 100, rcbl = 5, ext = -105 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    GM.Ledger.SeedMoney(100)
+                    local function Tick(n)
+                        for _ = 1, n do
+                            _NOW.t = _NOW.t + 0.1
+                            run_due()
+                        end
+                    end
+                    AutoLootMailItem(1)
+                    AutoLootMailItem(2)
+                    -- First 10g payout arrives and disappears (only 5g owed on rcbl)
+                    GoblinMindSettings._money = 110
+                    fire_event("PLAYER_MONEY")
+                    Tick(6)
+                    table.remove(inbox, 1)
+                    fire_event("MAIL_INBOX_UPDATE")
+                    local afterFirst = GM.Ledger.Accounts().rcbl
+                    -- New sale books 20g of fresh receivables before second payout
+                    GM.Ledger.Adjust("rcbl", 20, "sell")
+                    GoblinMindSettings._money = 120
+                    fire_event("PLAYER_MONEY")
+                    Tick(6)
+                    local beforeSecondRefresh = GM.Ledger.Accounts().rcbl
+                    table.remove(inbox, 1)
+                    fire_event("MAIL_INBOX_UPDATE")
+                    Tick(6)
+                    local acct = GM.Ledger.Accounts()
+                    return afterFirst, beforeSecondRefresh, acct.cash, acct.rcbl
+                """)
+                print(f"{label} underbooked + second take: {got}", flush=True)
+                self.assertEqual(got, (0, 20, 120, 10))
+
     def test_inbox_update_before_player_money_no_double_deduction(self):
         for label, runtime in RUNTIMES:
             for cold in (True, False):

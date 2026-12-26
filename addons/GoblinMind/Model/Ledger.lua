@@ -270,12 +270,12 @@ function GM.Ledger.Init()
 		local settled = math.min(totalDrop, owe)
 		if settled > 0 then
 			GM.Ledger.Adjust("rcbl", owe - settled, "mail")
-			local fromDeferred = math.min(deferredCash, settled)
-			deferredCash = deferredCash - fromDeferred
-			local rem = settled - fromDeferred
-			if rem > 0 then
-				pendingIn[#pendingIn + 1] = { t = time(), amt = rem }
-			end
+		end
+		local fromDeferred = math.min(deferredCash, totalDrop)
+		deferredCash = deferredCash - fromDeferred
+		local rem = totalDrop - fromDeferred
+		if rem > 0 then
+			pendingIn[#pendingIn + 1] = { t = time(), amt = rem }
 		end
 		if not next(pendingMail) then
 			deferredCash = 0
