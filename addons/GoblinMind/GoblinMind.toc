@@ -13,6 +13,7 @@ Libs\LibSerialize.lua
 
 # Core — platform kernel
 Core\Theme.lua
+Core\EUI.lua
 Core\GoblinUIHost.lua
 Core\Time.lua
 Core\Codec.lua

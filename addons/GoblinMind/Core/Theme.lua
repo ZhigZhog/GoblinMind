@@ -164,11 +164,25 @@ local function ApplyFont(fs, font, size, flags)
 	if dead then fs:SetFont("Fonts\\FRIZQT__.TTF", size, flags or "") end
 end
 
+local function FontRole(font)
+	if font == GM.FONT_BOLD then return "semibold" end
+	if font == GM.FONT_MED then return "medium" end
+	if font == GM.FONT then return "regular" end
+end
+
+local function ResolveFont(spec)
+	local role = spec[4]
+	if role == "semibold" then return GM.FONT_BOLD end
+	if role == "medium" then return GM.FONT_MED end
+	if role == "regular" then return GM.FONT end
+	return spec[1]
+end
+
 function GM.MakeFontString(parent, template, size, colorKey, flags)
 	local fs = parent:CreateFontString(nil, "OVERLAY")
 	local font = template or GM.FONT
 	ApplyFont(fs, font, size or 11, flags)
-	GM._fontFixups[fs] = { font, size or 11, flags }
+	GM._fontFixups[fs] = { font, size or 11, flags, FontRole(font) }
 	fs:SetTextColor(GM.RGB(colorKey or "text"))
 	return fs
 end
@@ -180,8 +194,9 @@ function GM.FixupFonts()
 	-- rasterize during Prewarm resolves on a later SetFont; anything
 	-- still dead degrades to FRIZQT instead of rendering blank.
 	for fs, spec in pairs(GM._fontFixups) do
-		if spec[1] ~= "Fonts\\FRIZQT__.TTF" then
-			ApplyFont(fs, spec[1], spec[2], spec[3])
+		local font = ResolveFont(spec)
+		if font ~= "Fonts\\FRIZQT__.TTF" then
+			ApplyFont(fs, font, spec[2], spec[3])
 		end
 	end
 end

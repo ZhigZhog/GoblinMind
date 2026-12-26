@@ -14,6 +14,19 @@ function lib:NewWidgetBackend(host)
 	end
 
 	local HL_R, HL_G, HL_B = nil
+	local hoverTextures = setmetatable({}, { __mode = "k" })
+
+	function W.ResetColorCache()
+		HL_R, HL_G, HL_B = nil, nil, nil
+		if host.RGB then
+			local r, g, b = host.RGB("contHighest")
+			for tex in pairs(hoverTextures) do
+				if tex.SetColorTexture then
+					tex:SetColorTexture(r, g, b, 0.35)
+				end
+			end
+		end
+	end
 
 	local animations = setmetatable({}, { __mode = "k" })
 
@@ -596,6 +609,7 @@ function lib:NewWidgetBackend(host)
 		row.hl = row:CreateTexture(nil, "HIGHLIGHT")
 		row.hl:SetAllPoints()
 		row.hl:SetColorTexture(HL_R, HL_G, HL_B, 0.35)
+		hoverTextures[row.hl] = true
 	end
 
 	-- zebra stripe background for list rows — odd contLowest, even
