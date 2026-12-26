@@ -12,9 +12,10 @@ import tempfile
 import time
 import unittest
 import zipfile
-from contextlib import redirect_stderr
-from io import StringIO
+from contextlib import redirect_stderr, redirect_stdout
+from io import BytesIO, StringIO, TextIOWrapper
 from pathlib import Path
+from unittest.mock import patch
 
 from demand_model import FEATURES as DEMAND_FEATURES
 from goblin_brain import ML_MODEL_V
@@ -108,6 +109,37 @@ class PackageReleaseTests(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def test_nightly_preserves_utf8_git_log(self):
+        git = ["git", "-C", str(self.root), "--git-dir=.git"]
+        subject = "nightly — release ❌"
+        subprocess.run([*git, "init", "--quiet"], check=True)
+        subprocess.run(
+            [*git, "-c", "user.name=Release Test", "-c", "user.email=test@example.invalid",
+             "-c", "commit.gpgsign=false", "-c", "i18n.commitEncoding=UTF-8",
+             "commit", "--quiet", "--allow-empty", "-F", "-"],
+            input=subject.encode("utf-8"), check=True,
+        )
+        nightly = runpy.run_path(str(ROOT / "scripts" / "nightly-release.py"))
+        install_log = nightly["_install_log"]
+        log_path = self.root / "nightly.log"
+        install_log.__globals__["LOG_PATH"] = log_path
+        stdout, stderr = BytesIO(), BytesIO()
+        with (
+            TextIOWrapper(stdout, encoding="cp1252", errors="strict") as console_out,
+            TextIOWrapper(stderr, encoding="cp1252", errors="strict") as console_err,
+            redirect_stdout(console_out),
+            redirect_stderr(console_err),
+            install_log(),
+        ):
+            log = nightly["out"]([*git, "log", "-1", "--encoding=UTF-8", "--format=%s"])
+            print(subject, file=sys.stderr, flush=True)
+            displayed = subject.encode("cp1252", errors="replace")
+            self.assertIn(displayed, stdout.getvalue())
+            self.assertIn(displayed, stderr.getvalue())
+        self.assertEqual(log, subject)
+        self.assertEqual(log_path.read_text(encoding="utf-8").splitlines()[-2:],
+                         [subject, subject])
+
     def test_nightly_keeps_stub_for_an_incompatible_installed_model(self):
         installed = self.root / "installed"
         installed.mkdir()
@@ -120,11 +152,15 @@ class PackageReleaseTests(unittest.TestCase):
             "model_v": ML_MODEL_V - 1, "weights": {}, "metrics": {},
         }), encoding="utf-8")
         warning = StringIO()
-        with redirect_stderr(warning):
+        with (
+            patch.dict(os.environ, {"PYTHONIOENCODING": "ascii"}),
+            redirect_stderr(warning),
+        ):
             stage(self.root)
         self.assertEqual(target.read_bytes(), stub)
         self.assertIn("keeping nightly model stub", warning.getvalue())
         self.assertIn(f"is not {ML_MODEL_V}", warning.getvalue())
+        self.assertIn(" — refused, heuristics only", warning.getvalue())
 
         model.write_text(json.dumps({
             "model_v": ML_MODEL_V, "weights": {}, "metrics": {},
@@ -223,6 +259,7 @@ class PackageReleaseTests(unittest.TestCase):
         lua.execute(payload)
         db = lua.globals().GoblinMindDB
         self.assertEqual((db.version, db.source, db.feed), (3, "bookfeed", "forever"))
+        self.assertIsNone(db.latestVersion)
         self.assertGreaterEqual(db.generated, started)
         self.assertEqual(db.dataAge, started)
         self.assertEqual(db.realmAge, started - 60)

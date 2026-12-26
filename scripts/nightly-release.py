@@ -70,15 +70,18 @@ class _Tee:
 
 
 def _install_log():
+    sys.stdout.reconfigure(errors="replace")
+    sys.stderr.reconfigure(errors="replace")
     fh = open(LOG_PATH, 'a', encoding='utf-8')
     sys.stdout = _Tee(sys.stdout, fh)
     sys.stderr = _Tee(sys.stderr, fh)
     return fh
 
 
-def run(args):
+def run(args, *, env=None):
     print("+", " ".join(args), flush=True)
-    r = subprocess.run(args, text=True, capture_output=True)
+    r = subprocess.run(args, capture_output=True, encoding="utf-8",
+                       errors="replace", env=env)
     # echo captured output to the tee — the log should show the same
     # detail the console does, including WHY a step died
     if r.stdout:
@@ -104,7 +107,8 @@ def stage_model(worktree):
             [sys.executable, "-c",
              "import sys; from brain.goblin_brain import load_ml_models; "
              "sys.exit(load_ml_models(sys.argv[1]) is None)", candidate],
-            cwd=worktree, capture_output=True, text=True)
+            cwd=worktree, capture_output=True, encoding="utf-8",
+            env=dict(os.environ, PYTHONIOENCODING="utf-8"))
         if check.returncode:
             print(f"Warning: keeping nightly model stub; {check.stderr.strip()}",
                   file=sys.stderr)
@@ -158,7 +162,8 @@ def main():
         # 'nightly' as the version keeps one stable asset name —
         # --clobber then replaces it instead of accumulating dated zips
         run([sys.executable,
-             os.path.join(wt, "scripts", "package-release.py"), TAG])
+             os.path.join(wt, "scripts", "package-release.py"), TAG],
+            env=dict(os.environ, PYTHONIOENCODING="utf-8"))
         zdir = os.path.join(wt, "dist")
         # package-release stamps -<Codename>V<model_v> onto the name
         # when a real model ships (GoblinMind-nightly-GallywixV5.zip)
@@ -182,7 +187,7 @@ def main():
 
         notes = "Nightly build of `main`."
         if prev:
-            log = out(["git", "-C", ROOT, "log", "--oneline",
+            log = out(["git", "-C", ROOT, "log", "--oneline", "--encoding=UTF-8",
                        f"{prev}..{head}"]).splitlines()[:50]
             notes += "\n\nCommits since previous nightly:\n" + \
                 "\n".join(log)

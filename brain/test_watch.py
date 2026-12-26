@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Watcher regression tests (run with python brain/test_watch.py)."""
 from builtins import open as real_open
+from io import BytesIO
 import json
 import os
 import subprocess
@@ -12,6 +13,55 @@ from types import SimpleNamespace
 from unittest.mock import mock_open, patch
 
 import goblin_brain as gb
+
+
+def release_response(tag, *, draft=False, prerelease=False):
+    return BytesIO(json.dumps({'tag_name': tag, 'draft': draft,
+                               'prerelease': prerelease}).encode())
+
+
+class ReleaseCheckTests(unittest.TestCase):
+    def test_stable_tag_normalization(self):
+        for tag, expected in [('v1.1.1', '1.1.1'), ('1.1-Gallywix', '1.1.0'),
+                              ('v1.10.2-Gallywix', '1.10.2'),
+                              ('nightly', None), ('1.2.3-beta', None),
+                              ('1.2.3.4', None), (42, None)]:
+            with self.subTest(tag=tag), patch.object(
+                    gb.urllib.request, 'urlopen', return_value=release_response(tag)) as urlopen:
+                self.assertEqual(gb._latest_release_version(), expected)
+                req, = urlopen.call_args.args
+                self.assertEqual(req.full_url,
+                    'https://api.github.com/repos/ZhigZhog/GoblinMind/releases/latest')
+                self.assertEqual(urlopen.call_args.kwargs, {'timeout': gb.RELEASE_CHECK_TIMEOUT})
+
+    def test_unpublished_releases_are_ignored(self):
+        for flags in ({'draft': True}, {'prerelease': True}):
+            with self.subTest(flags=flags), patch.object(
+                    gb.urllib.request, 'urlopen', return_value=release_response('v1.2.0', **flags)):
+                self.assertIsNone(gb._latest_release_version())
+
+    def test_cache_refreshes_off_loop_and_clears_on_failure(self):
+        cache = gb._ReleaseCheck()
+        with patch.object(gb.time, 'monotonic', side_effect=[
+                0, 1, 2, gb.RELEASE_CHECK_INTERVAL]), patch.object(
+                gb.threading, 'Thread') as thread, patch.object(
+                gb.urllib.request, 'urlopen', side_effect=[
+                    release_response('v1.1.1'), TimeoutError('offline')]) as urlopen:
+            cache.poll()
+            self.assertTrue(thread.call_args.kwargs['daemon'])
+            self.assertIsNone(cache.version)
+            urlopen.assert_not_called()
+            cache.poll()
+            thread.assert_called_once()
+            thread.call_args.kwargs['target']()
+            self.assertEqual(cache.version, '1.1.1')
+            cache.poll()
+            thread.assert_called_once()
+            cache.poll()
+            self.assertEqual(thread.call_count, 2)
+            thread.call_args.kwargs['target']()
+            self.assertIsNone(cache.version)
+            self.assertEqual(urlopen.call_count, 2)
 
 
 def capture_book_emits(on_emit):
@@ -134,7 +184,7 @@ class WatchTests(unittest.TestCase):
                 self.assertIn('items={[1]={mb=200}}', text)
 
     def watch_flush(self, *, after_read=False, identical=False, reads=None,
-                    destinations=1):
+                    destinations=1, release_version=None, delayed_release=False):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             sv = root / 'WTF' / 'Account' / 'Test' / 'SavedVariables'
@@ -142,6 +192,7 @@ class WatchTests(unittest.TestCase):
             sv = sv / 'GoblinMind.lua'
             now = 1000
             emitted = []
+            pending_release = None
             outputs = [root / str(i) / 'Data.lua' for i in range(destinations)]
             for out in outputs:
                 out.parent.mkdir()
@@ -168,13 +219,28 @@ class WatchTests(unittest.TestCase):
             ticks = iter([1300, 1305] if after_read
                          else [1005, 1299, 1300, 1305])
 
+            class WatchThread(InlineThread):
+                def __init__(self, target, *, name, **kwargs):
+                    super().__init__(target, **kwargs)
+                    self.name = name
+
+                def start(self):
+                    nonlocal pending_release
+                    if delayed_release and self.name == 'release-check':
+                        pending_release = self.target
+                    else:
+                        super().start()
+
             def sleep(_):
                 nonlocal now
                 now = next(ticks, None)
                 if now is None:
                     raise KeyboardInterrupt
                 if now == 1005:
-                    flush(100 if identical else 200, now)
+                    if delayed_release:
+                        pending_release()
+                    else:
+                        flush(100 if identical else 200, now)
 
             flush(100, now)
             consumers = (dict(OPS_CONSUMERS=(), SV_CONSUMERS=(),
@@ -191,8 +257,11 @@ class WatchTests(unittest.TestCase):
                     API_STATE_PATH=str(root / 'state.json'),
                     FILED_PATH=str(root / 'filed.json'),
                     _DEFERRED_API=[],
-                    threading=SimpleNamespace(Thread=InlineThread),
+                    threading=SimpleNamespace(Thread=WatchThread),
                     _enc=capture_book_emits(capture_emit), **consumers), \
+                    patch.object(gb.urllib.request, 'urlopen', side_effect=[
+                        release_response('1.10-Gallywix') if release_version
+                        else TimeoutError('offline')]), \
                     patch.object(gb, 'open', tracked_open, create=True), \
                     patch.object(gb.time, 'time', lambda: now), \
                     patch.object(gb.time, 'sleep', sleep), \
@@ -202,12 +271,20 @@ class WatchTests(unittest.TestCase):
             data = outputs[0].read_bytes()
             db = gb._parse_sv_tables(data.decode('utf-8'), ['GoblinMindDB'])
             self.assertEqual(db['GoblinMindDB']['items'][1]['mb'], emitted[-1][1])
+            self.assertEqual(db['GoblinMindDB'].get('latestVersion'), release_version)
             for out in outputs[1:]:
                 self.assertEqual(out.read_bytes(), data)
             return emitted
 
     def test_flush_during_cooldown_emits_at_floor(self):
         self.assertEqual(self.watch_flush(), [(1000, 100), (1300, 200)])
+
+    def test_watch_emits_release_version(self):
+        self.watch_flush(release_version='1.10.0')
+
+    def test_release_refresh_emits_without_a_file_change(self):
+        self.assertEqual(self.watch_flush(release_version='1.10.0', delayed_release=True),
+                         [(1000, 100), (1005, 100)])
 
     def test_flush_after_read_is_not_acknowledged_by_first_emit(self):
         self.assertEqual(self.watch_flush(after_read=True),
@@ -277,6 +354,8 @@ class WatchTests(unittest.TestCase):
                         threading=SimpleNamespace(Thread=InlineThread),
                         _enc=capture_book_emits(
                             lambda db: emitted.append(db['items'][1]['mb']))), \
+                        patch.object(gb.urllib.request, 'urlopen',
+                                     side_effect=TimeoutError('offline')), \
                         patch.object(gb.time, 'time', lambda: now), \
                         patch.object(gb.time, 'sleep', sleep), \
                         self.assertRaises(KeyboardInterrupt):

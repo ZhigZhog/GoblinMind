@@ -21,6 +21,21 @@ local function ApplyDefaults(dst, src)
 	end
 end
 
+local function AddonVersion()
+	local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata)
+		or GetAddOnMetadata
+	return getMeta and getMeta(addonName, "Version")
+end
+
+local function VersionParts(version)
+	if type(version) ~= "string" or #version > 29 then return end
+	local major, minor, patch = version:match("^(%d+)%.(%d+)%.(%d+)$")
+	if not major then major, minor = version:match("^(%d+)%.(%d+)$") end
+	if not major or #major > 9 or #minor > 9 or (patch and #patch > 9) then return end
+	return tonumber(major), tonumber(minor), tonumber(patch or "0")
+end
+
+local AnnounceVersion
 local blockedSeen = {}
 GM.frame = CreateFrame("Frame")
 pcall(GM.frame.RegisterEvent, GM.frame, "ADDON_LOADED")
@@ -68,6 +83,7 @@ GM.frame:SetScript("OnEvent", function(_, event, arg1, arg2)
 		-- second shot after Prewarm once the client is fully up
 		if GM.FixupFonts then GM.Time.After(1, GM.FixupFonts) end
 		GM.Print("loaded — /goblin for the plan window")
+		AnnounceVersion()
 	elseif event == "ADDON_ACTION_FORBIDDEN"
 		or event == "ADDON_ACTION_BLOCKED" then
 		-- the generic toast hides which addon erred and what it
@@ -91,8 +107,14 @@ GM.frame:SetScript("OnEvent", function(_, event, arg1, arg2)
 end)
 
 GM.log = {}
-function GM.Print(...)
-	print(GM.CC("accent") .. "GoblinMind|r:", ...)
+local versionNotice = {}
+local function Print(notice, ...)
+	local prefix = GM.CC("accent") .. "GoblinMind|r"
+	if notice then
+		print(prefix .. " " .. (...))
+	else
+		print(prefix .. ":", ...)
+	end
 	-- color-stripped ring buffer — /goblin bug packs the tail into
 	-- the report so a stranger sees what the addon just did
 	local parts = {}
@@ -104,6 +126,30 @@ function GM.Print(...)
 	-- debug probes opt into a bigger sink — craftdebug/craftprobe
 	-- flush it into SV so /reload writes the full output to disk
 	if GM.dbgCap then GM.dbgCap[#GM.dbgCap + 1] = line end
+end
+
+function GM.Print(...)
+	if (...) == versionNotice then
+		Print(true, select(2, ...))
+	else
+		Print(false, ...)
+	end
+end
+
+local versionAnnounced
+AnnounceVersion = function()
+	if versionAnnounced then return end
+	local latest = GoblinMindDB and GoblinMindDB.latestVersion
+	local installed = AddonVersion()
+	local major, minor, patch = VersionParts(latest)
+	local haveMajor, haveMinor, havePatch = VersionParts(installed)
+	if not major or not haveMajor then return end
+	if major > haveMajor or (major == haveMajor and
+		(minor > haveMinor or (minor == haveMinor and patch > havePatch))) then
+		versionAnnounced = true
+		GM.Print(versionNotice, format(L("Version %s is available (you have %s). Update on CurseForge."),
+			latest, installed))
+	end
 end
 
 -- ReloadUI() is hardware-gated on some clients — a blocked call
@@ -186,10 +232,7 @@ end
 function GM.StageReport(desc, title)
 	local id = format("gm-%d-%d", time(), math.random(100, 999))
 	local _, _, _, build = GetBuildInfo()
-	local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata)
-		or GetAddOnMetadata
-	local ver = getMeta
-		and getMeta("GoblinMind", "Version") or "?"
+	local ver = AddonVersion() or "?"
 	local body = {
 		desc, "", "---", "### diagnostics",
 		"- addon: GoblinMind " .. tostring(ver),
