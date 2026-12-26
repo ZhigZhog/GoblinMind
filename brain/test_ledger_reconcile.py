@@ -536,6 +536,68 @@ class LedgerReconcileTest(unittest.TestCase):
                     print(f"{label} inbox-before-money (cold={cold}): {got}", flush=True)
                     self.assertEqual(got, (40, 40, 125, 25))
 
+    def test_reopen_before_inbox_load_does_not_clear_unpaid_invoice(self):
+        for label, runtime in RUNTIMES:
+            with self.subTest(runtime=label):
+                lua = session(runtime, ("Core/Core", "Model/Ledger", "Model/Inventory"),
+                              OWNED_SETUP + HOOK_SETUP + """
+                    inbox = { { aid = 5001, money = 10 } }
+                    inboxLoaded = true
+                    inboxTotal = 1
+                    function GetInboxNumItems()
+                        if not inboxLoaded then return 0, inboxTotal end
+                        return #inbox, #inbox
+                    end
+                    function GetInboxInvoiceInfo(i)
+                        if not inboxLoaded then return nil end
+                        local r = inbox[i]
+                        if not r then return nil end
+                        return "seller", "Herb", "Dan", r.money, r.money, 0, 0,
+                            nil, nil, nil, 1, r.aid
+                    end
+                    function GetInboxHeaderInfo(i)
+                        if not inboxLoaded then return nil, nil, nil, nil, 0 end
+                        local r = inbox[i]
+                        return nil, nil, nil, nil, r and r.money or 0
+                    end
+                    function AutoLootMailItem() end
+                """)
+                got = lua.execute("""
+                    GoblinMindSettings._money = 100
+                    GoblinMindLedger = { byChar = { ["Tester-Realm"] = {
+                        gold = { { je = { cash = 100, rcbl = 50, ext = -150 } } },
+                    } } }
+                    fire_event("ADDON_LOADED", "GoblinMind")
+                    GM.Ledger.SeedMoney(100)
+                    local function Tick(n)
+                        for _ = 1, n do
+                            _NOW.t = _NOW.t + 0.1
+                            run_due()
+                        end
+                    end
+                    AutoLootMailItem(1)
+                    fire_event("MAIL_CLOSED")
+                    -- Reopen while inbox has not streamed yet (0 loaded, 1 total)
+                    inboxLoaded = false
+                    fire_event("MAIL_SHOW")
+                    -- Unrelated money delta before MAIL_INBOX_UPDATE must not
+                    -- treat the unloaded inbox as a collected invoice.
+                    GoblinMindSettings._money = 95
+                    fire_event("PLAYER_MONEY")
+                    Tick(6)
+                    local afterMoneyWhileLoading = GM.Ledger.Accounts().rcbl
+                    -- Early MAIL_INBOX_UPDATE with 0 loaded / 1 total must also wait.
+                    fire_event("MAIL_INBOX_UPDATE")
+                    local afterPartialUpdate = GM.Ledger.Accounts().rcbl
+                    -- Real inbox finishes streaming with the unpaid invoice still there.
+                    inboxLoaded = true
+                    fire_event("MAIL_INBOX_UPDATE")
+                    local afterFullLoad = GM.Ledger.Accounts().rcbl
+                    return afterMoneyWhileLoading, afterPartialUpdate, afterFullLoad
+                """)
+                print(f"{label} reopen while loading: {got}", flush=True)
+                self.assertEqual(got, (50, 50, 50))
+
     def test_cold_seller_receipt_survives_mail_close(self):
         for label, runtime in RUNTIMES:
             with self.subTest(runtime=label):

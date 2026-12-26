@@ -181,7 +181,7 @@ function GM.Ledger.Init()
 	local mf = CreateFrame("Frame")
 	pcall(mf.RegisterEvent, mf, "PLAYER_MONEY")
 	local confirmed, flushing, seedCash
-	local pendingMail, deferredCash, mailClosed = {}, 0, false
+	local pendingMail, deferredCash, mailClosed, inboxFresh = {}, 0, false, true
 	local function SeedMoney(now)
 		confirmed = now
 		-- A balance snap already compares against replayed cash, which
@@ -230,8 +230,12 @@ function GM.Ledger.Init()
 	end
 	local RecordMoney
 	local function SettleMail(syncCash)
-		if mailClosed or not next(pendingMail) then return end
+		if mailClosed or not inboxFresh or not next(pendingMail) then return end
 		if not (GetInboxInvoiceInfo and GetInboxHeaderInfo and GM.MailCount) then return end
+		if GetInboxNumItems then
+			local n, total = GetInboxNumItems()
+			if (n or 0) == 0 and total and total > 0 then return end
+		end
 		local counts = InboxCounts()
 		local totalDrop = 0
 		for key, entry in pairs(pendingMail) do
@@ -271,10 +275,17 @@ function GM.Ledger.Init()
 		end
 	end
 	function GM.Ledger.MailInboxUpdated()
+		if mailClosed then return end
+		if GetInboxNumItems then
+			local n, total = GetInboxNumItems()
+			if (n or 0) == 0 and total and total > 0 then return end
+		end
+		inboxFresh = true
 		SettleMail(true)
 	end
 	function GM.Ledger.MailOpened()
 		mailClosed = false
+		inboxFresh = false
 	end
 
 	RecordMoney = function(now, noSettle, forceSkip)
@@ -294,13 +305,14 @@ function GM.Ledger.Init()
 				end
 			end
 		end
-		if not noSettle and not mailClosed then
+		if not noSettle and not mailClosed and inboxFresh then
 			SettleMail(false)
 		end
 	end
 
 	function GM.Ledger.MailClosed()
 		mailClosed = true
+		inboxFresh = false
 		if not next(pendingMail) then return end
 		local now = GetMoney and GetMoney() or 0
 		if not confirmed or now > confirmed then
@@ -366,6 +378,7 @@ function GM.Ledger.Init()
 	-- hooks nudge the same flush, coalescing with any real event.
 	function GM.Ledger.MailTake(index)
 		mailClosed = false
+		inboxFresh = true
 		if index and GetInboxInvoiceInfo and GetInboxHeaderInfo and GM.MailCount then
 			-- Settle any earlier take whose row already disappeared before
 			-- snapshotting the inbox for this take (e.g. rapid Open All
