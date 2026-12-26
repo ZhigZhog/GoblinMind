@@ -23,6 +23,11 @@ local MAX_FILL_LUM = 0.045
 local TARGET_CONTRAST = 4.6
 local MIN_CONTRAST = 4.5
 
+-- How far each surface fill lerps toward the live EUI accent —
+-- a visible cast of their theme color, capped afterward at the
+-- fill's stock luminance so adoption never washes the ramp out.
+local FILL_TINT = 0.16
+
 -- Snapshot stock Goblin gold palette and vendored Montserrat paths
 -- at load time (right after Core/Theme.lua) so opting out restores
 -- the exact stock look.
@@ -223,63 +228,28 @@ function EUI.Palette()
 	local e = GetEUI()
 	if not e then return pal end
 
-	-- Surfaces: dark mode ramp from GetDarkModeBg/Fill when dark mode
-	-- is on, else our cont* ramp tinted toward their bg.
-	local bgR, bgG, bgB = ReadRGB(e.GetDarkModeBg)
-	local flR, flG, flB = ReadRGB(e.GetDarkModeFill)
-	local darkMode = false
-	if type(e.IsDarkMode) == "function" then
-		local ok, dm = pcall(e.IsDarkMode)
-		if ok then darkMode = dm and true or false end
-	elseif bgR or flR then
-		local bgL = bgR and Lum(bgR, bgG, bgB) or 1
-		local flL = flR and Lum(flR, flG, flB) or 1
-		darkMode = bgL <= 0.15 or flL <= 0.15
+	-- Accent from GetAccentColor(), clamped to pass >= 4.5:1 on every fill
+	local ar, ag, ab = ReadRGB(e.GetAccentColor)
+	if not ar then
+		ar, ag, ab = HexToRGB(STOCK_PALETTE.accent)
 	end
 
-	-- Adopt EUI's fill HUE but never brighten past our own ladder:
-	-- each fill caps at its stock luminance. EUI's flat mid-grey
-	-- fills would otherwise lift every surface and wash the theme
-	-- out — our ramp keeps its darkness and takes only their cast.
+	-- Surfaces: a subtle cast of the live accent over our own
+	-- luminance ladder. EUI's window chrome is neutral dark — the
+	-- suite identity lives in the accent — so adoption here means
+	-- "our fills, their cast": hue shifts, brightness never rises
+	-- past stock. (GetDarkModeBg/Fill are EUI's unit-frame bar
+	-- palette — fill #111111 under bg #4f4f4f — NOT window chrome;
+	-- mapping them inverted our ramp and read as washed-out grey.)
 	local stockFillCap = {}
 	for _, key in ipairs(FILLS) do
 		stockFillCap[key] = math.min(HexLum(STOCK_PALETTE[key]) or 0, MAX_FILL_LUM)
 	end
-
-	if darkMode and (bgR or flR) then
-		if not bgR then
-			bgR, bgG, bgB = flR * 0.45, flG * 0.45, flB * 0.45
-		end
-		if not flR then
-			flR = math.min(1, bgR + 0.12)
-			flG = math.min(1, bgG + 0.12)
-			flB = math.min(1, bgB + 0.12)
-		end
-		local rawFills = {
-			contLowest     = { bgR * 0.72, bgG * 0.72, bgB * 0.72 },
-			surface        = { bgR, bgG, bgB },
-			contLow        = { LerpRGB(bgR, bgG, bgB, flR, flG, flB, 0.35) },
-			contMedium     = { LerpRGB(bgR, bgG, bgB, flR, flG, flB, 0.60) },
-			contHigh       = { LerpRGB(bgR, bgG, bgB, flR, flG, flB, 0.85) },
-			contHighest    = { flR, flG, flB },
-			surfaceVariant = {
-				math.min(1, flR + 0.03),
-				math.min(1, flG + 0.03),
-				math.min(1, flB + 0.03),
-			},
-		}
-		for _, key in ipairs(FILLS) do
-			local rgb = rawFills[key]
-			local cr, cg, cb = ClampMaxLum(rgb[1], rgb[2], rgb[3], stockFillCap[key])
-			pal[key] = RGBToHex(cr, cg, cb)
-		end
-	elseif bgR then
-		for _, key in ipairs(FILLS) do
-			local sr, sg, sb = HexToRGB(STOCK_PALETTE[key])
-			local tr, tg, tb = LerpRGB(sr, sg, sb, bgR, bgG, bgB, 0.25)
-			local cr, cg, cb = ClampMaxLum(tr, tg, tb, stockFillCap[key])
-			pal[key] = RGBToHex(cr, cg, cb)
-		end
+	for _, key in ipairs(FILLS) do
+		local sr, sg, sb = HexToRGB(STOCK_PALETTE[key])
+		local tr, tg, tb = LerpRGB(sr, sg, sb, ar, ag, ab, FILL_TINT)
+		local cr, cg, cb = ClampMaxLum(tr, tg, tb, stockFillCap[key])
+		pal[key] = RGBToHex(cr, cg, cb)
 	end
 
 	-- Max fill luminance across all 7 surface roles
@@ -289,11 +259,6 @@ function EUI.Palette()
 		if l > maxFillL then maxFillL = l end
 	end
 
-	-- Accent from GetAccentColor(), clamped to pass >= 4.5:1 on every fill
-	local ar, ag, ab = ReadRGB(e.GetAccentColor)
-	if not ar then
-		ar, ag, ab = HexToRGB(STOCK_PALETTE.accent)
-	end
 	local accentHex
 	accentHex, ar, ag, ab = EnsureMinContrast(ar, ag, ab, maxFillL)
 	pal.accent = accentHex
