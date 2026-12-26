@@ -53,6 +53,7 @@ local GOBLIN_GOLD_R, GOBLIN_GOLD_G, GOBLIN_GOLD_B = 225 / 255, 186 / 255, 0
 local PRESET_NAME = "GoblinMind"
 local presetRegistered = false
 local presetTargets = nil
+local unregistering = false
 
 -- ============ color math ============
 
@@ -1042,24 +1043,44 @@ function EUI.RegisterPreset()
 end
 
 function EUI.UnregisterPreset()
+	if unregistering then return false end
+	unregistering = true
+
+	local e = GetEUI()
+	local presets, order, bgFiles = GetThemeTables(e)
+	if e and type(e.SetActiveTheme) == "function" then
+		local getter = type(e.GetActiveTheme) == "function" and e.GetActiveTheme
+			or (type(e.GetActiveThemeName) == "function" and e.GetActiveThemeName)
+			or nil
+		if getter then
+			local okA, active = SafeCall(getter)
+			if okA and active == PRESET_NAME then
+				local fallback = FindDarkestPreset(presets, order, bgFiles)
+				if fallback then
+					SafeCall(e.SetActiveTheme, fallback)
+				end
+			end
+		end
+	end
+
 	local removed = false
-	local function clean(presets, order, bgFiles)
-		if type(presets) == "table" then
+	local function clean(p, o, bg)
+		if type(p) == "table" then
 			pcall(function()
-				if presets[PRESET_NAME] ~= nil then
-					presets[PRESET_NAME] = nil
+				if p[PRESET_NAME] ~= nil then
+					p[PRESET_NAME] = nil
 					removed = true
 				end
 			end)
 		end
-		if type(order) == "table" then
-			local ok, did = pcall(RemoveFromOrder, order, PRESET_NAME)
+		if type(o) == "table" then
+			local ok, did = pcall(RemoveFromOrder, o, PRESET_NAME)
 			if ok and did then removed = true end
 		end
-		if type(bgFiles) == "table" then
+		if type(bg) == "table" then
 			pcall(function()
-				if bgFiles[PRESET_NAME] ~= nil then
-					bgFiles[PRESET_NAME] = nil
+				if bg[PRESET_NAME] ~= nil then
+					bg[PRESET_NAME] = nil
 					removed = true
 				end
 			end)
@@ -1069,12 +1090,12 @@ function EUI.UnregisterPreset()
 	if presetTargets then
 		clean(presetTargets.presets, presetTargets.order, presetTargets.bgFiles)
 	end
-	local presets, order, bgFiles = GetThemeTables(GetEUI())
 	clean(presets, order, bgFiles)
 
 	local wasRegistered = presetRegistered
 	presetRegistered = false
 	presetTargets = nil
+	unregistering = false
 	return wasRegistered or removed
 end
 

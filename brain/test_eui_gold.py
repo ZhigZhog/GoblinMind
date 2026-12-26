@@ -441,6 +441,52 @@ check("repaint: GM.C.accent updated to Goblin gold immediately", GM.C.accent, "e
 """
 
 
+SCENARIO_OPTOUT_WITH_GOBLINMIND_ACTIVE = """
+-- If the player opted out while GoblinMind was selected in EllesmereUI,
+-- UnregisterPreset switches EUI to the darkest fallback theme before deleting
+-- the preset (and handles a re-entrant refresh callback cleanly).
+THEME_PRESETS = {
+    Default = { 0.35, 0.55, 0.85 },
+    Dark    = { 0.70, 0.72, 0.75 },
+}
+THEME_ORDER = { "Default", "Dark" }
+_THEME_BG_FILES = {
+    Default = "bg-default.tga",
+    Dark    = "bg-dark.tga",
+}
+
+local activeTheme = "Default"
+local refreshCb = nil
+local setCalls = {}
+EllesmereUI = {
+    GetAccentColor = function() return 0.35, 0.55, 0.85 end,
+    GetActiveTheme = function() return activeTheme end,
+    RegisterDarkModeRefresh = function(cb) refreshCb = cb end,
+    SetActiveTheme = function(name)
+        -- Verify GoblinMind preset is still present when switching away
+        setCalls[#setCalls + 1] = { name = name, presetStillPresent = THEME_PRESETS["GoblinMind"] ~= nil }
+        activeTheme = name
+        if refreshCb then refreshCb() end
+    end,
+}
+
+fire_event("ADDON_LOADED", "GoblinMind")
+fire_event("PLAYER_LOGIN")
+
+-- User selects GoblinMind in EllesmereUI, then opts out in GoblinMind Settings
+activeTheme = "GoblinMind"
+GM.Model.SetPref("ellesmereTheme", false)
+GM.EUI.Apply()
+
+check("optout-active: SetActiveTheme called once", #setCalls, 1)
+check("optout-active: switched to Dark fallback", activeTheme, "Dark")
+check("optout-active: preset still present during switch", setCalls[1].presetStillPresent, true)
+check("optout-active: THEME_PRESETS cleaned after switch", THEME_PRESETS["GoblinMind"], nil)
+check("optout-active: THEME_ORDER cleaned after switch", #THEME_ORDER, 2)
+check("optout-active: _THEME_BG_FILES cleaned after switch", _THEME_BG_FILES["GoblinMind"], nil)
+"""
+
+
 def run_scenario(runtime, label, name, code, ref=None, pre_lua="", extra_modules=()):
     lua, gm = make_env(runtime, ref=ref, pre_lua=pre_lua)
     for mod in extra_modules:
@@ -482,6 +528,7 @@ def main():
             ("named_rgb_and_pcall_safety", SCENARIO_NAMED_RGB_AND_PCALL_SAFETY, "", ()),
             ("dark_backdrop_vs_accent", SCENARIO_DARK_BACKDROP_VS_ACCENT, "", ()),
             ("sync_repaints_without_callback", SCENARIO_SYNC_REPAINTS_WITHOUT_CALLBACK, "", ()),
+            ("optout_with_goblinmind_active", SCENARIO_OPTOUT_WITH_GOBLINMIND_ACTIVE, "", ()),
             ("settings_button", SCENARIO_SETTINGS_BUTTON, "", ("System/Settings",)),
         ):
             p, fails = run_scenario(rt, label, sname, scode, ref=args.ref, pre_lua=pre, extra_modules=mods)
