@@ -1113,10 +1113,19 @@ function EUI.SyncToEUI()
 	local e = GetEUI()
 	if not e then return false end
 
+	-- Activate OUR injected preset: it already pairs Goblin gold with
+	-- the darkest backdrop and lands named in their theme dropdown —
+	-- grabbing the darkest stock theme instead silently stomps the
+	-- user's active theme. Fall back to darkest only if the
+	-- injection couldn't write.
 	local presets, order, bgFiles = GetThemeTables(e)
-	local darkest = FindDarkestPreset(presets, order, bgFiles)
-	if darkest and type(e.SetActiveTheme) == "function" then
-		SafeCall(e.SetActiveTheme, darkest)
+	if type(presets) == "table" and presets[PRESET_NAME] == nil then
+		EUI.RegisterPreset()
+	end
+	local theme = (type(presets) == "table" and presets[PRESET_NAME] ~= nil)
+		and PRESET_NAME or FindDarkestPreset(presets, order, bgFiles)
+	if theme and type(e.SetActiveTheme) == "function" then
+		SafeCall(e.SetActiveTheme, theme)
 	end
 
 	if type(e.SetAccentColor) ~= "function" then
