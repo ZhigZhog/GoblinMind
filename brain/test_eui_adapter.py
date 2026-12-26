@@ -120,6 +120,11 @@ local curAccent = { 0.05, 0.10, 0.35 } -- low-contrast dark navy
 local curBg = { 0.05, 0.06, 0.10 }
 local curFill = { 0.14, 0.16, 0.24 }
 local curFont = "Interface\\\\AddOns\\\\EllesmereUI\\\\Media\\\\Inter.ttf"
+local curTheme = "EllesmereUI"
+local THEME_PRESETS = {
+	EllesmereUI = { r = 0.05, g = 0.82, b = 0.62 }, -- teal
+	Horde       = { r = 1.00, g = 0.35, b = 0.12 }, -- orange
+}
 
 EllesmereUI = {
     GetAccentColor = function() return curAccent[1], curAccent[2], curAccent[3] end,
@@ -128,12 +133,37 @@ EllesmereUI = {
     DarkenColor = function(r, g, b, f) return r * (f or 0.45), g * (f or 0.45), b * (f or 0.45) end,
     CurrentFontPath = function() return curFont end,
     RegisterDarkModeRefresh = function(fn) refreshCb = fn end,
+    GetActiveTheme = function() return curTheme end,
+    ResolveThemeColor = function(name)
+        local p = THEME_PRESETS[name]
+        if p then return p.r, p.g, p.b end
+        return 0.8, 0.8, 0.8
+    end,
+    _accentElements = { _idx = {} },
 }
 
 local stockPos, stockErr, stockWarn = GM.C.pos, GM.C.err, GM.C.warn
 local stockAlliance, stockHorde, stockSecondary = GM.C.alliance, GM.C.horde, GM.C.secondary
 local stockAccent = GM.C.accent
 local stockFont = GM.FONT
+
+-- Stock fill luminances: adoption may recast hue but must never
+-- brighten a surface past its stock value (the washout guard).
+local function hexlum(hex)
+	local r = tonumber(hex:sub(1, 2), 16) / 255
+	local g = tonumber(hex:sub(3, 4), 16) / 255
+	local b = tonumber(hex:sub(5, 6), 16) / 255
+	local function lin(c)
+		if c <= 0.04045 then return c / 12.92 end
+		return ((c + 0.055) / 1.055) ^ 2.4
+	end
+	return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+end
+local stockFillLum = {}
+for _, k in ipairs({ "surface", "surfaceVariant", "contLowest",
+	"contLow", "contMedium", "contHigh", "contHighest" }) do
+	stockFillLum[k] = hexlum(GM.C[k])
+end
 
 -- Late-loading EUI on ADDON_LOADED
 fire_event("ADDON_LOADED", "EllesmereUI")
@@ -171,13 +201,21 @@ check("overridden button label color not clobbered by RepaintTheme",
 check("custom swatch _gmBg preserved across RepaintTheme",
     math.abs(swatch._gmBg.color[1] - 0.91) < 0.001, true)
 
+-- Adopted fills: recolored but never brighter than stock (washout guard)
+for k, l in pairs(stockFillLum) do
+	check("fill " .. k .. " not brighter than stock",
+	    hexlum(GM.C[k]) <= l + 0.001, true)
+end
+
 -- Label created while EUI shares one font path restores to Regular, not SemiBold
 local euiLabel = GM.MakeFontString(host, GM.FONT, 11, "text")
 
--- Runtime theme flip via RegisterDarkModeRefresh
+-- Runtime flip via RegisterDarkModeRefresh — fills follow the THEME
+-- color now, so flip the theme too (accent-only flips don't move fills)
 curAccent = { 0.20, 0.90, 0.40 }
 curBg = { 0.08, 0.04, 0.04 }
 curFill = { 0.22, 0.10, 0.10 }
+curTheme = "Horde"
 curFont = nil -- nil degrades back to vendored Montserrat
 local prevOpenCount = refreshed.openWin
 refreshCb()
@@ -191,6 +229,19 @@ check("new HoverTint uses refreshed contHighest",
     math.abs(row2.hl.color[1] - row1.hl.color[1]) < 0.001, true)
 check("hover color actually changed on dark-mode flip",
     math.abs(row2.hl.color[1] - euiHoverR) > 0.01, true)
+
+-- Live theme pick: our _accentElements callback re-applies the palette
+-- and fills recast toward the newly resolved theme color
+check("callback registered in _accentElements",
+    #EllesmereUI._accentElements >= 1, true)
+local prevFill = GM.C.contHighest
+curTheme = "EllesmereUI"
+EllesmereUI._accentElements[1].fn()
+check("theme pick recast contHighest", GM.C.contHighest ~= prevFill, true)
+for k, l in pairs(stockFillLum) do
+	check("post-theme fill " .. k .. " still <= stock",
+	    hexlum(GM.C[k]) <= l + 0.001, true)
+end
 
 -- Opting out via ellesmereTheme pref restores exact stock Goblin gold
 GM.Model.SetPref("ellesmereTheme", false)
