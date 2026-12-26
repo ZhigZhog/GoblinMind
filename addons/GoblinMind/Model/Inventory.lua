@@ -1640,6 +1640,9 @@ for _, evt in ipairs({
 end
 f:SetScript("OnEvent", function(_, event, ...)
 	if event == "MAIL_INBOX_UPDATE" or event == "MAIL_SHOW" then
+		if event == "MAIL_SHOW" and GM.Ledger and GM.Ledger.MailOpened then
+			GM.Ledger.MailOpened()
+		end
 		scanInbox()
 		scanAuctionMail()
 		if event == "MAIL_INBOX_UPDATE" and GM.Ledger and GM.Ledger.MailInboxUpdated then

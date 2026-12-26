@@ -63,6 +63,26 @@ end
 local GOLD_CAP = 200
 local pendingOut = {}
 local pendingBuy = {}
+local pendingIn = {}
+local IN_WINDOW = 30
+
+local function ConsumeMailInflow(amt)
+	local i = 1
+	while amt > 0 do
+		local p = pendingIn[i]
+		if not p then break end
+		if time() - p.t > IN_WINDOW then
+			table.remove(pendingIn, i)
+		elseif p.amt <= amt then
+			amt = amt - p.amt
+			table.remove(pendingIn, i)
+		else
+			p.amt = p.amt - amt
+			amt = 0
+		end
+	end
+	return amt
+end
 
 local CharKey = GM.CharKey
 
@@ -160,80 +180,139 @@ function GM.Ledger.Init()
 	-- only seeds + snaps cash to truth — early reads can be 0.
 	local mf = CreateFrame("Frame")
 	pcall(mf.RegisterEvent, mf, "PLAYER_MONEY")
-	local confirmed, flushing, coldMail
+	local confirmed, flushing, seedCash
+	local pendingMail, deferredCash, mailClosed = {}, 0, false
 	local function SeedMoney(now)
 		confirmed = now
 		-- A balance snap already compares against replayed cash, which
 		-- includes modeled spends. Only future deltas need pairing.
 		pendingOut = {}
 		pendingBuy = {}
+		pendingIn = {}
+		if seedCash and now > seedCash then
+			deferredCash = deferredCash + (now - seedCash)
+		end
+		seedCash = nil
 		GM.Ledger.Adjust("cash", now, "reconcile")
 	end
 	function GM.Ledger.SeedMoney(now)
 		if confirmed then return end
 		SeedMoney(now or (GetMoney and GetMoney()) or 0)
 	end
-	local function SellerMailMoney(index)
-		if GetInboxInvoiceInfo(index) == "seller" then
-			return select(5, GetInboxHeaderInfo(index)) or 0
+	local function SellerMailInvoice(index)
+		local invoiceType, itemName, playerName, bid, buyout, deposit,
+			consignment, _, _, _, count, invAid = GetInboxInvoiceInfo(index)
+		if invoiceType ~= "seller" then return nil, 0 end
+		local money = select(5, GetInboxHeaderInfo(index)) or 0
+		if money <= 0 then return nil, 0 end
+		if invAid ~= nil then
+			return "aid:" .. tostring(invAid), money
 		end
-		return 0
+		return table.concat({
+			"inv",
+			tostring(itemName or ""),
+			tostring(playerName or ""),
+			tostring(bid or 0),
+			tostring(buyout or 0),
+			tostring(deposit or 0),
+			tostring(consignment or 0),
+			tostring(count or 0),
+			tostring(money),
+		}, "|"), money
 	end
-	local function CollectibleProceeds()
-		local total = 0
-		for i = 1, GM.MailCount() do total = total + SellerMailMoney(i) end
-		return total
+	local function InboxCounts()
+		local counts = {}
+		for i = 1, GM.MailCount() do
+			local key = SellerMailInvoice(i)
+			if key then counts[key] = (counts[key] or 0) + 1 end
+		end
+		return counts
 	end
-	local function SettleColdMail()
-		local receipt = coldMail
-		if not receipt then return end
-		-- The purse and the inbox can update in either order.
-		local collected = math.min(receipt.inbox - CollectibleProceeds(), receipt.credit)
+	local RecordMoney
+	local function SettleMail(syncCash)
+		if mailClosed or not next(pendingMail) then return end
+		if not (GetInboxInvoiceInfo and GetInboxHeaderInfo and GM.MailCount) then return end
+		local counts = InboxCounts()
+		local totalDrop = 0
+		for key, entry in pairs(pendingMail) do
+			local cur = counts[key] or 0
+			local drop = math.min(entry.baseline - cur, entry.taken)
+			if drop > 0 then
+				totalDrop = totalDrop + drop * entry.amt
+				entry.baseline = cur
+				entry.taken = entry.taken - drop
+				if entry.taken <= 0 then
+					pendingMail[key] = nil
+				end
+			end
+		end
+		if totalDrop <= 0 then return end
+		-- Sync cash before journaling the mail rcbl adjustment so
+		-- eventless payouts update cash and the mail entry lands last.
+		if syncCash then
+			local now = GetMoney and GetMoney() or 0
+			if not confirmed or now ~= confirmed then
+				RecordMoney(now, true, true)
+			end
+		end
 		local owe = GM.Ledger.Accounts().rcbl
-		local settled = math.min(collected - receipt.settled, owe)
+		local settled = math.min(totalDrop, owe)
 		if settled > 0 then
 			GM.Ledger.Adjust("rcbl", owe - settled, "mail")
-			receipt.settled = receipt.settled + settled
+			local fromDeferred = math.min(deferredCash, settled)
+			deferredCash = deferredCash - fromDeferred
+			local rem = settled - fromDeferred
+			if rem > 0 then
+				pendingIn[#pendingIn + 1] = { t = time(), amt = rem }
+			end
 		end
-		if owe <= settled or receipt.settled >= receipt.requested
-			or (receipt.frozen and receipt.settled >= receipt.credit) then
-			coldMail = nil
+		if not next(pendingMail) then
+			deferredCash = 0
 		end
 	end
-	GM.Ledger.MailInboxUpdated = SettleColdMail
+	function GM.Ledger.MailInboxUpdated()
+		SettleMail(true)
+	end
+	function GM.Ledger.MailOpened()
+		mailClosed = false
+	end
 
-	local function RecordMoney(now, closing)
+	RecordMoney = function(now, noSettle, forceSkip)
+		local skip = forceSkip or next(pendingMail) ~= nil
 		if not confirmed then
 			SeedMoney(now)
 		else
 			local d = now - confirmed
 			confirmed = now
 			if d ~= 0 then
-				GM.Ledger.Gold(d, "money", coldMail and not coldMail.frozen)
+				GM.Ledger.Gold(d, "money", skip)
+				if d > 0 and skip then
+					local rem = ConsumeMailInflow(d)
+					if rem > 0 then
+						deferredCash = deferredCash + rem
+					end
+				end
 			end
 		end
-		if coldMail and not coldMail.frozen then
-			coldMail.credit = math.max(coldMail.credit,
-				math.min(coldMail.requested, now - coldMail.cash))
-			-- Stop assigning later wallet activity to the take, but keep
-			-- its observed credit until a fresh inbox can account for it.
-			coldMail.frozen = closing or coldMail.finished == true
-			if not closing then SettleColdMail() end
+		if not noSettle and not mailClosed then
+			SettleMail(false)
 		end
 	end
 
 	function GM.Ledger.MailClosed()
-		if not coldMail then return end
-		if not coldMail.frozen then
-			local now = GetMoney()
-			if now > (confirmed or coldMail.cash) then RecordMoney(now, true) end
-			coldMail.frozen = true
+		mailClosed = true
+		if not next(pendingMail) then return end
+		local now = GetMoney and GetMoney() or 0
+		if not confirmed or now > confirmed then
+			RecordMoney(now, true)
 		end
-		if coldMail.settled >= coldMail.credit then coldMail = nil end
 	end
 
 	function GM.Ledger.RcblReconciled()
-		if coldMail and coldMail.frozen then coldMail = nil end
+		pendingMail = {}
+		deferredCash = 0
+		pendingIn = {}
+		seedCash = nil
 	end
 
 	local function FlushMoney(retries)
@@ -271,9 +350,6 @@ function GM.Ledger.Init()
 			-- snap replayed cash to real gold once: every inflow
 			-- the pre-feed history missed lands on ext
 			SeedMoney(now)
-			if coldMail then
-				coldMail.credit = math.max(0, math.min(coldMail.requested, now - coldMail.cash))
-			end
 		end
 		NotifyMoney(now)
 		-- deltas flush on a short fuse: a buy's money event can beat
@@ -289,18 +365,25 @@ function GM.Ledger.Init()
 	-- client — a collect can land with no money event at all, so the
 	-- hooks nudge the same flush, coalescing with any real event.
 	function GM.Ledger.MailTake(index)
-		local receipt
-		if (not confirmed or (coldMail and not coldMail.frozen))
-			and index and GetInboxInvoiceInfo and GetInboxHeaderInfo then
-			local requested = SellerMailMoney(index)
-			if requested > 0 then
-				if coldMail then
-					coldMail.requested = math.min(coldMail.inbox, coldMail.requested + requested)
-					receipt = coldMail
+		mailClosed = false
+		if index and GetInboxInvoiceInfo and GetInboxHeaderInfo and GM.MailCount then
+			-- Settle any earlier take whose row already disappeared before
+			-- snapshotting the inbox for this take (e.g. rapid Open All
+			-- on identical un-ID'd invoices).
+			if next(pendingMail) then SettleMail(true) end
+			local key, amt = SellerMailInvoice(index)
+			if key and amt > 0 then
+				if not confirmed and not seedCash then
+					seedCash = GetMoney and GetMoney() or 0
+				end
+				local counts = InboxCounts()
+				local inInbox = counts[key] or 1
+				local entry = pendingMail[key]
+				if entry then
+					entry.baseline = math.max(entry.baseline, inInbox)
+					entry.taken = math.min(entry.baseline, entry.taken + 1)
 				else
-					receipt = { inbox = CollectibleProceeds(), cash = GetMoney(),
-						requested = requested, credit = 0, settled = 0 }
-					coldMail = receipt
+					pendingMail[key] = { amt = amt, baseline = inInbox, taken = 1 }
 				end
 			end
 		end
@@ -313,12 +396,7 @@ function GM.Ledger.Init()
 			end
 		end
 		GM.Time.After(0.35, NudgeMoney)
-		local function FinishTake()
-			if receipt and receipt.finished == FinishTake then receipt.finished = true end
-			NudgeMoney()
-		end
-		if receipt then receipt.finished = FinishTake end
-		GM.Time.After(1.2, FinishTake)
+		GM.Time.After(1.2, NudgeMoney)
 	end
 	for _, fn in ipairs({ "TakeInboxMoney", "AutoLootMailItem" }) do
 		if type(_G[fn]) == "function" and hooksecurefunc then
@@ -754,9 +832,12 @@ function GM.Ledger.Gold(delta, source, skipReceivable)
 		-- inflow is attributed to uncollected proceeds up to the rcbl
 		-- balance, remainder stays untracked (ext). Aggregate, not
 		-- per-sale — a bare money delta can't name its auction.
+		-- Any portion already settled per-invoice by SettleMail is
+		-- consumed from pendingIn so PLAYER_MONEY can't double-deduct.
+		local un = ConsumeMailInflow(delta)
 		local owe = GM.Ledger.Accounts
 			and (GM.Ledger.Accounts().rcbl or 0) or 0
-		local x = math.min(delta, owe)
+		local x = math.min(un, owe)
 		if x > 0 then
 			je = { cash = delta, rcbl = -x, ext = -(delta - x) }
 		end
