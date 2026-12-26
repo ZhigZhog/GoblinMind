@@ -116,6 +116,7 @@ local function BuildCharsTab(f, ctx)
 				or GM.Budget.CharName(r.ck))
 			.. "|r")
 		local cr, cg, cb = GM.Budget.CharRGB(r.ck)
+		r.sw._gmCustomBg = true
 		r.sw._gmBg:SetColorTexture(cr, cg, cb)
 		local cls = GM.Budget.CharColorMode(r.ck) ~= "custom"
 		r.chk:SetChecked(cls)

@@ -55,15 +55,7 @@ def check_button_states(runtime, ref):
     return passed
 
 
-def check(runtime, ref):
-    lua = runtime.LuaRuntime()
-    lua.execute(source("brain/sim/wow_stub.lua", ref))
-    for path in ("Libs/LibStub", "Core/Core", "Core/Theme"):
-        lua.execute(source(f"addons/GoblinUI/{path}.lua", ref))
-    gm = lua.table()
-    for name in ("Core/Theme", "Core/GoblinUIHost"):
-        lua.execute(source(f"addons/GoblinMind/{name}.lua", ref), "GoblinMind", gm)
-
+def check_palette(runtime, label, gm):
     ok = True
     # every role that ever paints text. accentDark/onAccent are
     # fill-and-pair (onAccent rides accent fills at 10.39:1);
@@ -77,13 +69,81 @@ def check(runtime, ref):
         passed = readable and parity
         ok &= passed
         status = "PASS" if passed else "FAIL"
-        print(f"{runtime.__name__}: {status} {role} {min(ratios.values()):.2f}"
+        print(f"{runtime.__name__} [{label}]: {status} {role} {min(ratios.values()):.2f}"
               f"–{max(ratios.values()):.2f}:1 across {len(FILLS)} fills "
               f"(lowest on {weakest}; host palette {'matches' if parity else 'differs'})")
     hierarchical = luminance(gm.C.secondary) < luminance(gm.C.primary)
     if not hierarchical:
-        print(f"{runtime.__name__}: FAIL secondary must be dimmer than primary")
-    return ok and hierarchical
+        print(f"{runtime.__name__} [{label}]: FAIL secondary must be dimmer than primary")
+    on_accent = contrast(gm.C.onAccent, gm.C.accent)
+    if on_accent < 4.5:
+        print(f"{runtime.__name__} [{label}]: FAIL onAccent on accent {on_accent:.2f}:1 (< 4.50:1)")
+    return ok and hierarchical and on_accent >= 4.5
+
+
+def check(runtime, ref):
+    lua = runtime.LuaRuntime()
+    lua.execute(source("brain/sim/wow_stub.lua", ref))
+    for path in ("Libs/LibStub", "Core/Core", "Core/Theme"):
+        lua.execute(source(f"addons/GoblinUI/{path}.lua", ref))
+    gm = lua.table()
+    for name in ("Core/Theme", "Core/GoblinUIHost"):
+        lua.execute(source(f"addons/GoblinMind/{name}.lua", ref), "GoblinMind", gm)
+    return check_palette(runtime, "stock", gm)
+
+
+EUI_PROFILES = (
+    ("eui-dark-teal", """
+        EllesmereUI = {
+            GetAccentColor = function() return 0.15, 0.72, 0.85 end,
+            GetDarkModeBg = function() return 0.05, 0.06, 0.09 end,
+            GetDarkModeFill = function() return 0.16, 0.18, 0.23 end,
+            DarkenColor = function(r, g, b, f) return r * (f or 0.45), g * (f or 0.45), b * (f or 0.45) end,
+        }
+    """),
+    ("eui-low-contrast-navy", """
+        EllesmereUI = {
+            GetAccentColor = function() return 0.05, 0.10, 0.35 end,
+            GetDarkModeBg = function() return 0.08, 0.08, 0.12 end,
+            GetDarkModeFill = function() return 0.28, 0.28, 0.32 end,
+        }
+    """),
+    ("eui-light-tinted", """
+        EllesmereUI = {
+            IsDarkMode = function() return false end,
+            GetAccentColor = function() return 0.20, 0.05, 0.25 end,
+            GetDarkModeBg = function() return 0.85, 0.82, 0.78 end,
+        }
+    """),
+    ("eui-bright-white-accent", """
+        EllesmereUI = {
+            GetAccentColor = function() return 1.0, 1.0, 1.0 end,
+            GetDarkModeBg = function() return 0.04, 0.04, 0.06 end,
+            GetDarkModeFill = function() return 0.18, 0.18, 0.22 end,
+        }
+    """),
+)
+
+
+def check_eui_palettes(runtime, ref):
+    if ref:
+        try:
+            source("addons/GoblinMind/Core/EUI.lua", ref)
+        except subprocess.CalledProcessError:
+            return True
+    ok = True
+    for label, setup in EUI_PROFILES:
+        lua = runtime.LuaRuntime()
+        lua.execute(source("brain/sim/wow_stub.lua", ref))
+        for path in ("Libs/LibStub", "Core/Core", "Core/Theme", "Text/Text"):
+            lua.execute(source(f"addons/GoblinUI/{path}.lua", ref))
+        lua.execute(setup)
+        gm = lua.table()
+        for name in ("Core/Theme", "Core/EUI", "Core/GoblinUIHost"):
+            lua.execute(source(f"addons/GoblinMind/{name}.lua", ref), "GoblinMind", gm)
+        assert gm.EUI.Apply() is True, f"{label}: EUI.Apply() did not apply"
+        ok &= check_palette(runtime, label, gm)
+    return ok
 
 
 if __name__ == "__main__":
@@ -92,5 +152,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     results = [gate(runtime, args.ref)
                for runtime in (lua51, luajit21)
-               for gate in (check, check_button_states)]
+               for gate in (check, check_eui_palettes, check_button_states)]
     raise SystemExit(0 if all(results) else 1)

@@ -304,5 +304,5 @@ end
 local origFixup = GM.FixupFonts
 function GM.FixupFonts()
 	if origFixup then origFixup() end
-	if GM.ui then GM.ui:Refont() end
+	if GM.ui and GM.ui.Refont then GM.ui:Refont() end
 end

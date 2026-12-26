@@ -127,6 +127,7 @@ GM.Module.Register({
 		["IMPORT FROM OTHER ADDONS"] = "IMPORT FROM OTHER ADDONS",
 		["ISSUES ↗"] = "ISSUES ↗",
 		["LATER"] = "LATER",
+		["Match EllesmereUI theme"] = "Match EllesmereUI theme",
 		["Minimap button"] = "Minimap button",
 		["NEXT >"] = "NEXT >",
 		["no companion app "] = "no companion app ",

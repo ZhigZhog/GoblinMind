@@ -504,6 +504,17 @@ local function Build()
 		ui.genCtls[#ui.genCtls + 1] = { d = d, ctl = ctl }
 		ys[col] = ys[col] + 24
 	end
+	ui.euiTheme = W.CheckButton(gen, {
+		w = 18, h = 18,
+		label = GM.L("Match EllesmereUI theme"),
+		onClick = function(self)
+			GM.Model.SetPref("ellesmereTheme", self:GetChecked() and true or false)
+			if GM.EUI and GM.EUI.Apply then GM.EUI.Apply() end
+			S.Refresh()
+		end,
+	})
+	ui.euiTheme:SetPoint("BOTTOMLEFT", 12, 8)
+	ui.euiTheme:SetShown(GM.EUI and GM.EUI.Detected() or false)
 
 	-- ===== TOOLTIP LINES =====
 	local tt = W.Panel(f, { w = 600, h = 256, title = "TOOLTIP LINES" })
@@ -898,6 +909,13 @@ function S.Refresh(vm)
 			r.ctl:SetText(tostring(r.d.get()))
 		elseif r.ctl.paint then
 			r.ctl.paint()
+		end
+	end
+	if ui.euiTheme then
+		local detected = GM.EUI and GM.EUI.Detected() or false
+		ui.euiTheme:SetShown(detected)
+		if detected then
+			ui.euiTheme:SetChecked(GM.Model.Pref("ellesmereTheme") ~= false)
 		end
 	end
 	if ui.detail then ui.detail.paint() end
