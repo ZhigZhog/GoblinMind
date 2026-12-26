@@ -1671,6 +1671,11 @@ function AU.IsOpen()
 	return ui and ui.frame:IsShown() or false
 end
 
+function AU.GetFrame()
+	Build()
+	return ui.frame
+end
+
 -- repaint when item names/icons resolve asynchronously
 if GM.OnItemInfoLoaded then
 	GM.OnItemInfoLoaded(function()

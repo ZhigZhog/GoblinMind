@@ -1541,6 +1541,11 @@ function OV.Hide()
 	if ui and ui.frame then ui.frame:Hide() end
 end
 
+function OV.GetFrame()
+	Build()
+	return ui.frame
+end
+
 function OV.Toggle()
 	Build()
 	if ui.frame:IsShown() then ui.frame:Hide() else OV.Show() end

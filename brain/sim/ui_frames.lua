@@ -44,6 +44,9 @@ function methods:GetTextColor() local c = self.color or {} return c[1], c[2], c[
 function methods:SetColorTexture(...) self.color = {...} end
 function methods:SetTexture(texture) self.texture = texture end
 function methods:SetAlpha(alpha) self.alpha = alpha end
+function methods:GetAlpha() return self.alpha ~= nil and self.alpha or 1 end
+function methods:StartMoving() self._moving = true end
+function methods:StopMovingOrSizing() self._moving = false end
 function methods:SetJustifyH(justify) self.justify = justify end
 function methods:SetFrameLevel(level) self.level = level end
 function methods:GetFrameLevel() return self.level or 1 end
@@ -72,6 +75,11 @@ function methods:SetPoint(point, peer, rel, x, y)
 		if old.point == point then self.points[i] = p return end
 	end
 	table.insert(self.points, p)
+end
+function methods:GetPoint(index)
+	local p = self.points and self.points[index or 1]
+	if not p then return nil end
+	return p.point, p.peer, p.rel, p.x, p.y
 end
 function methods:HookScript(event, fn)
 	local prev = self._scripts[event]

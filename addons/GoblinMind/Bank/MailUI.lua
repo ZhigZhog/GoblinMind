@@ -1104,6 +1104,11 @@ function MU.Hide()
 	if ui then ui.frame:Hide() end
 end
 
+function MU.GetFrame()
+	Build()
+	return ui.frame
+end
+
 function MU.Toggle()
 	Build()
 	if ui.frame:IsShown() then ui.frame:Hide() else MU.Show() end
