@@ -237,6 +237,15 @@ function EUI.Palette()
 		darkMode = bgL <= 0.15 or flL <= 0.15
 	end
 
+	-- Adopt EUI's fill HUE but never brighten past our own ladder:
+	-- each fill caps at its stock luminance. EUI's flat mid-grey
+	-- fills would otherwise lift every surface and wash the theme
+	-- out — our ramp keeps its darkness and takes only their cast.
+	local stockFillCap = {}
+	for _, key in ipairs(FILLS) do
+		stockFillCap[key] = math.min(HexLum(STOCK_PALETTE[key]) or 0, MAX_FILL_LUM)
+	end
+
 	if darkMode and (bgR or flR) then
 		if not bgR then
 			bgR, bgG, bgB = flR * 0.45, flG * 0.45, flB * 0.45
@@ -261,14 +270,14 @@ function EUI.Palette()
 		}
 		for _, key in ipairs(FILLS) do
 			local rgb = rawFills[key]
-			local cr, cg, cb = ClampMaxLum(rgb[1], rgb[2], rgb[3], MAX_FILL_LUM)
+			local cr, cg, cb = ClampMaxLum(rgb[1], rgb[2], rgb[3], stockFillCap[key])
 			pal[key] = RGBToHex(cr, cg, cb)
 		end
 	elseif bgR then
 		for _, key in ipairs(FILLS) do
 			local sr, sg, sb = HexToRGB(STOCK_PALETTE[key])
 			local tr, tg, tb = LerpRGB(sr, sg, sb, bgR, bgG, bgB, 0.25)
-			local cr, cg, cb = ClampMaxLum(tr, tg, tb, MAX_FILL_LUM)
+			local cr, cg, cb = ClampMaxLum(tr, tg, tb, stockFillCap[key])
 			pal[key] = RGBToHex(cr, cg, cb)
 		end
 	end

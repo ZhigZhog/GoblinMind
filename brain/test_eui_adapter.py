@@ -135,6 +135,24 @@ local stockAlliance, stockHorde, stockSecondary = GM.C.alliance, GM.C.horde, GM.
 local stockAccent = GM.C.accent
 local stockFont = GM.FONT
 
+-- Stock fill luminances: adoption may recast hue but must never
+-- brighten a surface past its stock value (the washout guard).
+local function hexlum(hex)
+	local r = tonumber(hex:sub(1, 2), 16) / 255
+	local g = tonumber(hex:sub(3, 4), 16) / 255
+	local b = tonumber(hex:sub(5, 6), 16) / 255
+	local function lin(c)
+		if c <= 0.04045 then return c / 12.92 end
+		return ((c + 0.055) / 1.055) ^ 2.4
+	end
+	return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+end
+local stockFillLum = {}
+for _, k in ipairs({ "surface", "surfaceVariant", "contLowest",
+	"contLow", "contMedium", "contHigh", "contHighest" }) do
+	stockFillLum[k] = hexlum(GM.C[k])
+end
+
 -- Late-loading EUI on ADDON_LOADED
 fire_event("ADDON_LOADED", "EllesmereUI")
 
@@ -170,6 +188,12 @@ check("overridden button label color not clobbered by RepaintTheme",
     math.abs(qplan.text.color[1] - darkR) < 0.001, true)
 check("custom swatch _gmBg preserved across RepaintTheme",
     math.abs(swatch._gmBg.color[1] - 0.91) < 0.001, true)
+
+-- Adopted fills: recolored but never brighter than stock (washout guard)
+for k, l in pairs(stockFillLum) do
+	check("fill " .. k .. " not brighter than stock",
+	    hexlum(GM.C[k]) <= l + 0.001, true)
+end
 
 -- Label created while EUI shares one font path restores to Regular, not SemiBold
 local euiLabel = GM.MakeFontString(host, GM.FONT, 11, "text")
