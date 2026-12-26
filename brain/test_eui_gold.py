@@ -411,6 +411,36 @@ check("backdrop: SetActiveTheme received Dark", pickedTheme, "Dark")
 """
 
 
+SCENARIO_SYNC_REPAINTS_WITHOUT_CALLBACK = """
+-- SetAccentColor does NOT notify RegisterDarkModeRefresh: SyncToEUI must still
+-- repaint GoblinMind immediately so GM.C.accent reflects Goblin gold.
+THEME_PRESETS = { Dark = { 0.70, 0.72, 0.75 } }
+THEME_ORDER = { "Dark" }
+_THEME_BG_FILES = { Dark = "bg-dark.tga" }
+
+local curR, curG, curB = 0.20, 0.60, 0.90
+EllesmereUI = {
+    GetAccentColor = function() return curR, curG, curB end,
+    GetDarkModeBg = function() return 0.04, 0.05, 0.06 end,
+    GetDarkModeFill = function() return 0.12, 0.14, 0.16 end,
+    RegisterDarkModeRefresh = function() end,
+    SetActiveTheme = function() end,
+    SetAccentColor = function(r, g, b)
+        curR, curG, curB = r, g, b
+        -- Intentionally do NOT invoke any dark-mode refresh callback
+    end,
+}
+
+fire_event("ADDON_LOADED", "GoblinMind")
+fire_event("PLAYER_LOGIN")
+
+local beforeAccent = GM.C.accent
+check("repaint: initial accent is EUI blue, not gold", beforeAccent ~= "e1ba00", true)
+check("repaint: SyncToEUI returns true", GM.EUI.SyncToEUI(), true)
+check("repaint: GM.C.accent updated to Goblin gold immediately", GM.C.accent, "e1ba00")
+"""
+
+
 def run_scenario(runtime, label, name, code, ref=None, pre_lua="", extra_modules=()):
     lua, gm = make_env(runtime, ref=ref, pre_lua=pre_lua)
     for mod in extra_modules:
@@ -451,6 +481,7 @@ def main():
             ("absent", SCENARIO_ABSENT, "", ()),
             ("named_rgb_and_pcall_safety", SCENARIO_NAMED_RGB_AND_PCALL_SAFETY, "", ()),
             ("dark_backdrop_vs_accent", SCENARIO_DARK_BACKDROP_VS_ACCENT, "", ()),
+            ("sync_repaints_without_callback", SCENARIO_SYNC_REPAINTS_WITHOUT_CALLBACK, "", ()),
             ("settings_button", SCENARIO_SETTINGS_BUTTON, "", ("System/Settings",)),
         ):
             p, fails = run_scenario(rt, label, sname, scode, ref=args.ref, pre_lua=pre, extra_modules=mods)

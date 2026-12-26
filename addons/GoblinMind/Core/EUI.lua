@@ -1093,7 +1093,9 @@ function EUI.SyncToEUI()
 		return false
 	end
 	local ok = SafeCall(e.SetAccentColor, GOBLIN_GOLD_R, GOBLIN_GOLD_G, GOBLIN_GOLD_B)
-	return ok and true or false
+	if not ok then return false end
+	EUI.Apply()
+	return true
 end
 
 local function HookRefresh()
