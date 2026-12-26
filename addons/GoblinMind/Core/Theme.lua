@@ -168,9 +168,9 @@ local function ApplyFont(fs, font, size, flags)
 end
 
 local function FontRole(font)
-	if font == GM.FONT_BOLD then return "semibold" end
-	if font == GM.FONT_MED then return "medium" end
 	if font == GM.FONT then return "regular" end
+	if font == GM.FONT_MED then return "medium" end
+	if font == GM.FONT_BOLD then return "semibold" end
 end
 
 local function ResolveFont(spec)

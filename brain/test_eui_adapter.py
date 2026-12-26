@@ -158,6 +158,9 @@ check("existing HoverTint recolored on apply", euiHoverR ~= stockHoverR, true)
 local euiBtnR = expBtn._gmBg.color[1]
 check("existing static button recolored on apply", math.abs(euiBtnR - stockBtnR) > 0.01, true)
 
+-- Label created while EUI shares one font path restores to Regular, not SemiBold
+local euiLabel = GM.MakeFontString(host, GM.FONT, 11, "text")
+
 -- Runtime theme flip via RegisterDarkModeRefresh
 curAccent = { 0.20, 0.90, 0.40 }
 curBg = { 0.08, 0.04, 0.04 }
@@ -182,6 +185,7 @@ check("Enabled() false after pref=false", GM.EUI.Enabled(), false)
 GM.EUI.Apply()
 check("opt-out restores stock accent", GM.C.accent, stockAccent)
 check("opt-out restores stock font", GM.FONT, stockFont)
+check("opt-out restores EUI-created regular label to Montserrat Regular", euiLabel.font, stockFont)
 check("opt-out restores goblinmind theme", GM.ui.themeId, "goblinmind")
 check("opt-out restores stock hover color",
     math.abs(row1.hl.color[1] - stockHoverR) < 0.001, true)
