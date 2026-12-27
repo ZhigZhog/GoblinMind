@@ -229,7 +229,7 @@ otherwise use **EXPAND** or **COLLAPSE** to show or hide the details.
 
 ### Buy-order boards + the open shop (`/goblin writs`)
 
-One CRAFT window — **ORDERS / FIND ITEM / SEARCH** for goods,
+One WRITS window — **STOREFRONT** for goods and your own shop,
 **SHOPS / MY WRITS** for services.
 
 **Standing buy orders** for anything — including items you don't
@@ -238,7 +238,9 @@ crafters reserve part or all of it and mail their fill **C.O.D.**
 Partial fills, delivery windows, partial or full cancel, and
 per-crafter reliability ratings are built in. The storefront
 spine groups your catalogue, cycles BUY/CRAFT/SELL/PREPAID
-intents per item, and posts terms in one push.
+intents per item, and posts terms in one push. **BATCH** on a
+group header applies one intent to the whole group: BUY/PREPAID
+ask for confirmation first, CRAFT/SELL wait for **PUBLISH**.
 
 **The open shop** — crafters publish curated **rosters** on
 boards (such as enchants and lockpicks — services a buy

@@ -1196,6 +1196,34 @@ function MU.PrepareWrit(to, itemID, units, unitPrice)
 	MU.Refresh()
 end
 
+-- blank letter to a goods seller (SHOPS row MAIL). The draft and
+-- _shipWrit resets keep a half-composed shipment from riding along.
+function MU.PrepareLetter(to, subject)
+	Build()
+	if not MailOpen() then
+		GM.Print(GM.CC("warn") ..
+			"open a mailbox first — then click MAIL again|r")
+		return
+	end
+	pcall(ClearSendMail)
+	if GM.Banking and GM.Banking.ClearMailDraft then
+		GM.Banking.ClearMailDraft()
+	end
+	ui._shipWrit = nil
+	ui.page = "send"
+	if ui.pageTabs and ui.pageTabs.set then
+		ui.pageTabs.set("send")
+	end
+	ui.to:SetText((GM.FullName and GM.FullName(to)) or to)
+	ui.subject:SetText(subject)
+	ui.body:SetText("")
+	ui.cod:SetChecked(false)
+	ui.money:SetCopper(0)
+	ui.frame:Show()
+	GateSend()
+	MU.Refresh()
+end
+
 function MU.CodProbe()
 	GM.dbgCap = {}
 	-- xpcall the whole body: a mid-run error still reaches the

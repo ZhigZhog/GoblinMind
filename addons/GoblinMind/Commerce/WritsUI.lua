@@ -453,12 +453,12 @@ function WU.Build(f)
 		r.who:SetJustifyH("LEFT")
 		r.act = MkBtn(r, "REQUEST", 62, 13)
 		r.act:SetPoint("RIGHT", -2, 0)
-		-- yell rows get a second tail button: MAIL converts the bark
-		-- into a prefilled GMW1 mail-writ (2a compose path)
+		-- second tail button: MAIL converts a yell into a prefilled
+		-- GMW1 mail-writ (2a compose path); on a goods listing it only
+		-- addresses a plain letter
 		r.act2 = MkBtn(r, "MAIL", 42, 13)
 		r.act2:SetPoint("RIGHT", r.act, "LEFT", -4, 0)
 		r.act2:Hide()
-		-- MY SHOP inline editors (hidden in other modes)
 
 		GM.Widgets.Tooltip(r, {
 			show = function(s)
@@ -639,11 +639,9 @@ end
 
 -- ============ SHOPS paint ============
 
--- re-anchor the shared row widgets per pane mode: the browse grid
--- (icon|name|prof|price|crafter|act) vs MY SHOP's edit row — the
--- mats policy button rides the on switch up front, SUGGEST tucks
--- right against the gold field at the tail
-local function layoutRow(r, mode, ind)
+-- re-anchor the pooled row widgets onto the browse grid
+-- (icon|name|prof|price|crafter|act); ind nests yell sub-rows
+local function layoutRow(r, ind)
 	ind = ind or 0
 	local pos = { icon = 22 + ind * 14, name = 40 + ind * 14,
 		prof = 250, price = 330, who = 420, act = -2 }
@@ -697,6 +695,15 @@ local function reqKey(e)
 	return "o|" .. tostring(e.roster and e.roster.uuid)
 		.. "|" .. tostring(o.ref or o.name)
 		.. "|" .. tostring(o.toon)
+end
+
+local function whisper(char)
+	-- SendTell takes the target as a unit arg —
+	-- "/w <text>" word-splits and eats surnames
+	-- ("Mygiraffe Mage" whispers "Mage" to Mygiraffe)
+	if not pcall(ChatFrame_SendTell, char) then
+		pcall(ChatFrame_OpenChat, "/w " .. char .. " ")
+	end
 end
 
 -- REQUEST popover state: which roster+offer is being ordered
@@ -819,7 +826,7 @@ local function ShopsPaint(vm)
 			r:Hide()
 		elseif mode == "crafter" and not ui.drill then
 			r:Show()
-			layoutRow(r, "browse")
+			layoutRow(r)
 			r.offerID = nil
 			r.icon:Hide()
 			local st = e.stats or {}
@@ -860,7 +867,7 @@ local function ShopsPaint(vm)
 			-- market row (flat or crafter drill)
 			r:Show()
 			local ind = e.offer and e.offer._indent or 0
-			layoutRow(r, "browse", ind)
+			layoutRow(r, ind)
 			local o, ros = e.offer, e.roster
 			r.offerID = o.itemID
 			r.offerLink = o._link and o._link.link or nil
@@ -875,7 +882,10 @@ local function ShopsPaint(vm)
 			-- priced in | prepaid mails ahead) — spelled out so it
 			-- can't read as a role badge
 			local nm = o.name or o.ref or "?"
-			if not o._yell and not o._folder then
+			if o.kind == "goods" then
+				nm = nm .. GM.CC("warn") .. " ·goods"
+					.. (o.qty and (" x" .. o.qty) or "") .. "|r"
+			elseif not o._yell and not o._folder then
 				nm = nm .. GM.CC("textDim") .. " ·mats:"
 					.. (o.mats or "buyer") .. "|r"
 			end
@@ -985,15 +995,8 @@ local function ShopsPaint(vm)
 				r.act.text:SetText("WHISPER")
 				r.act.text:SetTextColor(GM.RGB("accent"))
 				r.act:Show()
-				r.act:SetAction(function()
-					-- SendTell takes the target as a unit arg —
-					-- "/w <text>" word-splits and eats surnames
-					-- ("Mygiraffe Mage" whispers "Mage" to Mygiraffe)
-					if not pcall(ChatFrame_SendTell, y.char) then
-						pcall(ChatFrame_OpenChat,
-							"/w " .. y.char .. " ")
-					end
-				end)
+				r.act:SetAction(function() whisper(y.char) end)
+				r.act2.text:SetTextColor(GM.RGB("accent"))
 				r.act2:Show()
 				r.act2:SetAction(function()
 					local wid = W.MailRequest(y.char, {
@@ -1015,13 +1018,28 @@ local function ShopsPaint(vm)
 					o.price and "text" or "warn"))
 				if o.toon then GM.Widgets.NameTag(r.who, o.toon)
 				else r.who:SetText(crafterTag(ros)) end
-				r.act.text:SetText("REQUEST")
 				r.act.text:SetTextColor(GM.RGB("accent"))
-				r.act:Show()
-				local ent = e
-				r.act:SetAction(function()
-					openRequest(r, ent)
-				end)
+				if o.kind == "goods" then
+					-- an ad, not work-for-hire: contact the seller,
+					-- never a writ
+					local seller = o.toon or (ros.chars and ros.chars[1])
+					r.act.text:SetText("WHISPER")
+					r.act:SetShown(seller ~= nil)
+					r.act:SetAction(function() whisper(seller) end)
+					r.act2.text:SetTextColor(GM.RGB("textDim"))
+					r.act2:SetShown(seller ~= nil)
+					r.act2:SetAction(function()
+						GM.MailUI.PrepareLetter(seller,
+							o.name or "Goods listing")
+					end)
+				else
+					local ent = e
+					r.act.text:SetText("REQUEST")
+					r.act:Show()
+					r.act:SetAction(function()
+						openRequest(r, ent)
+					end)
+				end
 			end
 		end
 	end
@@ -1036,7 +1054,8 @@ local function ShopsPaint(vm)
 	if pop:IsShown() and pop._reqKey then
 		for i = 1, #ui.sRows do
 			local r = ui.sRows[i]
-			if r:IsShown() and r._ent
+			if r:IsShown() and r._ent and r._ent.offer
+					and r._ent.offer.kind ~= "goods"
 					and reqKey(r._ent) == pop._reqKey then
 				keep = r break
 			end

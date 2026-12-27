@@ -808,7 +808,7 @@ class StorefrontIntentTests(unittest.TestCase):
                 #    an externally set price (e.g. from bulk ALL SELL) on PUBLISH.
                 # 2) Reusing the drawer slot for a BatchRow must NOT clear the
                 #    previous listing's saved qty on PUBLISH.
-                saved_price, saved_qty = lua.execute("""
+                saved_price, batch_h, batch_btn, saved_qty = lua.execute("""
                     local u = get_ui()
                     GM.Writs.SetIntent("i:201", "sell", { qty = 7 })
                     GM.OrdersUI.Refresh()
@@ -820,14 +820,35 @@ class StorefrontIntentTests(unittest.TestCase):
                     local p = (GM.Writs.Terms("i:201") or {}).price
                     -- Now collapse item drawer and expand group batch drawer reusing u.det[1]
                     find_item_row("Copper Ore").fold:OnClick()
-                    u.batch["Metals"] = true
+                    u.batch["g:Mining"] = true
                     GM.OrdersUI.Refresh()
+                    local d = u.det[1]
+                    local h, btn = d.height, d.b[1].text:GetText()
+                    d.qty:SetText("3")
                     u.publishBtn:OnClick()
                     local q = (GM.Writs.Terms("i:201") or {}).qty
-                    return p, q
+                    return p, h, btn, q
                 """)
                 self.assertEqual(saved_price, 19000)
+                self.assertEqual((batch_h, batch_btn), (64, "ALL BUY"))
                 self.assertEqual(saved_qty, 7)
+
+    def test_publish_pins_auto_tab_to_storefront(self):
+        for name, runtime in RUNTIMES:
+            with self.subTest(runtime=name):
+                lua, _ = make_env(runtime)
+                before, rosters, tab, shown = lua.execute("""
+                    local u = get_ui()
+                    GM.OrdersUI.SetTab("auto")
+                    local before = u.shownTab
+                    GM.Writs.SetIntent("i:201", "sell", { price = 100 })
+                    GM.OrdersUI.Refresh()
+                    u.publishBtn:OnClick()
+                    -- our own roster now exists: "auto" would resolve to SHOPS
+                    return before, #GM.Writs.Rosters("main"), u.tab, u.shownTab
+                """)
+                self.assertEqual((before, rosters), ("orders", 1))
+                self.assertEqual((tab, shown), ("orders", "orders"))
 
 
 if __name__ == "__main__":
