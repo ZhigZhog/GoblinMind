@@ -2171,7 +2171,11 @@ local function BatchRow(r, e, vm)
 	GM.Widgets.BindCommit(r.qty, function(s) s:ClearFocus() end)
 	GM.Widgets.BindCommit(r.ttl, function(s) s:ClearFocus() end)
 
-	local qty = math.max(1, math.floor(tonumber(bt.qty) or 1))
+	-- read at click time too: typing doesn't repaint the menu state
+	local function batchQty()
+		return math.max(1, math.floor(tonumber(bt.qty) or 1))
+	end
+	local qty = batchQty()
 	local ttl = math.max(1, tonumber(bt.ttl) or 24) * 3600
 	local arm = ui.arm
 	if arm and (arm.key ~= key or arm.board ~= ui.board) then arm = nil end
@@ -2196,10 +2200,10 @@ local function BatchRow(r, e, vm)
 	if not arm then
 		r.hint:Hide()
 		for j, d in ipairs({
-			{ "ALL BUY", "secondary", function() BatchArm(e, "crafter", qty, vm) end },
-			{ "ALL PREPAID", "accent", function() BatchArm(e, "prepaid", qty, vm) end },
-			{ "ALL CRAFT", "pos", function() BatchStand(e, "craft", qty, vm) end },
-			{ "ALL SELL", "warn", function() BatchStand(e, "sell", qty, vm) end },
+			{ "ALL BUY", "secondary", function() BatchArm(e, "crafter", batchQty(), vm) end },
+			{ "ALL PREPAID", "accent", function() BatchArm(e, "prepaid", batchQty(), vm) end },
+			{ "ALL CRAFT", "pos", function() BatchStand(e, "craft", batchQty(), vm) end },
+			{ "ALL SELL", "warn", function() BatchStand(e, "sell", batchQty(), vm) end },
 			{ "CLEAR ALL", "textDim", function() BatchClear(e, vm) end },
 		}) do
 			local b = DetBtn(r, j, d[1], d[2], d[3], 84)

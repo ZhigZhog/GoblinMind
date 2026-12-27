@@ -220,6 +220,16 @@ class BatchTests(unittest.TestCase):
             self.assertIn("1 live kept", cleared)
             self.assertTrue(dirty)
 
+    def test_batch_sell_uses_the_quantity_just_typed(self):
+        for lua in self.each():
+            qty = lua.execute("""
+                local d = open_batch("Mining")
+                d.qty:SetText("8")
+                button(d, "ALL SELL"):OnClick()
+                return GM.Writs.Terms("i:202").qty
+            """)
+            self.assertEqual(qty, 8)
+
 
 GOODS = r"""
 local calls = { tell = {}, writ = 0, print = {} }
