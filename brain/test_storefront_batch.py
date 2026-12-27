@@ -337,10 +337,16 @@ class GoodsRowTests(unittest.TestCase):
                     local held = m.to:GetText()
                     attached = nil
                     open("Other", "Ore")
-                    return to, subject, kept, body, held, m.to:GetText()
+                    local free = m.to:GetText()
+                    m.body:SetText("sent letter")
+                    GM.Ops.SendMail = function() return true end
+                    GM.MailUI.Send()
+                    open("Third", "Herb")
+                    return to, subject, kept, body, held, free, m.to:GetText()
                 end)()}""").values())
                 self.assertEqual(r, ["Seller Mage", "Goods", "Seller Mage",
-                                     "half a letter", "Seller Mage", "Other"])
+                                     "half a letter", "Seller Mage", "Other",
+                                     "Third"])
 
 
 class RetirementTests(unittest.TestCase):

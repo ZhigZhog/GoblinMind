@@ -341,6 +341,7 @@ local function Build()
 			GM.Banking.ClearMailDraft()
 		end
 		ui._shipWrit = nil
+		ui.body:SetText("")
 		MU.Refresh()
 	end)
 	clear:SetPoint("LEFT", ui.send, "RIGHT", 6, 0)
@@ -783,6 +784,7 @@ function MU.Send()
 		cod = isCod and copper > 0 and copper or nil,
 		money = not isCod and copper > 0 and copper or nil })
 	if ok then
+		ui._sentBody = body
 		-- a composed writ shipment: the letter going out IS the
 		-- ship event — advance the order so 'shipped' always
 		-- means a real letter is in transit
@@ -1206,9 +1208,11 @@ function MU.PrepareLetter(to, subject)
 		return
 	end
 	local body = strtrim(ui.body:GetText() or "")
-	if (body ~= "" and body ~= BODY_HINT) or #AttachedList() > 0 then
+	-- SEND leaves the text in the box; that letter is already gone
+	local typed = body ~= "" and body ~= BODY_HINT and body ~= ui._sentBody
+	if typed or #AttachedList() > 0 then
 		GM.Print(GM.CC("warn") ..
-			"empty your current letter first — then click MAIL again|r")
+			"send or CLEAR your current letter first — then click MAIL again|r")
 		ui.frame:Show()
 		return
 	end
