@@ -133,6 +133,11 @@ class StorefrontTermsTests(unittest.TestCase):
                     local b = W.Resolve("i:54321")
                     local r = W.Resolve("r:101")
                     local s = W.Resolve("s:501")
+                    -- Forever GetItemInfo can throw on unresolvable IDs
+                    local orig_link = GM.ItemLink
+                    GM.ItemLink = function() error("bad item id") end
+                    local c = W.Resolve("i:99999")
+                    GM.ItemLink = orig_link
                     return {
                         a_id = a and a.itemID,
                         a_name = a and a.name,
@@ -144,6 +149,9 @@ class StorefrontTermsTests(unittest.TestCase):
                         b_icon = b and b.icon,
                         b_link = b and b.link,
                         b_mats = b and b.mats and #b.mats or 0,
+                        c_id = c and c.itemID,
+                        c_name = c and c.name,
+                        c_link = c and c.link,
                         r_item = r and r.itemID,
                         s_name = s and s.name,
                         zero = W.Resolve("i:0") == nil,
@@ -164,6 +172,9 @@ class StorefrontTermsTests(unittest.TestCase):
                 self.assertEqual(res["b_name"], "Linen Cloth")
                 self.assertEqual(res["b_icon"], 132889)
                 self.assertEqual(res["b_mats"], 0)
+                self.assertEqual(res["c_id"], 99999)
+                self.assertEqual(res["c_name"], "item 99999")
+                self.assertIsNone(res["c_link"])
                 self.assertEqual(res["r_item"], 12345)
                 self.assertEqual(res["s_name"], "Enchant Weapon - Fiery")
                 self.assertTrue(res["zero"])

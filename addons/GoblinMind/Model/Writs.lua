@@ -243,11 +243,13 @@ function W.Resolve(ref)
 	if kind == "i" then
 		-- item offer: opportunistic recipe join feeds Suggest's
 		-- mats floor; the record stands without one
+		local ok, link
+		if GM.ItemLink then ok, link = pcall(GM.ItemLink, id) end
 		local rec = {
 			itemID = id,
 			name = GM.ItemNameOr and GM.ItemNameOr(id) or nil,
 			icon = GM.ItemIcon and GM.ItemIcon(id) or nil,
-			link = GM.ItemLink and GM.ItemLink(id) or nil,
+			link = ok and link or nil,
 		}
 		for _, r in pairs(GoblinMindCrafting
 				and GoblinMindCrafting.recipes or {}) do
