@@ -575,6 +575,70 @@ class StorefrontSpineTests(unittest.TestCase):
                 """)
                 self.assertEqual(out, ("Base Only Item", 50, 50, 70, ""))
 
+    def test_review_regressions(self):
+        for name, runtime in RUNTIMES:
+            with self.subTest(runtime=name):
+                lua, _ = make_env(runtime)
+                out = lua.execute("""
+                    local u = get_ui()
+                    -- 1. SetItem resets price when switching to another item
+                    GM.OrdersUI.SetItem(101)
+                    local p1 = u.postPrice:GetCopper()
+                    GM.OrdersUI.SetItem(201)
+                    local p2 = u.postPrice:GetCopper()
+                    -- 2. Publish works on additional boards even after shopDirty clears
+                    u.publishBtn:OnClick()
+                    local pub1 = #PUBLISHES
+                    u.publishBtn:OnClick()
+                    local pub2 = #PUBLISHES
+                    -- 3. Draft Enter-commit does not pollute W.Terms after CLEAR
+                    local copperRow
+                    for _, r in ipairs(u.rows) do
+                        if r:IsShown() and r.item:IsShown() and r.item:GetText() == "Copper Ore" then
+                            copperRow = r; break
+                        end
+                    end
+                    copperRow.intent:OnClick() -- off -> buy draft
+                    u.det[1].qty:SetText("99")
+                    u.det[1].qty:OnEnterPressed()
+                    u.det[1].b[2]:OnClick() -- CLEAR
+                    local leakedQty = GM.Writs.Terms("i:201").qty
+                    -- 4. Explicit Base Group item (401) is still searchable in CATALOGUE MATCHES
+                    GM.Groups.GroupForItem = function(id)
+                        if id == 401 then return "Base Group" end
+                        return nil
+                    end
+                    u.filter:SetText("#401")
+                    local baseFound = false
+                    for _, r in ipairs(u.rows) do
+                        if r:IsShown() and r.item:IsShown() and r.item:GetText() == "Base Only Item" then
+                            baseFound = true
+                        end
+                    end
+                    -- 6. Folding OPEN during search does not leak OPEN items into CATALOGUE MATCHES
+                    u.filter:SetText("ungrouped want")
+                    u.collapseBtn:OnClick()
+                    local catLeaked = false
+                    for _, r in ipairs(u.rows) do
+                        if r:IsShown() and r.sec:IsShown() and r.sec:GetText() == "CATALOGUE MATCHES (ungrouped)" then
+                            catLeaked = true
+                        end
+                    end
+                    u.filterClear:OnClick()
+                    -- 7. Clicking an expanded item name closes its drawer
+                    local firstItem
+                    for _, r in ipairs(u.rows) do
+                        if r:IsShown() and r.item:IsShown() then firstItem = r; break end
+                    end
+                    firstItem.nameBtn:OnClick()
+                    local openAfter1 = u.open
+                    firstItem.nameBtn:OnClick()
+                    local openAfter2 = u.open
+                    return p1, p2, pub1, pub2, leakedQty, baseFound, catLeaked,
+                           openAfter1 ~= nil, openAfter2 == nil
+                """)
+                self.assertEqual(out, (5101, 5201, 1, 2, None, True, False, True, True))
+
 
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0], "-v"])
