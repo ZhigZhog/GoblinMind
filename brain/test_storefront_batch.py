@@ -287,6 +287,12 @@ m.GetChecked = function(s) return s._checked end
 MailFrame = { IsShown = function() return true end }
 GetSendMailItem = function(i) if i == 1 then return attached end end
 GM.MailUI = nil
+press = {}
+local Btn = GM.Widgets.Btn
+GM.Widgets.Btn = function(p, w, label, fn, ...)
+    press[label] = fn
+    return Btn(p, w, label, fn, ...)
+end
 GM.MailCount = function() return 0 end
 GM.FullName = function(n) return n end
 GM.Options = GM.Options or { Register = function() end }
@@ -330,7 +336,9 @@ class GoodsRowTests(unittest.TestCase):
                     local m = ui_state(open)
                     local to, subject = m.to:GetText(), m.subject:GetText()
                     m.body:SetText("half a letter")
+                    m.page = "inbox"
                     open("Other", "Ore")
+                    assert(m.page == "send", "refusal hides the letter")
                     local kept, body = m.to:GetText(), m.body:GetText()
                     m.body:SetText(""); attached = "Ore"
                     open("Other", "Ore")
@@ -342,11 +350,15 @@ class GoodsRowTests(unittest.TestCase):
                     GM.Ops.SendMail = function() return true end
                     GM.MailUI.Send()
                     open("Third", "Herb")
-                    return to, subject, kept, body, held, free, m.to:GetText()
+                    local unconfirmed = m.body:GetText()
+                    press.CLEAR()
+                    open("Third", "Herb")
+                    return to, subject, kept, body, held, free, unconfirmed,
+                        m.to:GetText()
                 end)()}""").values())
                 self.assertEqual(r, ["Seller Mage", "Goods", "Seller Mage",
                                      "half a letter", "Seller Mage", "Other",
-                                     "Third"])
+                                     "sent letter", "Third"])
 
 
 class RetirementTests(unittest.TestCase):

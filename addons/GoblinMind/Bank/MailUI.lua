@@ -784,7 +784,6 @@ function MU.Send()
 		cod = isCod and copper > 0 and copper or nil,
 		money = not isCod and copper > 0 and copper or nil })
 	if ok then
-		ui._sentBody = body
 		-- a composed writ shipment: the letter going out IS the
 		-- ship event — advance the order so 'shipped' always
 		-- means a real letter is in transit
@@ -1207,13 +1206,14 @@ function MU.PrepareLetter(to, subject)
 			"open a mailbox first — then click MAIL again|r")
 		return
 	end
+	ui.page = "send"
 	local body = strtrim(ui.body:GetText() or "")
-	-- SEND leaves the text in the box; that letter is already gone
-	local typed = body ~= "" and body ~= BODY_HINT and body ~= ui._sentBody
-	if typed or #AttachedList() > 0 then
+	-- text left by SEND counts too: the server can still reject that letter
+	if (body ~= "" and body ~= BODY_HINT) or #AttachedList() > 0 then
 		GM.Print(GM.CC("warn") ..
-			"send or CLEAR your current letter first — then click MAIL again|r")
+			"a letter is still on screen — press CLEAR, then MAIL again|r")
 		ui.frame:Show()
+		MU.Refresh()
 		return
 	end
 	pcall(ClearSendMail)
@@ -1221,10 +1221,6 @@ function MU.PrepareLetter(to, subject)
 		GM.Banking.ClearMailDraft()
 	end
 	ui._shipWrit = nil
-	ui.page = "send"
-	if ui.pageTabs and ui.pageTabs.set then
-		ui.pageTabs.set("send")
-	end
 	ui.to:SetText((GM.FullName and GM.FullName(to)) or to)
 	ui.subject:SetText(subject)
 	ui.body:SetText("")
