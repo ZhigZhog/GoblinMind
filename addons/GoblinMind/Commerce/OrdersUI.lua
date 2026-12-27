@@ -961,7 +961,7 @@ local function SpineDisp(vm)
 			disp[#disp + 1] = { cod = hit }
 		end
 	end
-	local function emitSec(key, label, items, depth, batchable, summary, groupMatch)
+	local function emitSec(key, label, items, depth, batchable, summary, groupMatch, extraN)
 		local vis, seenIt = {}, {}
 		for _, id in ipairs(items) do
 			id = GM.ItemKey(id)
@@ -970,9 +970,10 @@ local function SpineDisp(vm)
 				vis[#vis + 1] = id
 			end
 		end
-		if filter ~= "" and #vis == 0 and not groupMatch then return end
+		local total = #vis + (extraN or 0)
+		if filter ~= "" and total == 0 and not groupMatch then return end
 		secKeys[#secKeys + 1] = key
-		disp[#disp + 1] = { sec = key, label = label, n = #vis,
+		disp[#disp + 1] = { sec = key, label = label, n = total,
 			depth = depth or 0, batchable = batchable,
 			summary = summary or GroupSummary(vis, vm) }
 		if ui.fold[key] then return end
@@ -1011,6 +1012,13 @@ local function SpineDisp(vm)
 		if id then openAdd(id) end
 	end
 	if #open > 0 or #vm.ucods > 0 then
+		local ucodVis = {}
+		for _, hit in ipairs(vm.ucods) do
+			if filter == "" or matchName(hit.sender)
+					or matchName(hit.subject) then
+				ucodVis[#ucodVis + 1] = hit
+			end
+		end
 		local openWants, openCods = 0, #vm.ucods
 		for _, id in ipairs(open) do
 			openWants = openWants + #(vm.wantsByItem[id] or {})
@@ -1026,13 +1034,10 @@ local function SpineDisp(vm)
 		end
 		if #sumParts == 0 then sumParts[1] = tostring(#open) end
 		emitSec("open", "OPEN", open, 0, false,
-			table.concat(sumParts, " · "))
+			table.concat(sumParts, " · "), nil, #ucodVis)
 		if not ui.fold.open then
-			for _, hit in ipairs(vm.ucods) do
-				if filter == "" or matchName(hit.sender)
-						or matchName(hit.subject) then
-					disp[#disp + 1] = { cod = hit }
-				end
+			for _, hit in ipairs(ucodVis) do
+				disp[#disp + 1] = { cod = hit }
 			end
 		end
 	end
@@ -1421,6 +1426,7 @@ local function WantRow(r, e, vm)
 	end)
 	r.claim.text:SetText(mine and "CANCEL" or "CLAIM")
 	r.claim:SetWidth(52)
+	r.claim.text:SetWidth(44)
 	r.claim:SetShown(o._pendOp ~= "cancel")
 	r.claim:SetAction(function()
 		if mine then
@@ -2044,6 +2050,8 @@ local function BatchRow(r, e, vm)
 	r.qty:ClearAllPoints(); r.qty:SetPoint("TOPLEFT", 28, -6); r.qty:Show()
 	r.ttl:ClearAllPoints(); r.ttl:SetPoint("LEFT", r.qty, "RIGHT", 6, 0); r.ttl:Show()
 	r.price:Hide(); r.mats:Hide(); r.note:Hide(); r.sug:Hide(); r.meta:Hide()
+	GM.Widgets.BindCommit(r.qty, function(s) s:ClearFocus() end)
+	GM.Widgets.BindCommit(r.ttl, function(s) s:ClearFocus() end)
 	local function shared()
 		return math.max(1, math.floor(tonumber(r.qty:GetText()) or 1)),
 			(tonumber(r.ttl:GetText()) or 24) * 3600
@@ -2240,6 +2248,7 @@ local function MeshSearchPaint()
 			r.status:Show()
 			r.claim.text:SetText("CLAIM")
 			r.claim:SetWidth(52)
+			r.claim.text:SetWidth(44)
 			r.claim:Show()
 			r.claim:SetAction(function()
 				OR.Claim(e.board, e.oid, ClaimUnits())
