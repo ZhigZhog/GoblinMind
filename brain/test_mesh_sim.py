@@ -260,7 +260,7 @@ class Client:
                         'offers': [
                             {k: offers[j][k] for k in
                              ('ref', 'name', 'prof', 'itemID', 'kind',
-                              'price', 'mats', 'note', 'numMade')
+                              'price', 'mats', 'note', 'numMade', 'qty')
                              if offers[j][k] is not None}
                             for j in range(1, len(offers) + 1)]
                         if offers else []})
@@ -1514,9 +1514,11 @@ def s35_roster_stream(w):
     r = w.client('Relay', tracker='b', boards=['gob'])
     # Relay owns a shop on 'gob'
     r.db().shopOffers = ltab(r,
-        [{'ref': 'k:1', 'name': 'Lockpick', 'prof': 'Rogue'}])
+        [{'ref': 'k:1', 'name': 'Lockpick', 'prof': 'Rogue',
+          'kind': 'service'}])
     r.db().shopTerms = ltab(r, {'k:1': {'on': True}})
     r.fire_login(); w.pump()
+    r.W().SetIntent('i:201', 'sell', ltab(r, {'price': 500, 'qty': 20}))
     r.W().Publish('gob')
     w.watcher(r); r.reload()
     conn = w.db()
@@ -1530,9 +1532,14 @@ def s35_roster_stream(w):
     rs = x.rosters('gob')
     check('y-stream roster landed on remote client', len(rs) == 1
           and rs[0]['uuid'] == r.state().get('install_uuid'), rs)
-    check('streamed roster carries the offer',
-          rs and any(o.get('ref') == 'k:1' for o in rs[0]['offers']),
-          rs)
+    by_ref = {o.get('ref'): o for o in (rs[0]['offers'] if rs else [])}
+    check('streamed roster carries service offer kind',
+          'k:1' in by_ref and by_ref['k:1'].get('kind') == 'service'
+          and by_ref['k:1'].get('qty') is None, by_ref)
+    check('streamed roster carries goods offer kind and qty',
+          'i:201' in by_ref and by_ref['i:201'].get('kind') == 'goods'
+          and by_ref['i:201'].get('qty') == 20
+          and by_ref['i:201'].get('price') == 500, by_ref)
     check('streamed roster carries toon names',
           rs and 'Relay' in rs[0]['chars'], rs)
 

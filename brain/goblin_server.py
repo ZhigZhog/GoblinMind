@@ -244,9 +244,10 @@ def init_db():
     # A crafter's published shop — one row per (board, install),
     # replaced wholesale on each publish. chars = json toon list so a
     # customer can mail the right name; offers = json [{ref, name,
-    # prof, itemID?, kind, price?, mats?, note?, numMade?}]. kind is
-    # 'craft' (makes an item) or 'service' (enchant/lockpick — the
-    # work is the item-less transaction classic players yell about).
+    # prof, itemID?, kind, price?, mats?, note?, numMade?, qty?}]. kind
+    # is 'craft' (makes an item), 'service' (enchant/lockpick — the
+    # work is the item-less transaction classic players yell about), or
+    # 'goods' (finished stock advertised for direct whisper/mail).
     conn.execute('''CREATE TABLE IF NOT EXISTS rosters(
         board TEXT, install_id INTEGER, uuid TEXT,
         chars TEXT DEFAULT '[]', offers TEXT DEFAULT '[]',
@@ -649,6 +650,7 @@ WRIT_TTL_DEF = 259200          # 72h — requests stay while parties sleep
 WRIT_TTL_MAX = 7 * 86400
 MATS_KINDS = ('buyer', 'crafter', 'prepaid')
 DELIVER_KINDS = ('cod', 'mail', 'trade')
+OFFER_KINDS = ('craft', 'service', 'goods')
 
 
 def _pool_refresh(conn, oid):
@@ -1642,7 +1644,7 @@ def _clean_offers(raw):
             'ref': str(o.get('ref') or '')[:40],
             'name': str(o['name'])[:72],
             'prof': str(o.get('prof') or '')[:24],
-            'kind': 'service' if o.get('kind') == 'service' else 'craft',
+            'kind': o['kind'] if o.get('kind') in OFFER_KINDS else 'craft',
             'price': min(max(int(price), 0), MAX_PRICE)
                      if isinstance(price, (int, float)) else None,
             'mats': str(o.get('mats'))[:12]
@@ -1661,6 +1663,12 @@ def _clean_offers(raw):
             row['numMade'] = max(1, min(int(o.get('numMade') or 1), 60))
         except (TypeError, ValueError):
             pass
+        qty = o.get('qty')
+        if (isinstance(qty, (int, float)) and not isinstance(qty, bool)
+                and math.isfinite(qty)):
+            q = int(qty)
+            if q >= 1:
+                row['qty'] = min(q, WRIT_MAX_QTY)
         out.append(row)
     return out
 
