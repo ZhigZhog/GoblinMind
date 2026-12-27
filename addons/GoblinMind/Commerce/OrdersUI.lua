@@ -935,13 +935,18 @@ local function SpineDisp(vm)
 		for _, id in ipairs(vis) do emitItem(id) end
 	end
 
-	-- 1. OPEN (Pinned Pseudo-Group #1): ungrouped items with live wants,
+	-- 1. OPEN (Pinned Pseudo-Group #1): ungrouped items (incl. explicit
+	-- Base Group members, since Base Group never renders) with live wants,
 	-- active claims, inbound CODs, standing intents, or active drafts
+	local function userGroup(id)
+		local g = GM.Groups.GroupForItem and GM.Groups.GroupForItem(id)
+		if g and g ~= "Base Group" then return g end
+		return nil
+	end
 	local open, seen = {}, {}
 	local function openAdd(id)
 		id = id and GM.ItemKey(id)
-		if id and not seen[id]
-			and not (GM.Groups.GroupForItem and GM.Groups.GroupForItem(id)) then
+		if id and not seen[id] and not userGroup(id) then
 			seen[id] = true
 			open[#open + 1] = id
 		end
@@ -1056,8 +1061,7 @@ local function SpineDisp(vm)
 		local hits, matched = {}, 0
 		for _, e in ipairs(idx) do
 			local id = e.id
-			if not emitted[id]
-				and not (GM.Groups.GroupForItem and GM.Groups.GroupForItem(id)) then
+			if not emitted[id] and not userGroup(id) then
 				local ok = (e.lname ~= "" and e.lname:find(filter, 1, true))
 					or (filterNum and tostring(id):find(filterNum, 1, true))
 				if ok then
