@@ -239,11 +239,16 @@ end
 function W.Resolve(ref)
 	local kind, id = tostring(ref or ""):match("^(%l+):(%d+)$")
 	id = tonumber(id)
+	if not id or id <= 0 then return nil end
 	if kind == "i" then
 		-- item offer: opportunistic recipe join feeds Suggest's
 		-- mats floor; the record stands without one
-		local rec = { itemID = id,
-			name = GM.ItemNameOr and GM.ItemNameOr(id) }
+		local rec = {
+			itemID = id,
+			name = GM.ItemNameOr and GM.ItemNameOr(id) or nil,
+			icon = GM.ItemIcon and GM.ItemIcon(id) or nil,
+			link = GM.ItemLink and GM.ItemLink(id) or nil,
+		}
 		for _, r in pairs(GoblinMindCrafting
 				and GoblinMindCrafting.recipes or {}) do
 			if r.itemID == id and r.mats then
@@ -252,9 +257,7 @@ function W.Resolve(ref)
 			end
 		end
 		return rec
-	end
-	if not id then return nil end
-	if kind == "r" then
+	elseif kind == "r" then
 		return GoblinMindCrafting
 			and GoblinMindCrafting.recipes
 			and GoblinMindCrafting.recipes[id]
@@ -2391,42 +2394,83 @@ end)
 
 -- one-shot v2 migration (D12): r:<recipe> terms become i:<itemID>
 -- craft intents when the recipe resolves; s:<service> and custom
--- shopOffers terms keep their ref with intent=craft (on=true -> craft).
--- The legacy t.on sweep runs even when shopTermsV2 is already set so
--- custom prefix:num refs skipped by an earlier migration still convert.
+-- shopOffers terms keep their ref with intent=craft (on=true -> craft);
+-- junk and unresolvable refs drop silently. Stamped with shopTermsV2
+-- so the migration runs once and is idempotent.
 function W.MigrateShopTerms()
 	local st = GM.db and GM.db.shopTerms
 	if not st then return end
-	if not GM.db.shopTermsV2 then
-		GM.db.shopTermsV2 = true
-		for ref, t in pairs(st) do
-			local kind, id = tostring(ref):match("^(%l+):(%d+)$")
-			if kind == "r" then
-				local r = GoblinMindCrafting
-					and GoblinMindCrafting.recipes
-					and GoblinMindCrafting.recipes[tonumber(id)]
-				if r and r.itemID and t.on then
-					local nref = "i:" .. r.itemID
-					local nt = st[nref] or {}
-					nt.intent = nt.intent or "craft"
-					nt.price = nt.price or t.price
-					nt.mats = nt.mats or t.mats
-					nt.note = nt.note or t.note
-					nt.toon = nt.toon or t.toon or r.toon
-					st[nref] = nt
-					GM.db.shopDirty = true
-				end
-				st[ref] = nil
-			end
-		end
+	local custom = {}
+	for _, e in ipairs(GM.db.shopOffers or {}) do
+		if type(e) == "table" and e.ref then custom[e.ref] = true end
 	end
-	for _, t in pairs(st) do
-		if type(t) == "table" and t.on ~= nil then
+	local function convertOn(t)
+		if t.on ~= nil then
 			if t.intent == nil and t.on then
 				t.intent = "craft"
 				GM.db.shopDirty = true
 			end
 			t.on = nil
+		end
+	end
+	if not GM.db.shopTermsV2 then
+		GM.db.shopTermsV2 = true
+		local keys = {}
+		for ref in pairs(st) do keys[#keys + 1] = ref end
+		table.sort(keys, function(a, b)
+			return tostring(a) < tostring(b)
+		end)
+		local migrated = {}
+		for _, ref in ipairs(keys) do
+			local t = st[ref]
+			if type(t) ~= "table" then
+				st[ref] = nil
+			else
+				local kind, id = tostring(ref):match("^(%l+):(%d+)$")
+				id = tonumber(id)
+				if kind == "r" and id and id > 0 then
+					local r = GoblinMindCrafting
+						and GoblinMindCrafting.recipes
+						and GoblinMindCrafting.recipes[id]
+					if r and r.itemID and r.itemID > 0
+						and (t.on or t.intent == "craft") then
+						migrated[#migrated + 1] = {
+							ref = "i:" .. r.itemID, t = t,
+							toon = r.toon,
+						}
+					end
+					st[ref] = nil
+				elseif kind == "i" and id and id > 0 then
+					convertOn(t)
+				elseif kind == "s" and id and id > 0
+					and ((GoblinMindCrafting
+						and GoblinMindCrafting.services
+						and GoblinMindCrafting.services[id])
+						or custom[ref]) then
+					convertOn(t)
+				elseif custom[ref] then
+					convertOn(t)
+				else
+					st[ref] = nil
+				end
+			end
+		end
+		for _, m in ipairs(migrated) do
+			local nt = type(st[m.ref]) == "table" and st[m.ref] or {}
+			nt.intent = nt.intent or "craft"
+			nt.price = nt.price or m.t.price
+			nt.mats = nt.mats or m.t.mats
+			nt.note = nt.note or m.t.note
+			nt.toon = nt.toon or m.t.toon or m.toon
+			nt.on = nil
+			st[m.ref] = nt
+			GM.db.shopDirty = true
+		end
+		return
+	end
+	for ref, t in pairs(st) do
+		if custom[ref] and type(t) == "table" then
+			convertOn(t)
 		end
 	end
 end
