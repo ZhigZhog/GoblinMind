@@ -1569,22 +1569,28 @@ local function DetRow(r, e, vm)
 	r.note:Show()
 	GM.Widgets.BindCommit(r.qty, function(s)
 		local v = tonumber(s:GetText())
-		W.SetTerms(ref, "qty", v and v > 0 and math.floor(v) or nil)
+		if not draft then
+			W.SetTerms(ref, "qty", v and v > 0 and math.floor(v) or nil)
+		end
 		s:ClearFocus()
 	end)
 	GM.Widgets.BindCommit(r.ttl, function(s)
 		local v = tonumber(s:GetText())
-		W.SetTerms(ref, "ttl", v and v > 0 and v or nil)
+		if not draft then
+			W.SetTerms(ref, "ttl", v and v > 0 and v or nil)
+		end
 		s:ClearFocus()
 	end)
-	if r.price._ref ~= ref then
-		r.price._ref = ref
+	if r.price._ref ~= key then
+		r.price._ref = key
 		for _, ge in ipairs({ r.price.g, r.price.s, r.price.c }) do
 			if ge then
 				GM.Widgets.BindCommit(ge, function()
-					local cp = r.price.GetCopper and r.price:GetCopper()
-					W.SetTerms(ref, "price", cp)
-					dirtyIfListed()
+					if not draft then
+						local cp = r.price.GetCopper and r.price:GetCopper()
+						W.SetTerms(ref, "price", cp)
+						dirtyIfListed()
+					end
 					ge:ClearFocus()
 				end)
 			end
@@ -1601,9 +1607,11 @@ local function DetRow(r, e, vm)
 		dirtyIfListed()
 	end)
 	GM.Widgets.BindCommit(r.note, function(s)
-		local v = s:GetText()
-		W.SetTerms(ref, "note", v ~= "" and v or nil)
-		dirtyIfListed()
+		if not draft then
+			local v = s:GetText()
+			W.SetTerms(ref, "note", v ~= "" and v or nil)
+			dirtyIfListed()
+		end
 		s:ClearFocus()
 	end)
 	r.sug:Show()
@@ -1671,6 +1679,7 @@ local function DetRow(r, e, vm)
 		end)
 		DetBtn(r, 2, "CLEAR", "textDim", function()
 			ui.draft[ref] = nil
+			r._ref = nil
 			ui.postMsg:SetText("draft cleared")
 			OU.Refresh()
 		end)
