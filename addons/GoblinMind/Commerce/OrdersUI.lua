@@ -581,10 +581,6 @@ function OU.Publish()
 		ui.postMsg:SetText("no board — join one first (/goblin board <name>)")
 		return
 	end
-	if not W.ShopDirty() then
-		ui.postMsg:SetText("roster already live — no unpublished changes")
-		return
-	end
 	local rid = W.Publish(ui.board)
 	ui.postMsg:SetText(rid and ("publish staged " .. rid
 		.. " — live on mesh + next flush") or "publish failed")
