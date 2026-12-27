@@ -4,9 +4,7 @@ local _, GM = ...
 -- OrdersUI owns the window + tab strip; this file fills the two
 -- non-order tabs:
 --   SHOPS   — the open-shop browser: flat offer market across every
---             roster on the board, per-crafter drill, and the MY
---             SHOP curation pane (opt-in offers, price/mats/note
---             terms, PUBLISH to the board).
+--             roster on the board and per-crafter drill.
 --   MY WRITS — inbox/outbox of live writs plus the local mail
 --             channel, with a state×role action column that mirrors
 --             the server's verb gates.

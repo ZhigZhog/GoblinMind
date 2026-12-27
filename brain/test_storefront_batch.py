@@ -167,18 +167,61 @@ class BatchTests(unittest.TestCase):
 
     def test_switching_board_drops_the_armed_confirm(self):
         for lua in self.each():
-            row, n = lua.execute("""
-                GoblinMindDB.backend.boards = { "main", "alt" }
-                GoblinMindDB.boards.alt = { t = time() - 5, orders = {} }
-                GM.OrdersUI.Refresh()
-                local d = open_batch("Mining")
-                button(d, "ALL BUY"):OnClick()
-                get_ui().board = "alt"
-                GM.OrdersUI.Refresh()
-                return labels(d), queued()
-            """)
-            self.assertTrue(row.startswith("ALL BUY"))
-            self.assertEqual(n, 0)
+            out = list(lua.execute("""
+                return {(function()
+                    local function board_btn(name)
+                        for _, b in ipairs(get_ui().boardBtns or {}) do
+                            if b:IsShown() and b.text:GetText() == name then
+                                return b
+                            end
+                        end
+                    end
+                    local function sec_row(name)
+                        for _, r in ipairs(get_ui().rows) do
+                            if r:IsShown() and r.sec:IsShown()
+                                    and r.sec:GetText() == name then
+                                return r
+                            end
+                        end
+                    end
+                    GoblinMindDB.backend.boards = { "main", "alt" }
+                    GoblinMindDB.boards.alt = { t = time() - 5, orders = {} }
+                    GM.OrdersUI.Refresh()
+                    local d = open_batch("Mining")
+                    button(d, "ALL BUY"):OnClick()
+                    -- Switch main -> alt -> main via board buttons: arm must stay cleared
+                    board_btn("alt"):OnClick()
+                    local on_alt = labels(d)
+                    local arm_on_alt = get_ui().arm == nil
+                    board_btn("main"):OnClick()
+                    local back_main = labels(d)
+                    local arm_back = get_ui().arm == nil
+                    -- Fold and unfold the group: arm must stay cleared
+                    button(d, "ALL BUY"):OnClick()
+                    sec_row("Mining").fold:OnClick()
+                    local arm_folded = get_ui().arm == nil
+                    sec_row("Mining").fold:OnClick()
+                    local after_unfold = labels(d)
+                    -- Collapse all and expand: arm must stay cleared
+                    button(d, "ALL BUY"):OnClick()
+                    get_ui().collapseBtn:OnClick()
+                    local arm_collapsed = get_ui().arm == nil
+                    get_ui().collapseBtn:OnClick()
+                    local after_expand = labels(d)
+                    return on_alt, arm_on_alt, back_main, arm_back,
+                           arm_folded, after_unfold, arm_collapsed,
+                           after_expand, queued()
+                end)()}
+            """).values())
+            self.assertTrue(out[0].startswith("ALL BUY"))
+            self.assertTrue(out[1])
+            self.assertTrue(out[2].startswith("ALL BUY"))
+            self.assertTrue(out[3])
+            self.assertTrue(out[4])
+            self.assertTrue(out[5].startswith("ALL BUY"))
+            self.assertTrue(out[6])
+            self.assertTrue(out[7].startswith("ALL BUY"))
+            self.assertEqual(out[8], 0)
 
     def test_standing_batch_stages_until_publish_then_clears(self):
         for lua in self.each():

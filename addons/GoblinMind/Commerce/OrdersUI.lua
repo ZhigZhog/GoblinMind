@@ -288,6 +288,7 @@ local function Build()
 		for _, k in ipairs(ui.secKeys or {}) do
 			ui.fold[k] = anyOpen or nil
 		end
+		if anyOpen then ui.arm = nil end
 		ui.scroll = 0
 		OU.Refresh()
 	end)
@@ -1281,6 +1282,9 @@ local function SecRow(r, e)
 	local indent = (e.depth or 0) * 14
 	local toggle = function()
 		ui.fold[e.sec] = not ui.fold[e.sec] or nil
+		if ui.fold[e.sec] and ui.arm and ui.arm.key == e.sec then
+			ui.arm = nil
+		end
 		OU.Refresh()
 	end
 	r.fold:ClearAllPoints()
@@ -2179,7 +2183,10 @@ local function BatchRow(r, e, vm)
 	local qty = batchQty()
 	local ttl = math.max(1, tonumber(bt.ttl) or 24) * 3600
 	local arm = ui.arm
-	if arm and (arm.key ~= key or arm.board ~= ui.board) then arm = nil end
+	if arm and (arm.key ~= key or arm.board ~= ui.board) then
+		if arm.board ~= ui.board then ui.arm = nil end
+		arm = nil
+	end
 	local plan = BatchPlan(e.secItems, qty, vm, arm ~= nil)
 	local n = #plan.posts
 	if arm and n == 0 then arm, ui.arm = nil, nil end
@@ -2513,7 +2520,7 @@ function OU.Refresh(vm)
 		end
 		local bn = b
 		btn:SetAction(function()
-			ui.board = bn; ui.scroll = 0; OU.Refresh()
+			ui.board = bn; ui.arm = nil; ui.scroll = 0; OU.Refresh()
 		end)
 		ui.boardBtns[i] = btn
 	end
