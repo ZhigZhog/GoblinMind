@@ -1552,7 +1552,7 @@ local function DetRow(r, e, vm)
 	local int = live and ((live.mats == "prepaid") and "prepaid" or "buy")
 		or draft or (W.Intent and W.Intent(ref)) or "off"
 	r.rail:SetColorTexture(GM.RGB(INT_COL[int] or "outlineVar"))
-	local key = (live and live.id or ref) .. "|" .. (draft or "")
+	local key = (live and live.id or ref) .. "|" .. (draft and "draft" or "")
 	if r._ref ~= key then
 		r._ref = key
 		local q = live and live.qtyTotal or t.qty or 1

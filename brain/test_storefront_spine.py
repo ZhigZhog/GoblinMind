@@ -601,6 +601,8 @@ class StorefrontSpineTests(unittest.TestCase):
                     copperRow.intent:OnClick() -- off -> buy draft
                     u.det[1].qty:SetText("99")
                     u.det[1].qty:OnEnterPressed()
+                    copperRow.intent:OnClick() -- buy -> prepaid draft preserves edited qty
+                    local keptQty = u.det[1].qty:GetText()
                     u.det[1].b[2]:OnClick() -- CLEAR
                     local leakedQty = GM.Writs.Terms("i:201").qty
                     -- 4. Explicit Base Group item (401) is still searchable in CATALOGUE MATCHES
@@ -634,10 +636,10 @@ class StorefrontSpineTests(unittest.TestCase):
                     local openAfter1 = u.open
                     firstItem.nameBtn:OnClick()
                     local openAfter2 = u.open
-                    return p1, p2, pub1, pub2, leakedQty, baseFound, catLeaked,
+                    return p1, p2, pub1, pub2, keptQty, leakedQty, baseFound, catLeaked,
                            openAfter1 ~= nil, openAfter2 == nil
                 """)
-                self.assertEqual(out, (5101, 5201, 1, 2, None, True, False, True, True))
+                self.assertEqual(out, (5101, 5201, 1, 2, "99", None, True, False, True, True))
 
 
 if __name__ == "__main__":
