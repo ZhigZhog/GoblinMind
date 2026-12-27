@@ -18,6 +18,7 @@ local BROWSE_MAX = 600
 local CATALOGUE_CAP = 50
 local DET_MAX = 3      -- tall detail/batch frames
 local DET_H = 58
+local DET_OFF_H = 34
 local SEC_H = 22
 local ROW_H = 20
 local SUB_H = 20
@@ -49,6 +50,11 @@ local INT_COL = { off = "textDim", buy = "secondary",
 	prepaid = "accent", craft = "pos", sell = "warn" }
 
 local function ItemRef(id) return "i:" .. GM.ItemKey(id) end
+
+local function CharName()
+	return (GM.OwnName and GM.OwnName())
+		or (UnitName and UnitName("player")) or "?"
+end
 
 local function CleanQuery(raw)
 	local q = (raw or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
@@ -393,8 +399,8 @@ local function Build()
 		r.ctxt:SetJustifyH("LEFT")
 		r.cforce = MkBtn(r, "FORCE", 46, 16)
 		r.cdeny = MkBtn(r, "DENY", 42, 16)
-		r.cacc = MkBtn(r, "ACC", 38, 16)
-		r.cmats = MkBtn(r, "MATS", 42, 16)
+		r.cacc = MkBtn(r, "ACCEPT", 56, 16)
+		r.cmats = MkBtn(r, "MAIL MATS", 74, 16)
 		ui.rows[i] = r
 	end
 	for i = 1, ROWS do ui.MakeRow(i) end
@@ -436,6 +442,10 @@ local function Build()
 		r.hint:SetWidth(236)
 		r.hint:SetWordWrap(false)
 		r.hint:SetJustifyH("LEFT")
+		r.meta = GM.MakeFontString(r, GM.FONT, 9, "textDim")
+		r.meta:SetWordWrap(false)
+		r.meta:SetJustifyH("LEFT")
+		r.meta:Hide()
 		ui.det[i] = r
 	end
 	for i = 1, DET_MAX do ui.MakeDet(i) end
@@ -581,6 +591,7 @@ function OU.Publish()
 		ui.postMsg:SetText("no board — join one first (/goblin board <name>)")
 		return
 	end
+	if ui.tab == "auto" then ui.tab = "orders" end
 	local rid = W.Publish(ui.board)
 	ui.postMsg:SetText(rid and ("publish staged " .. rid
 		.. " — live on mesh + next flush") or "publish failed")
@@ -1312,7 +1323,10 @@ local function PlanBtn(r, itemID, units, right)
 	local on = itemID and OR.FillRecipe and OR.FillRecipe(itemID) ~= nil
 	r.cacc:SetShown(on)
 	if not on then return end
+	r.cacc:SetWidth(46)
+	if r.cacc.text and r.cacc.text.SetWidth then r.cacc.text:SetWidth(38) end
 	r.cacc.text:SetText("PLAN")
+	r.cacc.text:SetTextColor(GM.RGB("accent"))
 	r.cacc:ClearAllPoints()
 	r.cacc:SetPoint("RIGHT", right or -60, 0)
 	r.cacc:SetAction(function()
@@ -1385,13 +1399,41 @@ local function WantRow(r, e, vm)
 	r:Show()
 end
 
+local function SetBtnStyle(b, lbl, col, w)
+	b:SetWidth(w)
+	if b.text and b.text.SetWidth then b.text:SetWidth(w - 8) end
+	b.text:SetText(lbl)
+	b.text:SetTextColor(GM.RGB(col))
+end
+
 local function CommitRow(r, e, vm)
 	local o, c = e.commit[1], e.commit[2]
 	StyleSubRow(r, "accent", "CLAIM", "accent", 12)
-	local flag = c._pendOp and ("· pending " .. c._pendOp)
-		or (c.accepted and "· accepted") or ""
+	local pre = o.mats == "prepaid"
 	local mstat = OR.MatsStatus and OR.MatsStatus(c)
-	if mstat then flag = flag .. " · mats:" .. mstat end
+	local confirmed = c.matsGot or mstat == "arrived"
+	local sent = (mstat == "sent" or mstat == "transit") and not confirmed
+	local flag
+	if pre then
+		if confirmed then
+			flag = "· " .. GM.CC("pos") .. "mats confirmed ✓ · awaiting COD|r"
+			if c._pendOp then flag = flag .. " · pending " .. c._pendOp end
+		elseif sent then
+			flag = "· " .. GM.CC("warn") .. "step 3/3 · mats sent, awaiting receipt|r"
+			if c._pendOp then flag = flag .. " · pending " .. c._pendOp end
+		elseif c.accepted then
+			flag = "· " .. GM.CC("accent") .. "step 2/3 · ship mats at mailbox|r"
+			if c._pendOp then flag = flag .. " · pending " .. c._pendOp end
+		elseif c._pendOp then
+			flag = "· pending " .. c._pendOp
+		else
+			flag = "· step 1/3 · accept to unlock mats"
+		end
+	else
+		flag = c._pendOp and ("· pending " .. c._pendOp)
+			or (c.accepted and "· accepted") or ""
+		if mstat then flag = flag .. " · mats:" .. mstat end
+	end
 	local stat = c.crafterStats or {}
 	local res = (stat.commits_filled or 0) + (stat.commits_forced or 0)
 		+ (stat.commits_expired or 0)
@@ -1416,21 +1458,71 @@ local function CommitRow(r, e, vm)
 	r.ctxt:Show()
 	local mine = o.posterUUID == vm.me and c.state == "active"
 		and not c._pendOp
-	r.cacc:ClearAllPoints()
-	r.cacc:SetPoint("RIGHT", -96, 0)
-	r.cdeny:ClearAllPoints()
-	r.cdeny:SetPoint("RIGHT", -52, 0)
-	r.cforce:ClearAllPoints()
-	r.cforce:SetPoint("RIGHT", -4, 0)
-	r.cmats:ClearAllPoints()
-	r.cmats:SetPoint("RIGHT", -138, 0)
-	r.cacc.text:SetText("ACC")
-	r.cdeny.text:SetText("DENY")
-	r.cacc:SetShown(mine and not c.accepted)
-	r.cdeny:SetShown(mine)
-	r.cforce:SetShown(mine)
-	r.cmats:SetShown(mine and o.mats == "prepaid"
-		and not c.matsGot and c._pendOp ~= "mrecv")
+	local minePreStep2 = pre and o.posterUUID == vm.me and c.state == "active"
+		and c.accepted and not sent and not confirmed
+		and (not c._pendOp or c._pendOp == "accept")
+	r.cacc:Hide(); r.cdeny:Hide(); r.cforce:Hide(); r.cmats:Hide()
+	if pre and (mine or minePreStep2) then
+		if confirmed or sent then
+			SetBtnStyle(r.cforce, "FORCE", "err", 46)
+			r.cforce:ClearAllPoints()
+			r.cforce:SetPoint("RIGHT", -4, 0)
+			r.cforce:Show()
+			r.ctxt:SetWidth(544)
+		elseif c.accepted then
+			if mine then
+				SetBtnStyle(r.cforce, "FORCE", "err", 46)
+				r.cforce:ClearAllPoints()
+				r.cforce:SetPoint("RIGHT", -4, 0)
+				r.cforce:Show()
+				SetBtnStyle(r.cdeny, "DENY", "textDim", 42)
+				r.cdeny:ClearAllPoints()
+				r.cdeny:SetPoint("RIGHT", -54, 0)
+				r.cdeny:Show()
+				SetBtnStyle(r.cmats, "MAIL MATS", "accent", 74)
+				r.cmats:ClearAllPoints()
+				r.cmats:SetPoint("RIGHT", -100, 0)
+				r.cmats:Show()
+				r.ctxt:SetWidth(420)
+			else
+				SetBtnStyle(r.cmats, "MAIL MATS", "accent", 74)
+				r.cmats:ClearAllPoints()
+				r.cmats:SetPoint("RIGHT", -4, 0)
+				r.cmats:Show()
+				r.ctxt:SetWidth(516)
+			end
+		else
+			SetBtnStyle(r.cdeny, "DENY", "textDim", 42)
+			r.cdeny:ClearAllPoints()
+			r.cdeny:SetPoint("RIGHT", -4, 0)
+			r.cdeny:Show()
+			SetBtnStyle(r.cacc, "ACCEPT", "pos", 56)
+			r.cacc:ClearAllPoints()
+			r.cacc:SetPoint("RIGHT", -50, 0)
+			r.cacc:Show()
+			r.ctxt:SetWidth(486)
+		end
+	elseif mine then
+		SetBtnStyle(r.cforce, "FORCE", "err", 46)
+		r.cforce:ClearAllPoints()
+		r.cforce:SetPoint("RIGHT", -4, 0)
+		r.cforce:Show()
+		SetBtnStyle(r.cdeny, "DENY", "textDim", 42)
+		r.cdeny:ClearAllPoints()
+		r.cdeny:SetPoint("RIGHT", -54, 0)
+		r.cdeny:Show()
+		if not c.accepted then
+			SetBtnStyle(r.cacc, "ACCEPT", "pos", 56)
+			r.cacc:ClearAllPoints()
+			r.cacc:SetPoint("RIGHT", -100, 0)
+			r.cacc:Show()
+			r.ctxt:SetWidth(438)
+		else
+			r.ctxt:SetWidth(496)
+		end
+	else
+		r.ctxt:SetWidth(586)
+	end
 	r.cmats:SetAction(function()
 		local ok = OR.MailMats and OR.MailMats(o, c)
 		ui.postMsg:SetText(ok
@@ -1497,11 +1589,11 @@ local function CodRow(r, e, vm)
 		hit.subject or "",
 		hit.order and "" or ("  " .. GM.CC("err") .. "(unmatched)|r")))
 	r.ctxt:Show()
-	r.cacc.text:SetText("PAY")
+	SetBtnStyle(r.cacc, "PAY", "pos", 40)
 	r.cacc:ClearAllPoints()
 	r.cacc:SetPoint("RIGHT", -48, 0)
 	r.cacc:SetShown(hit.order ~= nil)
-	r.cdeny.text:SetText("REJ")
+	SetBtnStyle(r.cdeny, "REJ", "err", 40)
 	r.cdeny:ClearAllPoints()
 	r.cdeny:SetPoint("RIGHT", -4, 0)
 	r.cdeny:SetShown(hit.order ~= nil)
@@ -1534,12 +1626,25 @@ local function PaintRow(r, e, vm, alt)
 end
 
 -- ---- tall detail/batch frames ----
-local function DetBtn(r, j, lbl, key, fn)
+local function DetBtn(r, j, lbl, key, fn, w)
 	local b = r.b[j]
-	b.text:SetText(lbl)
-	b.text:SetTextColor(GM.RGB(key or "text"))
+	SetBtnStyle(b, lbl, key or "text", w or 76)
 	b:SetAction(fn)
 	b:Show()
+	return b
+end
+
+local function MarketRefText(id, ref)
+	local parts = {}
+	local e = id and GM.ItemEntry and GM.ItemEntry(id)
+	local mkt = e and (e.mkt or e.mb or e.p)
+	local sug = W.Suggest and W.Suggest(ref, 1)
+	if not mkt and sug and sug.market then mkt = sug.market end
+	if mkt and mkt > 0 then parts[#parts + 1] = "mkt " .. GoldText(mkt) end
+	if sug and sug.mats and sug.mats > 0 then
+		parts[#parts + 1] = "mats " .. GoldText(sug.mats)
+	end
+	return #parts > 0 and table.concat(parts, " · ") or "no market data"
 end
 
 local function DetRow(r, e, vm)
@@ -1551,8 +1656,18 @@ local function DetRow(r, e, vm)
 	local draft = not live and ui.draft[ref]
 	local int = live and ((live.mats == "prepaid") and "prepaid" or "buy")
 		or draft or (W.Intent and W.Intent(ref)) or "off"
+	local h = (int == "off") and DET_OFF_H or DET_H
+	r:SetHeight(h)
+	r.rail:SetHeight(h)
 	r.rail:SetColorTexture(GM.RGB(INT_COL[int] or "outlineVar"))
-	local key = (live and live.id or ref) .. "|" .. (draft and "draft" or "")
+
+	-- hide all sub-elements before laying out only the active intent's fields
+	r.qty:Hide(); r.price:Hide(); r.ttl:Hide()
+	r.mats:Hide(); r.note:Hide(); r.sug:Hide()
+	r.hint:Hide(); r.meta:Hide()
+	for j = 1, 5 do r.b[j]:Hide() end
+
+	local key = (live and live.id or ref) .. "|" .. (draft and "draft" or int)
 	if r._ref ~= key then
 		r._ref = key
 		local q = live and live.qtyTotal or t.qty or 1
@@ -1566,23 +1681,99 @@ local function DetRow(r, e, vm)
 		r.ttl:SetText(t.ttl and tostring(t.ttl) or "24")
 		r.note:SetText(t.note or "")
 	end
+
+	local function fields()
+		return math.max(1, math.floor(tonumber(r.qty:GetText())
+				or tonumber(t.qty) or 1)),
+			(r.price.GetCopper and r.price:GetCopper())
+				or tonumber(t.price) or 0,
+			(tonumber(r.ttl:GetText()) or tonumber(t.ttl) or 24) * 3600
+	end
+
+	local function updateDraftTotal()
+		local q, p = fields()
+		r.meta:SetText(p > 0 and ("= " .. GoldText(q * p) .. " total") or "= —")
+	end
+
 	local function dirtyIfListed()
 		if W.Intent and W.Intent(ref) then GM.db.shopDirty = true end
 	end
-	r.qty:SetShown(not isSvc)
-	r.ttl:SetShown(not isSvc)
-	r.price:Show()
-	r.note:Show()
+
+	local function stageStanding(kind)
+		ui.draft[ref] = nil
+		local cur = W.Terms and W.Terms(ref) or {}
+		local opts = {}
+		if not cur.price and W.Suggest then
+			local sug = W.Suggest(ref, 1)
+			opts.price = sug and sug.price
+		end
+		W.SetIntent(ref, kind, opts)
+		ui.postMsg:SetText(kind .. " staged — click PUBLISH to go live")
+		OU.Refresh()
+	end
+
+	-- 1. OFF state (34px): quick-pick buttons + market reference
+	if int == "off" then
+		if isSvc then
+			local b1 = DetBtn(r, 1, "CRAFT", "pos", function()
+				stageStanding("craft")
+			end, 62)
+			b1:ClearAllPoints()
+			b1:SetPoint("LEFT", 28, 0)
+			r.meta:SetText(e.svc and e.svc.prof or "Service")
+		else
+			local b1 = DetBtn(r, 1, "BUY", "secondary", function()
+				ui.draft[ref] = "buy"
+				ui.postMsg:SetText("buy draft — review terms and click POST BUY")
+				OU.Refresh()
+			end, 56)
+			b1:ClearAllPoints()
+			b1:SetPoint("LEFT", 28, 0)
+			local b2 = DetBtn(r, 2, "PREPAID", "accent", function()
+				ui.draft[ref] = "prepaid"
+				ui.postMsg:SetText("prepaid draft — review terms and click POST PREPAID")
+				OU.Refresh()
+			end, 74)
+			b2:ClearAllPoints()
+			b2:SetPoint("LEFT", 90, 0)
+			local b3 = DetBtn(r, 3, "CRAFT", "pos", function()
+				stageStanding("craft")
+			end, 62)
+			b3:ClearAllPoints()
+			b3:SetPoint("LEFT", 170, 0)
+			local b4 = DetBtn(r, 4, "SELL", "warn", function()
+				stageStanding("sell")
+			end, 56)
+			b4:ClearAllPoints()
+			b4:SetPoint("LEFT", 238, 0)
+			r.meta:SetText(MarketRefText(id, ref))
+		end
+		r.meta:ClearAllPoints()
+		r.meta:SetPoint("RIGHT", -8, 0)
+		r.meta:SetWidth(360)
+		r.meta:SetJustifyH("RIGHT")
+		r.meta:SetTextColor(GM.RGB("textDim"))
+		r.meta:Show()
+		r:Show()
+		return
+	end
+
+	-- Shared field commit bindings for active intents (never write
+	-- shopTerms during a buy/prepaid draft)
 	GM.Widgets.BindCommit(r.qty, function(s)
 		local v = tonumber(s:GetText())
-		if not draft then
+		if draft then
+			updateDraftTotal()
+		elseif not live then
 			W.SetTerms(ref, "qty", v and v > 0 and math.floor(v) or nil)
+			dirtyIfListed()
+			OU.Refresh()
 		end
 		s:ClearFocus()
 	end)
 	GM.Widgets.BindCommit(r.ttl, function(s)
 		local v = tonumber(s:GetText())
-		if not draft then
+		if not draft and not live then
 			W.SetTerms(ref, "ttl", v and v > 0 and v or nil)
 		end
 		s:ClearFocus()
@@ -1592,17 +1783,19 @@ local function DetRow(r, e, vm)
 		for _, ge in ipairs({ r.price.g, r.price.s, r.price.c }) do
 			if ge then
 				GM.Widgets.BindCommit(ge, function()
-					if not draft then
+					if draft then
+						updateDraftTotal()
+					elseif not live then
 						local cp = r.price.GetCopper and r.price:GetCopper()
 						W.SetTerms(ref, "price", cp)
 						dirtyIfListed()
+						OU.Refresh()
 					end
 					ge:ClearFocus()
 				end)
 			end
 		end
 	end
-	r.mats:SetShown(not live and not draft)
 	r.mats:SetAction(function()
 		local nx = { buyer = "crafter", crafter = "prepaid",
 			prepaid = "buyer" }
@@ -1611,26 +1804,32 @@ local function DetRow(r, e, vm)
 		r.mats.text:SetText("mats:" .. v)
 		W.SetTerms(ref, "mats", v)
 		dirtyIfListed()
+		OU.Refresh()
 	end)
 	GM.Widgets.BindCommit(r.note, function(s)
-		if not draft then
+		if not draft and not live then
 			local v = s:GetText()
 			W.SetTerms(ref, "note", v ~= "" and v or nil)
 			dirtyIfListed()
+			OU.Refresh()
 		end
 		s:ClearFocus()
 	end)
-	r.sug:Show()
 	r.sug:SetAction(function()
-		local n = tonumber(r.qty:GetText()) or tonumber(t.qty) or 1
+		local n = (int == "craft") and 1
+			or (tonumber(r.qty:GetText()) or tonumber(t.qty) or 1)
 		local sug = W.Suggest and W.Suggest(ref, n)
 		if sug and sug.price then
 			if live or draft then
 				local unitP = math.floor(sug.price / math.max(1, n) + 0.5)
 				if r.price.SetCopper then r.price:SetCopper(unitP) end
+				if draft then updateDraftTotal() end
 			else
-				if r.price.SetCopper then r.price:SetCopper(sug.price) end
-				W.SetTerms(ref, "price", sug.price)
+				local pVal = (int == "sell")
+					and math.floor(sug.price / math.max(1, n) + 0.5)
+					or sug.price
+				if r.price.SetCopper then r.price:SetCopper(pVal) end
+				W.SetTerms(ref, "price", pVal)
 				dirtyIfListed()
 			end
 			ui.postMsg:SetText(string.format(
@@ -1643,19 +1842,45 @@ local function DetRow(r, e, vm)
 		end
 		OU.Refresh()
 	end)
-	local function fields()
-		return math.max(1, math.floor(tonumber(r.qty:GetText())
-				or tonumber(t.qty) or 1)),
-			(r.price.GetCopper and r.price:GetCopper())
-				or tonumber(t.price) or 0,
-			(tonumber(r.ttl:GetText()) or tonumber(t.ttl) or 24) * 3600
-	end
-	for j = 1, 5 do r.b[j]:Hide() end
+
+	local pw = (r.price.effW or 116) + 8
+
+	-- 2. BUY / PREPAID (Live order)
 	if live then
-		r.hint:SetText(string.format("order live: %d/%d filled%s",
-			live.qtyFilled or 0, live.qtyTotal or 0,
+		r.qty:SetWidth(44)
+		r.qty:ClearAllPoints(); r.qty:SetPoint("TOPLEFT", 28, -6); r.qty:Show()
+		r.price:ClearAllPoints(); r.price:SetPoint("LEFT", r.qty, "RIGHT", 6, 0); r.price:Show()
+		r.sug:ClearAllPoints(); r.sug:SetPoint("LEFT", r.price, "LEFT", pw, 0); r.sug:Show()
+		local left = (live.expires or 0) - time()
+		local ltxt = left > 0 and string.format("%dh left", math.ceil(left / 3600)) or "expired"
+		r.meta:ClearAllPoints()
+		r.meta:SetPoint("LEFT", r.sug, "RIGHT", 8, 0)
+		r.meta:SetWidth(260)
+		r.meta:SetJustifyH("LEFT")
+		r.meta:SetTextColor(GM.RGB("textDim"))
+		r.meta:SetText(string.format("%d/%d filled · %s%s",
+			live.qtyFilled or 0, live.qtyTotal or 0, ltxt,
 			live._pendOp and (" · pending " .. live._pendOp) or ""))
-		DetBtn(r, 4, "UPDATE", "accent", function()
+		r.meta:Show()
+
+		r.hint:ClearAllPoints()
+		r.hint:SetPoint("BOTTOMLEFT", 28, 8)
+		r.hint:SetWidth(420)
+		local funded = live.backed ~= false
+		local fundTxt = funded and "backed" or "UNDERFUNDED"
+		if live.mats == "prepaid" then fundTxt = fundTxt .. " · prepaid" end
+		r.hint:SetText(fundTxt)
+		r.hint:SetTextColor(GM.RGB(funded and "pos" or "err"))
+		r.hint:Show()
+
+		local bCancel = DetBtn(r, 5, "CANCEL ORDER", "err", function()
+			OR.Cancel(live.board, live.id, nil)
+			OR.ReserveRelease(live.id)
+			ui.postMsg:SetText("cancel staged (flush to apply)")
+			OU.Refresh()
+		end, 98)
+		bCancel:ClearAllPoints(); bCancel:SetPoint("BOTTOMRIGHT", -8, 6)
+		local bUpd = DetBtn(r, 4, "UPDATE", "accent", function()
 			local q, p = fields()
 			q = q ~= live.qtyTotal and q or nil
 			p = p > 0 and p ~= live.pricePerUnit and p or nil
@@ -1666,88 +1891,117 @@ local function DetRow(r, e, vm)
 				ui.postMsg:SetText("terms unchanged")
 			end
 			OU.Refresh()
-		end)
-		DetBtn(r, 5, "CANCEL", "err", function()
-			OR.Cancel(live.board, live.id, nil)
-			OR.ReserveRelease(live.id)
-			ui.postMsg:SetText("cancel staged (flush to apply)")
-			OU.Refresh()
-		end)
+		end, 68)
+		bUpd:ClearAllPoints(); bUpd:SetPoint("RIGHT", bCancel, "LEFT", -6, 0)
+
+	-- 3. BUY / PREPAID (Draft — explicit confirmation before posting)
 	elseif draft then
 		local pre = draft == "prepaid"
-		r.hint:SetText(pre and "mats: I ship prepaid"
-			or "mats: crafter supplies")
-		DetBtn(r, 1, pre and "POST PREPAID" or "POST BUY", "accent", function()
+		r.qty:SetWidth(44)
+		r.qty:ClearAllPoints(); r.qty:SetPoint("TOPLEFT", 28, -6); r.qty:Show()
+		r.price:ClearAllPoints(); r.price:SetPoint("LEFT", r.qty, "RIGHT", 6, 0); r.price:Show()
+		r.ttl:ClearAllPoints(); r.ttl:SetPoint("LEFT", r.price, "LEFT", pw, 0); r.ttl:Show()
+		r.sug:ClearAllPoints(); r.sug:SetPoint("LEFT", r.ttl, "RIGHT", 6, 0); r.sug:Show()
+		r.meta:ClearAllPoints()
+		r.meta:SetPoint("LEFT", r.sug, "RIGHT", 8, 0)
+		r.meta:SetWidth(180)
+		r.meta:SetJustifyH("LEFT")
+		r.meta:SetTextColor(GM.RGB("textDim"))
+		updateDraftTotal()
+		r.meta:Show()
+
+		r.hint:ClearAllPoints()
+		r.hint:SetPoint("BOTTOMLEFT", 28, 8)
+		r.hint:SetWidth(420)
+		r.hint:SetText(pre and "mats: I ship prepaid" or "mats: crafter supplies")
+		r.hint:SetTextColor(GM.RGB(pre and "accent" or "textDim"))
+		r.hint:Show()
+
+		local bPost = DetBtn(r, 1, pre and "POST PREPAID" or "POST BUY", "accent", function()
 			local q, p, tl = fields()
 			local _, m = PostItem(id, pre and "prepaid" or "crafter", q, p, tl)
 			ui.postMsg:SetText(m)
 			OU.Refresh()
-		end)
-		DetBtn(r, 2, "CLEAR", "textDim", function()
+		end, pre and 98 or 84)
+		bPost:ClearAllPoints(); bPost:SetPoint("BOTTOMRIGHT", -8, 6)
+		local bClr = DetBtn(r, 2, "CLEAR", "textDim", function()
 			ui.draft[ref] = nil
 			r._ref = nil
 			ui.postMsg:SetText("draft cleared")
 			OU.Refresh()
-		end)
-	else
-		local stInt = W.Intent and W.Intent(ref)
-		r.hint:SetText(stInt and (stInt .. " staged — click PUBLISH")
-			or "pick an intent")
-		if not isSvc then
-			DetBtn(r, 1, "BUY", "secondary", function()
-				local q, p, tl = fields()
-				local _, m = PostItem(id, "crafter", q, p, tl)
-				ui.postMsg:SetText(m)
-				OU.Refresh()
-			end)
-			DetBtn(r, 2, "PREPAID", "accent", function()
-				local q, p, tl = fields()
-				local _, m = PostItem(id, "prepaid", q, p, tl)
-				ui.postMsg:SetText(m)
-				OU.Refresh()
-			end)
+		end, 56)
+		bClr:ClearAllPoints(); bClr:SetPoint("RIGHT", bPost, "LEFT", -6, 0)
+
+	-- 4. CRAFT (Standing — item or service)
+	elseif int == "craft" then
+		r.price:ClearAllPoints(); r.price:SetPoint("TOPLEFT", 28, -6); r.price:Show()
+		r.mats:ClearAllPoints(); r.mats:SetPoint("LEFT", r.price, "LEFT", pw, 0); r.mats:Show()
+		r.note:SetWidth(180)
+		r.note:ClearAllPoints(); r.note:SetPoint("LEFT", r.mats, "RIGHT", 6, 0); r.note:Show()
+		r.sug:ClearAllPoints(); r.sug:SetPoint("LEFT", r.note, "RIGHT", 6, 0); r.sug:Show()
+
+		local dirty = W.ShopDirty()
+		r.hint:ClearAllPoints()
+		r.hint:SetPoint("BOTTOMLEFT", 28, 8)
+		r.hint:SetWidth(540)
+		if isSvc then
+			r.hint:SetText(dirty and "Service offer · Staged" or "Service offer · Live")
+		else
+			r.hint:SetText(dirty and "Staged · click PUBLISH"
+				or ("Live · toon: " .. (t.toon or CharName())))
 		end
-		DetBtn(r, 3, "CRAFT", "pos", function()
-			local _, p = fields()
-			W.SetIntent(ref, "craft", {
-				price = p > 0 and p or nil,
-				mats = t.mats,
-				note = r.note:GetText() ~= "" and r.note:GetText() or nil })
-			ui.postMsg:SetText("craft staged — click PUBLISH to go live")
+		r.hint:SetTextColor(GM.RGB(dirty and "warn" or "pos"))
+		r.hint:Show()
+
+		local bUn = DetBtn(r, 5, "UNLIST", "textDim", function()
+			W.SetIntent(ref, nil)
+			ui.postMsg:SetText("unlisted — click PUBLISH to push")
 			OU.Refresh()
-		end)
-		if not isSvc then
-			DetBtn(r, 4, "SELL", "warn", function()
-				local q, p = fields()
-				W.SetIntent(ref, "sell", {
-					price = p > 0 and p or nil,
-					qty = q,
-					note = r.note:GetText() ~= "" and r.note:GetText() or nil })
-				ui.postMsg:SetText("sell staged — click PUBLISH to go live")
-				OU.Refresh()
-			end)
-		end
-		if stInt then
-			DetBtn(r, 5, "UNLIST", "textDim", function()
-				W.SetIntent(ref, nil)
-				ui.postMsg:SetText("unlisted — click PUBLISH to push")
-				OU.Refresh()
-			end)
-		end
+		end, 66)
+		bUn:ClearAllPoints(); bUn:SetPoint("BOTTOMRIGHT", -8, 6)
+
+	-- 5. SELL (Standing — goods listing, no writ)
+	elseif int == "sell" then
+		r.price:ClearAllPoints(); r.price:SetPoint("TOPLEFT", 28, -6); r.price:Show()
+		r.qty:SetWidth(48)
+		r.qty:ClearAllPoints(); r.qty:SetPoint("LEFT", r.price, "LEFT", pw, 0); r.qty:Show()
+		r.note:SetWidth(190)
+		r.note:ClearAllPoints(); r.note:SetPoint("LEFT", r.qty, "RIGHT", 6, 0); r.note:Show()
+		r.sug:ClearAllPoints(); r.sug:SetPoint("LEFT", r.note, "RIGHT", 6, 0); r.sug:Show()
+
+		local dirty = W.ShopDirty()
+		r.hint:ClearAllPoints()
+		r.hint:SetPoint("BOTTOMLEFT", 28, 8)
+		r.hint:SetWidth(540)
+		r.hint:SetText("Goods listing (no writ — buyers whisper/mail) · "
+			.. (dirty and "Staged" or "Live"))
+		r.hint:SetTextColor(GM.RGB(dirty and "warn" or "pos"))
+		r.hint:Show()
+
+		local bUn = DetBtn(r, 5, "UNLIST", "textDim", function()
+			W.SetIntent(ref, nil)
+			ui.postMsg:SetText("unlisted — click PUBLISH to push")
+			OU.Refresh()
+		end, 66)
+		bUn:ClearAllPoints(); bUn:SetPoint("BOTTOMRIGHT", -8, 6)
 	end
 	r:Show()
 end
 
 local function BatchRow(r, e, vm)
 	local key = e.batch
+	r:SetHeight(DET_H)
+	r.rail:SetHeight(DET_H)
 	r.rail:SetColorTexture(GM.RGB("accent"))
 	if r._ref ~= key then
 		r._ref = key
 		r.qty:SetText("")
 		r.ttl:SetText("")
 	end
-	r.qty:Show(); r.ttl:Show()
-	r.price:Hide(); r.mats:Hide(); r.note:Hide(); r.sug:Hide()
+	r.qty:SetWidth(44)
+	r.qty:ClearAllPoints(); r.qty:SetPoint("TOPLEFT", 28, -6); r.qty:Show()
+	r.ttl:ClearAllPoints(); r.ttl:SetPoint("LEFT", r.qty, "RIGHT", 6, 0); r.ttl:Show()
+	r.price:Hide(); r.mats:Hide(); r.note:Hide(); r.sug:Hide(); r.meta:Hide()
 	local function shared()
 		return math.max(1, math.floor(tonumber(r.qty:GetText()) or 1)),
 			(tonumber(r.ttl:GetText()) or 24) * 3600
@@ -1756,30 +2010,44 @@ local function BatchRow(r, e, vm)
 		return ui.arm and time() - ui.arm.t < 5
 			and ui.arm.key == key .. "|" .. m
 	end
-	for j = 1, 5 do r.b[j]:Hide() end
+	for j = 1, 5 do
+		r.b[j]:Hide()
+		r.b[j]:ClearAllPoints()
+		r.b[j]:SetPoint("BOTTOMLEFT", 28 + (j - 1) * 82, 6)
+	end
 	DetBtn(r, 1, armed("crafter") and "CONFIRM?" or "ALL BUY",
 		"secondary", function()
 			local q, tl = shared()
 			BatchPost(e, "crafter", q, tl, vm)
-		end)
+		end, 76)
 	DetBtn(r, 2, armed("prepaid") and "CONFIRM?" or "ALL PREPAID",
 		"accent", function()
 			local q, tl = shared()
 			BatchPost(e, "prepaid", q, tl, vm)
-		end)
+		end, 76)
 	DetBtn(r, 3, "ALL CRAFT", "pos", function()
 		BatchStand(e, "craft", vm)
-	end)
+	end, 76)
 	DetBtn(r, 4, "ALL SELL", "warn", function()
 		BatchStand(e, "sell", vm)
-	end)
+	end, 76)
+	r.hint:ClearAllPoints()
+	r.hint:SetPoint("BOTTOMLEFT", 28 + 4 * 82 + 6, 8)
+	r.hint:SetWidth(310)
+	r.hint:SetTextColor(GM.RGB("textDim"))
 	r.hint:SetText(#e.secItems
 		.. " items · per-item suggested prices")
+	r.hint:Show()
 	r:Show()
 end
 
-local function EntryHeight(e)
-	if e.det or e.batch then return DET_H end
+local function EntryHeight(e, vm)
+	if e.batch then return DET_H end
+	if e.det then
+		local int = e.item and RowIntent(e.item, vm)
+			or (W.Intent and W.Intent(e.det)) or "off"
+		return int == "off" and DET_OFF_H or DET_H
+	end
 	if e.sec then return SEC_H end
 	if e.want or e.commit or e.mine or e.cod then return SUB_H end
 	return ROW_H
@@ -1791,13 +2059,13 @@ local function SpinePaint(vm)
 	local viewH = (ui.listP:GetHeight() or 354) - 32
 	local total = 0
 	for _, e in ipairs(disp) do
-		total = total + EntryHeight(e)
+		total = total + EntryHeight(e, vm)
 	end
 	ui.scroll = math.max(0, math.min(ui.scroll or 0,
 		math.max(0, total - viewH)))
 	local y, ri, di, itemIdx = 0, 0, 0, 0
 	for _, e in ipairs(disp) do
-		local h = EntryHeight(e)
+		local h = EntryHeight(e, vm)
 		if (e.item or e.svc) and not e.det then
 			itemIdx = itemIdx + 1
 		end
