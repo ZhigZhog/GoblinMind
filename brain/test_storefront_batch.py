@@ -230,6 +230,16 @@ class BatchTests(unittest.TestCase):
             """)
             self.assertEqual(qty, 8)
 
+    def test_standing_batch_lists_unpriced_items_as_negotiable(self):
+        for lua in self.each():
+            intent, price = lua.execute("""
+                GM.ItemEntry = function() return {} end
+                GM.Writs.Suggest = function() end
+                button(open_batch("Mining"), "ALL SELL"):OnClick()
+                return GM.Writs.Intent("i:202"), GM.Writs.Terms("i:202").price
+            """)
+            self.assertEqual((intent, price), ("sell", None))
+
 
 GOODS = r"""
 local calls = { tell = {}, writ = 0, print = {} }

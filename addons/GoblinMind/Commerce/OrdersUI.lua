@@ -921,23 +921,23 @@ end
 
 -- standing batch: stages locally, PUBLISH pushes. A price the player
 -- already set on the item survives; items already at this intent keep
--- all their terms.
+-- all their terms. No price found still lists, as negotiable.
 local function BatchStand(e, kind, qty, vm)
 	local n, skipped = 0, 0
 	for _, id in ipairs(e.secItems) do
 		local ref = ItemRef(id)
 		local ppu = ItemPpu(id, ref, 1)
-		if LiveOrder(id, vm) or W.Intent(ref) == kind or ppu <= 0 then
+		if LiveOrder(id, vm) or W.Intent(ref) == kind then
 			skipped = skipped + 1
 		else
 			ui.draft[ref] = nil
-			W.SetIntent(ref, kind, { price = ppu,
+			W.SetIntent(ref, kind, { price = ppu > 0 and ppu or nil,
 				qty = kind == "sell" and qty or nil })
 			n = n + 1
 		end
 	end
 	local skip = skipped > 0
-		and (" (" .. skipped .. " skipped — live/listed/unpriced)") or ""
+		and (" (" .. skipped .. " skipped — live or already listed)") or ""
 	ui.postMsg:SetText(n > 0 and string.format(
 		"%d item%s staged as %s — click PUBLISH to go live%s",
 		n, n == 1 and "" or "s", kind:upper(), skip)
