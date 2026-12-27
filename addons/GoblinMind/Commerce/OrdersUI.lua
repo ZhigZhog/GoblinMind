@@ -22,6 +22,8 @@ local DET_OFF_H = 34
 local SEC_H = 22
 local ROW_H = 20
 local SUB_H = 20
+local BATCH_H = 64
+local BATCH_LARGE = 15  -- confirm spells out pacing above this
 
 local TitledPanel = GM.Widgets.TitledPanel
 local MkBtn = GM.Widgets.ActionBtn
@@ -271,8 +273,9 @@ local function Build()
 	ui.open = nil     -- expanded ref ("i:<id>" | "s:<id>" | custom)
 	ui.fold = {}      -- section key -> collapsed
 	ui.batch = {}     -- section key -> batch row open
+	ui.batchTerms = {} -- section key -> { qty=, ttl= } shared field text
 	ui.draft = {}     -- ref -> "buy" | "prepaid" (unconfirmed draft)
-	ui.arm = nil      -- {key=, t=} two-tap confirm for batch posts
+	ui.arm = nil      -- {key=, mats=, board=} batch post awaiting confirm
 	ui.secKeys = {}   -- last rendered section keys for collapse-all
 
 	ui.collapseBtn = MkBtn(list, "COLLAPSE", 62, 13)
@@ -405,7 +408,7 @@ local function Build()
 	end
 	for i = 1, ROWS do ui.MakeRow(i) end
 
-	-- tall detail/batch frames (DET_H = 58px)
+	-- tall detail/batch frames (DET_H = 58px, BATCH_H = 64px)
 	ui.det = {}
 	function ui.MakeDet(i)
 		local r = GM.Widgets.Row(list, { w = 684, h = DET_H })
@@ -416,11 +419,19 @@ local function Build()
 		r.rail:SetSize(2, DET_H)
 		r.rail:SetPoint("LEFT", 18, 0)
 		r.rail:SetColorTexture(GM.RGB("outlineVar"))
-		r.qty = MkEdit(r, 44, "qty")
+		-- batch terms live per section, not in the pooled frame, so a
+		-- scroll can't reset them; an open confirm re-quotes as you type
+		local function batchChanged()
+			local bt = r._batch
+			if not bt then return end
+			bt.qty, bt.ttl = r.qty:GetText(), r.ttl:GetText()
+			if ui.arm then OU.Refresh() end
+		end
+		r.qty = MkEdit(r, 44, "qty", batchChanged)
 		r.qty:SetPoint("TOPLEFT", 28, -6)
 		r.price = GM.Widgets.GoldEdit(r, 116)
 		r.price:SetPoint("LEFT", r.qty, "RIGHT", 6, 0)
-		r.ttl = MkEdit(r, 40, "hrs")
+		r.ttl = MkEdit(r, 40, "hrs", batchChanged)
 		-- GoldEdit paints wider than its declared w — anchor off
 		-- effW or the next field overlaps the copper box
 		r.ttl:SetPoint("LEFT", r.price, "LEFT",
@@ -446,6 +457,14 @@ local function Build()
 		r.meta:SetWordWrap(false)
 		r.meta:SetJustifyH("LEFT")
 		r.meta:Hide()
+		r.qtyLbl = GM.MakeFontString(r, GM.FONT, 9, "textDim")
+		r.qtyLbl:SetPoint("TOPLEFT", 28, -10)
+		r.qtyLbl:SetText("Qty")
+		r.qtyLbl:Hide()
+		r.ttlLbl = GM.MakeFontString(r, GM.FONT, 9, "textDim")
+		r.ttlLbl:SetPoint("TOPLEFT", 104, -10)
+		r.ttlLbl:SetText("TTL hrs")
+		r.ttlLbl:Hide()
 		ui.det[i] = r
 	end
 	for i = 1, DET_MAX do ui.MakeDet(i) end
@@ -722,21 +741,25 @@ local function RowIntent(id, vm)
 	return (W.Intent and W.Intent(ref)) or "off", nil, false
 end
 
--- posting terms: stored fields first, then suggested/market price —
+local function MarketPpu(id)
+	local e = GM.ItemEntry and GM.ItemEntry(id)
+	return e and (e.mkt or e.mb or e.p) or 0
+end
+
+-- suggested price first, then the market anchor; 0 = unpriced
+local function AutoPpu(id, ref, qty)
+	local sug = W.Suggest and W.Suggest(ref, qty)
+	local ppu = sug and sug.price
+		and math.floor(sug.price / qty + 0.5) or 0
+	return ppu > 0 and ppu or MarketPpu(id)
+end
+
+-- posting terms: stored fields first, then the auto price —
 -- a buy order without a price is meaningless, so callers gate on 0
 local function ItemPpu(id, ref, qty)
 	local t = W.Terms and W.Terms(ref) or {}
 	local ppu = tonumber(t.price) or 0
-	if ppu <= 0 and W.Suggest then
-		local sug = W.Suggest(ref, qty)
-		ppu = sug and sug.price
-			and math.floor(sug.price / qty + 0.5) or 0
-	end
-	if ppu <= 0 then
-		local e = GM.ItemEntry and GM.ItemEntry(id)
-		ppu = e and (e.mkt or e.mb or e.p) or 0
-	end
-	return ppu
+	return ppu > 0 and ppu or AutoPpu(id, ref, qty)
 end
 
 PostItem = function(id, mats, qty, ppu, ttl)
@@ -801,55 +824,144 @@ local function CycleItem(id, vm)
 	OU.Refresh()
 end
 
--- batch apply (D9/D10): shared qty/ttl, per-item suggested prices.
-local function BatchPost(e, mats, qty, ttl, vm)
-	local key = e.batch .. "|" .. mats
-	if not (ui.arm and ui.arm.key == key and time() - ui.arm.t < 5) then
-		ui.arm = { key = key, t = time() }
-		ui.postMsg:SetText(GM.CC("warn") .. "click again to post "
-			.. #e.secItems .. " orders|r")
-		return
+-- batch eligibility for buy/prepaid (pure): live orders and standing
+-- listings are never double-posted, unpriced items are skipped.
+-- Prices are always auto — a stored price is the item's craft/sell
+-- term, not a bid. quote = resolve real per-item prices and reserve;
+-- without it any market anchor counts as priced, since Suggest walks
+-- the recipe scan and the drawer repaints on every scroll tick.
+local function BatchPlan(items, qty, vm, quote)
+	local plan = { posts = {}, reserve = 0,
+		live = 0, listed = 0, unpriced = 0 }
+	local live = {}
+	for _, o in ipairs(vm.orders) do
+		if o.itemID and o.posterUUID == vm.me then
+			live[GM.ItemKey(o.itemID)] = true
+		end
 	end
-	ui.arm = nil
+	for _, id in ipairs(items) do
+		local ref = ItemRef(id)
+		if live[GM.ItemKey(id)] then
+			plan.live = plan.live + 1
+		elseif W.Intent and W.Intent(ref) then
+			plan.listed = plan.listed + 1
+		else
+			local ppu = quote and 0 or MarketPpu(id)
+			if ppu <= 0 then ppu = AutoPpu(id, ref, qty) end
+			if ppu > 0 then
+				plan.posts[#plan.posts + 1] = { id = id, ref = ref, ppu = ppu }
+				plan.reserve = plan.reserve + ppu * qty
+			else
+				plan.unpriced = plan.unpriced + 1
+			end
+		end
+	end
+	return plan
+end
+
+local function BatchBreakdown(plan)
+	local parts = { #plan.posts .. " ready" }
+	if plan.unpriced > 0 then
+		parts[#parts + 1] = plan.unpriced .. " unpriced skipped"
+	end
+	if plan.live > 0 then
+		parts[#parts + 1] = plan.live .. " already live skipped"
+	end
+	if plan.listed > 0 then
+		parts[#parts + 1] = plan.listed .. " listed skipped"
+	end
+	return table.concat(parts, " · ")
+end
+
+-- ALL BUY / ALL PREPAID only open the inline confirm; nothing posts
+-- until its CONFIRM button runs BatchPost with the quoted plan.
+local function BatchArm(e, mats, qty, vm)
 	if not ui.board then
 		ui.postMsg:SetText("no board — join one first")
 		return
 	end
-	local posted, skipped = 0, 0
-	for _, id in ipairs(e.secItems) do
-		local ref = ItemRef(id)
-		if not LiveOrder(id, vm) and not (W.Intent and W.Intent(ref)) then
-			local ppu = ItemPpu(id, ref, qty)
-			if ppu > 0 then
-				OR.Post(ui.board, id, qty, ppu, ttl, nil, mats)
-				posted = posted + 1
-			else skipped = skipped + 1 end
-		else skipped = skipped + 1 end
+	local plan = BatchPlan(e.secItems, qty, vm, true)
+	if #plan.posts == 0 then
+		ui.postMsg:SetText("nothing to post — " .. BatchBreakdown(plan))
+		return
 	end
-	ui.postMsg:SetText(string.format(
-		"posted %d orders (%d skipped — live/listed/unpriced)",
-		posted, skipped))
+	ui.arm = { key = e.batch, mats = mats, board = ui.board }
 	OU.Refresh()
 end
 
-local function BatchStand(e, kind, vm)
-	local n = 0
+local function BatchPost(plan, board, mats, qty, ttl)
+	ui.arm = nil
+	local posted, deferred = 0, 0
+	-- every staged op refreshes the view; hold repaints for the loop
+	ui.posting = true
+	local ok, err = pcall(function()
+		for _, p in ipairs(plan.posts) do
+			ui.draft[p.ref] = nil
+			if OR.Post(board, p.id, qty, p.ppu, ttl, nil, mats) then
+				posted = posted + 1
+			else
+				deferred = deferred + 1
+			end
+		end
+	end)
+	ui.posting = nil
+	local msg = string.format("posted %d %s order%s — live on mesh + next flush",
+		posted, mats == "prepaid" and "PREPAID" or "BUY",
+		posted == 1 and "" or "s")
+	if deferred > 0 then
+		-- a remote board without relay creds queues ops behind register
+		msg = deferred .. " orders waiting on relay registration"
+	elseif OR.Underfunded() then
+		msg = GM.CC("warn") .. msg .. " — UNDERFUNDED (purse < reserves)|r"
+	end
+	ui.postMsg:SetText(msg)
+	OU.Refresh()
+	if not ok then error(err, 0) end
+end
+
+-- standing batch: stages locally, PUBLISH pushes. A price the player
+-- already set on the item survives; items already at this intent keep
+-- all their terms. No price found still lists, as negotiable.
+local function BatchStand(e, kind, qty, vm)
+	local n, skipped = 0, 0
 	for _, id in ipairs(e.secItems) do
 		local ref = ItemRef(id)
-		if not LiveOrder(id, vm) then
+		local ppu = ItemPpu(id, ref, 1)
+		if LiveOrder(id, vm) or W.Intent(ref) == kind then
+			skipped = skipped + 1
+		else
 			ui.draft[ref] = nil
-			local t = W.Terms and W.Terms(ref) or {}
-			local opts = {}
-			if not t.price and W.Suggest then
-				local sug = W.Suggest(ref, 1)
-				opts.price = sug and sug.price
-			end
-			W.SetIntent(ref, kind, opts)
+			W.SetIntent(ref, kind, { qty = kind == "sell" and qty or nil })
+			-- set apart: a nil in opts would leave a stored 0 behind
+			W.SetTerms(ref, "price", ppu > 0 and ppu or nil)
 			n = n + 1
 		end
 	end
-	ui.postMsg:SetText(string.format(
-		"%s staged on %d items — click PUBLISH to go live", kind, n))
+	local skip = skipped > 0
+		and (" (" .. skipped .. " skipped — live or already listed)") or ""
+	ui.postMsg:SetText(n > 0 and string.format(
+		"%d item%s staged as %s — click PUBLISH to go live%s",
+		n, n == 1 and "" or "s", kind:upper(), skip)
+		or "nothing to stage" .. skip)
+	OU.Refresh()
+end
+
+-- drops drafts and standing listings; live orders need their own cancel
+local function BatchClear(e, vm)
+	local n, live = 0, 0
+	for _, id in ipairs(e.secItems) do
+		local ref = ItemRef(id)
+		if LiveOrder(id, vm) then live = live + 1 end
+		ui.draft[ref] = nil
+		if W.Intent(ref) then
+			W.SetIntent(ref, nil)
+			n = n + 1
+		end
+	end
+	ui.postMsg:SetText((n > 0
+		and (n .. " unlisted — click PUBLISH to push")
+		or "drafts cleared — nothing was listed")
+		.. (live > 0 and (" (" .. live .. " live kept)") or ""))
 	OU.Refresh()
 end
 
@@ -1149,6 +1261,7 @@ end
 -- expose pure helpers for deterministic sim verification
 OU.SpineDisp = SpineDisp
 OU.ItemStatus = ItemStatus
+OU.BatchPlan = BatchPlan
 
 -- ---- painters: every kind onto the shared element set ----
 local function HideAll(r)
@@ -1199,10 +1312,11 @@ local function SecRow(r, e)
 		r.secSum:SetTextColor(GM.RGB("textDim"))
 	end
 	r.secSum:Show()
-	r.gact:SetShown(e.batchable and not ui.fold[e.sec])
+	r.gact:SetShown(e.batchable and e.n > 0 and not ui.fold[e.sec])
 	r.gact.text:SetText(ui.batch[e.sec] and "BATCH ▾" or "BATCH")
 	r.gact:SetAction(function()
 		ui.batch[e.sec] = not ui.batch[e.sec] or nil
+		if ui.arm and ui.arm.key == e.sec then ui.arm = nil end
 		OU.Refresh()
 	end)
 	r:Show()
@@ -1700,6 +1814,9 @@ local function DetRow(r, e, vm)
 	local int = live and ((live.mats == "prepaid") and "prepaid" or "buy")
 		or draft or (W.Intent and W.Intent(ref)) or "off"
 	local h = (int == "off") and DET_OFF_H or DET_H
+	r._batch = nil
+	r.bg:SetColorTexture(GM.RGB("contLowest"))
+	r.qtyLbl:Hide(); r.ttlLbl:Hide()
 	r:SetHeight(h)
 	r.rail:SetHeight(h)
 	r.rail:SetColorTexture(GM.RGB(INT_COL[int] or "outlineVar"))
@@ -2037,62 +2154,105 @@ end
 
 local function BatchRow(r, e, vm)
 	local key = e.batch
-	r._itemRef = nil
-	r:SetHeight(DET_H)
-	r.rail:SetHeight(DET_H)
-	r.rail:SetColorTexture(GM.RGB("accent"))
-	if r._ref ~= key then
-		r._ref = key
-		r.qty:SetText("")
-		r.ttl:SetText("")
+	local bt = ui.batchTerms[key]
+	if not bt then
+		bt = { qty = "1", ttl = "24" }
+		ui.batchTerms[key] = bt
 	end
-	r.qty:SetWidth(44)
-	r.qty:ClearAllPoints(); r.qty:SetPoint("TOPLEFT", 28, -6); r.qty:Show()
-	r.ttl:ClearAllPoints(); r.ttl:SetPoint("LEFT", r.qty, "RIGHT", 6, 0); r.ttl:Show()
-	r.price:Hide(); r.mats:Hide(); r.note:Hide(); r.sug:Hide(); r.meta:Hide()
+	r._itemRef, r._ref, r._batch = nil, "batch|" .. key, nil
+	r:SetHeight(BATCH_H)
+	r.bg:SetColorTexture(GM.RGB("contHigh"))
+	r.rail:SetHeight(BATCH_H)
+	r.rail:SetColorTexture(GM.RGB("accent"))
+	if r.qty:GetText() ~= bt.qty then r.qty:SetText(bt.qty) end
+	if r.ttl:GetText() ~= bt.ttl then r.ttl:SetText(bt.ttl) end
+	r._batch = bt
+	r.price:Hide(); r.mats:Hide(); r.note:Hide(); r.sug:Hide()
+	for j = 1, 5 do r.b[j]:Hide() end
 	GM.Widgets.BindCommit(r.qty, function(s) s:ClearFocus() end)
 	GM.Widgets.BindCommit(r.ttl, function(s) s:ClearFocus() end)
-	local function shared()
-		return math.max(1, math.floor(tonumber(r.qty:GetText()) or 1)),
-			(tonumber(r.ttl:GetText()) or 24) * 3600
+
+	-- read at click time too: typing doesn't repaint the menu state
+	local function batchQty()
+		return math.max(1, math.floor(tonumber(bt.qty) or 1))
 	end
-	local function armed(m)
-		return ui.arm and time() - ui.arm.t < 5
-			and ui.arm.key == key .. "|" .. m
+	local qty = batchQty()
+	local ttl = math.max(1, tonumber(bt.ttl) or 24) * 3600
+	local arm = ui.arm
+	if arm and (arm.key ~= key or arm.board ~= ui.board) then arm = nil end
+	local plan = BatchPlan(e.secItems, qty, vm, arm ~= nil)
+	local n = #plan.posts
+	if arm and n == 0 then arm, ui.arm = nil, nil end
+
+	-- Row 1: shared terms + pricing preview
+	r.qtyLbl:Show(); r.ttlLbl:Show()
+	r.qty:SetWidth(44)
+	r.qty:ClearAllPoints(); r.qty:SetPoint("TOPLEFT", 52, -6); r.qty:Show()
+	r.ttl:ClearAllPoints(); r.ttl:SetPoint("TOPLEFT", 148, -6); r.ttl:Show()
+	r.meta:ClearAllPoints()
+	r.meta:SetPoint("TOPLEFT", 200, -10)
+	r.meta:SetWidth(476)
+	r.meta:SetJustifyH("LEFT")
+	r.meta:SetTextColor(GM.RGB("textDim"))
+	r.meta:SetText("Prices: auto (suggest → market) · " .. BatchBreakdown(plan))
+	r.meta:Show()
+
+	-- Row 2: intent triggers, or the inline confirm once armed
+	if not arm then
+		r.hint:Hide()
+		for j, d in ipairs({
+			{ "ALL BUY", "secondary", function() BatchArm(e, "crafter", batchQty(), vm) end },
+			{ "ALL PREPAID", "accent", function() BatchArm(e, "prepaid", batchQty(), vm) end },
+			{ "ALL CRAFT", "pos", function() BatchStand(e, "craft", batchQty(), vm) end },
+			{ "ALL SELL", "warn", function() BatchStand(e, "sell", batchQty(), vm) end },
+			{ "CLEAR ALL", "textDim", function() BatchClear(e, vm) end },
+		}) do
+			local b = DetBtn(r, j, d[1], d[2], d[3], 84)
+			b:ClearAllPoints()
+			b:SetPoint("BOTTOMLEFT", 28 + (j - 1) * 90, 8)
+		end
+		r:Show()
+		return
 	end
-	for j = 1, 5 do
-		r.b[j]:Hide()
-		r.b[j]:ClearAllPoints()
-		r.b[j]:SetPoint("BOTTOMLEFT", 28 + (j - 1) * 82, 6)
+
+	local large = n > BATCH_LARGE
+	local kind = arm.mats == "prepaid" and "PREPAID" or "BUY"
+	local covered = OR.PurseCovers(plan.reserve)
+	local txt
+	if large then
+		txt = string.format("Large batch: %d %s orders (~%s reserve) — %s",
+			n, kind, GoldText(plan.reserve), covered
+				and "mesh throttle paces delivery"
+				or "exceeds purse, will post underfunded")
+	else
+		txt = string.format("Post %d %s order%s (~%s est. reserve)?%s",
+			n, kind, n == 1 and "" or "s", GoldText(plan.reserve),
+			covered and "" or " Exceeds purse — will post underfunded")
 	end
-	DetBtn(r, 1, armed("crafter") and "CONFIRM?" or "ALL BUY",
-		"secondary", function()
-			local q, tl = shared()
-			BatchPost(e, "crafter", q, tl, vm)
-		end, 76)
-	DetBtn(r, 2, armed("prepaid") and "CONFIRM?" or "ALL PREPAID",
-		"accent", function()
-			local q, tl = shared()
-			BatchPost(e, "prepaid", q, tl, vm)
-		end, 76)
-	DetBtn(r, 3, "ALL CRAFT", "pos", function()
-		BatchStand(e, "craft", vm)
-	end, 76)
-	DetBtn(r, 4, "ALL SELL", "warn", function()
-		BatchStand(e, "sell", vm)
-	end, 76)
 	r.hint:ClearAllPoints()
-	r.hint:SetPoint("BOTTOMLEFT", 28 + 4 * 82 + 6, 8)
-	r.hint:SetWidth(310)
-	r.hint:SetTextColor(GM.RGB("textDim"))
-	r.hint:SetText(#e.secItems
-		.. " items · per-item suggested prices")
+	r.hint:SetPoint("BOTTOMLEFT", 28, 11)
+	r.hint:SetWidth(446)
+	r.hint:SetText(txt)
+	r.hint:SetTextColor(GM.RGB(not covered and "err"
+		or large and "warn" or "text"))
 	r.hint:Show()
+	-- right-aligned, clear of ALL BUY/PREPAID: a double click on the
+	-- trigger must never land on CONFIRM
+	local bNo = DetBtn(r, 2, "CANCEL", "textDim", function()
+		ui.arm = nil
+		OU.Refresh()
+	end, 60)
+	bNo:ClearAllPoints(); bNo:SetPoint("BOTTOMRIGHT", -8, 8)
+	local bYes = DetBtn(r, 1, "CONFIRM " .. n .. (large and " ORDERS" or ""),
+		large and "warn" or "accent", function()
+			BatchPost(plan, arm.board, arm.mats, qty, ttl)
+		end, large and 128 or 92)
+	bYes:ClearAllPoints(); bYes:SetPoint("RIGHT", bNo, "LEFT", -6, 0)
 	r:Show()
 end
 
 local function EntryHeight(e, vm)
-	if e.batch then return DET_H end
+	if e.batch then return BATCH_H end
 	if e.det then
 		local int = e.item and RowIntent(e.item, vm)
 			or (W.Intent and W.Intent(e.det)) or "off"
@@ -2327,7 +2487,7 @@ local function Data()
 end
 
 function OU.Refresh(vm)
-	if not ui then return end
+	if not ui or ui.posting then return end
 	vm = vm or Data()
 
 	-- board buttons

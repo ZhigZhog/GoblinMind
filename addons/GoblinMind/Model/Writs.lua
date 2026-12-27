@@ -60,8 +60,8 @@ local function TermsFor(ref)
 	return (type(t) == "table") and t or {}
 end
 
--- MY SHOP writes these: on/off, price, mats policy, note — all
--- persist so republishing keeps the shop's pricing across sessions
+-- standing terms (price, qty, mats policy, note) persist so
+-- republishing keeps the shop's pricing across sessions
 function W.SetTerms(ref, key, val)
 	if not (GM.db and ref) then return end
 	GM.db.shopTerms = GM.db.shopTerms or {}
@@ -78,8 +78,7 @@ end
 -- standing side — craft (work-for-hire roster offer) and sell
 -- (goods listing, ad only). buy/prepaid are NOT stored — they
 -- are live board orders; the row's effective intent derives from
--- the open order, not a flag. SET stamps the initiating toon
--- (replaces the recipe-stamp attribution layer).
+-- the open order, not a flag. SET stamps the initiating toon.
 local INTENTS = { craft = true, sell = true }
 
 function W.SetIntent(ref, intent, opts)
@@ -107,43 +106,6 @@ end
 -- unpublished-drift flag for the PUBLISH badge
 function W.ShopDirty()
 	return GM.db and GM.db.shopDirty and true or false
-end
-
--- profession → owning toon, inferred from stamped rows: a recipe
--- scanned before toon-stamps existed has no owner — guess its
--- profession's known owner rather than crediting whoever happens
--- to be publishing (the "alt owns my Engineer's offers" bug).
--- Two stamped owners for one prof → ambiguous → don't guess.
--- a stamp is a claim that char knows the recipe — a char whose
--- recorded prof list lacks the profession provably can't (foreign-
--- session scans stamped lies). nil recorded list = unknown →
--- benefit of the doubt.
-local function TrustedStamp(toon, prof)
-	if not toon then return nil end
-	local known = GM.db and GM.db.charProfs
-	local tk = (GM.FirstName and GM.FirstName(toon)) or toon
-	local cp = known and known[tostring(tk):lower()]
-	if cp and not cp[tostring(prof or ""):lower()] then return nil end
-	return toon
-end
-
-local function ProfOwners()
-	local own = {}
-	for _, tbl in ipairs({ GoblinMindCrafting
-			and GoblinMindCrafting.recipes,
-			GoblinMindCrafting and GoblinMindCrafting.services }) do
-		for _, r in pairs(tbl or {}) do
-			if type(r) == "table" and r.toon and r.prof then
-				local stamp = TrustedStamp(r.toon, r.prof)
-				if stamp then
-					local k = tostring(r.prof):lower()
-					if own[k] == nil then own[k] = stamp
-					elseif own[k] ~= stamp then own[k] = false end
-				end
-			end
-		end
-	end
-	return own
 end
 
 function W.RosterOffers()
@@ -194,7 +156,7 @@ function W.RosterOffers()
 						prof = r.prof
 							and r.prof:gsub(";", " ") or nil,
 						kind = "service", on = true,
-						toon = t.toon or r.toon or CharName(),
+						toon = t.toon or CharName(),
 						price = t.price, mats = t.mats,
 						note = t.note
 							and t.note:gsub(";", " ") or nil,

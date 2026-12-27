@@ -213,9 +213,8 @@ end
 --   T._levels — RAW-name -> { lvl, max }
 --   craft.*   — registry fills on matched skills: known/lvl/max
 --               are the CURRENT char's — resynced every call
---   GM.db.charProfs[me] — lower-name set, unchanged write shape:
---               Writs' TrustedStamp matches against it; registry
---               membership is a lookup, never a filter (a skill
+--   GM.db.charProfs[me] — lower-name set, unchanged write shape;
+--               registry membership is a lookup, never a filter (a skill
 --               Blizzard adds before we register still stamps)
 function T.SyncProfs()
 	if not (GetProfessions and GetProfessionInfo) then return end

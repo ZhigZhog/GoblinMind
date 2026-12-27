@@ -341,6 +341,7 @@ local function Build()
 			GM.Banking.ClearMailDraft()
 		end
 		ui._shipWrit = nil
+		ui.body:SetText("")
 		MU.Refresh()
 	end)
 	clear:SetPoint("LEFT", ui.send, "RIGHT", 6, 0)
@@ -1193,6 +1194,40 @@ function MU.PrepareWrit(to, itemID, units, unitPrice)
 			end
 		end
 	end
+	MU.Refresh()
+end
+
+-- blank letter to a goods seller (SHOPS row MAIL). Never replaces a
+-- letter in progress; the resets drop a stale shipment tag.
+function MU.PrepareLetter(to, subject)
+	Build()
+	if not MailOpen() then
+		GM.Print(GM.CC("warn") ..
+			"open a mailbox first — then click MAIL again|r")
+		return
+	end
+	ui.page = "send"
+	local body = strtrim(ui.body:GetText() or "")
+	-- text left by SEND counts too: the server can still reject that letter
+	if (body ~= "" and body ~= BODY_HINT) or #AttachedList() > 0 then
+		GM.Print(GM.CC("warn") ..
+			"a letter is still on screen — press CLEAR, then MAIL again|r")
+		ui.frame:Show()
+		MU.Refresh()
+		return
+	end
+	pcall(ClearSendMail)
+	if GM.Banking and GM.Banking.ClearMailDraft then
+		GM.Banking.ClearMailDraft()
+	end
+	ui._shipWrit = nil
+	ui.to:SetText((GM.FullName and GM.FullName(to)) or to)
+	ui.subject:SetText(subject)
+	ui.body:SetText("")
+	ui.cod:SetChecked(false)
+	ui.money:SetCopper(0)
+	ui.frame:Show()
+	GateSend()
 	MU.Refresh()
 end
 
