@@ -931,8 +931,9 @@ local function BatchStand(e, kind, qty, vm)
 			skipped = skipped + 1
 		else
 			ui.draft[ref] = nil
-			W.SetIntent(ref, kind, { price = ppu > 0 and ppu or nil,
-				qty = kind == "sell" and qty or nil })
+			W.SetIntent(ref, kind, { qty = kind == "sell" and qty or nil })
+			-- set apart: a nil in opts would leave a stored 0 behind
+			W.SetTerms(ref, "price", ppu > 0 and ppu or nil)
 			n = n + 1
 		end
 	end

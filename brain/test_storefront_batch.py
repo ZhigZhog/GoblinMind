@@ -235,6 +235,7 @@ class BatchTests(unittest.TestCase):
             intent, price = lua.execute("""
                 GM.ItemEntry = function() return {} end
                 GM.Writs.Suggest = function() end
+                GM.Writs.SetTerms("i:202", "price", 0)
                 button(open_batch("Mining"), "ALL SELL"):OnClick()
                 return GM.Writs.Intent("i:202"), GM.Writs.Terms("i:202").price
             """)
