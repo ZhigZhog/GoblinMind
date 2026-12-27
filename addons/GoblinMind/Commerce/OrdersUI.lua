@@ -724,7 +724,7 @@ local function CycleItem(id, vm)
 	local ref = ItemRef(id)
 	local o = LiveOrder(id, vm)
 	if o then
-		ui.open = (ui.open == ref) and nil or ref
+		if ui.open == ref then ui.open = nil else ui.open = ref end
 		OU.Refresh()
 		return
 	end
@@ -1180,7 +1180,7 @@ local function ItemRow(r, e, vm, alt)
 			end
 			OU.SetItem(id)
 		end
-		ui.open = open and nil or ref
+		if open then ui.open = nil else ui.open = ref end
 		OU.Refresh()
 	end
 	r.fold:SetAction(toggle)
@@ -1248,7 +1248,7 @@ local function SvcRow(r, e, vm, alt)
 	r.fold.text:SetText(open and "▾" or "▸")
 	r.fold:Show()
 	local toggle = function()
-		ui.open = open and nil or ref
+		if open then ui.open = nil else ui.open = ref end
 		OU.Refresh()
 	end
 	r.fold:SetAction(toggle)
@@ -1265,7 +1265,9 @@ local function SvcRow(r, e, vm, alt)
 		on and "pos" or "outlineVar")
 	r.intent:Show()
 	r.intent:SetAction(function()
-		W.SetIntent(ref, on and nil or "craft")
+		local nxt = nil
+		if not on then nxt = "craft" end
+		W.SetIntent(ref, nxt)
 		ui.postMsg:SetText(on and "unlisted — click PUBLISH to push"
 			or "craft staged — click PUBLISH to go live")
 		OU.Refresh()
