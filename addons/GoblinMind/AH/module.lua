@@ -535,6 +535,7 @@ GM.Module.Register({
 		["pick an item in the planner first"] = "pick an item in the planner first",
 		["Plan"] = "Plan",
 		["Polearms"] = "Polearms",
+		["POST"] = "POST",
 		["Post min/normal/max"] = "Post min/normal/max",
 		["POST SCAN"] = "POST SCAN",
 		["POSTED"] = "POSTED",

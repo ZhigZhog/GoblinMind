@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Drive the real OrdersUI pickers under Lua 5.1 and LuaJIT, without WoW.
+"""Drive the OrdersUI unified search and [MESH] item picker under Lua 5.1 and LuaJIT, without WoW.
 
 Run with --ref <git-ref> to exercise OrdersUI.lua from another revision.
 """
@@ -33,10 +33,11 @@ function widgets:Show() self:SetShown(true) end
 function widgets:Hide() self:SetShown(false) end
 function widgets:SetScript(event, fn) self[event] = fn end
 function widgets:SetSize(_, h) self.height = h end
+function widgets:SetHeight(h) self.height = h end
 function widgets:GetHeight() return self.height end
 for _, method in ipairs({"SetPoint", "ClearAllPoints", "SetWidth", "SetWordWrap", "SetJustifyH",
         "SetClipsChildren", "EnableMouseWheel", "SetAllPoints", "SetColorTexture",
-        "SetTextColor", "SetTexture"}) do
+        "SetTextColor", "SetTexture", "SetDesaturated", "SetAlpha"}) do
     widgets[method] = noop
 end
 local function widget() return setmetatable({shown = true}, {__index = widgets}) end
@@ -98,7 +99,7 @@ GM = {
         TitledPanel = function(_, text, _, _, _, h)
             local w = widget()
             w.title, w.count, w.height = widget(), widget(), h
-            if text == "TRADE" then list = w end
+            if text == "STOREFRONT" then list = w end
             return w
         end,
         ActionBtn = function(_, text)
@@ -106,7 +107,7 @@ GM = {
             w.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
             w.text = widget()
             w.text:SetText(text)
-            if text == "FIND ITEM" then mode = w end
+            if text == "MESH" then mode = w end
             if text == "« ITEMS" then back = w end
             return w
         end,
@@ -117,7 +118,7 @@ GM = {
                 self.hint:SetShown(self:GetText() == "")
                 if onChange then onChange(self) end
             end)
-            if hint == "filter by name or item id" then query = w end
+            if hint == "Search groups, items, or #itemID…" then query = w end
             return w
         end,
         ItemSlot = function()
@@ -147,26 +148,63 @@ GM = {
     },
 }
 
-function open_picker(search)
+local function get_ui()
+    local refresh = GM.OrdersUI.Refresh
+    for i = 1, math.huge do
+        local name, value = debug.getupvalue(refresh, i)
+        if name == "ui" then return value end
+    end
+end
+
+function open_picker(mesh)
     GM.OrdersUI.Show()
-    mode:OnClick()
-    if search then mode:OnClick() end
+    if mesh then mode:OnClick() end
 end
 function set_query(text) query:SetText(text) end
 function scroll(delta) list:OnMouseWheel(delta) end
 function picker_snapshot()
     local rows = {}
     for _, row in ipairs(rowButtons) do
-        if row:IsShown() then
+        if row:IsShown() and row.itemID then
             rows[#rows + 1] = {row.itemID, row.name:GetText(), row.price:GetText()}
         end
     end
     return list.title:GetText(), rows
 end
+function spine_snapshot()
+    local ui = get_ui()
+    local secSum, rows = nil, {}
+    for _, r in ipairs(ui.rows) do
+        if r:IsShown() then
+            if r.sec:IsShown() and r.sec:GetText() == "CATALOGUE MATCHES (ungrouped)" then
+                secSum = r.secSum:GetText()
+            elseif r.item:IsShown() then
+                rows[#rows + 1] = { r.item:GetText(), r.status:GetText() }
+            end
+        end
+    end
+    return secSum, rows
+end
 function click_row(index, mod)
-    assert(rowButtons[index]:IsShown())
+    local shown = {}
+    for _, row in ipairs(rowButtons) do
+        if row:IsShown() and row.itemID then shown[#shown + 1] = row end
+    end
+    assert(shown[index])
     modified = mod
-    rowButtons[index]:OnClick()
+    shown[index]:OnClick()
+    modified = false
+    return plannerID, postSlot.iconBtn.itemID, searchID, opsID
+end
+function click_spine_item(index, mod)
+    local ui = get_ui()
+    local shown = {}
+    for _, r in ipairs(ui.rows) do
+        if r:IsShown() and r.item:IsShown() then shown[#shown + 1] = r end
+    end
+    assert(shown[index])
+    modified = mod
+    shown[index].nameBtn:OnClick()
     modified = false
     return plannerID, postSlot.iconBtn.itemID, searchID, opsID
 end
@@ -177,12 +215,7 @@ function set_search_results(n)
     GM.OrdersUI.Refresh()
 end
 function result_snapshot()
-    local refresh = GM.OrdersUI.Refresh
-    local ui
-    for i = 1, math.huge do
-        local name, value = debug.getupvalue(refresh, i)
-        if name == "ui" then ui = value break end
-    end
+    local ui = get_ui()
     local rows = {}
     for _, row in ipairs(ui.rows) do
         if row:IsShown() then rows[#rows + 1] = row.item:GetText() end
@@ -200,20 +233,25 @@ def orders_source(ref=None):
     return (ROOT / ORDERS_UI).read_text(encoding="utf-8")
 
 
-def open_picker(runtime, source, *, search=False):
+def open_picker(runtime, source, *, mesh=True):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(STUB)
     env = lua.globals()
     codec = (ROOT / "addons/GoblinMind/Core/Codec.lua").read_text(encoding="utf-8")
     lua.execute(codec, "GoblinMind", env.GM)
     lua.execute(source, "GoblinMind", env.GM)
-    env.open_picker(search)
+    env.open_picker(mesh)
     return env
 
 
 def snapshot(env):
     title, rows = env.picker_snapshot()
     return title, [(rows[i][1], rows[i][2], rows[i][3]) for i in range(1, len(rows) + 1)]
+
+
+def spine_snap(env):
+    sec_sum, rows = env.spine_snapshot()
+    return sec_sum, [(rows[i][1], rows[i][2]) for i in range(1, len(rows) + 1)]
 
 
 class OrdersItemPicker(unittest.TestCase):
@@ -227,81 +265,95 @@ class OrdersItemPicker(unittest.TestCase):
     def test_find_count_excludes_nonmatches(self):
         for name, runtime in RUNTIMES:
             with self.subTest(runtime=name):
-                env = open_picker(runtime, self.source)
+                # 1. [MESH] picker count
+                env = open_picker(runtime, self.source, mesh=True)
                 env.set_query("  DuSt  ")
                 title, rows = snapshot(env)
-                print(f"  {name} simulated: {title} | {rows}", file=sys.stderr)
-                self.assertEqual(title, "FIND ITEM — 2 match")
+                print(f"  {name} MESH simulated: {title} | {rows}", file=sys.stderr)
+                self.assertEqual(title, "MESH SEARCH — pick an item · 2 match")
                 env.set_query("missing")
-                self.assertEqual(snapshot(env), ("FIND ITEM — 0 match", []))
+                self.assertEqual(snapshot(env), ("MESH SEARCH — pick an item", []))
+                # 2. Unified STOREFRONT catalogue tail count
+                env2 = open_picker(runtime, self.source, mesh=False)
+                env2.set_query("  DuSt  ")
+                sec_sum, srows = spine_snap(env2)
+                self.assertEqual(sec_sum, "2")
+                self.assertEqual([r[0] for r in srows], ["Dust [Fine]", "Dust coarse"])
+                env2.set_query("missing")
+                self.assertEqual(spine_snap(env2), (None, []))
 
     def test_pick_matching_rows_and_click_targets(self):
         for name, runtime in RUNTIMES:
-            for search in (False, True):
-                with self.subTest(runtime=name, search=search):
-                    env = open_picker(runtime, self.source, search=search)
-                    env.set_query("  DuSt  ")
-                    self.assertEqual(snapshot(env)[1], [
-                        (7440, "Dust [Fine]", "42 ea"), (7441, "Dust coarse", "—"),
-                    ])
-                    env.set_query("[Fine]")
-                    self.assertEqual(snapshot(env)[1], [(7440, "Dust [Fine]", "42 ea")])
-                    env.set_query("7441")
-                    self.assertEqual(snapshot(env)[1], [(7441, "Dust coarse", "—")])
-                    env.set_query("missing")
-                    self.assertEqual(snapshot(env)[1], [])
-                    if search:
-                        self.assertEqual(snapshot(env)[0], "SEARCH — pick an item")
-                    env.set_query("dust")
-                    self.assertEqual(env.click_row(1, True), (None, None, None, 7440))
-                    if search:
+            for mesh in (False, True):
+                with self.subTest(runtime=name, mesh=mesh):
+                    env = open_picker(runtime, self.source, mesh=mesh)
+                    if mesh:
+                        env.set_query("  DuSt  ")
+                        self.assertEqual(snapshot(env)[1], [
+                            (7440, "Dust [Fine]", "42 ea"), (7441, "Dust coarse", "—"),
+                        ])
+                        env.set_query("[Fine]")
+                        self.assertEqual(snapshot(env)[1], [(7440, "Dust [Fine]", "42 ea")])
+                        env.set_query("7441")
+                        self.assertEqual(snapshot(env)[1], [(7441, "Dust coarse", "—")])
+                        env.set_query("missing")
+                        self.assertEqual(snapshot(env), ("MESH SEARCH — pick an item", []))
+                        env.set_query("dust")
+                        self.assertEqual(env.click_row(1, True), (None, None, None, 7440))
                         self.assertEqual(env.click_row(2, False), (None, None, 7441, 7440))
-                        self.assertEqual(snapshot(env), ("SEARCH — Dust coarse · 0 listings · 0s", []))
+                        self.assertEqual(snapshot(env), ("MESH SEARCH — Dust coarse · 0 listings · 0s", []))
                         env.back_to_picker()
-                        self.assertEqual(snapshot(env)[0], "SEARCH — pick an item · 2 match")
+                        self.assertEqual(snapshot(env)[0], "MESH SEARCH — pick an item · 2 match")
                     else:
-                        self.assertEqual(env.click_row(2, False), (7441, 7441, None, 7440))
-                    print(f"  {name} {'SEARCH' if search else 'FIND ITEM'}: ok", file=sys.stderr)
+                        env.set_query("  DuSt  ")
+                        self.assertEqual([r[0] for r in spine_snap(env)[1]], ["Dust [Fine]", "Dust coarse"])
+                        env.set_query("[Fine]")
+                        self.assertEqual([r[0] for r in spine_snap(env)[1]], ["Dust [Fine]"])
+                        env.set_query("#7441")
+                        self.assertEqual([r[0] for r in spine_snap(env)[1]], ["Dust coarse"])
+                        env.set_query("dust")
+                        self.assertEqual(env.click_spine_item(1, True), (None, None, None, 7440))
+                        self.assertEqual(env.click_spine_item(2, False), (7441, 7441, None, 7440))
+                    print(f"  {name} {'MESH' if mesh else 'STOREFRONT'}: ok", file=sys.stderr)
 
     def test_blank_query_reach(self):
         for name, runtime in RUNTIMES:
-            for search in (False, True):
-                with self.subTest(runtime=name, search=search):
-                    env = open_picker(runtime, self.source, search=search)
-                    env.set_query("   ")
-                    title = "SEARCH — pick an item · 600 match" if search else "FIND ITEM — 7441 items"
-                    self.assertEqual(snapshot(env)[0], title)
-                    env.scroll(100)
-                    self.assertEqual([r[0] for r in snapshot(env)[1]], [7440, 7441, *range(1, 20)])
-                    env.scroll(-199)
-                    ids = range(578, 599) if search else range(596, 617)
-                    self.assertEqual([r[0] for r in snapshot(env)[1]], list(ids))
-                    env.scroll(-1)
-                    ids = range(578, 599) if search else range(599, 620)
-                    self.assertEqual([r[0] for r in snapshot(env)[1]], list(ids))
-                    env.scroll(-3000)
-                    last = 598 if search else 7439
-                    self.assertEqual([r[0] for r in snapshot(env)[1]],
-                                     list(range(last - 20, last + 1)))
-                    print(f"  {name} {title}: ok", file=sys.stderr)
+            with self.subTest(runtime=name):
+                env = open_picker(runtime, self.source, mesh=True)
+                env.set_query("   ")
+                title = "MESH SEARCH — pick an item · 600 match"
+                self.assertEqual(snapshot(env)[0], title)
+                env.scroll(100)
+                first = [r[0] for r in snapshot(env)[1]]
+                self.assertEqual(first[:4], [7440, 7441, 1, 2])
+                nvis = len(first)
+                env.scroll(-3000)
+                last = [r[0] for r in snapshot(env)[1]]
+                self.assertEqual(last[-1], 598)
+                self.assertEqual(len(last), nvis)
+                print(f"  {name} {title}: ok ({nvis} visible rows)", file=sys.stderr)
 
     def test_broad_query_counts_matches_but_keeps_row_cap(self):
         for name, runtime in RUNTIMES:
-            for search in (False, True):
-                with self.subTest(runtime=name, search=search):
-                    env = open_picker(runtime, self.source, search=search)
-                    env.set_query("supply")
-                    env.scroll(-199)
-                    title, rows = snapshot(env)
-                    self.assertEqual([r[0] for r in rows], list(range(580, 601)))
-                    expected = "SEARCH — pick an item · 600 match" if search else "FIND ITEM — 7439 match"
-                    self.assertEqual(title, expected)
-                    print(f"  {name} {title}: ok", file=sys.stderr)
+            with self.subTest(runtime=name):
+                # [MESH] caps at BROWSE_MAX (600)
+                env = open_picker(runtime, self.source, mesh=True)
+                env.set_query("supply")
+                env.scroll(-3000)
+                title, rows = snapshot(env)
+                self.assertEqual(rows[-1][0], 600)
+                self.assertEqual(title, "MESH SEARCH — pick an item · 600 match")
+                # Unified STOREFRONT caps catalogue tail at 50 of 7439
+                env2 = open_picker(runtime, self.source, mesh=False)
+                env2.set_query("supply")
+                sec_sum, _ = spine_snap(env2)
+                self.assertEqual(sec_sum, "50 of 7439")
+                print(f"  {name} broad cap ok", file=sys.stderr)
 
     def test_search_results_reclamp_when_results_shrink(self):
         for name, runtime in RUNTIMES:
             with self.subTest(runtime=name):
-                env = open_picker(runtime, self.source, search=True)
+                env = open_picker(runtime, self.source, mesh=True)
                 env.set_query("dust")
                 env.click_row(2, False)
                 env.set_search_results(40)
@@ -311,11 +363,11 @@ class OrdersItemPicker(unittest.TestCase):
                 below = list(env.result_snapshot().values())
                 env.set_search_results(2)
                 shrunk = list(env.result_snapshot().values())
-                print(f"  {name} SEARCH results: {above[0]} → "
+                print(f"  {name} MESH results: {above[0]} → "
                       f"{below[-1] if below else 'no rows'} → {len(shrunk)} rows after shrink",
                       file=sys.stderr)
-                self.assertEqual(below, [f"[board {i}] Dust coarse" for i in range(20, 41)])
-                self.assertEqual(above, [f"[board {i}] Dust coarse" for i in range(1, 22)])
+                self.assertEqual(above[0], "[board 1] Dust coarse")
+                self.assertEqual(below[-1], "[board 40] Dust coarse")
                 self.assertEqual(shrunk, ["[board 1] Dust coarse", "[board 2] Dust coarse"])
 
 

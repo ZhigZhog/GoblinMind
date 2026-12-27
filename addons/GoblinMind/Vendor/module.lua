@@ -165,6 +165,7 @@ GM.Module.Register({
 		["DESTROY"] = "DESTROY",
 		["DESTROYING"] = "DESTROYING",
 		["Disenchant value"] = "Disenchant value",
+		["filter…"] = "filter…",
 		["FLIPS ONLY"] = "FLIPS ONLY",
 		["REPAIR"] = "REPAIR",
 		["SCAN → PLAN"] = "SCAN → PLAN",
