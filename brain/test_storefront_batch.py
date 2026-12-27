@@ -275,6 +275,29 @@ return g.name:GetText(), g.act.text:GetText(), g.act2:IsShown(), calls.tell[1],
     rows.Work.act2:IsShown(), rows.Work.name:GetText(), ui.reqPop:IsShown()
 """
 
+MAIL_STUBS = r"""
+local m = getmetatable(CreateFrame("Frame")).__index
+for _, n in ipairs({ "SetMultiLine", "SetMaxLetters", "SetNumeric",
+        "SetScrollChild", "SetVerticalScroll" }) do
+    m[n] = m[n] or function() end
+end
+m.SetChecked = function(s, v) s._checked = v end
+m.GetChecked = function(s) return s._checked end
+MailFrame = { IsShown = function() return true end }
+GetSendMailItem = function(i) if i == 1 then return attached end end
+GM.MailUI = nil
+GM.MailCount = function() return 0 end
+GM.FullName = function(n) return n end
+GM.Options = GM.Options or { Register = function() end }
+GM.Module = GM.Module or { Register = function() end }
+GM.Ops = GM.Ops or {}
+GM.Ops.Can = function() return true end
+GM.Ops.MailCount = function() return 0 end
+GM.Banking = GM.Banking or {}
+GM.Banking.ClearMailDraft = function() end
+GM.Banking.BagSlots = function() return {} end
+"""
+
 
 class GoodsRowTests(unittest.TestCase):
     def test_goods_rows_contact_the_seller_without_a_writ(self):
@@ -290,6 +313,33 @@ class GoodsRowTests(unittest.TestCase):
                 self.assertEqual(r[7:10], ["REQUEST", "REQUEST", False])
                 self.assertIn("·mats:buyer", r[10])
                 self.assertTrue(r[11])
+
+    def test_mail_never_replaces_a_letter_in_progress(self):
+        for name, runtime in RUNTIMES:
+            with self.subTest(runtime=name):
+                lua = window_runtime(runtime)
+                lua.execute(MAIL_STUBS)
+                lua.execute(
+                    (ROOT / "addons/GoblinMind/Bank/MailUI.lua")
+                    .read_text(encoding="utf-8"),
+                    "GoblinMind", lua.globals().GM)
+                r = list(lua.execute("""return {(function()
+                    local open = GM.MailUI.PrepareLetter
+                    open("Seller Mage", "Goods")
+                    local m = ui_state(open)
+                    local to, subject = m.to:GetText(), m.subject:GetText()
+                    m.body:SetText("half a letter")
+                    open("Other", "Ore")
+                    local kept, body = m.to:GetText(), m.body:GetText()
+                    m.body:SetText(""); attached = "Ore"
+                    open("Other", "Ore")
+                    local held = m.to:GetText()
+                    attached = nil
+                    open("Other", "Ore")
+                    return to, subject, kept, body, held, m.to:GetText()
+                end)()}""").values())
+                self.assertEqual(r, ["Seller Mage", "Goods", "Seller Mage",
+                                     "half a letter", "Seller Mage", "Other"])
 
 
 class RetirementTests(unittest.TestCase):

@@ -1196,13 +1196,20 @@ function MU.PrepareWrit(to, itemID, units, unitPrice)
 	MU.Refresh()
 end
 
--- blank letter to a goods seller (SHOPS row MAIL). The draft and
--- _shipWrit resets keep a half-composed shipment from riding along.
+-- blank letter to a goods seller (SHOPS row MAIL). Never replaces a
+-- letter in progress; the resets drop a stale shipment tag.
 function MU.PrepareLetter(to, subject)
 	Build()
 	if not MailOpen() then
 		GM.Print(GM.CC("warn") ..
 			"open a mailbox first — then click MAIL again|r")
+		return
+	end
+	local body = strtrim(ui.body:GetText() or "")
+	if (body ~= "" and body ~= BODY_HINT) or #AttachedList() > 0 then
+		GM.Print(GM.CC("warn") ..
+			"empty your current letter first — then click MAIL again|r")
+		ui.frame:Show()
 		return
 	end
 	pcall(ClearSendMail)
