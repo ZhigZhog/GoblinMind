@@ -1899,7 +1899,7 @@ local function MeshSearchPaint()
 	ui.listP.title:SetText(("MESH SEARCH — %s · %d listings · %ds")
 		:format(name, #rows, age or 0))
 	ui.listP.count:SetText("")
-	local visible = BrowseWant()
+	local visible = GM.Widgets.FitCount(ui.listP, 28, ROW_H, BROWSEROWS, 6)
 	for i = #ui.rows + 1, visible do ui.MakeRow(i) end
 	ui.browseScroll = math.min(ui.browseScroll, math.max(0, #rows - visible))
 	for i = 1, visible do
