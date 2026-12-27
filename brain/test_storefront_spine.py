@@ -396,8 +396,8 @@ class StorefrontSpineTests(unittest.TestCase):
                     "OPEN",
                     "SERVICES",
                     "Alchemy",
-                    "└ Potions",
-                    "└ Raid",
+                    "Potions",
+                    "Raid",
                     "Mining",
                 ])
                 # Base Group never renders as a section
