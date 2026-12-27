@@ -1061,7 +1061,7 @@ local function SpineDisp(vm)
 		local hits, matched = {}, 0
 		for _, e in ipairs(idx) do
 			local id = e.id
-			if not emitted[id] and not userGroup(id) then
+			if not emitted[id] and not seen[id] and not userGroup(id) then
 				local ok = (e.lname ~= "" and e.lname:find(filter, 1, true))
 					or (filterNum and tostring(id):find(filterNum, 1, true))
 				if ok then
