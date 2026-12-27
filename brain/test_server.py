@@ -929,6 +929,34 @@ def check_server(base, tmp):
     check('roster carries chars + stats',
           r['rosters'][0]['chars'][0] == 'Smithy'
           and 'writs_done' in r['rosters'][0]['stats'], r['rosters'][0])
+    # goods offers keep kind="goods" and bounded positive qty
+    goods_offers = json.dumps([
+        {'ref': 'i:201', 'name': 'Copper Ore', 'kind': 'goods',
+         'itemID': 201, 'price': 500, 'qty': 20},
+        {'ref': 'i:202', 'name': 'Tin Ore', 'kind': 'goods',
+         'itemID': 202, 'qty': 99999},
+        {'ref': 'i:203', 'name': 'Silver Ore', 'kind': 'bogus',
+         'itemID': 203, 'qty': 0},
+        {'ref': 'i:204', 'name': 'Gold Ore', 'kind': 'goods',
+         'itemID': 204, 'qty': True}])
+    c, r = req(base, '/v1/boards/%s/roster' % B,
+               {'chars': ['Smithy'], 'offers': goods_offers,
+                'op': 'rst_goods'}, tok_s)
+    check('goods roster publish -> 200', c == 200 and r.get('offers') == 4, r)
+    c, r = req(base, '/v1/boards/%s/rosters' % B)
+    by_ref = {o['ref']: o for o in r['rosters'][0]['offers']}
+    check('goods offer keeps kind and qty',
+          by_ref['i:201']['kind'] == 'goods'
+          and by_ref['i:201'].get('qty') == 20, by_ref['i:201'])
+    check('goods qty clamped at WRIT_MAX_QTY',
+          by_ref['i:202']['kind'] == 'goods'
+          and by_ref['i:202'].get('qty') == 9999, by_ref['i:202'])
+    check('unknown kind falls back to craft and non-positive qty dropped',
+          by_ref['i:203']['kind'] == 'craft'
+          and 'qty' not in by_ref['i:203'], by_ref['i:203'])
+    check('bool qty dropped on goods offer',
+          by_ref['i:204']['kind'] == 'goods'
+          and 'qty' not in by_ref['i:204'], by_ref['i:204'])
     # replace semantics: second publish overwrites, not appends
     c, r = req(base, '/v1/boards/%s/roster' % B,
                {'chars': ['Smithy'], 'offers': json.dumps(

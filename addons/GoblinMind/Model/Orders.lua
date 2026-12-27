@@ -1521,20 +1521,26 @@ function OR.StreamBoard(board, gen)
 	end
 	-- roster rows (writs v2): one row per published shop — uuid,
 	-- '~'-joined chars, '+'-joined slim offer tuples
-	-- (ref~itemID~price~mats~numMade~name~toon — names only matter
-	-- for hand-entered offers; r:/s: refs resolve client-side), and
-	-- '~'-joined writ stats. ',' can't live inside a field — the
-	-- batch comma-join eats it (statCSV's fragmenting wart).
+	-- (ref~itemID~price~mats~numMade~name~toon~kind[~qty] — names
+	-- only matter for hand-entered offers; r:/s: refs resolve
+	-- client-side), and '~'-joined writ stats. ',' can't live inside
+	-- a field — the batch comma-join eats it (statCSV's fragmenting
+	-- wart).
 	local ros = GoblinMindDB and GoblinMindDB.rosters
 		and GoblinMindDB.rosters[board]
 	local ys = {}
+	local function nz(v) return (v and v ~= "") and v or "-" end
 	for _, r in ipairs(ros and ros.rosters or {}) do
 		local offers = {}
 		for _, o in ipairs(r.offers or {}) do
-			offers[#offers + 1] = table.concat({
-				o.ref or "-", o.itemID or 0, o.price or 0,
-				o.mats or "-", o.numMade or 1, o.name or "-",
-				o.toon or "-" }, "~")
+			local tup = {
+				nz(o.ref), o.itemID or 0, o.price or 0,
+				nz(o.mats), o.numMade or 1, nz(o.name),
+				nz(o.toon), nz(o.kind) }
+			local q = tonumber(o.qty)
+			q = q and math.floor(q) or 0
+			if q > 0 then tup[9] = q end
+			offers[#offers + 1] = table.concat(tup, "~")
 		end
 		local st = r.stats or {}
 		ys[#ys + 1] = table.concat({ board, gen, r.uuid or "-",
@@ -1691,17 +1697,25 @@ function OR.RelayIngest(kind, f, sender)
 			chars[#chars + 1] = c
 		end
 		local offers = {}
+		local function opt(v)
+			return (v and v ~= "" and v ~= "-") and v or nil
+		end
 		for tup in tostring(f[5] or ""):gmatch("[^+]+") do
 			local p = {}
-			for x in tup:gmatch("[^~]+") do p[#p + 1] = x end
+			for x in (tup .. "~"):gmatch("(.-)~") do
+				p[#p + 1] = x
+			end
+			local qty = tonumber(p[9])
 			offers[#offers + 1] = {
-				ref = p[1] ~= "-" and p[1] or nil,
+				ref = opt(p[1]),
 				itemID = tonumber(p[2]),
 				price = tonumber(p[3]),
-				mats = p[4] ~= "-" and p[4] or nil,
+				mats = opt(p[4]),
 				numMade = tonumber(p[5]),
-				name = p[6] ~= "-" and p[6] or nil,
-				toon = p[7] ~= "-" and p[7] or nil,
+				name = opt(p[6]),
+				toon = opt(p[7]),
+				kind = opt(p[8]),
+				qty = qty and qty > 0 and qty or nil,
 			}
 		end
 		local sp = {}
