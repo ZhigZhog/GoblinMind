@@ -517,6 +517,7 @@ local function ResolvedTab(vm)
 end
 
 function OU.SetItem(itemID)
+	local prev = ui.itemID
 	ui.itemID = itemID
 	ui.iconBtn.itemID = itemID
 	if not itemID then
@@ -540,9 +541,11 @@ function OU.SetItem(itemID)
 	ui.itemSub:SetText(mkt
 		and ("mkt " .. GoldText(mkt))
 		or "no market data")
-	if mkt and mkt > 0 and ui.postPrice and ui.postPrice.SetCopper then
+	if ui.postPrice and ui.postPrice.SetCopper then
 		local cur = ui.postPrice.GetCopper and ui.postPrice:GetCopper()
-		if not cur or cur <= 0 then
+		if itemID ~= prev then
+			ui.postPrice:SetCopper(mkt and mkt > 0 and mkt or nil)
+		elseif mkt and mkt > 0 and (not cur or cur <= 0) then
 			ui.postPrice:SetCopper(mkt)
 		end
 	end
