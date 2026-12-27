@@ -22,7 +22,7 @@ SETUP = """
 local function noop() end
 local trade, pickerButtons = nil, {}
 local methods = {}
-for method in ("SetSize SetPoint SetWidth SetWordWrap SetJustifyH SetClipsChildren "
+for method in ("SetSize SetPoint SetWidth SetHeight SetWordWrap SetJustifyH SetClipsChildren "
     .. "EnableMouseWheel SetAllPoints SetColorTexture SetTextColor ClearAllPoints"):gmatch("%S+") do
     methods[method] = noop
 end
@@ -82,14 +82,14 @@ GM.Widgets = {
     TitledPanel = function(_, title)
         local panel = CreateFrame("Frame")
         panel.title, panel.count = GM.MakeFontString(), GM.MakeFontString()
-        if title == "TRADE" then trade = panel end
+        if title == "STOREFRONT" then trade = panel end
         return panel
     end,
     ActionBtn = function(_, label)
         local button = CreateFrame("Button")
         button.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
         button.text = GM.MakeFontString()
-        if label == "FIND ITEM" then mode = button end
+        if label == "MESH" then mode = button end
         return button
     end,
     HintEdit = function(_, _, hint, onChange)
@@ -99,7 +99,7 @@ GM.Widgets = {
             self.hint:SetShown(self:GetText() == "")
             if onChange then onChange(self) end
         end)
-        if hint == "filter by name or item id" then query = edit end
+        if hint == "Search groups, items, or #itemID…" then query = edit end
         return edit
     end,
     PageTabs = function() return {set = noop} end,
@@ -179,8 +179,7 @@ local hiddenReads = nameReads
 GM.View.Show("orders") -- no new burst on reopen
 local reopened = matchedName(CATALOG_SIZE, "Linen Cloth")
 
-mode._scripts.OnClick(mode) -- SEARCH picker uses the same name index
-query:SetText("copper")
+query:SetText("copper") -- live burst while MESH picker is visible
 assert(#visiblePickerRows() == 0, "copper matched before its name was available")
 ITEM_DB[CATALOG_SIZE - 1] = {name = "Copper Bar"}
 burst()

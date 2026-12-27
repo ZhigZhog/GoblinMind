@@ -21,7 +21,6 @@ GM.Module.Register({
 		["ah"] = "ah",
 		["buyer"] = "buyer",
 		["cod"] = "cod",
-		["COLLAPSE"] = "COLLAPSE",
 		["crafter"] = "crafter",
 		["DEFEND"] = "DEFEND",
 		["defend under (%)"] = "defend under (%)",
