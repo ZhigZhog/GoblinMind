@@ -41,7 +41,7 @@ GM.Module.Register({
 		end, true },
 	},
 	locale = {
-		["ACC"] = "ACC",
+		["ACCEPT"] = "ACCEPT",
 		["BATCH"] = "BATCH",
 		["CATALOGUE MATCHES (ungrouped)"] = "CATALOGUE MATCHES (ungrouped)",
 		["CLAIM"] = "CLAIM",
@@ -50,7 +50,7 @@ GM.Module.Register({
 		["Drop item or search below…"] = "Drop item or search below…",
 		["FORCE"] = "FORCE",
 		["hrs"] = "hrs",
-		["MATS"] = "MATS",
+		["MAIL MATS"] = "MAIL MATS",
 		["mats:buyer"] = "mats:buyer",
 		["mats:crafter"] = "mats:crafter",
 		["MESH"] = "MESH",
