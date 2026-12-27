@@ -584,6 +584,34 @@ function OU.Post()
 	OU.Refresh()
 end
 
+-- Flush any uncommitted edits in open Craft/Sell drawers before publishing
+-- so clicking PUBLISH without pressing Enter never pushes stale terms.
+local function FlushStandingDrawers()
+	if not (ui.det and W.Intent and W.SetTerms) then return end
+	for _, r in ipairs(ui.det) do
+		local ref = r:IsShown() and r._itemRef
+		local int = ref and W.Intent(ref)
+		if (int == "craft" or int == "sell") and not ui.draft[ref] then
+			local t = W.Terms and W.Terms(ref) or {}
+			if r.price and r.price:IsShown() then
+				local p = r.price:GetCopper() or 0
+				local nv = p > 0 and p or nil
+				if nv ~= t.price then W.SetTerms(ref, "price", nv) end
+			end
+			if r.qty and r.qty:IsShown() then
+				local q = tonumber(r.qty:GetText())
+				local nv = q and q > 0 and math.floor(q) or nil
+				if nv ~= t.qty then W.SetTerms(ref, "qty", nv) end
+			end
+			if r.note and r.note:IsShown() then
+				local txt = r.note:GetText()
+				local nv = txt and txt ~= "" and txt or nil
+				if nv ~= t.note then W.SetTerms(ref, "note", nv) end
+			end
+		end
+	end
+end
+
 -- Command Bar PUBLISH CTA: strictly publishes standing craft/sell
 -- roster intents — never posts buy orders.
 function OU.Publish()
@@ -592,6 +620,7 @@ function OU.Publish()
 		return
 	end
 	if ui.tab == "auto" then ui.tab = "orders" end
+	FlushStandingDrawers()
 	local rid = W.Publish(ui.board)
 	ui.postMsg:SetText(rid and ("publish staged " .. rid
 		.. " — live on mesh + next flush") or "publish failed")
@@ -1668,6 +1697,7 @@ local function DetRow(r, e, vm)
 	for j = 1, 5 do r.b[j]:Hide() end
 
 	local key = (live and live.id or ref) .. "|" .. (draft and "draft" or int)
+	r._itemRef = ref
 	if r._ref ~= key then
 		r._ref = key
 		local q = live and live.qtyTotal or t.qty or 1

@@ -770,6 +770,36 @@ class StorefrontIntentTests(unittest.TestCase):
                     "Service offer · Live",
                 ))
 
+    def test_publish_flushes_uncommitted_standing_drawer_edits(self):
+        for name, runtime in RUNTIMES:
+            with self.subTest(runtime=name):
+                lua, _ = make_env(runtime)
+                wq_entry, saved_price, saved_qty, saved_note = lua.execute("""
+                    local u = get_ui()
+                    -- Stage Copper Ore as sell, then edit price/qty/note WITHOUT pressing Enter
+                    local r = find_item_row("Copper Ore")
+                    r.intent:OnClick() -- buy draft
+                    r.intent:OnClick() -- prepaid draft
+                    r.intent:OnClick() -- craft
+                    r.intent:OnClick() -- sell
+                    local d = u.det[1]
+                    d.price:SetCopper(44000)
+                    d.qty:SetText("12")
+                    d.note:SetText("bulk stacks")
+                    -- Click PUBLISH directly without triggering OnEnterPressed
+                    u.publishBtn:OnClick()
+                    local t = GM.Writs.Terms("i:201") or {}
+                    return GM.db.writQueue[#GM.db.writQueue], t.price, t.qty, t.note
+                """)
+                self.assertEqual(saved_price, 44000)
+                self.assertEqual(saved_qty, 12)
+                self.assertEqual(saved_note, "bulk stacks")
+                _, w_op = decode_queue_entry(wq_entry)
+                offers = json.loads(w_op["offers"])
+                by_ref = {o["ref"]: o for o in offers}
+                self.assertEqual(by_ref["i:201"]["price"], 44000)
+                self.assertEqual(by_ref["i:201"]["note"], "bulk stacks")
+
 
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0], "-v"])
