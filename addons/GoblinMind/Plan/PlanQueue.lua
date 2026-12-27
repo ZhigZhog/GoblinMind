@@ -228,8 +228,12 @@ local function Build()
 		"Request this craft from the player who linked it")
 
 	ui.age = GM.MakeFontString(frame, GM.FONT, 10, "textDim")
-	ui.age:SetWidth(200)
-	ui.age:SetJustifyH("LEFT")
+	-- box spans the strip to the scan buttons; RIGHT-justified so a
+	-- long age string grows left — a left-justified box overflows
+	-- rightward and clips at the window edge (wider adopted fonts
+	-- pushed the string over)
+	ui.age:SetWidth(330)
+	ui.age:SetJustifyH("RIGHT")
 	ui.age:SetWordWrap(false)
 
 	-- close X rides the title corner like every other window —
