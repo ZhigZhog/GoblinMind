@@ -21,6 +21,8 @@ Covers Issue #308 acceptance criteria:
     python -X utf8 brain/test_storefront_spine.py -v
 """
 
+import argparse
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -30,6 +32,7 @@ from lupa import lua51, luajit21
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIMES = (("Lua 5.1", lua51), ("LuaJIT", luajit21))
+REF = None
 
 STUB = r"""
 local function noop() end
@@ -214,10 +217,14 @@ GM = {
             p.title:SetText(title)
             return p
         end,
-        ActionBtn = function(_, text)
+        ActionBtn = function(_, text, w)
             local b = widget("Button")
             b.text = widget("FS")
             b.text:SetText(text)
+            if w then
+                b:SetWidth(w)
+                b.text:SetWidth(w - 8)
+            end
             b.SetAction = function(self, fn) self:SetScript("OnClick", fn) end
             return b
         end,
@@ -337,13 +344,21 @@ end
 """
 
 
+def _read_source(rel):
+    if REF:
+        return subprocess.check_output(
+            ["git", "show", f"{REF}:{rel}"], cwd=str(ROOT)
+        ).decode("utf-8")
+    return (ROOT / rel).read_text(encoding="utf-8")
+
+
 def make_env(runtime):
     lua = runtime.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(STUB)
     env = lua.globals()
     for rel in ("addons/GoblinMind/Core/Codec.lua",
                 "addons/GoblinMind/Commerce/OrdersUI.lua"):
-        src = (ROOT / rel).read_text(encoding="utf-8")
+        src = _read_source(rel)
         lua.execute(src, "GoblinMind", env.GM, name=f"@{rel}")
     env.GM.OrdersUI.Show()
     lua.execute("get_ui().listP:SetHeight(900); GM.OrdersUI.Refresh()")
@@ -641,6 +656,158 @@ class StorefrontSpineTests(unittest.TestCase):
                 """)
                 self.assertEqual(out, (5101, 5201, 1, 2, "99", None, True, False, True, True))
 
+    def test_batch_row_enter_does_not_overwrite_previous_det_row_terms(self):
+        for name, runtime in RUNTIMES:
+            with self.subTest(runtime=name):
+                lua, _ = make_env(runtime)
+                qty, ttl = lua.execute("""
+                    local u = get_ui()
+                    -- Expand Copper Ore (i:201) so u.det[1] binds DetRow OnEnterPressed
+                    for _, r in ipairs(u.rows) do
+                        if r:IsShown() and r.item:IsShown() and r.item:GetText() == "Copper Ore" then
+                            r.fold:OnClick()
+                            break
+                        end
+                    end
+                    -- Collapse item drawer and open Mining BATCH drawer reusing u.det[1]
+                    u.open = nil
+                    for _, r in ipairs(u.rows) do
+                        if r:IsShown() and r.sec:IsShown() and r.sec:GetText() == "Mining" then
+                            r.gact:OnClick()
+                            break
+                        end
+                    end
+                    u.det[1].qty:SetText("77")
+                    u.det[1].qty:OnEnterPressed()
+                    u.det[1].ttl:SetText("48")
+                    u.det[1].ttl:OnEnterPressed()
+                    local t = GM.db.shopTerms["i:201"]
+                    return t and t.qty, t and t.ttl
+                """)
+                self.assertIsNone(qty)
+                self.assertIsNone(ttl)
+
+    def test_live_order_drawer_enter_does_not_write_shop_terms_or_dirty(self):
+        for name, runtime in RUNTIMES:
+            with self.subTest(runtime=name):
+                lua, _ = make_env(runtime)
+                out = lua.execute("""
+                    local u = get_ui()
+                    -- Give item 301 (which has live order o-mine-301) a standing craft intent
+                    GM.db.shopTerms["i:301"] = {
+                        intent = "craft", price = 25000, qty = 2, ttl = 12, note = "orig",
+                    }
+                    GM.db.shopDirty = false
+                    GM.OrdersUI.Refresh()
+                    for _, r in ipairs(u.rows) do
+                        if r:IsShown() and r.item:IsShown() and r.item:GetText() == "Ungrouped Want Item" then
+                            r.fold:OnClick()
+                            break
+                        end
+                    end
+                    local d = u.det[1]
+                    d.qty:SetText("99")
+                    d.qty:OnEnterPressed()
+                    d.ttl:SetText("72")
+                    d.ttl:OnEnterPressed()
+                    d.price:SetCopper(88000)
+                    d.price.g:OnEnterPressed()
+                    d.price.s:OnEnterPressed()
+                    d.price.c:OnEnterPressed()
+                    d.note:SetText("mutated")
+                    d.note:OnEnterPressed()
+                    local t = GM.db.shopTerms["i:301"]
+                    return t.qty, t.ttl, t.price, t.note, GM.db.shopDirty
+                """)
+                self.assertEqual(out, (2, 12, 25000, "orig", False))
+
+    def test_search_matching_only_unmatched_cod_keeps_open_header(self):
+        for name, runtime in RUNTIMES:
+            with self.subTest(runtime=name):
+                lua, _ = make_env(runtime)
+                rows = lua.execute("""
+                    local u = get_ui()
+                    u.filter:SetText("mystery")
+                    local out = {}
+                    for _, r in ipairs(u.rows) do
+                        if r:IsShown() then
+                            if r.sec:IsShown() then
+                                out[#out + 1] = { "sec", r.sec:GetText() }
+                            elseif r.prefix:IsShown() then
+                                out[#out + 1] = { r.prefix:GetText(), r.ctxt:GetText() }
+                            elseif r.item:IsShown() then
+                                out[#out + 1] = { "item", r.item:GetText() }
+                            end
+                        end
+                    end
+                    return out
+                """)
+                got = [(rows[i][1], rows[i][2]) for i in range(1, len(rows) + 1)]
+                self.assertEqual(len(got), 2)
+                self.assertEqual(got[0], ("sec", "OPEN"))
+                self.assertEqual(got[1][0], "COD")
+                self.assertIn("Mystery COD", got[1][1])
+
+    def test_claim_button_text_width_resets_after_mine_row(self):
+        for name, runtime in RUNTIMES:
+            with self.subTest(runtime=name):
+                lua, _ = make_env(runtime)
+                out = lua.execute("""
+                    local u = get_ui()
+                    -- 1. Expand item 302 so MineRow widens r.claim (66) and r.claim.text (58)
+                    for _, r in ipairs(u.rows) do
+                        if r:IsShown() and r.item:IsShown() and r.item:GetText() == "Ungrouped Claim Item" then
+                            r.fold:OnClick()
+                            break
+                        end
+                    end
+                    local mineW, mineTextW
+                    for _, r in ipairs(u.rows) do
+                        if r:IsShown() and r.prefix:IsShown() and r.prefix:GetText() == "OWE" then
+                            mineW, mineTextW = r.claim.width, r.claim.text.width
+                            break
+                        end
+                    end
+                    -- 2. Collapse 302, expand 301, and widen every row's claim.text to 58 first
+                    --    so WantRow must reset both r.claim and r.claim.text
+                    for _, r in ipairs(u.rows) do
+                        r.claim:SetWidth(66)
+                        r.claim.text:SetWidth(58)
+                    end
+                    for _, r in ipairs(u.rows) do
+                        if r:IsShown() and r.item:IsShown() and r.item:GetText() == "Ungrouped Want Item" then
+                            r.fold:OnClick()
+                            break
+                        end
+                    end
+                    local wantW, wantTextW
+                    for _, r in ipairs(u.rows) do
+                        if r:IsShown() and r.prefix:IsShown() and r.prefix:GetText() == "WANT" then
+                            wantW, wantTextW = r.claim.width, r.claim.text.width
+                            break
+                        end
+                    end
+                    -- 3. MeshSearchPaint must also reset both r.claim and r.claim.text
+                    u.rows[1].claim:SetWidth(66)
+                    u.rows[1].claim.text:SetWidth(58)
+                    GM.Orders.SearchRows = function()
+                        return {
+                            { board = "main", oid = "o-mesh-1", rem = 5, ppu = 10000,
+                              poster = "Alice", backed = true },
+                        }, 3
+                    end
+                    u.mesh = true
+                    u.searchItem = 301
+                    GM.OrdersUI.Refresh()
+                    local meshW, meshTextW = u.rows[1].claim.width, u.rows[1].claim.text.width
+                    return mineW, mineTextW, wantW, wantTextW, meshW, meshTextW
+                """)
+                self.assertEqual(out, (66, 58, 52, 44, 52, 44))
+
 
 if __name__ == "__main__":
-    unittest.main(argv=[sys.argv[0], "-v"])
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ref", default=None, help="git ref to load Lua sources from")
+    args, rest = ap.parse_known_args()
+    REF = args.ref
+    unittest.main(argv=[sys.argv[0]] + rest)
