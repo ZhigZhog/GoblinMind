@@ -23,6 +23,11 @@ local MAX_FILL_LUM = 0.045
 local TARGET_CONTRAST = 4.6
 local MIN_CONTRAST = 4.5
 
+-- How far each surface fill lerps toward the live EUI accent —
+-- a visible cast of their theme color, capped afterward at the
+-- fill's stock luminance so adoption never washes the ramp out.
+local FILL_TINT = 0.16
+
 -- Snapshot stock Goblin gold palette and vendored Montserrat paths
 -- at load time (right after Core/Theme.lua) so opting out restores
 -- the exact stock look.
@@ -223,54 +228,38 @@ function EUI.Palette()
 	local e = GetEUI()
 	if not e then return pal end
 
-	-- Surfaces: dark mode ramp from GetDarkModeBg/Fill when dark mode
-	-- is on, else our cont* ramp tinted toward their bg.
-	local bgR, bgG, bgB = ReadRGB(e.GetDarkModeBg)
-	local flR, flG, flB = ReadRGB(e.GetDarkModeFill)
-	local darkMode = false
-	if type(e.IsDarkMode) == "function" then
-		local ok, dm = pcall(e.IsDarkMode)
-		if ok then darkMode = dm and true or false end
-	elseif bgR or flR then
-		local bgL = bgR and Lum(bgR, bgG, bgB) or 1
-		local flL = flR and Lum(flR, flG, flB) or 1
-		darkMode = bgL <= 0.15 or flL <= 0.15
+	-- Accent from GetAccentColor(), clamped to pass >= 4.5:1 on every fill
+	local ar, ag, ab = ReadRGB(e.GetAccentColor)
+	if not ar then
+		ar, ag, ab = HexToRGB(STOCK_PALETTE.accent)
 	end
 
-	if darkMode and (bgR or flR) then
-		if not bgR then
-			bgR, bgG, bgB = flR * 0.45, flG * 0.45, flB * 0.45
+	-- Surfaces: a subtle cast of the ACTIVE THEME's resolved color —
+	-- the same color that tints their options panel — over our own
+	-- luminance ladder. EUI's window chrome is neutral dark, so
+	-- adoption here means "our fills, their cast": hue shifts,
+	-- brightness never rises past stock. (GetDarkModeBg/Fill are
+	-- EUI's unit-frame bar palette — fill #111111 under bg #4f4f4f —
+	-- NOT window chrome; mapping them inverted our ramp and read as
+	-- washed-out grey.)
+	local tintR, tintG, tintB
+	if type(e.GetActiveTheme) == "function" and type(e.ResolveThemeColor) == "function" then
+		local okT, theme = SafeCall(e.GetActiveTheme)
+		if okT and type(theme) == "string" then
+			tintR, tintG, tintB = ReadRGB(e.ResolveThemeColor, theme)
 		end
-		if not flR then
-			flR = math.min(1, bgR + 0.12)
-			flG = math.min(1, bgG + 0.12)
-			flB = math.min(1, bgB + 0.12)
-		end
-		local rawFills = {
-			contLowest     = { bgR * 0.72, bgG * 0.72, bgB * 0.72 },
-			surface        = { bgR, bgG, bgB },
-			contLow        = { LerpRGB(bgR, bgG, bgB, flR, flG, flB, 0.35) },
-			contMedium     = { LerpRGB(bgR, bgG, bgB, flR, flG, flB, 0.60) },
-			contHigh       = { LerpRGB(bgR, bgG, bgB, flR, flG, flB, 0.85) },
-			contHighest    = { flR, flG, flB },
-			surfaceVariant = {
-				math.min(1, flR + 0.03),
-				math.min(1, flG + 0.03),
-				math.min(1, flB + 0.03),
-			},
-		}
-		for _, key in ipairs(FILLS) do
-			local rgb = rawFills[key]
-			local cr, cg, cb = ClampMaxLum(rgb[1], rgb[2], rgb[3], MAX_FILL_LUM)
-			pal[key] = RGBToHex(cr, cg, cb)
-		end
-	elseif bgR then
-		for _, key in ipairs(FILLS) do
-			local sr, sg, sb = HexToRGB(STOCK_PALETTE[key])
-			local tr, tg, tb = LerpRGB(sr, sg, sb, bgR, bgG, bgB, 0.25)
-			local cr, cg, cb = ClampMaxLum(tr, tg, tb, MAX_FILL_LUM)
-			pal[key] = RGBToHex(cr, cg, cb)
-		end
+	end
+	if not tintR then tintR, tintG, tintB = ar, ag, ab end
+
+	local stockFillCap = {}
+	for _, key in ipairs(FILLS) do
+		stockFillCap[key] = math.min(HexLum(STOCK_PALETTE[key]) or 0, MAX_FILL_LUM)
+	end
+	for _, key in ipairs(FILLS) do
+		local sr, sg, sb = HexToRGB(STOCK_PALETTE[key])
+		local tr, tg, tb = LerpRGB(sr, sg, sb, tintR, tintG, tintB, FILL_TINT)
+		local cr, cg, cb = ClampMaxLum(tr, tg, tb, stockFillCap[key])
+		pal[key] = RGBToHex(cr, cg, cb)
 	end
 
 	-- Max fill luminance across all 7 surface roles
@@ -280,11 +269,6 @@ function EUI.Palette()
 		if l > maxFillL then maxFillL = l end
 	end
 
-	-- Accent from GetAccentColor(), clamped to pass >= 4.5:1 on every fill
-	local ar, ag, ab = ReadRGB(e.GetAccentColor)
-	if not ar then
-		ar, ag, ab = HexToRGB(STOCK_PALETTE.accent)
-	end
 	local accentHex
 	accentHex, ar, ag, ab = EnsureMinContrast(ar, ag, ab, maxFillL)
 	pal.accent = accentHex
@@ -1104,10 +1088,19 @@ function EUI.SyncToEUI()
 	local e = GetEUI()
 	if not e then return false end
 
+	-- Activate OUR injected preset: it already pairs Goblin gold with
+	-- the darkest backdrop and lands named in their theme dropdown —
+	-- grabbing the darkest stock theme instead silently stomps the
+	-- user's active theme. Fall back to darkest only if the
+	-- injection couldn't write.
 	local presets, order, bgFiles = GetThemeTables(e)
-	local darkest = FindDarkestPreset(presets, order, bgFiles)
-	if darkest and type(e.SetActiveTheme) == "function" then
-		SafeCall(e.SetActiveTheme, darkest)
+	if type(presets) == "table" and presets[PRESET_NAME] == nil then
+		EUI.RegisterPreset()
+	end
+	local theme = (type(presets) == "table" and presets[PRESET_NAME] ~= nil)
+		and PRESET_NAME or FindDarkestPreset(presets, order, bgFiles)
+	if theme and type(e.SetActiveTheme) == "function" then
+		SafeCall(e.SetActiveTheme, theme)
 	end
 
 	if type(e.SetAccentColor) ~= "function" then
@@ -1129,6 +1122,25 @@ local function HookRefresh()
 	if ok then refreshHooked = true end
 end
 
+-- Repaint on live accent/theme changes: every ApplyAccentLive pass —
+-- accent swatches, class-color flips, and theme-dropdown picks (their
+-- setValue re-resolves the accent) — fires `callback` entries in the
+-- exported _accentElements registry, so we re-pull the palette.
+local accentHooked = false
+local accentCb = function() EUI.Apply() end
+local function HookAccent()
+	if accentHooked then return end
+	local e = GetEUI()
+	if not e or type(e._accentElements) ~= "table" then return end
+	local ok = pcall(function()
+		local t = e._accentElements
+		if type(t._idx) == "table" and t._idx[accentCb] then return end
+		t[#t + 1] = { type = "callback", fn = accentCb }
+		if type(t._idx) == "table" then t._idx[accentCb] = #t end
+	end)
+	if ok then accentHooked = true end
+end
+
 local evFrame = CreateFrame("Frame")
 pcall(evFrame.RegisterEvent, evFrame, "ADDON_LOADED")
 pcall(evFrame.RegisterEvent, evFrame, "PLAYER_LOGIN")
@@ -1137,6 +1149,7 @@ evFrame:SetScript("OnEvent", function(_, event, arg1)
 		EUI.RegisterLSM()
 		if EUI.Detected() then
 			HookRefresh()
+			HookAccent()
 			if arg1 == addonName or not applied then
 				EUI.Apply()
 			end
@@ -1149,6 +1162,7 @@ evFrame:SetScript("OnEvent", function(_, event, arg1)
 		EUI.RegisterLSM()
 		if EUI.Detected() then
 			HookRefresh()
+			HookAccent()
 			EUI.Apply()
 			EUI.RegisterMovers()
 		end

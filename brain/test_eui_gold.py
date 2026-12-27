@@ -163,16 +163,17 @@ EllesmereUI = {
 fire_event("ADDON_LOADED", "GoblinMind")
 fire_event("PLAYER_LOGIN")
 
--- Tier 1: one-shot sync sets darkest backdrop first, then Goblin gold accent
+-- Tier 1: one-shot sync activates OUR preset (gold + darkest backdrop
+-- in one named entry), then enforces the Goblin gold accent
 check("sync: returns true when enabled", GM.EUI.SyncToEUI(), true)
 check("sync: two calls made", #calls, 2)
 check("sync: SetActiveTheme called first", calls[1].op, "theme")
-check("sync: darkest theme selected", calls[1].name, "Obsidian")
+check("sync: GoblinMind preset activated", calls[1].name, "GoblinMind")
 check("sync: SetAccentColor called second", calls[2].op, "accent")
 check_near("sync: gold R passed", calls[2].r, 225 / 255, 1e-6)
 check_near("sync: gold G passed", calls[2].g, 186 / 255, 1e-6)
 check_near("sync: gold B passed", calls[2].b, 0, 1e-6)
-check("sync: final activeTheme is Obsidian", activeTheme, "Obsidian")
+check("sync: final activeTheme is GoblinMind", activeTheme, "GoblinMind")
 check_near("sync: final accent is gold R", curR, 225 / 255, 1e-6)
 
 -- Pref off: removes preset cleanly and gates SyncToEUI
@@ -358,7 +359,7 @@ check("settings: euiSync shown when enabled", ui.euiSync:IsShown(), true)
 -- Click the one-shot sync button
 ui.euiSync:Click()
 check("settings: click called SetAccentColor", syncCount, 1)
-check("settings: click selected Dark theme", lastTheme, "Dark")
+check("settings: click selected GoblinMind preset", lastTheme, "GoblinMind")
 check_near("settings: click passed gold R", lastR, 225 / 255, 1e-6)
 check_near("settings: click passed gold G", lastG, 186 / 255, 1e-6)
 check_near("settings: click passed gold B", lastB, 0, 1e-6)
@@ -406,8 +407,8 @@ fire_event("PLAYER_LOGIN")
 local name, bg = GM.EUI.DarkestPreset()
 check("backdrop: Dark beats Midnight despite brighter accent", name, "Dark")
 check("backdrop: GoblinMind bg uses Dark artwork", _THEME_BG_FILES["GoblinMind"], "bg-dark.tga")
-check("backdrop: SyncToEUI picks Dark", GM.EUI.SyncToEUI(), true)
-check("backdrop: SetActiveTheme received Dark", pickedTheme, "Dark")
+check("backdrop: SyncToEUI picks GoblinMind", GM.EUI.SyncToEUI(), true)
+check("backdrop: SetActiveTheme received GoblinMind", pickedTheme, "GoblinMind")
 """
 
 
