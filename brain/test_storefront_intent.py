@@ -800,6 +800,35 @@ class StorefrontIntentTests(unittest.TestCase):
                 self.assertEqual(by_ref["i:201"]["price"], 44000)
                 self.assertEqual(by_ref["i:201"]["note"], "bulk stacks")
 
+    def test_flush_ignores_batch_drawer_reuse_and_unedited_external_price(self):
+        for name, runtime in RUNTIMES:
+            with self.subTest(runtime=name):
+                lua, _ = make_env(runtime)
+                # 1) Unedited blank price in open Sell drawer must NOT clobber
+                #    an externally set price (e.g. from bulk ALL SELL) on PUBLISH.
+                # 2) Reusing the drawer slot for a BatchRow must NOT clear the
+                #    previous listing's saved qty on PUBLISH.
+                saved_price, saved_qty = lua.execute("""
+                    local u = get_ui()
+                    GM.Writs.SetIntent("i:201", "sell", { qty = 7 })
+                    GM.OrdersUI.Refresh()
+                    find_item_row("Copper Ore").fold:OnClick()
+                    -- Drawer is open with blank price (0); external bulk action fills price
+                    GM.Writs.SetTerms("i:201", "price", 19000)
+                    GM.OrdersUI.Refresh()
+                    u.publishBtn:OnClick()
+                    local p = (GM.Writs.Terms("i:201") or {}).price
+                    -- Now collapse item drawer and expand group batch drawer reusing u.det[1]
+                    find_item_row("Copper Ore").fold:OnClick()
+                    u.batch["Metals"] = true
+                    GM.OrdersUI.Refresh()
+                    u.publishBtn:OnClick()
+                    local q = (GM.Writs.Terms("i:201") or {}).qty
+                    return p, q
+                """)
+                self.assertEqual(saved_price, 19000)
+                self.assertEqual(saved_qty, 7)
+
 
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0], "-v"])

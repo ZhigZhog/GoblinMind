@@ -584,29 +584,37 @@ function OU.Post()
 	OU.Refresh()
 end
 
--- Flush any uncommitted edits in open Craft/Sell drawers before publishing
--- so clicking PUBLISH without pressing Enter never pushes stale terms.
+-- Flush only user-modified uncommitted edits in open Craft/Sell drawers
+-- before publishing so clicking PUBLISH without pressing Enter never pushes
+-- stale terms, while unedited drawers (and batch drawers) never overwrite
+-- externally set values (e.g. bulk ALL SELL / ALL CRAFT prices).
 local function FlushStandingDrawers()
 	if not (ui.det and W.Intent and W.SetTerms) then return end
 	for _, r in ipairs(ui.det) do
 		local ref = r:IsShown() and r._itemRef
 		local int = ref and W.Intent(ref)
 		if (int == "craft" or int == "sell") and not ui.draft[ref] then
-			local t = W.Terms and W.Terms(ref) or {}
 			if r.price and r.price:IsShown() then
 				local p = r.price:GetCopper() or 0
-				local nv = p > 0 and p or nil
-				if nv ~= t.price then W.SetTerms(ref, "price", nv) end
+				if p ~= (r._initP or 0) then
+					W.SetTerms(ref, "price", p > 0 and p or nil)
+					r._initP = p
+				end
 			end
 			if r.qty and r.qty:IsShown() then
-				local q = tonumber(r.qty:GetText())
-				local nv = q and q > 0 and math.floor(q) or nil
-				if nv ~= t.qty then W.SetTerms(ref, "qty", nv) end
+				local qt = r.qty:GetText() or ""
+				if qt ~= (r._initQ or "") then
+					local q = tonumber(qt)
+					W.SetTerms(ref, "qty", q and q > 0 and math.floor(q) or nil)
+					r._initQ = qt
+				end
 			end
 			if r.note and r.note:IsShown() then
-				local txt = r.note:GetText()
-				local nv = txt and txt ~= "" and txt or nil
-				if nv ~= t.note then W.SetTerms(ref, "note", nv) end
+				local nt = r.note:GetText() or ""
+				if nt ~= (r._initN or "") then
+					W.SetTerms(ref, "note", nt ~= "" and nt or nil)
+					r._initN = nt
+				end
 			end
 		end
 	end
@@ -1710,6 +1718,9 @@ local function DetRow(r, e, vm)
 		r.mats.text:SetText("mats:" .. (t.mats or "buyer"))
 		r.ttl:SetText(t.ttl and tostring(t.ttl) or "24")
 		r.note:SetText(t.note or "")
+		r._initQ = r.qty:GetText() or ""
+		r._initP = (r.price.GetCopper and r.price:GetCopper()) or 0
+		r._initN = r.note:GetText() or ""
 	end
 
 	local function fields()
@@ -2020,6 +2031,7 @@ end
 
 local function BatchRow(r, e, vm)
 	local key = e.batch
+	r._itemRef = nil
 	r:SetHeight(DET_H)
 	r.rail:SetHeight(DET_H)
 	r.rail:SetColorTexture(GM.RGB("accent"))
