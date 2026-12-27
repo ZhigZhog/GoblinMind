@@ -278,7 +278,7 @@ local function Build()
 	ui.arm = nil      -- {key=, mats=, board=} batch post awaiting confirm
 	ui.secKeys = {}   -- last rendered section keys for collapse-all
 
-	ui.collapseBtn = MkBtn(list, "COLLAPSE", 62, 13)
+	ui.collapseBtn = MkBtn(list, "COLLAPSE", 76, 13)
 	ui.collapseBtn:SetPoint("TOPRIGHT", -4, -2)
 	ui.collapseBtn:SetAction(function()
 		local anyOpen = false
@@ -337,7 +337,7 @@ local function Build()
 		r.rail:SetSize(2, SUB_H)
 		r.rail:SetPoint("LEFT", 18, 0)
 		r.rail:Hide()
-		r.fold = MkBtn(r, "▸", 16, 16, true)
+		r.fold = MkBtn(r, "+", 16, 16, true)
 		r.fold:SetPoint("LEFT", 0, 0)
 		-- bordered intent cycle pill (x=18..80, 62x16)
 		r.intent = GM.Widgets.Button(r, { w = 62, h = 16,
@@ -1289,10 +1289,10 @@ local function SecRow(r, e)
 	end
 	r.fold:ClearAllPoints()
 	r.fold:SetPoint("LEFT", indent, 0)
-	r.fold.text:SetText(ui.fold[e.sec] and "▸" or "▾")
+	r.fold.text:SetText(ui.fold[e.sec] and "+" or "-")
 	r.fold:Show()
 	r.fold:SetAction(toggle)
-	local title = (e.depth and e.depth > 0 and "└ " or "") .. e.label
+	local title = e.label
 	r.sec:ClearAllPoints()
 	r.sec:SetPoint("LEFT", indent + 18, 0)
 	r.sec:SetWidth(math.max(120, 412 - indent))
@@ -1317,7 +1317,7 @@ local function SecRow(r, e)
 	end
 	r.secSum:Show()
 	r.gact:SetShown(e.batchable and e.n > 0 and not ui.fold[e.sec])
-	r.gact.text:SetText(ui.batch[e.sec] and "BATCH ▾" or "BATCH")
+	r.gact.text:SetText(ui.batch[e.sec] and "BATCH -" or "BATCH")
 	r.gact:SetAction(function()
 		ui.batch[e.sec] = not ui.batch[e.sec] or nil
 		if ui.arm and ui.arm.key == e.sec then ui.arm = nil end
@@ -1337,7 +1337,7 @@ local function ItemRow(r, e, vm, alt)
 	local open = ui.open == ref
 	r.fold:ClearAllPoints()
 	r.fold:SetPoint("LEFT", 0, 0)
-	r.fold.text:SetText(open and "▾" or "▸")
+	r.fold.text:SetText(open and "-" or "+")
 	r.fold:Show()
 	local toggle = function()
 		if IsModifiedClick and IsModifiedClick() then
@@ -1416,7 +1416,7 @@ local function SvcRow(r, e, vm, alt)
 	local open = ui.open == ref
 	r.fold:ClearAllPoints()
 	r.fold:SetPoint("LEFT", 0, 0)
-	r.fold.text:SetText(open and "▾" or "▸")
+	r.fold.text:SetText(open and "-" or "+")
 	r.fold:Show()
 	local toggle = function()
 		if open then ui.open = nil else ui.open = ref end
@@ -1577,7 +1577,7 @@ local function CommitRow(r, e, vm)
 	local flag
 	if pre then
 		if confirmed then
-			flag = "· " .. GM.CC("pos") .. "mats confirmed ✓ · awaiting COD|r"
+			flag = "· " .. GM.CC("pos") .. "mats confirmed · awaiting COD|r"
 			if c._pendOp then flag = flag .. " · pending " .. c._pendOp end
 		elseif sent then
 			flag = "· " .. GM.CC("warn") .. "step 3/3 · mats sent, awaiting receipt|r"

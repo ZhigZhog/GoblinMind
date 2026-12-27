@@ -242,7 +242,7 @@ local function BuildUI()
 
 	-- group mode's picker fills the ASSIGN slot: which group's local
 	-- overrides the fields pane is editing
-	ui.grpBtn = Btn(fldP, "GROUP ▾", 76, 16)
+	ui.grpBtn = Btn(fldP, "GROUP", 76, 16)
 	ui.grpBtn:SetPoint("TOPRIGHT", -8, -20)
 	ui.grpBtn.text:SetFont(GM.FONT_BOLD, 9, "")
 	ui.grpBtn:SetAction(function(self)

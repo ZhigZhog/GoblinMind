@@ -58,7 +58,7 @@ GM.Module.Register({
 		["EXP"] = "EXP",
 		["FIELDS"] = "FIELDS",
 		["Group"] = "Group",
-		["GROUP ▾"] = "GROUP ▾",
+		["GROUP"] = "GROUP",
 		["IMP"] = "IMP",
 		["ITEMS IN GROUP"] = "ITEMS IN GROUP",
 		["new group path…"] = "new group path…",
